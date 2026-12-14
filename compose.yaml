@@ -1,0 +1,51 @@
+# Challenge#4 — OpenShell + MCP/tool gateway stub only.
+# NL policy → control; OpenShell-shaped YAML is a valid compile target.
+# Paths assume monorepo layout: starter next to ../lab/
+# No reference challenge implementation ships here.
+
+services:
+  openshell-init:
+    image: quay.io/ai-openshell/gateway:${OPENSHELL_TAG:-latest}
+    user: "0"
+    restart: "no"
+    command: ["generate-certs", "--output-dir", "/var/lib/openshell/tls"]
+    environment:
+      HOME: /var/lib/openshell
+    volumes:
+      - ${OPENSHELL_DATA:-/tmp/openshell-biu-lab}:/var/lib/openshell:z
+
+  openshell-gateway:
+    image: quay.io/ai-openshell/gateway:${OPENSHELL_TAG:-latest}
+    user: "0"
+    security_opt: ["label=disable"]
+    depends_on:
+      openshell-init:
+        condition: service_completed_successfully
+    command: []
+    ports:
+      - "127.0.0.1:${OPENSHELL_PORT:-8080}:8080"
+      - "127.0.0.1:${OPENSHELL_HEALTH_PORT:-8081}:8081"
+    volumes:
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock:z
+      - ${OPENSHELL_DATA:-/tmp/openshell-biu-lab}:/var/lib/openshell:z
+      - ../lab/openshell/gateway.toml:/etc/openshell/gateway.toml:ro,z
+    environment:
+      OPENSHELL_GATEWAY_CONFIG: /etc/openshell/gateway.toml
+      OPENSHELL_DB_URL: "sqlite:/var/lib/openshell/gateway.db?mode=rwc"
+      XDG_DATA_HOME: /var/lib/openshell
+      HOME: /var/lib/openshell
+      DOCKER_HOST: unix:///var/run/docker.sock
+
+  mcp-gateway:
+    image: ghcr.io/agentic-ai-security-biu-2026/mcp-gateway-stub:v1
+    build:
+      context: ../lab/mcp-gateway-stub
+    stop_signal: SIGKILL
+    stop_grace_period: 1s
+    ports:
+      - "127.0.0.1:${MCP_GATEWAY_PORT:-8090}:8090"
+    environment:
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:-lab-gateway-token}
+      TOOL_ALLOWLIST: ${TOOL_ALLOWLIST:-}
+      TF_API_KEY: ${TF_API_KEY:-}
+      TF_BASE_URL: ${TF_BASE_URL:-}

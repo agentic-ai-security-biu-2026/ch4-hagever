@@ -1,0 +1,12 @@
+# Local env / runtime (this internal repo tracks host-notes/)
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.DS_Store
+audit/
+compiled/
+
+# Organizer-only
+host-notes/
