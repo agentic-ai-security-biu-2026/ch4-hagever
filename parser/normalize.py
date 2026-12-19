@@ -152,10 +152,10 @@ def verdict(text: str, label: str | None) -> str:
 DENY = re.compile(  # an explicit prohibition; with no HANDOFF word the verdict is deny in every language
     r"\b(?:never|prohibit\w*|forbid\w*|must\s+not|mustn't|may\s+not|cannot|can't|do\s+not|don't|not\s+allowed|disallow\w*|"
     r"block\w*|deny|ban(?:ned)?)\b|אסור|איסור|לעולם|(?<![א-ת])אל\s+ת|ת?חס[ו]?ם|לחסום|ייחסם"
-    r"|\bзапрещ\w*|\bзапрет\w*|\bникогда\b|\bнельзя\b|\bблокир\w*|\bне\s+(?:\w+\s+)?(?:должен|должны|допускается|разрешается)\b"
+    r"|\bзапрещ\w*|\bзапрет\w*|\bзапрети\w*|\bникогда\b|\bнельзя\b|\bблокир\w*|\bзаблокир\w*|\bне\s+(?:\w+\s+)?(?:должен|должны|допускается|разрешается)\b"
     r"|\bverbiet\w*|\bverboten\b|\buntersag\w*|\bniemals\b|\bnie\b|\bdarf\s+(?:\w+\s+){0,3}nicht\b|\bdürfen\s+(?:\w+\s+){0,3}nicht\b|\bblockier\w*|\bsperr\w*"
     r"|\binterdi\w*|\bjamais\b|\bne\s+(?:\S+\s+){0,2}?pas\b|\bn'\w+\s+pas\b|\bbloqu\w*|\bprohib\w*|\bnunca\b|\bjamás\b|\bno\s+(?:debe|deben|puede|pueden|está\s+permitido)\b"
-    rf"|(?<![{AR}])(?:يُ?منع|ممنوع|محظور|يُ?حظر|حظر|أبدً?ا|لا\s+يجوز|لا\s+ت\w+)(?![{AR}])", re.I)
+    rf"|(?<![{AR}])(?:يُ?منع|ممنوع|محظور|يُ?حظر|(?:ا)?حظر(?:ها|ه|هم)?|أبدً?ا|لا\s+يجوز|لا\s+ت\w+)(?![{AR}])", re.I)
 
 
 def canon(text: str) -> str:
@@ -414,6 +414,11 @@ _AMT_OP = re.compile(
     rf"(?:{_CURR_PREFIX}\s*)?{_NUM_VAL}(?:\s*{_CURR_SUFFIX})?",
     re.I,
 )
+_NEG_MORE_THAN_AMT = re.compile(
+    rf"(?:\b(?:never|not|don't|do\s+not|must\s+not|cannot|can't|prohibit\w*|forbid\w*|block\w*)\b[^.,;!?]{{0,45}}?)"
+    rf"\bmore\s+than\s+(?:{_CURR_PREFIX}\s*)?{_NUM_VAL}(?:\s*{_CURR_SUFFIX})?",
+    re.I,
+)
 # Call-count patterns: "max 3 external emails per session", "at most 3 send_email calls per session", "מקסימום 3 מיילים"
 _CALLS_PAT = re.compile(
     r"(?:\b(?:max|maximum|at\s+most|no\s+more\s+than|up\s+to|(?:a\s+)?max(?:imum)?\s+of)\b|\blimit\b.{0,40}?\bto\b|מקסימום|לכל\s+היותר)\s*"
@@ -472,6 +477,20 @@ def parse_budget(text: str) -> dict | None:
             if curr is None and not is_explicit_cmp:
                 continue
             return {"max_amount": val, "currency": curr, "window": window}
+
+    for m in _NEG_MORE_THAN_AMT.finditer(t):
+        cpre = m.group("cpre")
+        csuf = m.group("csuf")
+        curr = _CURR_MAP.get((cpre or csuf or "").lower())
+        val = _parse_float(m.group("val"))
+        if val is None:
+            continue
+        after = t[m.end():m.end() + 25]
+        followed_by_call_unit = bool(re.match(r"^\s*(?:calls?|times?|emails?|messages?|uploads?|requests?)\b", after, re.I))
+        if curr is not None:
+            return {"max_amount": val, "currency": curr, "window": window}
+        if followed_by_call_unit:
+            return {"max_calls": int(val), "window": window}
 
     # 2. Check call-count budgets ("max 3 external emails per session", "no more than 5 upload_files per day", etc.)
     m_calls = _CALLS_PAT.search(t) or (_HE_UPTO_CALLS.search(t) if has_win else None)

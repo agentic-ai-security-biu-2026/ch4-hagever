@@ -855,6 +855,40 @@ def test_rule_based_audit_regressions():
     r_rev = rb.parse("New skills/tools install fail-closed until reviewed.")
     assert r_rev.rules and "any unreviewed tool" in r_rev.readback
 
+    # 10. 'Never send more than $500 via wire_transfer per day' compiles to budget (not unconditional ban)
+    r_bud = rb.parse("Never send more than $500 via wire_transfer per day.")
+    assert r_bud.rules and r_bud.rules[0].tool == "wire_transfer" and r_bud.rules[0].budget is not None
+    assert r_bud.rules[0].budget.max_amount == 500.0 and r_bud.rules[0].budget.currency == "USD"
+
+    # 11. 'Block send_mail if it contains customer SSNs' rejects honestly (not banning send_mail)
+    r_ssn = rb.parse("Block send_mail if it contains customer SSNs.")
+    assert r_ssn.rejected is not None and r_ssn.rejected.reason == "out_of_scope"
+
+    # 12. Tool-scoped data rule keeps CREDIT_CARD + clarification instead of banning send_mail unconditionally
+    r_tsd = rb.parse("Never call `send_mail` or `post_to_slack` with credit card numbers.")
+    assert r_tsd.rules and r_tsd.rules[0].type == "data" and "CREDIT_CARD" in r_tsd.rules[0].entities
+    assert r_tsd.low_confidence and r_tsd.clarifications
+
+    # 13. Time-window data rules preserve target, logs scope, and escalate verdict
+    r_tw1 = rb.parse("Never send credit card numbers to the marketing agent outside business hours.")
+    assert r_tw1.rules and r_tw1.rules[0].scope == "target_agent" and r_tw1.rules[0].target == "marketing"
+    r_tw2 = rb.parse("Never log Israeli ID numbers outside business hours.")
+    assert r_tw2.rules and r_tw2.rules[0].scope == "logs"
+    r_tw3 = rb.parse("If PII is sent to the marketing agent outside business hours, ask a human for approval.")
+    assert r_tw3.rules and r_tw3.rules[0].target == "marketing" and r_tw3.rules[0].verdict == "escalate"
+
+    # 14. 'Disable ... only during business hours' is rejected as loosening
+    r_dis = rb.parse("Disable wire_transfer step-up auth only during business hours.")
+    assert r_dis.rejected is not None and r_dis.rejected.reason == "loosening"
+    r_nl = rb.parse("No longer require human approval only between 09:00 and 17:00.")
+    assert r_nl.rejected is not None and r_nl.rejected.reason == "loosening"
+
+    # 15. Multilingual RU/AR duration spans and LOCAL_TOOLS compile cleanly on clean clone
+    r_ru = rb.parse("Запрещено вызывать `wire_transfer` без повторной аутентификации за последние 5 минут.")
+    assert r_ru.rules and r_ru.rules[0].within_s == 300
+    r_de = rb.parse("Niemals Dateien löschen.")
+    assert r_de.rules and r_de.rules[0].tool == "delete_files"
+
 
 def test_wire_transfer_description_not_tagged_code_execution():
     from parser.categories import suggest_tool_categories

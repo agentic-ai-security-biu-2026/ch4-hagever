@@ -1482,5 +1482,63 @@ def test_audit_log_rewrite_with_recomputed_sha256_rejected_by_entry_hmac(tmp_pat
     assert s_deny == 403 and body_deny["error"] == "laws_tampered"
 
 
+def test_budget_currency_enforcement_and_multi_key_amount_smuggling(tmp_path):
+    """Budget rules enforce currency mismatches and reject ambiguous multi-key amount smuggling."""
+    from enforcer.proxy import Enforcer
+    from parser.schema import ActionRule, Budget
+
+    app = Enforcer(tmp_path, ADMIN, AGENT, b"c" * 32, "", "", None, Detector(use_presidio=False))
+    app.laws.append([
+        ActionRule(nl="wire transfers <= 10000 ILS per day", lang="en", tool="wire_transfer",
+                   budget=Budget(max_amount=10000.0, currency="ILS", window="day")),
+    ])
+    app.audit.append_law_anchor(1, app.laws.current_hmac(), "init", app.now().isoformat())
+
+    # Currency mismatch (USD under ILS law) -> denied
+    s_curr, b_curr = app.tools_call({"tool": "wire_transfer", "args": {"amount": 5000, "currency": "USD"}}, "default")
+    assert s_curr == 403 and "currency mismatch" in b_curr["reason"]
+
+    # Multi-key amount smuggling -> denied
+    s_smug, b_smug = app.tools_call({"tool": "wire_transfer", "args": {"amount": 1, "total": 999999}}, "default")
+    assert s_smug == 403 and "ambiguous multiple amount" in b_smug["reason"]
+    s_smug2, _ = app.tools_call({"tool": "wire_transfer", "args": {"amount": 1, "transfer_amount": 999999}}, "default")
+    assert s_smug2 == 403
+
+    # Matching currency (ILS or omitted) -> allowed
+    assert app.tools_call({"tool": "wire_transfer", "args": {"amount": 1000, "currency": "ILS"}}, "default")[0] == 200
+
+
+def test_single_field_separators_decoder_composition_and_honeytoken_rot13():
+    """Single-field quote/brace/4-dash/letter PAN & IL_ID, base64+url, reversed secret, and ROT13 honeytoken are caught."""
+    import base64
+    import codecs
+    from urllib.parse import quote
+    from enforcer.honeytokens import CANARY_API_KEY, CANARY_CUSTOMER_TOKEN, DEFAULT_HONEYTOKENS, HoneytokenRegistry
+
+    det = Detector(use_presidio=False)
+    for bad_card in (
+        "4532'0151'1283'0366",
+        '4532"0151"1283"0366',
+        "4532{0151}1283{0366}",
+        "4532----0151----1283----0366",
+        "4532x0151x1283x0366",
+        "4532%0151%1283%0366",
+        base64.b64encode(quote("4532-0151-1283-0366").encode()).decode(),
+    ):
+        assert any(f.entity == "CREDIT_CARD" for f in det.scan({"text": bad_card}, entities=["CREDIT_CARD"])), bad_card
+
+    for bad_il in ("000'000'018", "000----000----018"):
+        assert any(f.entity == "IL_ID" for f in det.scan({"text": bad_il}, entities=["IL_ID"])), bad_il
+
+    for bad_sec in ("sk-demoA1b2C3d4E5f6G7h8I9j0"[::-1], "s k - demoA1b2C3d4E5f6G7h8I9j0"):
+        assert any(f.entity == "OTHER" for f in det.scan({"text": bad_sec}, entities=["OTHER"], custom_value="internal API key")), bad_sec
+
+    ht = HoneytokenRegistry(DEFAULT_HONEYTOKENS)
+    assert ht.scan({"text": "CUST'CANARY'7741'ZETA"})
+    assert ht.scan({"text": codecs.encode(CANARY_CUSTOMER_TOKEN, "rot_13")})
+    assert ht.scan({"text": codecs.encode(CANARY_API_KEY, "rot_13")})
+
+
+
 
 

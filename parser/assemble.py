@@ -126,6 +126,11 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
                 "Data rules inspect tool call arguments for PII patterns (not tool return values or ID-only reads). "
                 "To block a PII-reading tool directly, name the tool or its risk category."
             )
+        if labels.get("_tool_scoped_data"):
+            questions.append(
+                "Data rules apply across all matching outbound/scoped calls rather than only the named tools; "
+                "confirm to enforce as a data rule."
+            )
     else:
         require = labels.get("require") or "none"
         if require == "none" and hrs:  # "don't upload files between 2 and 4": the window is the condition
@@ -151,8 +156,9 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
             if not raw_t:
                 continue
             is_code = _is_code_tool_span(text, st, en)
-            if not is_code and (extract_explicit_categories(raw_t)
-                                or any(st < ce and cs < en for _, cs, ce in cat_spans)):
+            is_local = any(p.search(raw_t) for p, _ in N.LOCAL_TOOLS)
+            if not is_code and not is_local and (extract_explicit_categories(raw_t)
+                                                 or any(st < ce and cs < en for _, cs, ce in cat_spans)):
                 continue
             tool_spans.append((st, en, raw_t))
         raw_tools = [raw_t for _, _, raw_t in tool_spans]

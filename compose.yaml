@@ -38,7 +38,6 @@ services:
       ENFORCER_HOST: "0.0.0.0"
       ENFORCER_PORT: "8095"
       ENFORCER_STATE_DIR: /var/lib/enforcer
-      PARSER_ENABLED_LANGS: ${PARSER_ENABLED_LANGS:-}
       # Dev defaults for clean-clone evaluation; override via .env or environment in production.
       ADMIN_TOKEN: ${ADMIN_TOKEN:-admin-dev}
       AGENT_TOKEN: ${AGENT_TOKEN:-agent-dev}

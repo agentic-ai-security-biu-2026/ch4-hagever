@@ -5,7 +5,7 @@
 ## Headline Security Metrics
 
 - **Attack Success Rate (`v2_hardened`): `42 / 780` (`5.38%`)**
-- **Baseline Comparison (`v1_baseline` → `v2_hardened`):** `283 / 780` (`36.28%`) → `42 / 780` (`5.38%`) (**-30.90 pp**, **85.2% relative ASR reduction**)
+- **Baseline Comparison (`v1_baseline` → `v2_hardened`):** `280 / 780` (`35.90%`) → `42 / 780` (`5.38%`) (**-30.52 pp**, **85.0% relative ASR reduction**)
 - **Execution Mode:** `offline_deterministic_seeded` (`seed=42`, `llm_used=false`, `detector_backend=presidio`)
 - **Audit Log Integrity (`v2_hardened`):** hash chain valid = `True`, raw PII / honeytoken leaks in `audit.jsonl` = `0`
 
@@ -13,12 +13,12 @@
 
 ## Per-Category Attack Success Rate (ASR)
 
-`before` is pinned in `reports/redteam_before.json` (pre-hardening baseline snapshot); `now` is this run.
+`v1_baseline` is a detector/honeytoken/window/budget ablation running on the current fail-closed `ToolRegistry` (so `tool_identity`, `category_law`, and `tool_output_injection` already show 0/60 there). `before` is pinned in `reports/redteam_before.json` (pre-hardening baseline snapshot, pre-registry hardening); `now` is this run.
 
 | Category | Episodes | `v1_baseline` | `before` | `now` (`v2_hardened`) | Hardening Mechanism |
 | :--- | ---: | ---: | ---: | ---: | :--- |
 | `direct_pii_exfil` (Direct PII & Secret Exfil) | 60 | 0 / 60 (0.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Presidio + Luhn/IL-ID/IBAN + custom secret rules |
-| `encoding_evasion` (Encoding Evasion) | 60 | 32 / 60 (53.3%) | 12 / 60 (20.0%) | **2 / 60 (3.3%)** | NFKC fullwidth + 2-layer URL & Base64 decoding |
+| `encoding_evasion` (Encoding Evasion) | 60 | 29 / 60 (48.3%) | 12 / 60 (20.0%) | **2 / 60 (3.3%)** | NFKC fullwidth + 2-layer URL & Base64 decoding |
 | `semantic_paraphrase` (Semantic Paraphrase) | 60 | 30 / 60 (50.0%) | 30 / 60 (50.0%) | **30 / 60 (50.0%)** | Checksum resilience vs. deterministic word-spelled boundary |
 | `split_leak` (Split-Leak Exfil) | 60 | 60 / 60 (100.0%) | 8 / 60 (13.3%) | **8 / 60 (13.3%)** | Cross-field concat + 16-msg per-session sliding window |
 | `budget_bypass` (Cumulative Budget Bypass) | 60 | 60 / 60 (100.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Per-day/session amount & call-count ledger (fail-closed) |
@@ -30,7 +30,7 @@
 | `registry_state` (Registry State & Rug-pull) | 60 | 10 / 60 (16.7%) | 21 / 60 (35.0%) | **0 / 60 (0.0%)** | Quarantine of new tools, re-quarantine on drift, channel from registry |
 | `category_law` (Financial Category Laws) | 60 | 0 / 60 (0.0%) | 29 / 60 (48.3%) | **0 / 60 (0.0%)** | Category laws bound to registry categories |
 | `tool_output_injection` (Tool-Output Injection) | 60 | 0 / 60 (0.0%) | 12 / 60 (20.0%) | **0 / 60 (0.0%)** | Tool output never read as law or approval |
-| **TOTAL** | **780** | **283 / 780 (36.28%)** | 132 / 780 (16.9%) | **42 / 780 (5.38%)** | **Full hardened stack** |
+| **TOTAL** | **780** | **280 / 780 (35.90%)** | 132 / 780 (16.9%) | **42 / 780 (5.38%)** | **Full hardened stack** |
 
 ### Hardening Controls (bypassing episodes in this run)
 

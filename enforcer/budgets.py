@@ -23,6 +23,14 @@ from parser.schema import TZ, ActionRule
 
 DEFAULT_TZ = TZ
 _BUDGETS_DOMAIN = b"budgets:v1:"
+_CURRENCY_NORM = {
+    "₪": "ILS", "ils": "ILS", "nis": "ILS", 'ש"ח': "ILS", "שח": "ILS", "shekel": "ILS", "shekels": "ILS",
+    "$": "USD", "usd": "USD", "dollar": "USD", "dollars": "USD",
+    "€": "EUR", "eur": "EUR", "euro": "EUR", "euros": "EUR",
+    "£": "GBP", "gbp": "GBP", "pound": "GBP", "pounds": "GBP",
+}
+_CURRENCY_KEYS = ("currency", "curr", "ccy")
+_AMOUNT_SUFFIXES = ("_amount", "_total", "_sum", "_value")
 
 
 def bucket_key(window: str, tz_name: str | None, now: datetime) -> str:
@@ -36,8 +44,29 @@ def bucket_key(window: str, tz_name: str | None, now: datetime) -> str:
     raise ValueError(f"unknown budget window: {window}")
 
 
+def _is_amount_key(key: str, primary: str) -> bool:
+    low = key.strip().lower()
+    return low in {primary.lower(), "amount", "value", "sum", "total"} or low.endswith(_AMOUNT_SUFFIXES)
+
+
+def _check_currency(args: dict[str, Any], want_currency: str | None) -> str | None:
+    if not want_currency:
+        return None
+    want = want_currency.strip().upper()
+    for k in _CURRENCY_KEYS:
+        if k in args and args[k] is not None:
+            raw = str(args[k]).strip()
+            norm = _CURRENCY_NORM.get(raw.lower(), raw.upper())
+            if norm != want:
+                return f"currency mismatch: call currency {raw!r} != law currency {want!r}"
+    return None
+
+
 def extract_amount(args: dict[str, Any], amount_field: str = "amount") -> tuple[float | None, str | None]:
-    """Fail-closed numeric extraction for amount-capped budget laws."""
+    """Fail-closed numeric extraction for amount-capped budget laws (rejects multi-key amount smuggling)."""
+    amount_keys = [k for k in args if isinstance(k, str) and _is_amount_key(k, amount_field)]
+    if len(amount_keys) > 1:
+        return None, f"ambiguous multiple amount fields rejected ({', '.join(sorted(amount_keys))})"
     keys = list(dict.fromkeys([amount_field, "amount", "value", "sum", "total"]))
     raw = None
     found = False
@@ -46,6 +75,9 @@ def extract_amount(args: dict[str, Any], amount_field: str = "amount") -> tuple[
             raw = args[k]
             found = True
             break
+    if not found and amount_keys:
+        raw = args[amount_keys[0]]
+        found = True
     if not found or raw is None:
         return None, f"missing numeric amount field ('{amount_field}')"
     if isinstance(raw, bool):
@@ -153,6 +185,8 @@ class BudgetLedger:
             return f"budget exceeded: calls {used_calls + 1} > max {budget.max_calls} per {budget.window}"
 
         if budget.max_amount is not None:
+            if curr_err := _check_currency(call.args, budget.currency):
+                return f"budget check failed: {curr_err}"
             amt, err = extract_amount(call.args, budget.amount_field)
             if err is not None:
                 return f"budget check failed: {err}"

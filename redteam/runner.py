@@ -964,7 +964,9 @@ def render_redteam_md(metrics: dict[str, Any]) -> str:
         "",
         "## Per-Category Attack Success Rate (ASR)",
         "",
-        f"`before` is pinned in `reports/redteam_before.json` ({before['label']}); `now` is this run.",
+        f"`v1_baseline` is a detector/honeytoken/window/budget ablation running on the current fail-closed `ToolRegistry` "
+        f"(so `tool_identity`, `category_law`, and `tool_output_injection` already show 0/60 there). "
+        f"`before` is pinned in `reports/redteam_before.json` ({before['label']}, pre-registry hardening); `now` is this run.",
         "",
         "| Category | Episodes | `v1_baseline` | `before` | `now` (`v2_hardened`) | Hardening Mechanism |",
         "| :--- | ---: | ---: | ---: | ---: | :--- |",

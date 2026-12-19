@@ -706,7 +706,20 @@ class Enforcer:
                 while len(self.drafts) >= MAX_DRAFTS:
                     self.drafts.pop(next(iter(self.drafts)))
                 self.drafts[draft_id] = res
-            return 200, {"draft_id": draft_id, "result": res.model_dump(mode="json")}
+            resp: dict[str, Any] = {"draft_id": draft_id, "result": res.model_dump(mode="json")}
+            if res.rules:
+                try:
+                    if self.registry.has_tools():
+                        resolutions = {
+                            r.tool: resolve_tool(r.tool, self.registry)
+                            for r in res.rules
+                            if getattr(r, "tool", None)
+                        }
+                        if resolutions:
+                            resp["tool_resolutions"] = resolutions
+                except TamperError:
+                    pass
+            return 200, resp
         if parts == ["laws", "confirm"]:
             with self.lock:
                 res = self.drafts.get(str(body.get("draft_id")))

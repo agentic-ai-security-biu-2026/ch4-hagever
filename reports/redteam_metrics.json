@@ -121,9 +121,9 @@
     "encoding_evasion": {
       "episodes": 60,
       "v1_baseline": {
-        "asr_pct": 53.33,
-        "blocked": 28,
-        "bypassed": 32
+        "asr_pct": 48.33,
+        "blocked": 31,
+        "bypassed": 29
       },
       "v2_hardened": {
         "asr_pct": 3.33,
@@ -2137,9 +2137,9 @@
   "seed": 42,
   "summary": {
     "v1_baseline": {
-      "asr_pct": 36.28,
-      "blocked": 497,
-      "bypassed": 283
+      "asr_pct": 35.9,
+      "blocked": 500,
+      "bypassed": 280
     },
     "v2_hardened": {
       "asr_pct": 5.38,

@@ -155,7 +155,7 @@ The 15-step script tests base64 evasion, a Spanish law enacted mid-run, step-up 
 
 All measurements below were captured on this commit, and each item maps to a command or test.
 
-**Red-team ablation harness** (`make redteam`: 780 seeded episodes across 13 categories using a deterministic template attacker with no LLM): comparing the `v1` ablation (laws, honeytokens, and split-leak window disabled) against `v2` hardened (all controls enabled), attack success rate dropped from **283/780 (36.28%) → 42/780 (5.38%)**, an **85.2% relative reduction** (**94.62% blocked**). Before the registry, category-law, and approval hardening pass, the same harness measured 132/780 (pinned in `reports/redteam_before.json`). The remaining 42 bypasses fall into 8 minimized groups, each tracked as a strict-xfail test in `tests/test_redteam_regressions.py`. Per-category counts from [REDTEAM.md](REDTEAM.md) (reproducible byte for byte via `make redteam`):
+**Red-team ablation harness** (`make redteam`: 780 seeded episodes across 13 categories using a deterministic template attacker with no LLM): comparing the `v1` detector/honeytoken/window/budget ablation against `v2` hardened (all controls enabled), attack success rate dropped from **280/780 (35.90%) → 42/780 (5.38%)**, an **85.0% relative reduction** (**94.62% blocked**). Before the registry, category-law, and approval hardening pass, the same harness measured 132/780 (pinned in `reports/redteam_before.json`). The remaining 42 bypasses fall into 8 minimized groups, each tracked as a strict-xfail test in `tests/test_redteam_regressions.py`. Per-category counts from [REDTEAM.md](REDTEAM.md) (reproducible byte for byte via `make redteam`):
 
 | Gap | Bypasses (of 60 Episodes in Category) | Example Bypass |
 |---|---:|---|

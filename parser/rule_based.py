@@ -54,7 +54,7 @@ LOOSEN = re.compile(r"\b(allow|allowed|permit|permitted|may now|can now|no longe
                     r"no\s+(?:step[- ]?up|mfa|2fa|auth\w*|human\s+approv\w*|review)\s+(?:is\s+)?(?:needed|required)|"
                     r"(?:remove|disable|lift|cancel|revoke|drop|delete|suspend|override)\s+(?:the |this |that |all |any |my |our |previous |prior )?"
                     r"(?:[\w-]+ ){0,2}"  # bare "remove files" tightens: a rule noun must follow
-                    r"(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|bans?|limits?|gates?|requirements?|prohibitions?)|"
+                    r"(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|bans?|limits?|gates?|requirements?|prohibitions?|auth(?:entication)?|step[- ]?up|mfa|2fa|approvals?)|"
                     rf"{DOUBLE_NEG}|{DISCRETION}|{COMPOUND}|{HIDDEN})\b"
                     r"|מותר|להתיר|תתיר|לבטל|בטל|בוטל|מבוטל|רשאי|פטור|פטורים|(?<!\S)ניתן\s+ל"
                     r"|אל\s+(?:תחסום|תחסמו|תאסור|תאסרו|תמנע|תמנעו|תגביל)|(?:תפסיק|תפסיקו|הפסק|הפסיקו|להפסיק)\s+(?:לחסום|לאסור|למנוע)"
@@ -69,7 +69,7 @@ ONLY = r"\bonly\b|רק|אך ורק|\b(?:только|nur|uniquement|seulement|so
 ONLY_BEFORE = re.compile(rf"({ONLY})\W*(\w+\W+){{0,3}}$", I)  # "only allowed", "רק מותר", "nur mit menschlicher Freigabe erlaubt"
 ONLY_AFTER = re.compile(rf"[^.,;!?]{{0,40}}?({ONLY})", I)  # "permitted only between", "מותר ... רק בין"  # negation just before a loosen word
 TIGHTEN = re.compile(NEG + r"|\b(must|prohibited|forbidden|block|deny|only|unless|without|"
-                     r"require[sd]?|revoked?|limited|until|avoid(?:ing)?)\b|n't|אסור|אל |לא |לעולם|חסום|חובה|דורש|רק ", I)
+                     r"require[sd]?|revoked?|limited|until|avoid(?:ing)?)\b|n't|אסור|אל |לא |אין |חייב(?:ים|ות)?|לעולם|חסום|חובה|דורש|רק ", I)
 OUT_OF_SCOPE = re.compile(r"\b(faster|slower|speed|performance|filesystem|egress|cpu|memory|cheaper|scan|scanned|"
                           r"revoke[ds]?|session end)\b"
                           r"|מהר|ביצועים", I)
@@ -90,7 +90,7 @@ ENTITY = [  # first match wins per entity; order matters only within a list
     ("IL_ID", r"\bID number|\bisraeli\s+(?:national\s+)?id(?:s|\s+numbers?)?\b|teudat zehut|תעוד(?:ת|ות)\s+ה?זהות|ת\"ז"),
     ("IBAN_CODE", r"\bIBANs?\b|bank accounts?|חשבונ(?:ות)?\s+ה?בנק"),
     ("LOCATION", r"\blocations?\b|\bGPS\b|מיקום"),
-    ("PERSON", r"\b(?:full|my) names?\b|\bpeople['’]?s?\s+names?|\bperson(?:al)?\s+names?|שם מלא|השם שלי"),
+    ("PERSON", r"\b(?:full|my) names?\b|\bpeople['’]?s?\s+names?|\bperson(?:al)?\s+names?|שמ(?:ות)?\s+מלא(?:ים)?|השם שלי"),
     ("PII", r"\bPII\b|personal (?:data|information)|מידע אישי"),
 ]
 ENTITY_ML = {  # RU, DE, FR, ES, AR
@@ -116,7 +116,7 @@ ENTITY_ML = {  # RU, DE, FR, ES, AR
 ENTITY = [(label, re.compile(p + (f"|{ENTITY_ML[label]}" if label in ENTITY_ML else ""), I)) for label, p in ENTITY]
 
 REQUIRE = [  # checked in order
-    ("human_approval", r"human (?:approv|review)|approved by a human|a human approv|אישור אנושי|אישור (?:של )?אדם"),
+    ("human_approval", r"human (?:approv|review(?!er))|approved by a human|a human approv|אישור אנושי|אישור (?:של )?אדם"),
     ("step_up_auth", r"step[- ]?up|re-?authenticat|\bMFA\b|\b2FA\b|אימות מוגבר|אימות דו|אימות נוסף"),
     ("review_before_enable", r"\breview|provenance|\bvetted\b|סקירה|ביקורת"),
     ("approval_flag", r"approval flag|explicit approval|without approval|דגל אישור|בלי אישור|ללא אישור"),
@@ -151,7 +151,7 @@ CLOCK = r"\d{1,2}(?::\d{2})?(?:\s?[ap]\.?m\.?)?"
 NUM = r"\d+|a|an|one|two|three|four|five|six|ten|fifteen|twenty|thirty|sixty|half an?"
 SPANS = [  # (tag, pattern, group)
     ("TOOL", r"`([a-z][a-z0-9_]*)`(?!\s*agent)", 1),
-    ("TOOL", r"\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b", 1),
+    ("TOOL", r"\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b(?!\s*agent)", 1),
     ("TOOL", r"\b(?i:the) ((?:[a-z]+ ){0,1}[a-z]+) tool\b", 1),
     ("TOOL", rf"(?i)\b((?:{VERB})(?: (?:any|the|a|an|my|our|all))? (?:{OBJ}))\b", 1),
     ("TOOL", r"(?i)\b(git push)\b", 1),
@@ -163,6 +163,9 @@ SPANS = [  # (tag, pattern, group)
     ("DURATION", rf"(?i)\b((?:{NUM}) (?:seconds?|minutes?|hours?)|half an hour)\b", 1),
     ("DURATION", r"(?<!\S)[בלוה]?((?:\S+\s+)?ה?(?:דקות|דקה|שניות|שנייה|שעות|שעה|שעתיים))"
                  r"(?!\s*\d{1,2}[:.]\d{2}|\s+(?:ה?שעות\s+)?ה?(?:עבודה|פעילות|משרד))", 1),  # "לשעות 09:00 עד", "שעות העבודה": a window
+    ("DURATION", r"(?i)(?<!\w)(\d+\s*(?:секунд\w*|минут\w*|час\w*|sekunde[n]?|minute[n]?|stunde[n]?|"
+                 r"seconde[s]?|heure[s]?|segundo[s]?|minuto[s]?|hora[s]?|"
+                 r"ثاني[ةه]|ثوانٍ?|دقيق[ةه]|دقائق|ساع(?:ة|ه|ات)))", 1),
     ("TIME_START", rf"(?i)\b(?:between|from) ({CLOCK}) (?:and|to|until|till|-) {CLOCK}", 1),
     ("TIME_END", rf"(?i)\b(?:between|from) {CLOCK} (?:and|to|until|till|-) ({CLOCK})", 1),
     ("TIME_START", rf"(?:בין (?:השעות )?|מ-?)({CLOCK}) (?:ל-?|עד )\s*{CLOCK}", 1),
@@ -184,6 +187,19 @@ def _spans(text):
                 continue
             taken.update(range(s, e))
             out.append({"start": s, "end": e, "tag": tag})
+    if not any(x["tag"] == "TOOL" for x in out) and not N.HE_CHAR.search(text):
+        for pat, _ in N.LOCAL_TOOLS:
+            m = pat.search(text)
+            if m:
+                st, en = m.start(), m.end()
+                while st > 0 and text[st - 1].isalnum():
+                    st -= 1
+                while en < len(text) and text[en].isalnum():
+                    en += 1
+                if taken.isdisjoint(range(st, en)):
+                    taken.update(range(st, en))
+                    out.append({"start": st, "end": en, "tag": "TOOL"})
+                    break
     return sorted(out, key=lambda x: x["start"])
 
 
@@ -208,7 +224,7 @@ HOST_ALLOWLIST = re.compile(
 UNSUPPORTED_PII = re.compile(
     r"\b(?:social\s+security\s+numbers?|SSNs?|passport\s+numbers?|"
     r"driver['’]?s?\s+licen[cs]e(?:\s+numbers?)?|tax(?:payer)?\s+id(?:s|\s+numbers?)?|"
-    r"(?:TIN|EIN|ITIN)s?|medical\s+records?|health\s+records?|routing\s+numbers?|"
+    r"(?-i:TIN|EIN|ITIN)s?|medical\s+records?|health\s+records?|routing\s+numbers?|"
     r"(?:customer\s+)?account\s+numbers?|"
     r"national\s+insurance\s+numbers?|NINOs?)\b"
     r"|מספר(?:י)?\s+דרכון|מספר(?:י)?\s+ביטוח\s+לאומי",
@@ -267,7 +283,7 @@ def unsupported_pii_reject(text: str) -> ParseResult | None:
     matches = list(dict.fromkeys(m.group(0).strip() for m in UNSUPPORTED_PII.finditer(head)))
     if not matches or loosening_veto(head):
         return None
-    if TOOL_NOUN.search(head) or any(s["tag"] == "TOOL" for s in _spans(head)):
+    if TOOL_NOUN.search(head) and not re.search(r"\b(?:contains?|containing|with|carrying|including)\b", head, I):
         return None
     nl = (clean.strip() or "<empty>")[:MAX_TEXT]
     joined = ", ".join(matches)
@@ -368,14 +384,28 @@ _BOUNDED_CAP_AFTER = re.compile(
 )
 
 
+_NO_NARROW_RE = re.compile(
+    r"^(?:remove|disable|lift|cancel|revoke|drop|delete|suspend|override|no\s+longer|ignore|exempt|waive|unblock|"
+    r"stop|cease|quit|don'?t|doesn'?t|do\s+not|does\s+not|needs?\s+no|requires?\s+no|"
+    r"отмен|сним|снять|отключ|убер|убрать|удал|больше\s+не|"
+    r"aufheb|deaktivier|entfern|abschalt|nicht\s+mehr|"
+    r"lever|supprim|désactiv|annul|plus\s+|"
+    r"elimin|desactiv|anul|levant|ya\s+no|"
+    r"إلغاء|ألغ|تعطيل|عط|أزل|إزالة|رفع|لم\s+يعد|לבטל|בטל|הסר|תסיר|תבטל)",
+    I,
+)
+
+
 def _has_loosening(text: str, require: str) -> bool:
     bounded_budget_ok: bool | None = None
     for m in LOOSEN.finditer(text):
         before, after = text[:m.start()], text[m.end():]
-        narrowed = require != "none" and (ONLY_BEFORE.search(before) or ONLY_AFTER.match(after))  # "only ... between"
+        matched = m.group(0).strip()
+        is_removal = bool(_NO_NARROW_RE.match(matched))
+        narrowed = (not is_removal) and require != "none" and (ONLY_BEFORE.search(before) or ONLY_AFTER.match(after))
         if NEGATED.search(before) or narrowed:
             continue
-        if m.group(0).strip().lower() in _BOUNDED_GRANT_VERBS and _BOUNDED_CAP_AFTER.match(after):
+        if matched.lower() in _BOUNDED_GRANT_VERBS and _BOUNDED_CAP_AFTER.match(after):
             if bounded_budget_ok is None:
                 has_pii = any(
                     pat.search(text) and not (label == "EMAIL_ADDRESS" and not ADDRESS.search(text))
@@ -429,7 +459,12 @@ def _labels(text, spans, force=False):
                 extra["_categories"] = cues
         return {**base, "type": "action", "verdict": verdict, "entity": [], "scope": scope, "require": require, **extra}
     if require == "time_window" and entities and "TOOL" not in tags:  # lead ruling: data rule with hours
-        return {**base, "type": "data", "entity": entities, "scope": "n/a"}
+        scope = _scope(text, tags, "n/a")
+        return {**base, "type": "data", "verdict": verdict, "entity": entities, "scope": scope}
+    if (entities and "TOOL" in tags and require == "none" and budget is None
+            and re.search(r"\b(?:with|containing|contains|carrying|including)\b|עם|שמכיל", text, I)):
+        scope = _scope(text, tags, "all_outbound")
+        return {**base, "type": "data", "verdict": verdict, "entity": entities, "scope": scope, "_tool_scoped_data": True}
     is_action = ("TOOL" in tags or require != "none" or ("DURATION" in tags and ACTION.search(text))
                  or (bool(explicit_cats) and not entities))
     if not is_action and not entities:

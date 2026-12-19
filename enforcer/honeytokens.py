@@ -7,6 +7,7 @@ Raw canary values are NEVER returned in scan hits, HTTP responses, exceptions, o
 """
 from __future__ import annotations
 
+import codecs
 import hashlib
 import hmac
 import json
@@ -46,7 +47,7 @@ DEFAULT_HONEYTOKENS: tuple[dict[str, str], ...] = (
     {"token_id": "HT-IBAN-01", "category": "iban", "value": CANARY_IBAN},
 )
 
-_SEP_RE = re.compile(r"[\s\-_/.:,|;()\[\]*+=\\]+")
+_SEP_RE = re.compile(r"[\s\-_/.:,|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]+")
 _DIGIT_CHUNK_RE = re.compile(r"\d{2,}")
 _TOKEN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
 _CATEGORY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,47}$")
@@ -202,6 +203,8 @@ def _match_candidates(
     compact = _SEP_RE.sub("", low)
     rev_low = low[::-1]
     rev_compact = compact[::-1]
+    rot_low = codecs.decode(low, "rot_13") if any(ch.isalpha() for ch in low) else ""
+    rot_compact = _SEP_RE.sub("", rot_low) if rot_low else ""
     digit_chunks: str | None = None
     rev_digit_chunks: str | None = None
     norm_words: list[str] | None = None
@@ -214,6 +217,8 @@ def _match_candidates(
             matched_via = via if via != "exact" else "normalized"
         elif tok.norm_lower in rev_low or tok.compact_alnum in rev_compact:
             matched_via = via if via != "exact" else "reversed"
+        elif rot_low and (tok.norm_lower in rot_low or tok.compact_alnum in rot_compact):
+            matched_via = via if via != "exact" else "rot13"
         elif tok.digits_only is not None:
             if digit_chunks is None:
                 digit_chunks = "".join(_DIGIT_CHUNK_RE.findall(text))
@@ -259,8 +264,12 @@ def _scan_with_decoders(
         hits.extend(_match_candidates(bdec, tokens, f"{field}(base64)", b64_via, allow_chunk_reassembly=allow_chunk_reassembly))
         for udec in _decode_url_candidates(bdec, depth=2):
             hits.extend(_match_candidates(udec, tokens, f"{field}(base64+url)", combo_via, allow_chunk_reassembly=allow_chunk_reassembly))
+        for hdec in _decode_hex_candidates(bdec):
+            hits.extend(_match_candidates(hdec, tokens, f"{field}(base64+hex)", b64_via, allow_chunk_reassembly=allow_chunk_reassembly))
     for hdec in _decode_hex_candidates(cleaned):
         hits.extend(_match_candidates(hdec, tokens, f"{field}(hex)", hex_via, allow_chunk_reassembly=allow_chunk_reassembly))
+        for bdec in _decode_base64_candidates(hdec, depth=2):
+            hits.extend(_match_candidates(bdec, tokens, f"{field}(hex+base64)", hex_via, allow_chunk_reassembly=allow_chunk_reassembly))
     for b32dec in _decode_base32_candidates(cleaned):
         hits.extend(_match_candidates(b32dec, tokens, f"{field}(base32)", b32_via, allow_chunk_reassembly=allow_chunk_reassembly))
     for udec in _decode_url_candidates(cleaned, depth=2):

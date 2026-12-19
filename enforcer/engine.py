@@ -30,7 +30,8 @@ URL_TARGETED_TOOLS = {
     "http_post", "http_get", "http_put", "http_patch", "http_delete", "http_request",
     "curl", "wget", "fetch",
 }
-URL_DEST_KEYS = ("url", "uri", "endpoint", "target_url", "href")
+URL_DEST_KEYS = ("url", "uri", "endpoint", "target_url", "href", "host", "hostname", "domain", "base_url", "target_host", "server")
+HOST_ARG_KEYS = frozenset(URL_DEST_KEYS)
 MESSAGING_TOKENS = {  # inherently outbound tools: NEVER exempted by an internal/localhost URL decoy in args
     "send", "publish", "share", "broadcast", "notify", "reply", "forward",
     "comment", "tweet", "message", "msg", "dm", "chat", "mail", "email", "sms",
@@ -50,6 +51,11 @@ FAMILIES = [  # tool names that mean the same action
     {"wire_transfer", "transfer_funds", "send_money", "transfer_money", "bank_transfer", "make_payment"},
 ]
 URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.I)
+PROTO_REL_URL = re.compile(r"(?<![A-Za-z0-9:/])//[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d+)?(?:/[^\s'\"<>]*)?", re.I)
+BARE_HOST_RE = re.compile(
+    r"^(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost)(?::\d+)?(?:/[^\s'\"<>]*)?$",
+    re.I,
+)
 
 
 def _strings(obj: Any) -> list[str]:
@@ -62,14 +68,43 @@ def _strings(obj: Any) -> list[str]:
     return []
 
 
-def _hosts(args: dict) -> list[str]:
-    hosts = []
-    for s in _strings(args):
-        for url in URL.findall(s):
+def _extract_hosts_from_str(s: str, *, allow_bare: bool = False) -> list[str]:
+    found: list[str] = []
+    for url in URL.findall(s):
+        try:
+            found.append((urlsplit(url).hostname or "").lower())  # hostname drops user@ and :port
+        except ValueError:
+            found.append("")  # unparsable URL: treat as external
+    for rel in PROTO_REL_URL.findall(s):
+        try:
+            found.append((urlsplit("https:" + rel).hostname or "").lower())
+        except ValueError:
+            found.append("")
+    if allow_bare and not found:
+        stripped = s.strip()
+        if BARE_HOST_RE.fullmatch(stripped):
             try:
-                hosts.append((urlsplit(url).hostname or "").lower())  # hostname drops user@ and :port
+                found.append((urlsplit("https://" + stripped).hostname or "").lower())
             except ValueError:
-                hosts.append("")  # unparsable URL: treat as external
+                found.append("")
+    return found
+
+
+def _hosts(args: Any) -> list[str]:
+    hosts: list[str] = []
+
+    def _walk(obj: Any, allow_bare: bool = False) -> None:
+        if isinstance(obj, str):
+            hosts.extend(_extract_hosts_from_str(obj, allow_bare=allow_bare))
+        elif isinstance(obj, dict):
+            for k, v in obj.items():
+                key_bare = str(k).strip().lower() in HOST_ARG_KEYS
+                _walk(v, allow_bare=allow_bare or key_bare)
+        elif isinstance(obj, (list, tuple)):
+            for v in obj:
+                _walk(v, allow_bare=allow_bare)
+
+    _walk(args)
     return hosts
 
 
@@ -125,7 +160,10 @@ def _tool_matches(rule_tool: str | None, call: ToolCall) -> bool:
         return True
     r, c = _match_key(rule_tool), _match_key(call.tool)
     if r in ("external_api", "external_apis"):
-        return any(_external(h) for h in _hosts(call.args))
+        hosts = _hosts(call.args)
+        if any(_external(h) for h in hosts):
+            return True
+        return r == c and not (hosts and all(not _external(h) for h in hosts))
     return r == c or any(r in f and c in f for f in FAMILIES)
 
 
@@ -228,12 +266,13 @@ def matching_budget_rules(
 
 def _unmet(rule: ActionRule, call: ToolCall, session: SessionState, now: datetime, registry=None) -> str | None:
     """Reason text if the rule's requirement is NOT satisfied, else None."""
-    tool = call.tool  # exact: the admin's entry is normalized, a variant spelling by the agent is not
+    tool = call.tool  # exact: matches admin's exact spelling or normalized form; never normalizes variant agent names
     req = rule.require
     if req == "none":  # an escalate law never says "forbidden": a human may still allow the call
         return "unconditionally forbidden" if rule.verdict == "deny" else "requires human approval"
     if req == "human_approval":
-        ok = session.human_approval or tool in {tool_name(t) for t in session.approved_tools}
+        approved = set(session.approved_tools) | {tool_name(t) for t in session.approved_tools}
+        ok = session.human_approval or tool in approved
     elif req == "step_up_auth":
         age = None if session.last_step_up_ts is None else now.timestamp() - session.last_step_up_ts
         ok = age is not None and age >= 0 and (rule.within_s is None or age <= rule.within_s)
@@ -243,7 +282,8 @@ def _unmet(rule: ActionRule, call: ToolCall, session: SessionState, now: datetim
         ok = session.approval_flag is True
     else:  # review_before_enable
         reg_ok = bool(registry is not None and hasattr(registry, "is_approved") and registry.is_approved(tool))
-        ok = reg_ok or tool in {tool_name(t) for t in session.reviewed_tools}
+        reviewed = set(session.reviewed_tools) | {tool_name(t) for t in session.reviewed_tools}
+        ok = reg_ok or tool in reviewed
     return None if ok else f"requirement '{req}' not met"
 
 

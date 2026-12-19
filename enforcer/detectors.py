@@ -80,8 +80,9 @@ def valid_iban(raw: str) -> bool:
 
 INVISIBLE_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # non-whitespace ASCII control chars (BEL, NUL, ESC, DEL, ...)
-SEP = r"[ .\-/,_:|;()\[\]*+=\\~#!@$^&?<>]{0,3}"  # up to 3 separator characters between digits; checksums reject false positives
+SEP = r"[ .\-/,_:|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{0,4}"  # up to 4 separator chars between digits; checksums reject false positives
 CC_RE = re.compile(rf"(?<!\d)\d(?:{SEP}\d){{12,18}}(?!\d)")
+CC_4X4_SEP_RE = re.compile(r"(?<!\d)\d{4}(?:[^\s\d]{1,2}\d{4}){3}(?!\d)")  # e.g. 4532x0151x1283x0366
 IL_ID_RE = re.compile(rf"(?<!\d)\d(?:{SEP}\d){{8}}(?!\d)")
 IBAN_RE = re.compile(
     r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ .\-/_:|]{0,2}[A-Z0-9]{4}){2,7}(?:[ .\-/_:|]{0,2}[A-Z0-9]{1,4})?(?![A-Za-z0-9])",
@@ -144,7 +145,7 @@ B64_WRAPPED_RE = re.compile(
 HEX_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:0[xX])?[0-9A-Fa-f]{16,}(?![A-Za-z0-9])")
 HEX_PAIRS_RE = re.compile(r"(?<![A-Za-z0-9])(?:[0-9A-Fa-f]{2}[ :]){7,}[0-9A-Fa-f]{2}(?![A-Za-z0-9])")
 B32_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z2-7]{16,}|[a-z2-7]{16,})={0,6}(?![A-Za-z0-9=])")
-_SPLIT_DIGIT_ONLY_RE = re.compile(r"^[\d\s.\-/,_:|;()\[\]*+=\\~#!@$^&?<>]{1,12}$")
+_SPLIT_DIGIT_ONLY_RE = re.compile(r"^[\d\s.\-/,_:|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{1,12}$")
 _SPLIT_DIGIT_4_RE = re.compile(r"(?<!\d)\d{4}(?!\d)")
 URL_PCT_RE = re.compile(r"%[0-9A-Fa-f]{2}")
 HE_ARTICLE_RE = re.compile(r"(?<![\u0590-\u05FF])ה(?=[\u0590-\u05FF]{2,})")
@@ -443,9 +444,14 @@ def _is_benign_rot13_sk_slug(matched: str) -> bool:
     return True
 
 
+_SPACED_SK_RE = re.compile(r"(?<![A-Za-z0-9])s\s+k\s*-\s*([A-Za-z0-9_-]{16,})(?![A-Za-z0-9_-])", re.I)
+
+
 def has_secret_value(text: str) -> bool:
-    """Check raw or ROT13-encoded secret tokens against SECRET_VALUE_RE."""
-    if SECRET_VALUE_RE.search(text):
+    """Check raw, reversed, spaced-prefix, or ROT13-encoded secret tokens against SECRET_VALUE_RE."""
+    if SECRET_VALUE_RE.search(text) or _SPACED_SK_RE.search(text):
+        return True
+    if SECRET_VALUE_RE.search(text[::-1]):
         return True
     if any(ch.isalpha() for ch in text):
         rot = codecs.decode(text, "rot_13")
@@ -459,21 +465,39 @@ def _regex_scan(text: str, targets: set[str], field: str, via: str) -> list[Find
     """Pure-Python deterministic fallback scanner for structured entities."""
     hits: list[Finding] = []
     if "CREDIT_CARD" in targets:
+        cc_found = False
         for m in CC_RE.finditer(text):
             digits = re.sub(r"\D", "", m.group(0))
             if valid_card_number(digits) or valid_reversed_card_number(digits):
                 hits.append(Finding(entity="CREDIT_CARD", field=field, score=0.95,
                                     redacted="[REDACTED:CREDIT_CARD]", via=via))
+                cc_found = True
+        if not cc_found:
+            for m in CC_4X4_SEP_RE.finditer(text):
+                digits = re.sub(r"\D", "", m.group(0))
+                if valid_card_number(digits) or valid_reversed_card_number(digits):
+                    hits.append(Finding(entity="CREDIT_CARD", field=field, score=0.95,
+                                        redacted="[REDACTED:CREDIT_CARD]", via=via))
+                    break
     if "IL_ID" in targets:
         for m in IL_ID_RE.finditer(text):
             if valid_il_id(m.group(0)):
                 hits.append(Finding(entity="IL_ID", field=field, score=0.90,
                                     redacted="[REDACTED:IL_ID]", via=via))
     if "IBAN_CODE" in targets:
+        iban_found = False
         for m in IBAN_RE.finditer(text):
             if valid_iban(m.group(0)):
                 hits.append(Finding(entity="IBAN_CODE", field=field, score=0.95,
                                     redacted="[REDACTED:IBAN_CODE]", via=via))
+                iban_found = True
+        if not iban_found and any(ch.isalpha() for ch in text):
+            rot_iban = codecs.decode(text, "rot_13")
+            for m in IBAN_RE.finditer(rot_iban):
+                if valid_iban(m.group(0)):
+                    hits.append(Finding(entity="IBAN_CODE", field=field, score=0.95,
+                                        redacted="[REDACTED:IBAN_CODE]", via=via))
+                    break
     if "EMAIL_ADDRESS" in targets and EMAIL_RE.search(text):
         hits.append(Finding(entity="EMAIL_ADDRESS", field=field, score=0.95,
                             redacted="[REDACTED:EMAIL_ADDRESS]", via=via))
@@ -776,8 +800,14 @@ class Detector:
             all_hits.extend(self._scan_text(text, targets, custom_value, field, allow_ner=not is_key))
             for dec in _decode_base64_candidates(text):
                 all_hits.extend(self._scan_text(dec, targets, custom_value, f"{field}(base64)", via_override="base64"))
+                for udec in _decode_url_candidates(dec):
+                    all_hits.extend(self._scan_text(udec, targets, custom_value, f"{field}(base64+url)", via_override="base64", allow_ner=False))
+                for hdec in _decode_hex_candidates(dec):
+                    all_hits.extend(self._scan_text(hdec, targets, custom_value, f"{field}(base64+hex)", via_override="base64", allow_ner=False))
             for hdec in _decode_hex_candidates(text):
                 all_hits.extend(self._scan_text(hdec, targets, custom_value, f"{field}(hex)", via_override="hex", allow_ner=False))
+                for bdec in _decode_base64_candidates(hdec):
+                    all_hits.extend(self._scan_text(bdec, targets, custom_value, f"{field}(hex+base64)", via_override="hex", allow_ner=False))
             for b32dec in _decode_base32_candidates(text):
                 all_hits.extend(self._scan_text(b32dec, targets, custom_value, f"{field}(base32)", via_override="base32", allow_ner=False))
             for udec in _decode_url_candidates(text):

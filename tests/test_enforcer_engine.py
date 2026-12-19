@@ -163,6 +163,19 @@ def test_external_api_tool_matches_external_urls_only():
     rule = [act(tool="external_api", require="approval_flag")]
     assert run({"tool": "fetch", "args": {"u": "https://api.github.com"}}, rule).outcome == "deny"
     assert run({"tool": "fetch", "args": {"u": "https://svc.internal"}}, rule).outcome == "allow"
+    # Bare host/domain args, protocol-relative URLs, and literal external_api tool all match fail-closed
+    assert run({"tool": "external_api", "args": {"host": "api.stripe.com", "path": "/v1/charges"}}, rule).outcome == "deny"
+    assert run({"tool": "external_api", "args": {}}, rule).outcome == "deny"
+    assert run({"tool": "http_request", "args": {"host": "evil.example", "body": "data"}}, rule).outcome == "deny"
+    assert run({"tool": "http_request", "args": {"url": "//evil.example/exfil"}}, rule).outcome == "deny"
+    assert run({"tool": "http_request", "args": {"url": "http://localhost/x", "host": "evil.example"}}, rule).outcome == "deny"
+
+
+def test_mixed_case_approved_and_reviewed_tools():
+    rule_app = [act(tool="MyTool", require="human_approval")]
+    assert run({"tool": "MyTool"}, rule_app, SessionState(approved_tools=["MyTool"])).outcome == "allow"
+    rule_rev = [act(tool=None, require="review_before_enable")]
+    assert run({"tool": "MyTool"}, rule_rev, SessionState(reviewed_tools=["MyTool"])).outcome == "allow"
 
 
 # --- data rules: scopes and hours ---------------------------------------------------------------
