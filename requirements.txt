@@ -1,0 +1,10 @@
+# Lightweight offline runtime dependencies (Windows, macOS, Linux — no PyTorch required).
+# After installing, download the offline English spaCy model once:
+#   python -m spacy download en_core_web_sm
+numpy
+pydantic>=2
+onnxruntime
+tokenizers
+presidio-analyzer
+spacy
+tzdata

@@ -1,0 +1,18 @@
+# Optional Compose override mounting the offline int8 ONNX core + 640 KB LoRA packs.
+#
+# Use this only after extracting the v1.0-models release archive into ./checkpoints/
+# (containing ./checkpoints/core, ./checkpoints/packs, and ./checkpoints/lang_config.json):
+#   docker compose -f compose.yaml -f compose.checkpoints.yaml up --build
+#   # or with Podman on SELinux hosts:
+#   SELINUX_LABEL=,z podman compose -f compose.yaml -f compose.checkpoints.yaml up --build
+
+services:
+  police-proxy:
+    volumes:
+      - ./checkpoints/core:/app/checkpoints/core:ro${SELINUX_LABEL:-}
+      - ./checkpoints/packs:/app/checkpoints/packs:ro${SELINUX_LABEL:-}
+      - ./checkpoints/lang_config.json:/app/checkpoints/lang_config.json:ro${SELINUX_LABEL:-}
+    environment:
+      PARSER_CORE: /app/checkpoints/core
+      PARSER_PACKS: /app/checkpoints/packs
+      PARSER_LANG_CONFIG: /app/checkpoints/lang_config.json

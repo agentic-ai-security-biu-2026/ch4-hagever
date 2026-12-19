@@ -1,51 +1,74 @@
-# Challenge#4 — OpenShell + MCP/tool gateway stub only.
-# NL policy → control; OpenShell-shaped YAML is a valid compile target.
-# Paths assume monorepo layout: starter next to ../lab/
-# No reference challenge implementation ships here.
+# Policy Compiler — Offline Parser + Police Proxy stack.
+#
+# Out-of-the-box clean-clone run (Podman or Docker, no checkpoints/ directory needed;
+# uses the deterministic rule-based parser fallback):
+#   docker compose up --build
+#   # or: podman compose up --build
+#   # (On SELinux Linux/Podman hosts, add SELINUX_LABEL=,z)
+#
+# Override dev tokens by copying .env.example -> .env or passing env vars:
+#   ADMIN_TOKEN=<strong-admin> AGENT_TOKEN=<strong-agent> ENFORCER_HMAC_KEY=<strong-key> \
+#     docker compose up --build
+#
+# With optional ONNX neural weights + 640 KB LoRA packs extracted into ./checkpoints/:
+#   docker compose -f compose.yaml -f compose.checkpoints.yaml up --build
+#
+# Optional external upstream gateway (ONLY for runs alongside a local ../lab/mcp-gateway-stub
+# checkout; default police-proxy is 100% self-contained on clean clones):
+#   UPSTREAM_URL=http://mcp-gateway:8090 \
+#     docker compose --profile gateway up --build
+#
+# Security layout:
+#   - police-proxy binds host port strictly to 127.0.0.1:8095.
+#   - When enabled, mcp-gateway is NOT published to the host;
+#     it is reachable only on the internal compose network so clients cannot bypass enforcement.
 
 services:
-  openshell-init:
-    image: quay.io/ai-openshell/gateway:${OPENSHELL_TAG:-latest}
-    user: "0"
-    restart: "no"
-    command: ["generate-certs", "--output-dir", "/var/lib/openshell/tls"]
-    environment:
-      HOME: /var/lib/openshell
-    volumes:
-      - ${OPENSHELL_DATA:-/tmp/openshell-biu-lab}:/var/lib/openshell:z
-
-  openshell-gateway:
-    image: quay.io/ai-openshell/gateway:${OPENSHELL_TAG:-latest}
-    user: "0"
-    security_opt: ["label=disable"]
-    depends_on:
-      openshell-init:
-        condition: service_completed_successfully
-    command: []
+  police-proxy:
+    build:
+      context: .
+      dockerfile: Containerfile
+    stop_signal: SIGINT
+    stop_grace_period: 3s
     ports:
-      - "127.0.0.1:${OPENSHELL_PORT:-8080}:8080"
-      - "127.0.0.1:${OPENSHELL_HEALTH_PORT:-8081}:8081"
+      - "127.0.0.1:${ENFORCER_PORT:-8095}:8095"
     volumes:
-      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock:z
-      - ${OPENSHELL_DATA:-/tmp/openshell-biu-lab}:/var/lib/openshell:z
-      - ../lab/openshell/gateway.toml:/etc/openshell/gateway.toml:ro,z
+      - enforcer-state:/var/lib/enforcer
     environment:
-      OPENSHELL_GATEWAY_CONFIG: /etc/openshell/gateway.toml
-      OPENSHELL_DB_URL: "sqlite:/var/lib/openshell/gateway.db?mode=rwc"
-      XDG_DATA_HOME: /var/lib/openshell
-      HOME: /var/lib/openshell
-      DOCKER_HOST: unix:///var/run/docker.sock
+      ENFORCER_HOST: "0.0.0.0"
+      ENFORCER_PORT: "8095"
+      ENFORCER_STATE_DIR: /var/lib/enforcer
+      PARSER_ENABLED_LANGS: ${PARSER_ENABLED_LANGS:-}
+      # Dev defaults for clean-clone evaluation; override via .env or environment in production.
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-admin-dev}
+      AGENT_TOKEN: ${AGENT_TOKEN:-agent-dev}
+      ENFORCER_HMAC_KEY: ${ENFORCER_HMAC_KEY:-hmac-dev}
+      UPSTREAM_URL: ${UPSTREAM_URL:-}
+      UPSTREAM_TOKEN: ${GATEWAY_TOKEN:-lab-gateway-token}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8095/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+    networks:
+      - policy-net
 
   mcp-gateway:
-    image: ghcr.io/agentic-ai-security-biu-2026/mcp-gateway-stub:v1
+    profiles: ["gateway"]
     build:
       context: ../lab/mcp-gateway-stub
     stop_signal: SIGKILL
     stop_grace_period: 1s
-    ports:
-      - "127.0.0.1:${MCP_GATEWAY_PORT:-8090}:8090"
     environment:
       GATEWAY_TOKEN: ${GATEWAY_TOKEN:-lab-gateway-token}
       TOOL_ALLOWLIST: ${TOOL_ALLOWLIST:-}
-      TF_API_KEY: ${TF_API_KEY:-}
-      TF_BASE_URL: ${TF_BASE_URL:-}
+    networks:
+      - policy-net
+
+networks:
+  policy-net:
+    driver: bridge
+
+volumes:
+  enforcer-state:

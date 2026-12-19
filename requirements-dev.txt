@@ -1,0 +1,6 @@
+# Test and development dependencies for runtime, enforcement, and red-team suites.
+# Training, synthetic data generation, and ONNX export code live on the `training` branch.
+-r requirements.txt
+pytest
+pyyaml
+faker
