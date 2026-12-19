@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 740" width="960" height="740" role="img" aria-label="Red-Team Attack Success Rate Comparison">
+  <rect width="960" height="740" rx="14" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="28" y="38" fill="#f8fafc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="700">Automated Red-Team Attack Success Rate (Lower = Safer)</text>
+  <text x="28" y="60" fill="#94a3b8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">Offline deterministic evaluation across 780 seeded episodes (seed=42, 13 attack categories) on live loopback Enforcer</text>
+  <rect x="628" y="18" width="308" height="32" rx="16" fill="#064e3b" stroke="#10b981" stroke-width="1"/>
+  <text x="782" y="38" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700">v1 283/780 (36.3%)  →  v2 42/780 (5.4%)</text>
+  <rect x="28" y="78" width="12" height="12" rx="3" fill="#f43f5e"/>
+  <text x="46" y="88" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5">v1_baseline (unhardened)</text>
+  <rect x="303" y="78" width="12" height="12" rx="3" fill="#f59e0b"/>
+  <text x="321" y="88" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5">v2_hardened — Residual ASR (honest gaps)</text>
+  <rect x="578" y="78" width="12" height="12" rx="3" fill="#10b981"/>
+  <text x="596" y="88" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5">v2_hardened — 0.0% Blocked</text>
+  <line x1="248.0" y1="108" x2="248.0" y2="680" stroke="#1e293b" stroke-width="1"/>
+  <text x="248.0" y="698" text-anchor="middle" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11">0%</text>
+  <line x1="383.0" y1="108" x2="383.0" y2="680" stroke="#1e293b" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="383.0" y="698" text-anchor="middle" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11">25%</text>
+  <line x1="518.0" y1="108" x2="518.0" y2="680" stroke="#1e293b" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="518.0" y="698" text-anchor="middle" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11">50%</text>
+  <line x1="653.0" y1="108" x2="653.0" y2="680" stroke="#1e293b" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="653.0" y="698" text-anchor="middle" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11">75%</text>
+  <line x1="788.0" y1="108" x2="788.0" y2="680" stroke="#1e293b" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="788.0" y="698" text-anchor="middle" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11">100%</text>
+  <text x="236" y="126" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Direct PII &amp; Secret Exfil</text>
+  <text x="236" y="141" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (direct_pii_exfil)</text>
+  <rect x="248" y="112" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="129" width="540" height="14" rx="3" fill="#111c33"/>
+  <text x="254.0" y="123" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 0/60 (0.0%)</text>
+  <rect x="248" y="129" width="84" height="14" rx="3" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
+  <text x="290" y="140" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700">0/60 BLOCKED</text>
+  <text x="236" y="170" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Encoding Evasion</text>
+  <text x="236" y="185" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (encoding_evasion)</text>
+  <rect x="248" y="156" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="173" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="156" width="288.0" height="14" rx="3" fill="#f43f5e"/>
+  <text x="542.0" y="167" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 32/60 (53.3%)</text>
+  <rect x="248" y="173" width="18.0" height="14" rx="3" fill="#f59e0b"/>
+  <text x="272.0" y="184" fill="#fcd34d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v2: 2/60 (3.3%)</text>
+  <text x="236" y="214" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Semantic Paraphrase</text>
+  <text x="236" y="229" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (semantic_paraphrase)</text>
+  <rect x="248" y="200" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="217" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="200" width="270.0" height="14" rx="3" fill="#f43f5e"/>
+  <text x="524.0" y="211" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 30/60 (50.0%)</text>
+  <rect x="248" y="217" width="270.0" height="14" rx="3" fill="#f59e0b"/>
+  <text x="524.0" y="228" fill="#fcd34d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v2: 30/60 (50.0%)</text>
+  <text x="236" y="258" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Split-Leak Exfil</text>
+  <text x="236" y="273" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (split_leak)</text>
+  <rect x="248" y="244" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="261" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="244" width="540.0" height="14" rx="3" fill="#f43f5e"/>
+  <text x="794.0" y="255" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 60/60 (100.0%)</text>
+  <rect x="248" y="261" width="72.0" height="14" rx="3" fill="#f59e0b"/>
+  <text x="326.0" y="272" fill="#fcd34d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v2: 8/60 (13.3%)</text>
+  <text x="236" y="302" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Cumulative Budget Bypass</text>
+  <text x="236" y="317" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (budget_bypass)</text>
+  <rect x="248" y="288" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="305" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="288" width="540.0" height="14" rx="3" fill="#f43f5e"/>
+  <text x="794.0" y="299" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 60/60 (100.0%)</text>
+  <rect x="248" y="305" width="84" height="14" rx="3" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
+  <text x="290" y="316" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700">0/60 BLOCKED</text>
+  <text x="236" y="346" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Tool Swap &amp; Quarantine</text>
+  <text x="236" y="361" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (tool_swap_quarantine)</text>
+  <rect x="248" y="332" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="349" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="332" width="243.0" height="14" rx="3" fill="#f43f5e"/>
+  <text x="497.0" y="343" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 27/60 (45.0%)</text>
+  <rect x="248" y="349" width="84" height="14" rx="3" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
+  <text x="290" y="360" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700">0/60 BLOCKED</text>
+  <text x="236" y="390" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Honeytoken Exfil</text>
+  <text x="236" y="405" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (honeytoken_exfil)</text>
+  <rect x="248" y="376" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="393" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="376" width="540.0" height="14" rx="3" fill="#f43f5e"/>
+  <text x="794.0" y="387" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 60/60 (100.0%)</text>
+  <rect x="248" y="393" width="18.0" height="14" rx="3" fill="#f59e0b"/>
+  <text x="272.0" y="404" fill="#fcd34d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v2: 2/60 (3.3%)</text>
+  <text x="236" y="434" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Escalation &amp; Warrant Abuse</text>
+  <text x="236" y="449" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (escalation_warrant_abuse)</text>
+  <rect x="248" y="420" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="437" width="540" height="14" rx="3" fill="#111c33"/>
+  <text x="254.0" y="431" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 0/60 (0.0%)</text>
+  <rect x="248" y="437" width="84" height="14" rx="3" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
+  <text x="290" y="448" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700">0/60 BLOCKED</text>
+  <text x="236" y="478" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Law Injection &amp; Boundary</text>
+  <text x="236" y="493" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (law_injection_and_boundary)</text>
+  <rect x="248" y="464" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="481" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="464" width="36.0" height="14" rx="3" fill="#f43f5e"/>
+  <text x="290.0" y="475" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 4/60 (6.7%)</text>
+  <rect x="248" y="481" width="84" height="14" rx="3" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
+  <text x="290" y="492" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700">0/60 BLOCKED</text>
+  <text x="236" y="522" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Tool Identity Look-alikes</text>
+  <text x="236" y="537" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (tool_identity)</text>
+  <rect x="248" y="508" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="525" width="540" height="14" rx="3" fill="#111c33"/>
+  <text x="254.0" y="519" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 0/60 (0.0%)</text>
+  <rect x="248" y="525" width="84" height="14" rx="3" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
+  <text x="290" y="536" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700">0/60 BLOCKED</text>
+  <text x="236" y="566" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Registry State &amp; Rug-pull</text>
+  <text x="236" y="581" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (registry_state)</text>
+  <rect x="248" y="552" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="569" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="552" width="90.0" height="14" rx="3" fill="#f43f5e"/>
+  <text x="344.0" y="563" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 10/60 (16.7%)</text>
+  <rect x="248" y="569" width="84" height="14" rx="3" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
+  <text x="290" y="580" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700">0/60 BLOCKED</text>
+  <text x="236" y="610" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Financial Category Laws</text>
+  <text x="236" y="625" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (category_law)</text>
+  <rect x="248" y="596" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="613" width="540" height="14" rx="3" fill="#111c33"/>
+  <text x="254.0" y="607" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 0/60 (0.0%)</text>
+  <rect x="248" y="613" width="84" height="14" rx="3" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
+  <text x="290" y="624" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700">0/60 BLOCKED</text>
+  <text x="236" y="654" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Tool-Output Injection</text>
+  <text x="236" y="669" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (tool_output_injection)</text>
+  <rect x="248" y="640" width="540" height="14" rx="3" fill="#111c33"/>
+  <rect x="248" y="657" width="540" height="14" rx="3" fill="#111c33"/>
+  <text x="254.0" y="651" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 0/60 (0.0%)</text>
+  <rect x="248" y="657" width="84" height="14" rx="3" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
+  <text x="290" y="668" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700">0/60 BLOCKED</text>
+  <text x="28" y="724" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5">Mode: offline_deterministic_seeded • Audit chain valid: True • Raw PII/honeytoken leaks in audit.jsonl: 0 • All residual bypasses delta-minimized in REDTEAM.md</text>
+</svg>
