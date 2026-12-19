@@ -1,0 +1,99 @@
+"""Shared Enforcer contract (Pydantic v2). Imported by store, detectors, engine, proxy, and tests."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from parser.schema import Rule, Verdict
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ToolCall(_Model):
+    """Intercepted agent tool invocation sent to POST /tools/call."""
+    tool: str = Field(min_length=1, max_length=128)
+    args: dict[str, Any] = Field(default_factory=dict)
+    session_id: str = Field(default="default", min_length=1, max_length=128)
+    target_agent: str | None = None
+    channel: Literal["tool", "outbound", "logs", "internal"] = "tool"
+
+
+class SessionState(_Model):
+    """Admin-controlled session security attributes (never writable by the agent)."""
+    session_id: str = "default"
+    human_approval: bool = False
+    approved_tools: list[str] = Field(default_factory=list)
+    last_step_up_ts: float | None = None  # Unix epoch seconds, set by admin only
+    approval_flag: bool = False
+    reviewed_tools: list[str] = Field(default_factory=list)
+
+
+class Finding(_Model):
+    """Redacted detector hit — NEVER stores raw PII values."""
+    entity: str
+    field: str
+    score: float = Field(ge=0.0, le=1.0)
+    redacted: str  # e.g. "[REDACTED:CREDIT_CARD]" or "****1234"
+    via: str = "presidio"  # "presidio" | "presidio:home_location" | "regex" | "custom" | "base64" | "spacy:<lang>"
+
+
+class RuleMatch(_Model):
+    """One law that triggered during evaluation."""
+    law_id: str
+    rule_type: Literal["data", "action"]
+    verdict: Verdict
+    nl: str
+    reason: str
+    findings: list[Finding] = Field(default_factory=list)
+
+
+class Decision(_Model):
+    """Deterministic enforcement verdict returned by engine.evaluate()."""
+    outcome: Literal["allow", "deny", "escalate"]
+    tool: str
+    session_id: str
+    matched: list[RuleMatch] = Field(default_factory=list)
+    reason: str
+    evaluated_at: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+
+
+class SignedLaws(_Model):
+    """HMAC-SHA256 signed append-only law store (laws.json)."""
+    version: int = 1
+    rules: list[Rule] = Field(default_factory=list)
+    hmac_sha256: str
+
+
+class AuditEntry(_Model):
+    """Hash-chained, PII-redacted JSONL audit record."""
+    seq: int = Field(ge=1)
+    ts: str
+    tool: str
+    session_id: str
+    outcome: Literal["allow", "deny", "escalate", "error", "law_change",
+                     "escalate_requested", "escalate_approved", "escalate_denied", "escalate_timeout",
+                     "tool_quarantined", "tool_approved", "honeytoken_tripped",
+                     "admin_session_update", "admin_session_token", "admin_session_revoke",
+                     "admin_session_reset", "warrant_issued", "honeytoken_planted"]
+    matched_law_ids: list[str] = Field(default_factory=list)
+    matched_nl: list[str] = Field(default_factory=list)
+    detected_entities: list[str] = Field(default_factory=list)  # entity types only, NEVER raw values
+    reason: str
+    prev_hash: str
+    entry_hash: str
+    entry_hmac: str | None = None  # HMAC-SHA256 over entry_hash when AuditLog is initialized with hmac_key
+    laws_count: int | None = None  # set on "law_change" anchors only
+    laws_hmac: str | None = None
+    registry_count: int | None = None  # set on tool_quarantined / tool_approved anchors
+    registry_hmac: str | None = None
+    honeytokens_hmac: str | None = None  # set on honeytoken_planted anchors
+    budgets_hmac: str | None = None  # set on budget-modifying calls / resets
+    warrants_hmac: str | None = None  # set on spent-warrant updates
+    call_hash: str | None = None  # escalations: SHA-256 of the held call, never the call itself
+    warrant_id: str | None = None  # signed single-use warrant id on warrant-approved calls

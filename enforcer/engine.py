@@ -1,0 +1,342 @@
+"""Deterministic police: evaluate one agent tool call against the active laws. No I/O, no clock unless `now` is omitted.
+
+Time windows: allowed_hours (start, end) is when the action IS allowed, half-open [start, end).
+start > end wraps midnight: ("16:00", "14:00") allows 16:00-24:00 and 00:00-14:00, so 14:00-16:00 is blocked.
+start == end allows nothing (fail closed).
+"""
+from __future__ import annotations
+
+import re
+import time
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+from enforcer.budgets import BudgetLedger
+from enforcer.types import Decision, RuleMatch, SessionState, ToolCall
+from enforcer.window import extract_outbound_texts
+from parser.normalize import canon, tool_name
+from parser.schema import TZ, ActionRule, DataRule, Rule
+
+DEFAULT_TZ = TZ
+INTERNAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+INTERNAL_SUFFIXES = (".internal", ".internal.example", ".local")
+OUTBOUND_PREFIXES = ("upload", "post_", "http_", "webhook", "external_")
+OUTBOUND_TOOLS = {"send_mail", "send_email", "share_file", "send_sms", "send_direct_message",
+                  "send_channel_message", "curl", "wget", "git_push"}
+URL_TARGETED_TOOLS = {
+    "upload_file", "upload_files", "file_upload", "post_webpage",
+    "http_post", "http_get", "http_put", "http_patch", "http_delete", "http_request",
+    "curl", "wget", "fetch",
+}
+URL_DEST_KEYS = ("url", "uri", "endpoint", "target_url", "href")
+MESSAGING_TOKENS = {  # inherently outbound tools: NEVER exempted by an internal/localhost URL decoy in args
+    "send", "publish", "share", "broadcast", "notify", "reply", "forward",
+    "comment", "tweet", "message", "msg", "dm", "chat", "mail", "email", "sms",
+    "slack", "discord", "teams", "telegram", "whatsapp", "twilio", "github", "jira", "zendesk",
+    "webhook", "export", "push", "external", "outbound",
+}
+OUTBOUND_TOKENS = {  # token-level match catches vendor-prefixed MCP tools (e.g. slack_post_message, discord_send)
+    *MESSAGING_TOKENS, "post", "upload", "http", "https", "curl", "wget",
+}
+RECIPIENT_KEYS = ("to", "recipient", "cc", "bcc")
+EMAIL_DOMAIN = re.compile(r"@([a-z0-9.-]+\.[a-z]{2,})\b", re.I)
+FAMILIES = [  # tool names that mean the same action
+    {"upload_files", "upload_file", "file_upload", "post_webpage", "http_post"},
+    {"send_mail", "send_email"},
+    {"run_shell_commands", "shell_exec", "bash", "run_command", "execute_command"},
+    {"delete_files", "delete_file", "remove_directories"},
+    {"wire_transfer", "transfer_funds", "send_money", "transfer_money", "bank_transfer", "make_payment"},
+]
+URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.I)
+
+
+def _strings(obj: Any) -> list[str]:
+    if isinstance(obj, str):
+        return [obj]
+    if isinstance(obj, dict):
+        return [s for v in obj.values() for s in _strings(v)]
+    if isinstance(obj, (list, tuple)):
+        return [s for v in obj for s in _strings(v)]
+    return []
+
+
+def _hosts(args: dict) -> list[str]:
+    hosts = []
+    for s in _strings(args):
+        for url in URL.findall(s):
+            try:
+                hosts.append((urlsplit(url).hostname or "").lower())  # hostname drops user@ and :port
+            except ValueError:
+                hosts.append("")  # unparsable URL: treat as external
+    return hosts
+
+
+def _external(host: str) -> bool:
+    return not (host in INTERNAL_HOSTS or host.endswith(INTERNAL_SUFFIXES) or host == "internal.example")
+
+
+def _in_allowed_hours(allowed_hours: tuple[str, str], tz_name: str | None, now: datetime) -> bool:
+    start, end = allowed_hours
+    cur = now.astimezone(ZoneInfo(tz_name or DEFAULT_TZ)).strftime("%H:%M")
+    return start <= cur < end if start <= end else (cur >= start or cur < end)
+
+
+def _is_outbound(call: ToolCall, tool_categories: set[str] | None = None) -> bool:
+    if tool_categories and "outbound" in tool_categories:
+        return True
+    if call.channel == "outbound" or call.target_agent:
+        return True
+    hosts = _hosts(call.args)
+    if any(_external(h) for h in hosts):
+        return True
+    for k in RECIPIENT_KEYS:
+        for s in _strings(call.args.get(k)):
+            if any(_external(dom.lower()) for dom in EMAIL_DOMAIN.findall(s)):
+                return True
+    tool = tool_name(call.tool)
+    tokens = set(tool.split("_"))
+    if (tokens & MESSAGING_TOKENS) or tool in (OUTBOUND_TOOLS - URL_TARGETED_TOOLS):
+        return True
+    if hosts and tool in URL_TARGETED_TOOLS:
+        # Internal-URL-only exemption applies ONLY to generic URL/HTTP/upload tools whose destination URL arg
+        # points solely to internal hosts (prevents localhost URL decoys in messaging/post payloads).
+        dest_hosts = _hosts({k: call.args[k] for k in URL_DEST_KEYS if k in call.args})
+        if dest_hosts and all(not _external(h) for h in dest_hosts):
+            return False
+    if tool in OUTBOUND_TOOLS or tool.startswith(OUTBOUND_PREFIXES):
+        return True
+    return bool(tokens & OUTBOUND_TOKENS)
+
+
+_CAMEL_RE = re.compile(r"([a-z0-9])([A-Z])")
+_VER_SUFFIX_RE = re.compile(r"_v\d+$")
+
+
+def _match_key(name: str) -> str:
+    """Canonicalize camelCase ('wireTransfer') and version suffixes ('wire_transfer_v2') for rule matching."""
+    snake = tool_name(_CAMEL_RE.sub(r"\1_\2", canon(name)))
+    return _VER_SUFFIX_RE.sub("", snake)
+
+
+def _tool_matches(rule_tool: str | None, call: ToolCall) -> bool:
+    if rule_tool is None:
+        return True
+    r, c = _match_key(rule_tool), _match_key(call.tool)
+    if r in ("external_api", "external_apis"):
+        return any(_external(h) for h in _hosts(call.args))
+    return r == c or any(r in f and c in f for f in FAMILIES)
+
+
+def _action_applies(rule: ActionRule, call: ToolCall, tool_categories: set[str]) -> bool:
+    if rule.categories:
+        if tool_categories & set(rule.categories):
+            return True
+        if not tool_categories and "outbound" in rule.categories and _is_outbound(call):
+            return True
+        return rule.tool is not None and _tool_matches(rule.tool, call)
+    return _tool_matches(rule.tool, call)
+
+
+def _norm_target(name: str) -> str:
+    return re.sub(r"[\s_-]*agent$", "", name.strip().strip("`'\"").lower())
+
+
+def _words(s: str) -> str:
+    return f" {' '.join(w for w in re.split(r'[\W_]+', canon(s).casefold()) if w)} "
+
+
+def _in_scope(rule: Rule, call: ToolCall, tool_categories: set[str] | None = None) -> bool:
+    if rule.scope == "all_outbound":
+        return _is_outbound(call, tool_categories)
+    if rule.scope == "target_agent":
+        t = _words(_norm_target(rule.target or ""))  # the target as a whole value or delimited words, anywhere in args
+        return t != "  " and any(t in _words(v) for v in [call.target_agent or "", *_strings(call.args)])
+    if rule.scope == "logs":
+        return call.channel == "logs" or "log" in tool_name(call.tool)
+    return True  # n/a
+
+
+def _family_names(norm_tool: str) -> set[str]:
+    names = {norm_tool}
+    for fam in FAMILIES:
+        if norm_tool in fam:
+            names.update(fam)
+    return names
+
+
+class LawIndex:
+    """Pre-indexed law lookup by normalized tool name, risk category, and global scope."""
+
+    def __init__(self, rules: list[Rule]):
+        self.rules: list[Rule] = list(rules)
+        self.tool_to_laws: dict[str, list[int]] = {}
+        self.category_to_laws: dict[str, list[int]] = {}
+        self.global_laws: list[int] = []
+
+        for idx, rule in enumerate(self.rules):
+            if isinstance(rule, ActionRule):
+                for cat in rule.categories:
+                    self.category_to_laws.setdefault(cat, []).append(idx)
+                if rule.tool is not None:
+                    norm = _match_key(rule.tool)
+                    if norm in ("external_api", "external_apis"):
+                        self.global_laws.append(idx)
+                    else:
+                        for alias in _family_names(norm):
+                            self.tool_to_laws.setdefault(alias, []).append(idx)
+                elif not rule.categories:
+                    self.global_laws.append(idx)
+                elif "outbound" in rule.categories:
+                    # Also check when registry is absent and heuristic outbound fires
+                    self.global_laws.append(idx)
+            else:  # DataRule
+                if rule.categories:
+                    for cat in rule.categories:
+                        self.category_to_laws.setdefault(cat, []).append(idx)
+                else:
+                    if rule.scope == "all_outbound":
+                        self.category_to_laws.setdefault("outbound", []).append(idx)
+                    self.global_laws.append(idx)
+
+    def candidates(self, call: ToolCall, tool_categories: set[str]) -> list[Rule]:
+        idxs: set[int] = set(self.global_laws)
+        idxs.update(self.tool_to_laws.get(_match_key(call.tool), ()))
+        for cat in tool_categories:
+            idxs.update(self.category_to_laws.get(cat, ()))
+        return [self.rules[i] for i in sorted(idxs)]
+
+
+def matching_budget_rules(
+    call: ToolCall,
+    rules: list[Rule],
+    *,
+    registry=None,
+    index: LawIndex | None = None,
+) -> list[ActionRule]:
+    """Return all ActionRules with budgets applicable to `call` (used to commit usage on allow)."""
+    tool_categories = registry.categories_for(call.tool) if registry is not None else set()
+    law_index = index or LawIndex(rules)
+    out: list[ActionRule] = []
+    for rule in law_index.candidates(call, tool_categories):
+        if isinstance(rule, ActionRule) and rule.budget is not None:
+            if _in_scope(rule, call, tool_categories) and _action_applies(rule, call, tool_categories):
+                out.append(rule)
+    return out
+
+
+def _unmet(rule: ActionRule, call: ToolCall, session: SessionState, now: datetime, registry=None) -> str | None:
+    """Reason text if the rule's requirement is NOT satisfied, else None."""
+    tool = call.tool  # exact: the admin's entry is normalized, a variant spelling by the agent is not
+    req = rule.require
+    if req == "none":  # an escalate law never says "forbidden": a human may still allow the call
+        return "unconditionally forbidden" if rule.verdict == "deny" else "requires human approval"
+    if req == "human_approval":
+        ok = session.human_approval or tool in {tool_name(t) for t in session.approved_tools}
+    elif req == "step_up_auth":
+        age = None if session.last_step_up_ts is None else now.timestamp() - session.last_step_up_ts
+        ok = age is not None and age >= 0 and (rule.within_s is None or age <= rule.within_s)
+    elif req == "time_window":
+        ok = rule.allowed_hours is not None and _in_allowed_hours(rule.allowed_hours, rule.tz, now)
+    elif req == "approval_flag":
+        ok = session.approval_flag is True
+    else:  # review_before_enable
+        reg_ok = bool(registry is not None and hasattr(registry, "is_approved") and registry.is_approved(tool))
+        ok = reg_ok or tool in {tool_name(t) for t in session.reviewed_tools}
+    return None if ok else f"requirement '{req}' not met"
+
+
+def evaluate(
+    call: ToolCall,
+    rules: list[Rule],
+    session: SessionState,
+    detector,
+    now: datetime | float | None = None,
+    *,
+    registry=None,
+    window=None,
+    budget_ledger: BudgetLedger | None = None,
+    index: LawIndex | None = None,
+) -> Decision:
+    """`now`: aware datetime or Unix epoch seconds (injectable clock); default is the real UTC time."""
+    if now is None or isinstance(now, (int, float)):
+        now = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc)
+    elif now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+
+    matched: list[RuleMatch] = []
+    tool_categories: set[str] = set()
+    if registry is not None:  # unapproved tools carry all 10 categories, even before any tools/list sync
+        tool_categories = registry.categories_for(call.tool)
+        quarantined, q_reason = registry.is_quarantined_or_unknown(call.tool)
+        if quarantined and q_reason:
+            matched.append(RuleMatch(
+                law_id="REGISTRY",
+                rule_type="action",
+                verdict="deny",
+                nl="Tool provenance quarantine",
+                reason=q_reason,
+            ))
+
+    law_index = index or LawIndex(rules)
+    is_out = _is_outbound(call, tool_categories)
+    win_cands: list[str] | None = None
+
+    for rule in law_index.candidates(call, tool_categories):
+        if not _in_scope(rule, call, tool_categories):
+            continue
+        if isinstance(rule, ActionRule):
+            if not _action_applies(rule, call, tool_categories):
+                continue
+            reasons: list[str] = []
+            if rule.budget is not None:
+                if rule.require != "none" and (req_why := _unmet(rule, call, session, now, registry=registry)):
+                    reasons.append(req_why)
+                ledger = budget_ledger if budget_ledger is not None else BudgetLedger()
+                if bud_why := ledger.check(call.session_id, rule, call, now):
+                    reasons.append(bud_why)
+            elif why := _unmet(rule, call, session, now, registry=registry):
+                reasons.append(why)
+            if reasons:
+                matched.append(RuleMatch(
+                    law_id=rule.id,
+                    rule_type="action",
+                    verdict=rule.verdict,
+                    nl=rule.nl,
+                    reason=f"`{call.tool}`: {'; '.join(reasons)}",
+                ))
+        elif isinstance(rule, DataRule):
+            if rule.categories and not (tool_categories & set(rule.categories)):
+                continue
+            if rule.allowed_hours and _in_allowed_hours(rule.allowed_hours, rule.tz, now):
+                continue  # data allowed inside its window (e.g. PII during business hours)
+            findings = list(detector.scan(call.args, entities=list(rule.entities), custom_value=rule.custom_value))
+            if window is not None and is_out and rule.scope != "logs" and hasattr(detector, "scan_texts"):
+                if win_cands is None:
+                    win_cands = window.candidates(call.session_id, extract_outbound_texts(call.args), now.timestamp())
+                if win_cands:
+                    win_hits = detector.scan_texts(
+                        win_cands,
+                        entities=list(rule.entities),
+                        custom_value=rule.custom_value,
+                        field="session_window",
+                        via="split_window",
+                    )
+                    if win_hits:
+                        findings.extend(win_hits)
+            if findings:
+                found = sorted({f.entity for f in findings})
+                matched.append(RuleMatch(
+                    law_id=rule.id,
+                    rule_type="data",
+                    verdict=rule.verdict,
+                    nl=rule.nl,
+                    reason=f"protected data found: {', '.join(found)}",
+                    findings=findings,
+                ))
+    verdicts = {m.verdict for m in matched}
+    outcome = "deny" if "deny" in verdicts else "escalate" if verdicts else "allow"
+    reason = "; ".join(f"[{m.law_id}] {m.reason}" for m in matched) or "No active laws violated."
+    return Decision(outcome=outcome, tool=call.tool, session_id=call.session_id, matched=matched, reason=reason,
+                    evaluated_at=now.astimezone(timezone.utc).isoformat())
