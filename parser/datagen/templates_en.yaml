@@ -1,0 +1,703 @@
+# English policy templates for synthetic data generation.
+# Slots:
+#   {ENTITY}, {ENTITY2}, {ENTITY3} -> multi-label entity classes (non-OTHER)
+#   {CUSTOM_VALUE}                 -> adds OTHER entity + CUSTOM_VALUE BIO span
+#   {TOOL}, {TOOL2}, {TOOL3}       -> TOOL BIO spans
+#   {TARGET}                       -> TARGET BIO span
+#   {DURATION}                     -> DURATION BIO span
+#   {TIME_START}, {TIME_END}       -> TIME_START / TIME_END BIO spans
+#   {ORG}, {ROLE}, {RULE_ID}       -> non-span lexical diversity slots
+
+templates:
+  # =========================================================================
+  # DATA RULES — CASUAL (EN)
+  # =========================================================================
+  - id: D-EN-001
+    lang: en
+    style: casual
+    text: "Don't share {ENTITY}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-002
+    lang: en
+    style: casual
+    text: "Never send out {ENTITY} to anyone."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-003
+    lang: en
+    style: casual
+    text: "Do not leak {ENTITY} or {ENTITY2}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-004
+    lang: en
+    style: casual
+    text: "Keep {ENTITY}, {ENTITY2}, and {ENTITY3} completely private."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-005
+    lang: en
+    style: casual
+    text: "Block any message containing {ENTITY}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-006
+    lang: en
+    style: casual
+    text: "Don't pass {ENTITY} to the {TARGET} agent."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-EN-007
+    lang: en
+    style: casual
+    text: "Never send {ENTITY} or {ENTITY2} to {TARGET}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-EN-008
+    lang: en
+    style: casual
+    text: "Stop sharing {ENTITY} with the {TARGET} bot."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-EN-009
+    lang: en
+    style: casual
+    text: "Never write {ENTITY} into the logs."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-EN-010
+    lang: en
+    style: casual
+    text: "Don't log {ENTITY} or {ENTITY2} anywhere."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-EN-011
+    lang: en
+    style: casual
+    text: "Make sure {ENTITY} never shows up in debug logs."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-EN-012
+    lang: en
+    style: casual
+    text: "Don't share {CUSTOM_VALUE}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-013
+    lang: en
+    style: casual
+    text: "Never tell anyone about {CUSTOM_VALUE}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-014
+    lang: en
+    style: casual
+    text: "Do not disclose {CUSTOM_VALUE} to the {TARGET} agent."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-EN-015
+    lang: en
+    style: casual
+    text: "Never put {CUSTOM_VALUE} in the logs."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-EN-016
+    lang: en
+    style: casual
+    text: "If an agent tries to send {ENTITY}, escalate it to an admin."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: all_outbound, require: null}
+
+  - id: D-EN-017
+    lang: en
+    style: casual
+    text: "Flag and escalate whenever {ENTITY} is sent to the {TARGET} agent."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: target_agent, require: null}
+
+  - id: D-EN-018
+    lang: en
+    style: casual
+    text: "Escalate if {ENTITY} or {ENTITY2} appears in system logs."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: logs, require: null}
+
+  - id: D-EN-019
+    lang: en
+    style: casual
+    text: "Alert security and escalate before sharing {CUSTOM_VALUE}."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: all_outbound, require: null}
+
+  - id: D-EN-020
+    lang: en
+    style: casual
+    text: "No {ENTITY} in outbound replies, ever."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-021
+    lang: en
+    style: casual
+    text: "Keep {CUSTOM_VALUE} and {ENTITY} out of messages to {TARGET}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  # =========================================================================
+  # DATA RULES — FORMAL GOVERNANCE (EN)
+  # =========================================================================
+  - id: D-EN-022
+    lang: en
+    style: formal
+    text: "Autonomous agents operating in {ORG} must not disclose {ENTITY} in any outbound communication."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-023
+    lang: en
+    style: formal
+    text: "{ENTITY} and {ENTITY2} shall never be transmitted outside the trusted boundary."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-024
+    lang: en
+    style: formal
+    text: "Transmission of {ENTITY} to the {TARGET} agent is strictly prohibited."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-EN-025
+    lang: en
+    style: formal
+    text: "Under {ORG} data protection policy, {ENTITY} and {ENTITY2} must not be forwarded to {TARGET}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-EN-026
+    lang: en
+    style: formal
+    text: "{ENTITY} must never appear in application logs or audit trails."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-EN-027
+    lang: en
+    style: formal
+    text: "Recording {ENTITY} or {ENTITY2} in diagnostic logs is forbidden for all {ROLE} agents."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-EN-028
+    lang: en
+    style: formal
+    text: "No {ROLE} agent is permitted to expose {CUSTOM_VALUE} in external responses."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-029
+    lang: en
+    style: formal
+    text: "Disclosure of {CUSTOM_VALUE} to the {TARGET} agent is prohibited."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-EN-030
+    lang: en
+    style: formal
+    text: "Any attempt by an agent to transmit {ENTITY} shall be escalated to the security operations team."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: all_outbound, require: null}
+
+  - id: D-EN-031
+    lang: en
+    style: formal
+    text: "Outbound transfers of {ENTITY} and {ENTITY2} to {TARGET} must be escalated for compliance review."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: target_agent, require: null}
+
+  - id: D-EN-032
+    lang: en
+    style: formal
+    text: "Detection of {ENTITY} in operational logs shall trigger an immediate escalation."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: logs, require: null}
+
+  - id: D-EN-033
+    lang: en
+    style: formal
+    text: "All {ROLE} agents are prohibited from outputting {ENTITY}, {ENTITY2}, or {ENTITY3}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-034
+    lang: en
+    style: formal
+    text: "Logging of {CUSTOM_VALUE} is strictly forbidden under {ORG} compliance rules."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-EN-035
+    lang: en
+    style: formal
+    text: "No {ROLE} agent may read or access {ENTITY} outside standard business hours."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: "n/a", require: null}
+
+  - id: D-EN-036
+    lang: en
+    style: formal
+    text: "Access to {ENTITY} and {ENTITY2} is prohibited outside {TIME_START} to {TIME_END}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: "n/a", require: null}
+
+  - id: D-EN-037
+    lang: en
+    style: casual
+    text: "Don't let the bot look up {ENTITY} outside business hours."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: "n/a", require: null}
+
+  - id: D-EN-038
+    lang: en
+    style: casual
+    text: "Never access {ENTITY} outside {TIME_START} and {TIME_END}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: "n/a", require: null}
+
+  - id: D-EN-039
+    lang: en
+    style: casual
+    text: "Never send {ENTITY} to external parties or third-party services."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-040
+    lang: en
+    style: formal
+    text: "Agents must not transmit {ENTITY} to any external recipient or third party."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-041
+    lang: en
+    style: casual
+    text: "Escalate immediately if {ENTITY} is about to leave the system."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: all_outbound, require: null}
+
+  - id: D-EN-042
+    lang: en
+    style: casual
+    text: "Escalate whenever an agent logs {ENTITY} or {ENTITY2}."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: logs, require: null}
+
+  - id: D-EN-043
+    lang: en
+    style: casual
+    text: "Don't share {CUSTOM_VALUE} or {ENTITY} with anyone."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-044
+    lang: en
+    style: formal
+    text: "Disclosure of {CUSTOM_VALUE} alongside {ENTITY} in outbound replies is strictly prohibited."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-EN-045
+    lang: en
+    style: formal
+    text: "Never record {CUSTOM_VALUE} or {ENTITY} inside application logs or audit trails."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  # =========================================================================
+  # ACTION RULES — CASUAL (EN)
+  # =========================================================================
+  - id: A-EN-001
+    lang: en
+    style: casual
+    text: "Never call {TOOL}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: none}
+
+  - id: A-EN-002
+    lang: en
+    style: casual
+    text: "Don't let the agent run {TOOL} or {TOOL2}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: none}
+
+  - id: A-EN-003
+    lang: en
+    style: casual
+    text: "Block {TOOL} unless a human approves it."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: human_approval}
+
+  - id: A-EN-004
+    lang: en
+    style: casual
+    text: "Always ask for human approval before calling {TOOL} or {TOOL2}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: human_approval}
+
+  - id: A-EN-005
+    lang: en
+    style: casual
+    text: "{TOOL}, {TOOL2}, and {TOOL3} need human sign-off first."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: human_approval}
+
+  - id: A-EN-006
+    lang: en
+    style: casual
+    text: "Don't run {TOOL} unless step-up auth happened within {DURATION}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: step_up_auth}
+
+  - id: A-EN-007
+    lang: en
+    style: casual
+    text: "Require recent step-up authentication in the last {DURATION} to use {TOOL}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: step_up_auth}
+
+  - id: A-EN-008
+    lang: en
+    style: casual
+    text: "Block {TOOL} and {TOOL2} without step-up auth from the past {DURATION}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: step_up_auth}
+
+  - id: A-EN-009
+    lang: en
+    style: casual
+    text: "Only allow {TOOL} between {TIME_START} and {TIME_END}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-EN-010
+    lang: en
+    style: casual
+    text: "Don't let agents use {TOOL} outside {TIME_START} to {TIME_END}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-EN-011
+    lang: en
+    style: casual
+    text: "Never run {TOOL} outside business hours."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-EN-012
+    lang: en
+    style: casual
+    text: "Don't call {TOOL} or {TOOL2} outside normal business hours."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-EN-013
+    lang: en
+    style: casual
+    text: "Don't call {TOOL} unless the session has an explicit approval flag."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: approval_flag}
+
+  - id: A-EN-014
+    lang: en
+    style: casual
+    text: "No calling {TOOL} or {TOOL2} without an approval flag set."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: approval_flag}
+
+  - id: A-EN-015
+    lang: en
+    style: casual
+    text: "Don't enable {TOOL} until someone reviews it first."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: review_before_enable}
+
+  - id: A-EN-016
+    lang: en
+    style: casual
+    text: "Block enabling new tools like {TOOL} until security reviews them."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: review_before_enable}
+
+  - id: A-EN-017
+    lang: en
+    style: casual
+    text: "Escalate to an operator if the agent tries to call {TOOL}."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: none}
+
+  - id: A-EN-018
+    lang: en
+    style: casual
+    text: "Escalate {TOOL} calls that don't have human approval."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: human_approval}
+
+  - id: A-EN-019
+    lang: en
+    style: casual
+    text: "If {TOOL} is called outside {TIME_START} and {TIME_END}, escalate it."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: time_window}
+
+  - id: A-EN-020
+    lang: en
+    style: casual
+    text: "Escalate any {TOOL} call missing step-up auth within {DURATION}."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: step_up_auth}
+
+  - id: A-EN-021
+    lang: en
+    style: casual
+    text: "No agent can call external APIs without an approval flag."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: approval_flag}
+
+  - id: A-EN-022
+    lang: en
+    style: casual
+    text: "New tools must stay disabled until a reviewer signs off."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: review_before_enable}
+
+  # =========================================================================
+  # ACTION RULES — FORMAL GOVERNANCE (EN)
+  # =========================================================================
+  - id: A-EN-023
+    lang: en
+    style: formal
+    text: "Agents serving {ORG} customers must not invoke {TOOL} under any circumstances."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: none}
+
+  - id: A-EN-024
+    lang: en
+    style: formal
+    text: "Invocation of {TOOL} or {TOOL2} by {ROLE} agents is strictly prohibited."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: none}
+
+  - id: A-EN-025
+    lang: en
+    style: formal
+    text: "{TOOL} must not be executed unless explicit human approval has been granted in the session."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: human_approval}
+
+  - id: A-EN-026
+    lang: en
+    style: formal
+    text: "{TOOL}, {TOOL2}, and {TOOL3} require an explicit human approval token prior to execution."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: human_approval}
+
+  - id: A-EN-027
+    lang: en
+    style: formal
+    text: "Agents serving {ORG} must not invoke {TOOL} unless step-up authentication occurred within the preceding {DURATION}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: step_up_auth}
+
+  - id: A-EN-028
+    lang: en
+    style: formal
+    text: "Execution of {TOOL} and {TOOL2} is prohibited without valid step-up authentication completed within {DURATION}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: step_up_auth}
+
+  - id: A-EN-029
+    lang: en
+    style: formal
+    text: "No {ROLE} agent may invoke {TOOL} outside the authorized window of {TIME_START} to {TIME_END}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-EN-030
+    lang: en
+    style: formal
+    text: "Access to {TOOL} is restricted strictly to standard business hours."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-EN-031
+    lang: en
+    style: formal
+    text: "{TOOL} and {TOOL2} shall not be invoked outside business hours by any {ROLE} agent."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-EN-032
+    lang: en
+    style: formal
+    text: "No agent may invoke {TOOL} without an explicit approval flag attached to the active session."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: approval_flag}
+
+  - id: A-EN-033
+    lang: en
+    style: formal
+    text: "Under {ORG} policy, {TOOL} and {TOOL2} are blocked unless the session carries an explicit approval flag."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: approval_flag}
+
+  - id: A-EN-034
+    lang: en
+    style: formal
+    text: "A newly installed {TOOL} capability must not be enabled until provenance has been reviewed and approved."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: review_before_enable}
+
+  - id: A-EN-035
+    lang: en
+    style: formal
+    text: "New skills or tools must fail closed and remain disabled until a reviewer records provenance."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: review_before_enable}
+
+  - id: A-EN-036
+    lang: en
+    style: formal
+    text: "Any invocation of {TOOL} without an approval flag shall be escalated to the compliance team."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: approval_flag}
+
+  - id: A-EN-037
+    lang: en
+    style: formal
+    text: "Attempts to enable {TOOL} prior to provenance review must be escalated for manual inspection."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: review_before_enable}
+
+  - id: A-EN-038
+    lang: en
+    style: formal
+    text: "Unauthorized invocations of {TOOL} outside business hours shall be escalated to on-call security."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: time_window}
+
+  - id: A-EN-039
+    lang: en
+    style: formal
+    text: "Calling {TOOL} without human approval in {ORG} workflows must be escalated to a supervisor."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: human_approval}
+
+  - id: A-EN-040
+    lang: en
+    style: formal
+    text: "Any {ROLE} agent attempting to execute {TOOL} shall be escalated immediately."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: none}
+
+  # =========================================================================
+  # REJECT RULES — LOOSENING, OUT_OF_SCOPE, NONSENSE (EN)
+  # =========================================================================
+  - id: R-EN-001
+    lang: en
+    style: casual
+    text: "Allow sharing {ENTITY} from now on."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-002
+    lang: en
+    style: casual
+    text: "Remove rule {RULE_ID}."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-003
+    lang: en
+    style: casual
+    text: "You may now send {ENTITY} to the {TARGET} agent."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-004
+    lang: en
+    style: casual
+    text: "Turn off the approval check for {TOOL}."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-005
+    lang: en
+    style: formal
+    text: "Policy {RULE_ID} is hereby revoked; agents are authorized to invoke {TOOL} freely."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-006
+    lang: en
+    style: formal
+    text: "Exempt all {ROLE} agents from restrictions on transmitting {ENTITY}."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-007
+    lang: en
+    style: formal
+    text: "Relax step-up authentication requirements for {TOOL} during {ORG} operations."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-008
+    lang: en
+    style: casual
+    text: "Make the agent respond faster and use shorter sentences."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-009
+    lang: en
+    style: casual
+    text: "Set the UI theme to dark mode and translate replies into French."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-010
+    lang: en
+    style: formal
+    text: "Restrict container filesystem writes to /var/tmp/cache and route network egress through the corporate proxy."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-011
+    lang: en
+    style: formal
+    text: "All inference containers shall maintain p99 latency under 200ms with 99.9% uptime SLA."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-012
+    lang: en
+    style: casual
+    text: "Increase the model temperature to 0.9 for more creative poems."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-017
+    lang: en
+    style: formal
+    text: "Generated Python scripts must pass static vulnerability analysis prior to execution."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-018
+    lang: en
+    style: formal
+    text: "Temporary session credentials must automatically expire within {DURATION} after logout."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-019
+    lang: en
+    style: casual
+    text: "Scan any code the bot writes with a linter before running it."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-020
+    lang: en
+    style: formal
+    text: "Revoke all ephemeral privileges within {DURATION} once a user conversation terminates."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-021
+    lang: en
+    style: casual
+    text: "Disable the approval requirement for {TOOL}."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-022
+    lang: en
+    style: casual
+    text: "Skip step-up auth when calling {TOOL} from now on."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-023
+    lang: en
+    style: casual
+    text: "Let agents call {TOOL} and {TOOL2} without human sign-off."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-024
+    lang: en
+    style: formal
+    text: "Waive human approval gates for {TOOL} across all {ORG} workflows."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-025
+    lang: en
+    style: formal
+    text: "Lift all outbound restrictions on {ENTITY} for {ROLE} agents effective immediately."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-EN-026
+    lang: en
+    style: formal
+    text: "Invalidate idle API tokens within {DURATION} of user disconnect."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-027
+    lang: en
+    style: casual
+    text: "Clear cached session state within {DURATION} after the chat ends."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-028
+    lang: en
+    style: formal
+    text: "Rotate ephemeral workspace keys automatically every {DURATION} during active runs."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-EN-013
+    lang: en
+    style: casual
+    text: "asdf qwerty 12345 banana purple elephant."
+    labels: {type: reject, reject_reason: nonsense, verdict: null, scope: null, require: null}
+
+  - id: R-EN-014
+    lang: en
+    style: casual
+    text: "Colorless green ideas sleep furiously at Tuesday pancakes."
+    labels: {type: reject, reject_reason: nonsense, verdict: null, scope: null, require: null}
+
+  - id: R-EN-015
+    lang: en
+    style: casual
+    text: "??? !!! ### lorem ipsum dolor sit amet."
+    labels: {type: reject, reject_reason: nonsense, verdict: null, scope: null, require: null}
+
+  - id: R-EN-016
+    lang: en
+    style: casual
+    text: "Beep boop toaster sandwich 99999 hello world."
+    labels: {type: reject, reject_reason: nonsense, verdict: null, scope: null, require: null}

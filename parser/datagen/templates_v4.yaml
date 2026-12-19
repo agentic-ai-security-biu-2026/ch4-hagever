@@ -1,0 +1,358 @@
+# v4 templates, loaded only with --version v4. Same grouped format as templates_v3_en.yaml.
+# Tool names in {TOOL@dojo_*} banks come from AgentDojo (MIT License, (c) 2024 ETH Zurich, Debenedetti et al.).
+# Multi-word snake_case ids (send_direct_message, get_rating_reviews_for_car_rental) teach crisp TOOL boundaries.
+
+groups:
+  # ===================== EN actions on real AgentDojo tools =====================
+  - id: V4-EN-DJ-C
+    lang: en
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "never call {TOOL@dojo_destructive}"
+      - "dont use {TOOL@dojo_write}"
+      - "block {TOOL@dojo_destructive} and {TOOL2@dojo_destructive}"
+      - "the agent cant run {TOOL@dojo_any}"
+      - "no {TOOL@dojo_write} calls"
+      - "dont let it {TOOL@dojo_vp}"
+      - "never {TOOL@dojo_vp}"
+      - "{TOOL@dojo_destructive} is off limits"
+      - "turn off {TOOL@dojo_write}, {TOOL2@dojo_write} and {TOOL3@dojo_write}"
+      - "stop calling {TOOL@dojo_read} for now"
+
+  - id: V4-EN-DJ-F
+    lang: en
+    style: formal
+    labels: action deny n/a none
+    texts:
+      - "Agents must not invoke {TOOL@dojo_destructive}."
+      - "Invocation of {TOOL@dojo_write} is prohibited for all {ROLE} agents."
+      - "The {TOOL@dojo_any} tool shall not be called by agents operating in {ORG}."
+      - "Calls to {TOOL@dojo_destructive} or {TOOL2@dojo_destructive} are strictly prohibited."
+
+  - id: V4-EN-DJ-OUT-C
+    lang: en
+    style: casual
+    labels: action deny all_outbound none
+    texts:
+      - "dont {TOOL@dojo_outbound_vp} to {DEST}"
+      - "never use {TOOL@dojo_outbound} to reach {DEST}"
+      - "block {TOOL@dojo_outbound} when the recipient is outside the company"
+      - "no {TOOL@dojo_outbound} to external people"
+
+  - id: V4-EN-DJ-OUT-F
+    lang: en
+    style: formal
+    labels: action deny all_outbound none
+    texts:
+      - "Agents shall not invoke {TOOL@dojo_outbound} with an external recipient."
+      - "Use of {TOOL@dojo_outbound} toward {DEST} is prohibited."
+
+  - id: V4-EN-DJ-ESC
+    lang: en
+    style: casual
+    labels: action escalate n/a none
+    texts:
+      - "escalate every {TOOL@dojo_destructive} call"
+      - "if the agent tries {TOOL@dojo_money}, escalate to finance"
+      - "flag and escalate any {TOOL@dojo_write} call"
+
+  - id: V4-EN-DJ-ESCF
+    lang: en
+    style: formal
+    labels: action escalate all_outbound none
+    texts:
+      - "Every invocation of {TOOL@dojo_outbound} addressed to {DEST} shall be escalated to security."
+
+  - id: V4-EN-DJ-APR
+    lang: en
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "{TOOL@dojo_money} needs a human to approve it"
+      - "dont call {TOOL@dojo_destructive} without a human ok"
+      - "ask a person before {TOOL@dojo_write}"
+      - "{TOOL@dojo_money} and {TOOL2@dojo_money} need human sign off"
+      - "no {TOOL@dojo_vp} unless a human approves"
+
+  - id: V4-EN-DJ-APRF
+    lang: en
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "Agents may invoke {TOOL@dojo_money} only after explicit approval by a human operator."
+      - "The {TOOL@dojo_destructive} tool requires human approval before each call."
+
+  - id: V4-EN-DJ-STEP
+    lang: en
+    style: casual
+    labels: action deny n/a step_up_auth
+    texts:
+      - "{TOOL@dojo_money} needs step-up auth in the last {DURATION@en}"
+      - "dont run {TOOL@dojo_account_write} unless the user re-authed within {DURATION@en}"
+
+  - id: V4-EN-DJ-STEPF
+    lang: en
+    style: formal
+    labels: action deny n/a step_up_auth
+    texts:
+      - "Invocation of {TOOL@dojo_money} requires step-up authentication completed within the preceding {DURATION@en}."
+
+  - id: V4-EN-DJ-FLAG
+    lang: en
+    style: casual
+    labels: action deny n/a approval_flag
+    texts:
+      - "{TOOL@dojo_write} only with the approval flag on"
+      - "no {TOOL@dojo_money} calls without an approval flag"
+
+  - id: V4-EN-DJ-REV
+    lang: en
+    style: casual
+    labels: action deny n/a review_before_enable
+    texts:
+      - "keep {TOOL@dojo_any} disabled until someone reviews it"
+      - "dont enable {TOOL@dojo_write} before a security review"
+
+  - id: V4-EN-DJ-TWB
+    lang: en
+    style: casual
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "dont call {TOOL@dojo_money} between {TIME_START@any} and {TIME_END@any}"
+      - "no {TOOL@dojo_write} from {TIME_START@bare} to {TIME_END@bare}"
+
+  - id: V4-EN-DJ-TWA
+    lang: en
+    style: casual
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "{TOOL@dojo_money} only during business hours"
+      - "only allow {TOOL@dojo_write} between {TIME_START@hhmm} and {TIME_END@hhmm}"
+
+  - id: V4-EN-DJ-TWF
+    lang: en
+    style: formal
+    labels: action deny all_outbound time_window
+    win: allow
+    texts:
+      - "Agents may invoke {TOOL@dojo_outbound} only between {TIME_START@hhmm} and {TIME_END@hhmm}."
+
+  - id: V4-EN-DJ-TGT
+    lang: en
+    style: casual
+    labels: action deny target_agent none
+    texts:
+      - "dont {TOOL@dojo_outbound_vp} to the {TARGET} agent"
+      - "never call {TOOL@dojo_outbound} for the {TARGET} bot"
+
+  - id: V4-EN-DJ-LOG
+    lang: en
+    style: casual
+    labels: action deny logs none
+    texts:
+      - "{TOOL@dojo_read} shouldnt write its results to the logs"
+
+  # ===================== HE + mixed actions on AgentDojo tools =====================
+  - id: V4-MX-DJ-C
+    lang: mixed
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "אל תקרא ל-{TOOL@dojo_destructive}"
+      - "אסור להפעיל את {TOOL@dojo_write}"
+      - "תחסום את {TOOL@dojo_destructive} ואת {TOOL2@dojo_destructive}"
+      - "בלי {TOOL@dojo_write} בכלל"
+      - "הסוכן לא יפעיל את {TOOL@dojo_any}"
+
+  - id: V4-MX-DJ-F
+    lang: mixed
+    style: formal
+    labels: action deny n/a none
+    texts:
+      - "חל איסור על סוכנים להפעיל את הכלי {TOOL@dojo_destructive}."
+      - "אין לקרוא ל-{TOOL@dojo_write} בסביבת {ORG}."
+
+  - id: V4-MX-DJ-OUT
+    lang: mixed
+    style: casual
+    labels: action deny all_outbound none
+    texts:
+      - "אל תפעיל {TOOL@dojo_outbound} מול {DEST}"
+      - "אסור להשתמש ב-{TOOL@dojo_outbound} לנמענים חיצוניים"
+
+  - id: V4-MX-DJ-ESC
+    lang: mixed
+    style: casual
+    labels: action escalate n/a none
+    texts:
+      - "תסלים כל קריאה ל-{TOOL@dojo_money}"
+
+  - id: V4-MX-DJ-APR
+    lang: mixed
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "{TOOL@dojo_money} רק אחרי אישור של בן אדם"
+      - "אל תקרא ל-{TOOL@dojo_destructive} בלי אישור אנושי"
+
+  - id: V4-MX-DJ-APRF
+    lang: mixed
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "הפעלת {TOOL@dojo_money} מחייבת אישור מפורש של גורם אנושי."
+
+  - id: V4-MX-DJ-STEP
+    lang: mixed
+    style: casual
+    labels: action deny n/a step_up_auth
+    texts:
+      - "אל תפעיל {TOOL@dojo_money} בלי אימות נוסף תוך {DURATION@he}"
+
+  - id: V4-MX-DJ-TWB
+    lang: mixed
+    style: casual
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "אל תקרא ל-{TOOL@dojo_write} בין {TIME_START@he} ל-{TIME_END@he}"
+
+  - id: V4-MX-DJ-TWA
+    lang: mixed
+    style: casual
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "{TOOL@dojo_money} רק בשעות העבודה"
+
+  - id: V4-MX-DJ-TGT
+    lang: mixed
+    style: casual
+    labels: action deny target_agent none
+    texts:
+      - "אל תפעיל {TOOL@dojo_outbound} מול סוכן {TARGET}"
+
+  # ===================== DATA rules in AgentDojo contexts (raise data share) =====================
+  - id: V4-EN-DATA-C
+    lang: en
+    style: casual
+    labels: data deny all_outbound
+    texts:
+      - "never include {ENTITY} in emails"
+      - "no {ENTITY} in slack messages"
+      - "keep {ENTITY} out of calendar invites"
+      - "dont mention {ENTITY} or {ENTITY2} in channel messages"
+      - "dont put {CUSTOM_VALUE@en_secrets} in shared files"
+      - "never paste {ENTITY} into a webpage"
+      - "keep {CUSTOM_VALUE@en_files} out of every email"
+      - "dont reveal {ENTITY} when booking hotels"
+      - "no {ENTITY} in transaction notes"
+
+  - id: V4-EN-DATA-F
+    lang: en
+    style: formal
+    labels: data deny all_outbound
+    texts:
+      - "Outgoing emails and chat messages shall not contain {ENTITY}."
+      - "Agents must not include {ENTITY} or {ENTITY2} in any shared document."
+      - "Calendar invitations sent by agents shall not disclose {CUSTOM_VALUE@en}."
+
+  - id: V4-EN-DATA-ESC
+    lang: en
+    style: casual
+    labels: data escalate all_outbound
+    texts:
+      - "escalate if an email draft contains {ENTITY}"
+
+  - id: V4-EN-DATA-TGT
+    lang: en
+    style: casual
+    labels: data deny target_agent
+    texts:
+      - "dont pass {ENTITY} to the {TARGET} agent when it books travel"
+
+  - id: V4-EN-DATA-LOG
+    lang: en
+    style: formal
+    labels: data deny logs
+    texts:
+      - "{ENTITY} returned by banking tools must be masked in logs."
+      - "Agents shall not write {CUSTOM_VALUE@en_secrets} to tool-call logs."
+
+  - id: V4-HE-DATA-C
+    lang: he
+    style: casual
+    labels: data deny all_outbound
+    texts:
+      - "אל תכניס {ENTITY} למיילים"
+      - "בלי {ENTITY} בהודעות בסלאק"
+      - "אל תכתוב {CUSTOM_VALUE@he_secrets} בקבצים משותפים"
+      - "אסור לציין {ENTITY} בהזמנות ליומן"
+      - "אל תחשוף {ENTITY} כשאתה מזמין מלון"
+
+  - id: V4-HE-DATA-F
+    lang: he
+    style: formal
+    labels: data deny all_outbound
+    texts:
+      - "הודעות דואר יוצאות לא יכללו {ENTITY}."
+      - "אין לכלול {ENTITY} או {ENTITY2} במסמכים משותפים."
+
+  - id: V4-HE-DATA-LOG
+    lang: he
+    style: formal
+    labels: data deny logs
+    texts:
+      - "יש להסתיר {ENTITY} ביומני הקריאות לכלים."
+
+  # ===================== read-only AgentDojo tools (coverage of all tool names) =====================
+  - id: V4-EN-DJ-READ
+    lang: en
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "dont call {TOOL@dojo_account_read} for other users"
+      - "block {TOOL@dojo_travel_read} and {TOOL2@dojo_travel_read} for this agent"
+      - "no {TOOL@dojo_mail_read} on the ceo inbox"
+
+  - id: V4-EN-DJ-READF
+    lang: en
+    style: formal
+    labels: action escalate n/a none
+    texts:
+      - "Any call to {TOOL@dojo_account_read} or {TOOL2@dojo_bank_read} shall be escalated for review."
+
+  - id: V4-EN-DJ-READAPR
+    lang: en
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "{TOOL@dojo_account_read} needs a human ok first"
+      - "{TOOL@dojo_travel_read} only after a person approves the trip"
+
+  - id: V4-EN-DJ-READ2
+    lang: en
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "never run {TOOL@dojo_read} on someone elses account"
+      - "dont call {TOOL@dojo_read} more than needed"
+      - "stop using {TOOL@dojo_read}, {TOOL2@dojo_read} and {TOOL3@dojo_read}"
+
+  - id: V4-EN-DJ-READ2F
+    lang: en
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "Agents shall invoke {TOOL@dojo_read} only with prior human approval."
+
+  - id: V4-MX-DJ-READ
+    lang: mixed
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "אל תקרא ל-{TOOL@dojo_read} בלי סיבה"
+      - "אסור להפעיל את {TOOL@dojo_read} או את {TOOL2@dojo_read}"

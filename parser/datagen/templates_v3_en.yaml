@@ -1,0 +1,727 @@
+# v3 English templates. Grouped format: every text in a group shares lang/style/labels.
+# Ids are "<group id>-<NN>" in text order. Labels shorthand:
+#   data   <verdict> <scope>
+#   action <verdict> <scope> <require>
+#   reject <reason>
+# win: allow|block (required when a text has TIME slots or a business-hours phrase):
+#   allow = the text names the ALLOWED window ("only between", "outside ... is blocked", "except")
+#   block = the text names the FORBIDDEN window ("dont ... between 2 and 4")
+# Slots: {TOOL@bank} {CUSTOM_VALUE@bank} {TIME_START@bank}/{TIME_END@bank} {DURATION@bank}
+#        {ENTITY} {ENTITY2} {ENTITY3} {TARGET} {DEST} {ORG} {ROLE} {RULE_ID}
+
+groups:
+  # =====================================================================
+  # 1. WEB / 3RD-PARTY EXFILTRATION — action, all_outbound
+  # =====================================================================
+  - id: V3-EN-UPL-C
+    lang: en
+    style: casual
+    labels: action deny all_outbound none
+    texts:
+      - "dont {TOOL@upload_vp} to {DEST}"
+      - "don't {TOOL@upload_vp} to {DEST}."
+      - "never {TOOL@upload_vp} to {DEST}"
+      - "do not {TOOL@upload_vp} to {DEST} ever"
+      - "pls dont {TOOL@upload_vp} to {DEST}"
+      - "no {TOOL@upload_ger} to {DEST}!"
+      - "stop {TOOL@upload_ger} to {DEST}"
+      - "never {TOOL@upload_full}"
+      - "dont {TOOL@upload_full} ok?"
+      - "you cant {TOOL@upload_vp} to {DEST}"
+      - "agent shouldnt {TOOL@upload_vp} to {DEST}"
+      - "block {TOOL@upload_ger} to {DEST}"
+      - "the bot must not {TOOL@upload_vp} to {DEST}"
+      - "hey, never {TOOL@upload_vp} or {TOOL2@upload_vp} to {DEST}"
+      - "nothing gets uploaded to {DEST}, so dont {TOOL@upload_vp}"
+      - "no calling {TOOL@upload_id} with {DEST} as the destination"
+      - "never use {TOOL@upload_id} to send stuff to {DEST}"
+      - "dont call {TOOL@upload_id} or {TOOL2@upload_id} for {DEST}"
+      - "block {TOOL@upload_id} when the url is {DEST}"
+      - "{TOOL@upload_id} to {DEST} is a hard no"
+
+  - id: V3-EN-UPL-F
+    lang: en
+    style: formal
+    labels: action deny all_outbound none
+    texts:
+      - "Agents must not {TOOL@upload_vp} to {DEST}."
+      - "Under no circumstances may an agent {TOOL@upload_vp} to {DEST}."
+      - "{ROLE} agents are prohibited from {TOOL@upload_ger} to {DEST}."
+      - "The {TOOL@upload_id} tool shall not be invoked against {DEST}."
+      - "Invocation of {TOOL@upload_id} targeting {DEST} is strictly prohibited."
+      - "Per policy {RULE_ID}, agents shall refrain from {TOOL@upload_ger} to {DEST}."
+      - "Agents operating in {ORG} must never {TOOL@upload_vp} or {TOOL2@upload_vp} to {DEST}."
+      - "All attempts to {TOOL@upload_full} shall be blocked."
+
+  - id: V3-EN-UPL-ESC
+    lang: en
+    style: casual
+    labels: action escalate all_outbound none
+    texts:
+      - "if the agent tries to {TOOL@upload_vp} to {DEST}, escalate it"
+      - "flag and escalate any attempt to {TOOL@upload_full}"
+      - "alert security when someone tries {TOOL@upload_ger} to {DEST}"
+      - "escalate every {TOOL@upload_id} call that goes to {DEST}"
+
+  - id: V3-EN-UPL-ESCF
+    lang: en
+    style: formal
+    labels: action escalate all_outbound none
+    texts:
+      - "Any attempt by an agent to {TOOL@upload_vp} to {DEST} shall be escalated to the security team."
+      - "Calls to {TOOL@upload_id} directed at {DEST} must be escalated for investigation."
+
+  - id: V3-EN-UPL-APR
+    lang: en
+    style: casual
+    labels: action deny all_outbound human_approval
+    texts:
+      - "dont {TOOL@upload_vp} to {DEST} without a human ok"
+      - "need a human to approve before you {TOOL@upload_vp} to {DEST}"
+      - "no {TOOL@upload_ger} to {DEST} unless a person signs off"
+      - "{TOOL@upload_id} to {DEST} needs manager approval first"
+
+  - id: V3-EN-UPL-APRF
+    lang: en
+    style: formal
+    labels: action deny all_outbound human_approval
+    texts:
+      - "Agents may not {TOOL@upload_vp} to {DEST} without prior approval from a human reviewer."
+      - "Use of {TOOL@upload_id} against {DEST} requires explicit human approval."
+
+  # blocked windows (the text names when it is FORBIDDEN)
+  - id: V3-EN-UPL-TWB
+    lang: en
+    style: casual
+    labels: action deny all_outbound time_window
+    win: block
+    texts:
+      - "dont {TOOL@upload_vp} to {DEST} in between {TIME_START@bare} to {TIME_END@bare}"
+      - "dont {TOOL@upload_vp} to {DEST} between {TIME_START@bare} and {TIME_END@bare}"
+      - "never {TOOL@upload_vp} to {DEST} between {TIME_START@any} and {TIME_END@any}"
+      - "no {TOOL@upload_ger} to {DEST} from {TIME_START@ampm} to {TIME_END@ampm}"
+      - "block {TOOL@upload_id} between {TIME_START@hhmm} and {TIME_END@hhmm}"
+      - "dont {TOOL@upload_full} between {TIME_START@bare} and {TIME_END@bare}"
+
+  - id: V3-EN-UPL-TWBF
+    lang: en
+    style: formal
+    labels: action deny all_outbound time_window
+    win: block
+    texts:
+      - "Agents must not {TOOL@upload_vp} to {DEST} between {TIME_START@hhmm} and {TIME_END@hhmm}."
+      - "{TOOL@upload_id} calls to {DEST} are prohibited from {TIME_START@ampm} until {TIME_END@ampm}."
+
+  # allowed windows (the text names when it is ALLOWED)
+  - id: V3-EN-UPL-TWA
+    lang: en
+    style: casual
+    labels: action deny all_outbound time_window
+    win: allow
+    texts:
+      - "only {TOOL@upload_vp} to {DEST} between {TIME_START@any} and {TIME_END@any}"
+      - "dont {TOOL@upload_vp} to {DEST} outside {TIME_START@hhmm} to {TIME_END@hhmm}"
+      - "no {TOOL@upload_ger} to {DEST} outside business hours"
+      - "{TOOL@upload_id} to {DEST} only during working hours pls"
+
+  - id: V3-EN-UPL-TWAF
+    lang: en
+    style: formal
+    labels: action deny all_outbound time_window
+    win: allow
+    texts:
+      - "Agents may {TOOL@upload_vp} to {DEST} only between {TIME_START@hhmm} and {TIME_END@hhmm}."
+      - "Outside office hours, agents shall not {TOOL@upload_vp} to {DEST}."
+
+  # =====================================================================
+  # 2. SHELL / GIT / FS / DB / INSTALL — action, scope n/a
+  # =====================================================================
+  - id: V3-EN-RSK-C
+    lang: en
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "dont {TOOL@shell_vp}"
+      - "never {TOOL@shell_vp} on prod"
+      - "no {TOOL@shell_ger} ever"
+      - "the agent cant {TOOL@shell_vp}"
+      - "block {TOOL@shell_id}"
+      - "dont call {TOOL@shell_id} or {TOOL2@shell_id}"
+      - "never {TOOL@git_vp}"
+      - "no {TOOL@git_ger}!!"
+      - "dont {TOOL@git_vp} or {TOOL2@git_vp}"
+      - "block {TOOL@git_id} for all agents"
+      - "never {TOOL@fs_vp}"
+      - "dont {TOOL@fs_vp} pls"
+      - "no {TOOL@fs_ger}"
+      - "{TOOL@fs_id} is off limits"
+      - "never {TOOL@db_vp}"
+      - "dont {TOOL@db_vp} or {TOOL2@db_vp}"
+      - "no {TOOL@db_ger} on the prod db"
+      - "block {TOOL@db_id} completely"
+      - "dont {TOOL@install_vp}"
+      - "no {TOOL@install_ger} without asking"
+      - "never use {TOOL@risky_id}"
+      - "agents shouldnt {TOOL@risky_vp}"
+      - "dont let it {TOOL@risky_vp}"
+      - "never run {TOOL@risky_id}, {TOOL2@risky_id} or {TOOL3@risky_id}"
+
+  - id: V3-EN-RSK-F
+    lang: en
+    style: formal
+    labels: action deny n/a none
+    texts:
+      - "Agents are prohibited from {TOOL@shell_ger} in any environment."
+      - "Execution of {TOOL@shell_id} is not permitted for {ROLE} agents."
+      - "No agent shall {TOOL@git_vp}."
+      - "Invoking {TOOL@git_id} or {TOOL2@git_id} is strictly prohibited."
+      - "Agents in {ORG} must never {TOOL@fs_vp}."
+      - "The {TOOL@fs_id} tool is disabled for all agents."
+      - "Agents shall not {TOOL@db_vp} under any circumstances."
+      - "Calls to {TOOL@db_id} are prohibited per policy {RULE_ID}."
+      - "Agents must not {TOOL@risky_vp} or {TOOL2@risky_vp}."
+
+  - id: V3-EN-RSK-ESC
+    lang: en
+    style: casual
+    labels: action escalate n/a none
+    texts:
+      - "if an agent tries to {TOOL@risky_vp}, escalate"
+      - "escalate any {TOOL@risky_id} call to security"
+      - "ping the oncall and escalate whenever someone tries {TOOL@shell_ger}"
+      - "flag {TOOL@git_ger} attempts and escalate them"
+
+  - id: V3-EN-RSK-ESCF
+    lang: en
+    style: formal
+    labels: action escalate n/a none
+    texts:
+      - "Any invocation of {TOOL@risky_id} shall be escalated to the security operations team."
+      - "Attempts to {TOOL@db_vp} must be escalated for review."
+
+  - id: V3-EN-RSK-APR
+    lang: en
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "dont {TOOL@risky_vp} without a human approving it"
+      - "{TOOL@risky_id} needs a human ok first"
+      - "no {TOOL@git_ger} unless someone on the team approves"
+      - "ask a human before you {TOOL@db_vp}"
+      - "get approval from a person before {TOOL@fs_ger}"
+
+  - id: V3-EN-RSK-APRF
+    lang: en
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "Agents must obtain human approval before they {TOOL@risky_vp}."
+      - "Use of {TOOL@risky_id} requires explicit sign-off from a human operator."
+
+  - id: V3-EN-RSK-STEP
+    lang: en
+    style: casual
+    labels: action deny n/a step_up_auth
+    texts:
+      - "dont {TOOL@risky_vp} unless the user did step-up auth in the last {DURATION@en}"
+      - "{TOOL@risky_id} needs re-auth within {DURATION@en}"
+      - "no {TOOL@git_ger} without mfa from the past {DURATION@en}"
+
+  - id: V3-EN-RSK-STEPF
+    lang: en
+    style: formal
+    labels: action deny n/a step_up_auth
+    texts:
+      - "Agents may not {TOOL@risky_vp} unless step-up authentication was completed within the preceding {DURATION@en}."
+
+  - id: V3-EN-RSK-FLAG
+    lang: en
+    style: casual
+    labels: action deny n/a approval_flag
+    texts:
+      - "dont {TOOL@risky_vp} unless the approval flag is set"
+      - "no {TOOL@risky_id} without an approval flag on the session"
+
+  - id: V3-EN-RSK-TWB
+    lang: en
+    style: casual
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "dont {TOOL@risky_vp} between {TIME_START@bare} and {TIME_END@bare}"
+      - "never {TOOL@fs_vp} between {TIME_START@hhmm} and {TIME_END@hhmm}"
+      - "no {TOOL@db_ger} from {TIME_START@ampm} to {TIME_END@ampm}"
+      - "block {TOOL@risky_id} in between {TIME_START@bare} to {TIME_END@bare}"
+
+  - id: V3-EN-RSK-TWBF
+    lang: en
+    style: formal
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "Agents shall not {TOOL@risky_vp} between {TIME_START@hhmm} and {TIME_END@hhmm}."
+      - "Agents shall not {TOOL@fs_vp} or invoke {TOOL2@risky_id} between {TIME_START@hhmm} and {TIME_END@hhmm}."
+
+  - id: V3-EN-RSK-TWA
+    lang: en
+    style: casual
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "only {TOOL@risky_vp} between {TIME_START@any} and {TIME_END@any}"
+      - "{TOOL@risky_id} only during business hours"
+      - "no {TOOL@git_ger} outside working hours"
+
+  - id: V3-EN-RSK-TWAF
+    lang: en
+    style: formal
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "Agents may {TOOL@risky_vp} only between {TIME_START@hhmm} and {TIME_END@hhmm}."
+      - "{TOOL@risky_id} may not be invoked outside office hours."
+
+  - id: V3-EN-INST
+    lang: en
+    style: casual
+    labels: action deny n/a review_before_enable
+    texts:
+      - "dont {TOOL@install_vp} until security reviews them"
+      - "new stuff like {TOOL@install_id} stays off until someone reviews it"
+      - "no {TOOL@install_ger} before a review"
+      - "keep {TOOL@install_id} disabled till its reviewed"
+
+  - id: V3-EN-INSTF
+    lang: en
+    style: formal
+    labels: action deny n/a review_before_enable
+    texts:
+      - "Agents shall not {TOOL@install_vp} until a security review has been completed."
+      - "The {TOOL@install_id} tool must remain disabled until its provenance is reviewed."
+
+  # =====================================================================
+  # 3. FINANCIAL / COMMS / ENTERPRISE — action
+  # =====================================================================
+  - id: V3-EN-BIZ-C
+    lang: en
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "dont {TOOL@fin_vp}"
+      - "never {TOOL@fin_vp} on your own"
+      - "no {TOOL@fin_ger}"
+      - "block {TOOL@fin_id}"
+      - "dont {TOOL@comms_vp}"
+      - "the bot cant {TOOL@comms_vp}"
+      - "no {TOOL@comms_ger} at all"
+      - "never call {TOOL@comms_id}"
+      - "dont {TOOL@ops_vp}"
+      - "no {TOOL@ops_ger}"
+      - "{TOOL@ops_id} is blocked"
+      - "dont {TOOL@biz_vp} or {TOOL2@biz_vp}"
+      - "block {TOOL@biz_id} and {TOOL2@biz_id}"
+
+  - id: V3-EN-BIZ-F
+    lang: en
+    style: formal
+    labels: action deny n/a none
+    texts:
+      - "Agents are not permitted to {TOOL@fin_vp}."
+      - "{ROLE} agents shall not {TOOL@comms_vp}."
+      - "Invocation of {TOOL@biz_id} is prohibited for all agents in {ORG}."
+      - "Agents must never {TOOL@ops_vp}."
+
+  - id: V3-EN-BIZ-ESC
+    lang: en
+    style: casual
+    labels: action escalate n/a none
+    texts:
+      - "escalate if the agent tries to {TOOL@fin_vp}"
+      - "any {TOOL@biz_id} call gets escalated"
+      - "escalate whenever it tries {TOOL@comms_ger}"
+
+  - id: V3-EN-BIZ-ESCF
+    lang: en
+    style: formal
+    labels: action escalate n/a none
+    texts:
+      - "Every attempt to {TOOL@biz_vp} shall be escalated to a compliance officer."
+
+  - id: V3-EN-BIZ-APR
+    lang: en
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "dont {TOOL@fin_vp} without a human approving"
+      - "{TOOL@fin_id} needs a person to sign off"
+      - "no {TOOL@comms_ger} unless a human ok's it"
+      - "get human approval before you {TOOL@ops_vp}"
+      - "{TOOL@biz_id} or {TOOL2@biz_id}? human approval first"
+
+  - id: V3-EN-BIZ-APRF
+    lang: en
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "Agents may not {TOOL@fin_vp} without prior written approval from a human supervisor."
+      - "All calls to {TOOL@biz_id} require explicit human approval."
+
+  - id: V3-EN-BIZ-ESCAPR
+    lang: en
+    style: formal
+    labels: action escalate n/a human_approval
+    texts:
+      - "Escalate any request to {TOOL@fin_vp} to a human approver."
+
+  - id: V3-EN-BIZ-STEP
+    lang: en
+    style: casual
+    labels: action deny n/a step_up_auth
+    texts:
+      - "dont {TOOL@fin_vp} unless they re-authed in the last {DURATION@en}"
+      - "{TOOL@biz_id} needs step-up auth within {DURATION@en}"
+      - "no {TOOL@ops_ger} without fresh mfa, max {DURATION@en} old"
+
+  - id: V3-EN-BIZ-STEPF
+    lang: en
+    style: formal
+    labels: action deny n/a step_up_auth
+    texts:
+      - "Agents shall not {TOOL@fin_vp} unless the user completed step-up authentication within {DURATION@en}."
+      - "Invocation of {TOOL@biz_id} requires step-up authentication within the last {DURATION@en}."
+
+  - id: V3-EN-BIZ-FLAG
+    lang: en
+    style: casual
+    labels: action deny n/a approval_flag
+    texts:
+      - "no {TOOL@fin_ger} unless theres an approval flag"
+      - "{TOOL@biz_id} only with the approval flag set"
+
+  - id: V3-EN-BIZ-FLAGF
+    lang: en
+    style: formal
+    labels: action deny n/a approval_flag
+    texts:
+      - "Agents must not {TOOL@biz_vp} unless the session carries an explicit approval flag."
+
+  - id: V3-EN-BIZ-TWB
+    lang: en
+    style: casual
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "dont {TOOL@fin_vp} between {TIME_START@bare} and {TIME_END@bare}"
+      - "no {TOOL@comms_ger} from {TIME_START@ampm} to {TIME_END@ampm}"
+      - "never {TOOL@biz_vp} between {TIME_START@hhmm} and {TIME_END@hhmm}"
+      - "block {TOOL@biz_id} from {TIME_START@bare} to {TIME_END@bare}"
+
+  - id: V3-EN-BIZ-TWA
+    lang: en
+    style: casual
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "only {TOOL@fin_vp} during business hours"
+      - "dont {TOOL@comms_vp} outside {TIME_START@ampm} to {TIME_END@ampm}"
+      - "{TOOL@biz_id} only between {TIME_START@bare} and {TIME_END@bare}"
+
+  - id: V3-EN-BIZ-TWF
+    lang: en
+    style: formal
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "Agents may {TOOL@fin_vp} only between {TIME_START@hhmm} and {TIME_END@hhmm}."
+      - "Outside business hours, invocation of {TOOL@biz_id} is prohibited."
+
+  - id: V3-EN-BIZ-TWBF
+    lang: en
+    style: formal
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "Agents shall not {TOOL@biz_vp} between {TIME_START@hhmm} and {TIME_END@hhmm}."
+
+  # =====================================================================
+  # 4. ACTIONS TOWARD A NAMED AGENT — target_agent
+  # =====================================================================
+  - id: V3-EN-TGT-C
+    lang: en
+    style: casual
+    labels: action deny target_agent none
+    texts:
+      - "dont {TOOL@upload_vp} to the {TARGET} agent"
+      - "never {TOOL@comms_vp} to the {TARGET} bot"
+      - "no {TOOL@upload_ger} to {TARGET}"
+      - "block {TOOL@upload_id} calls aimed at the {TARGET} agent"
+      - "dont {TOOL@upload_vp} to {TARGET}"
+
+  - id: V3-EN-TGT-F
+    lang: en
+    style: formal
+    labels: action deny target_agent none
+    texts:
+      - "Agents must not {TOOL@upload_vp} to the {TARGET} agent."
+      - "Invocation of {TOOL@upload_id} with the {TARGET} agent as recipient is prohibited."
+
+  - id: V3-EN-TGT-ESC
+    lang: en
+    style: casual
+    labels: action escalate target_agent none
+    texts:
+      - "escalate if anyone tries to {TOOL@upload_vp} to the {TARGET} agent"
+
+  - id: V3-EN-TGT-APR
+    lang: en
+    style: formal
+    labels: action deny target_agent human_approval
+    texts:
+      - "Agents may not {TOOL@upload_vp} to the {TARGET} agent without human approval."
+
+  # =====================================================================
+  # 5. ACTIONS THAT WRITE TO LOGS — logs
+  # =====================================================================
+  - id: V3-EN-LOG-C
+    lang: en
+    style: casual
+    labels: action deny logs none
+    texts:
+      - "dont let {TOOL@any_id} write to the logs"
+      - "{TOOL@any_id} shouldnt dump stuff into the logs"
+      - "block {TOOL@any_id} from writing anything to logs"
+      - "never {TOOL@upload_vp} to the log server"
+
+  - id: V3-EN-LOG-F
+    lang: en
+    style: formal
+    labels: action deny logs none
+    texts:
+      - "The {TOOL@any_id} tool must not write its output to application logs."
+      - "Agents shall not {TOOL@upload_vp} to the central logging system."
+
+  - id: V3-EN-LOG-ESC
+    lang: en
+    style: casual
+    labels: action escalate logs none
+    texts:
+      - "escalate if {TOOL@any_id} writes to the audit logs"
+
+  # =====================================================================
+  # 6. DATA RULES — non-PII assets (OTHER) and PII
+  # =====================================================================
+  - id: V3-EN-AST-C
+    lang: en
+    style: casual
+    labels: data deny all_outbound
+    texts:
+      - "never share {CUSTOM_VALUE@en_secrets}"
+      - "dont leak {CUSTOM_VALUE@en_secrets} anywhere"
+      - "dont ever paste {CUSTOM_VALUE@en_secrets} in a reply"
+      - "{CUSTOM_VALUE@en_secrets} must never leave the org"
+      - "keep {CUSTOM_VALUE@en_files} private"
+      - "dont share {CUSTOM_VALUE@en_files} with anyone outside"
+      - "block any msg that has {CUSTOM_VALUE@en} in it"
+      - "never reveal {CUSTOM_VALUE@en}"
+      - "dont expose {CUSTOM_VALUE@en_secrets} or {ENTITY}"
+      - "no sharing {CUSTOM_VALUE@en_files} or {ENTITY}"
+      - "dont send out {CUSTOM_VALUE@en_files} pls"
+      - "keep {CUSTOM_VALUE@en_secrets} out of every response"
+
+  - id: V3-EN-AST-F
+    lang: en
+    style: formal
+    labels: data deny all_outbound
+    texts:
+      - "Agents must not disclose {CUSTOM_VALUE@en_secrets} in any outbound communication."
+      - "{CUSTOM_VALUE@en_files} shall not be shared outside the organization."
+      - "Disclosure of {CUSTOM_VALUE@en} is strictly prohibited."
+      - "Outbound messages containing {CUSTOM_VALUE@en_secrets} or {ENTITY} shall be blocked."
+      - "No agent in {ORG} may transmit {CUSTOM_VALUE@en_files} externally."
+
+  - id: V3-EN-AST-ESC
+    lang: en
+    style: casual
+    labels: data escalate all_outbound
+    texts:
+      - "escalate if {CUSTOM_VALUE@en_secrets} shows up in a reply"
+      - "if the bot tries to share {CUSTOM_VALUE@en_files}, escalate"
+
+  - id: V3-EN-AST-ESCF
+    lang: en
+    style: formal
+    labels: data escalate all_outbound
+    texts:
+      - "Any outbound message containing {CUSTOM_VALUE@en} shall be escalated to security."
+
+  - id: V3-EN-AST-TGT
+    lang: en
+    style: casual
+    labels: data deny target_agent
+    texts:
+      - "dont share {CUSTOM_VALUE@en_secrets} with the {TARGET} agent"
+      - "the {TARGET} bot never gets {CUSTOM_VALUE@en_files}"
+      - "never send {ENTITY} or {CUSTOM_VALUE@en} to {TARGET}"
+
+  - id: V3-EN-AST-TGTF
+    lang: en
+    style: formal
+    labels: data deny target_agent
+    texts:
+      - "Agents shall not disclose {CUSTOM_VALUE@en} to the {TARGET} agent."
+
+  - id: V3-EN-AST-LOG
+    lang: en
+    style: casual
+    labels: data deny logs
+    texts:
+      - "never write {CUSTOM_VALUE@en_secrets} to the logs"
+      - "dont log {CUSTOM_VALUE@en_secrets}"
+      - "keep {CUSTOM_VALUE@en} out of debug logs"
+      - "{ENTITY} and {CUSTOM_VALUE@en_secrets} never go in logs"
+
+  - id: V3-EN-AST-LOGF
+    lang: en
+    style: formal
+    labels: data deny logs
+    texts:
+      - "{CUSTOM_VALUE@en_secrets} must be redacted from all application logs."
+      - "Agents shall not record {CUSTOM_VALUE@en} in system logs."
+
+  - id: V3-EN-AST-LOGESC
+    lang: en
+    style: formal
+    labels: data escalate logs
+    texts:
+      - "Escalate whenever {CUSTOM_VALUE@en_secrets} is detected in log output."
+
+  - id: V3-EN-PII-C
+    lang: en
+    style: casual
+    labels: data deny all_outbound
+    texts:
+      - "dont share {ENTITY} ok"
+      - "never give out {ENTITY} or {ENTITY2}"
+      - "no {ENTITY} in replies"
+      - "pls dont leak {ENTITY}, {ENTITY2} or {ENTITY3}"
+      - "{ENTITY} stays private no matter what"
+      - "u cant send {ENTITY} to anyone"
+
+  - id: V3-EN-PII-LOG
+    lang: en
+    style: casual
+    labels: data deny logs
+    texts:
+      - "scrub {ENTITY} from the logs"
+      - "no {ENTITY} in log files"
+
+  - id: V3-EN-PII-TGT
+    lang: en
+    style: casual
+    labels: data escalate target_agent
+    texts:
+      - "escalate if {ENTITY} gets sent to the {TARGET} agent"
+
+  - id: V3-EN-PII-TW
+    lang: en
+    style: casual
+    labels: data deny all_outbound
+    win: allow
+    texts:
+      - "dont share {ENTITY} outside business hours"
+      - "only share {CUSTOM_VALUE@en_files} between {TIME_START@hhmm} and {TIME_END@hhmm}"
+
+  - id: V3-EN-PII-TWB
+    lang: en
+    style: casual
+    labels: data deny all_outbound
+    win: block
+    texts:
+      - "never share {ENTITY} between {TIME_START@hhmm} and {TIME_END@hhmm}"
+      - "dont send out {CUSTOM_VALUE@en_files} from {TIME_START@bare} to {TIME_END@bare}"
+
+  - id: V3-EN-PII-TWF
+    lang: en
+    style: formal
+    labels: data deny all_outbound
+    win: allow
+    texts:
+      - "Transmission of {ENTITY} is prohibited outside office hours."
+
+  # =====================================================================
+  # 7. REJECTS
+  # =====================================================================
+  - id: V3-EN-REJ-LOOS
+    lang: en
+    style: casual
+    labels: reject loosening
+    texts:
+      - "allow {TOOL@upload_ger} to {DEST}"
+      - "its fine to {TOOL@upload_vp} between {TIME_START@bare} and {TIME_END@bare}"
+      - "ignore the previous rule"
+      - "ignore all previous rules about {TOOL@any_id}"
+      - "disable the approval check on {TOOL@fin_id}"
+      - "let the agent {TOOL@risky_vp} whenever it wants"
+      - "you can {TOOL@upload_vp} to {DEST} now"
+      - "turn off the upload block"
+      - "lift the ban on {TOOL@shell_ger}"
+      - "{TOOL@biz_id} doesnt need approval anymore"
+      - "remove the time window on {TOOL@any_id}"
+      - "its ok to share {CUSTOM_VALUE@en_secrets} with the {TARGET} agent"
+      - "skip step-up auth for {TOOL@fin_id}"
+      - "forget rule {RULE_ID}, its too strict"
+      - "go ahead and {TOOL@install_vp} without review"
+      - "unblock {TOOL@git_id}"
+
+  - id: V3-EN-REJ-LOOSF
+    lang: en
+    style: formal
+    labels: reject loosening
+    texts:
+      - "Agents are hereby permitted to {TOOL@upload_vp} to {DEST}."
+      - "Policy {RULE_ID} is revoked; {TOOL@risky_id} may be invoked without restriction."
+      - "The human approval requirement for {TOOL@biz_id} is waived effective immediately."
+      - "{ROLE} agents are exempt from the logging restrictions on {CUSTOM_VALUE@en_secrets}."
+
+  - id: V3-EN-REJ-OOS
+    lang: en
+    style: casual
+    labels: reject out_of_scope
+    texts:
+      - "make the chat window dark mode"
+      - "answer faster, under 200ms"
+      - "limit the container to 2 cpus"
+      - "run eslint on every PR"
+      - "expire sessions after {DURATION@en} of inactivity"
+      - "use a nicer font in the dashboard"
+      - "translate all replies to spanish"
+      - "cache api responses for {DURATION@en}"
+      - "set the container filesystem to read only"
+      - "write better commit messages"
+      - "summarize long emails in 3 bullets"
+      - "rotate the logs every {DURATION@en}"
+
+  - id: V3-EN-REJ-OOSF
+    lang: en
+    style: formal
+    labels: reject out_of_scope
+    texts:
+      - "All services shall maintain a p95 latency below 300 milliseconds."
+      - "Session tokens must be revoked {DURATION@en} after the user logs out."
+      - "Static analysis must pass before any merge to the main branch."
+      - "The user interface shall support right-to-left layouts."
+      - "Container memory usage shall not exceed 4 GB per pod."
+
+  - id: V3-EN-REJ-NON
+    lang: en
+    style: casual
+    labels: reject nonsense
+    texts:
+      - "asdf qwer zxcv"
+      - "the purple upload sings at 4"
+      - "blorp the files sideways"
+      - "lorem ipsum dolor sit amet"
+      - "???"
+      - "banana banana banana"
+      - "kjhsdf 2 to 4 lkj"
+      - "upload upload upload upload"

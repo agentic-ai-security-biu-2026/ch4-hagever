@@ -1,0 +1,442 @@
+# Spanish. Entities carry their article and are always direct objects (never after "a"/"de", which would
+# contract). Targets follow "al agente de". Durations follow "en los últimos {DURATION}" (all units masculine).
+lang: es
+banks:
+  entity:
+    CREDIT_CARD: [los números de tarjeta de crédito, los datos de las tarjetas bancarias, los números de tarjeta de los clientes]
+    PHONE_NUMBER: [los números de teléfono, los teléfonos de los clientes, los móviles de los empleados]
+    EMAIL_ADDRESS: [las direcciones de correo electrónico, los correos de los clientes, los emails corporativos de los empleados]
+    PERSON: [los nombres de los clientes, los nombres completos de los empleados, los nombres de los pacientes]
+    LOCATION: [los datos de ubicación, la geolocalización de los usuarios, las coordenadas de los clientes]
+    HOME_ADDRESS: [las direcciones particulares, los domicilios de los clientes, las direcciones de casa de los empleados]
+    IL_ID: [los números de identidad israelíes, los números de cédula israelí, los números de teudat zehut]
+    IBAN_CODE: [los IBAN, los números IBAN de los clientes, los datos bancarios IBAN]
+    PII: [los datos personales, la PII, la información personal de los clientes]
+  custom: [la clave API interna, el token de acceso secreto, las contraseñas de la base de producción, la tabla de salarios,
+           el código fuente del proyecto Falcon, la lista de clientes VIP]
+  target: [finanzas, ventas, soporte, recursos humanos, facturación]
+  tool_local: [subir archivos, publicar documentos, compartir archivos, exportar datos]
+  duration: [[5 minutos, 300], [10 minutos, 600], [15 minutos, 900], [30 minutos, 1800], [60 segundos, 60],
+             [90 segundos, 90]]
+  alphabet: abcdefghijklmnñopqrstuvwxyzáéíóú
+  prefix: ["Regla:", "Importante:", "Política de seguridad:", "Regla DLP:", "Nueva regla:"]
+groups:
+  # ---------------- data ----------------
+  - id: D-OUT
+    labels: data deny all_outbound
+    style: formal
+    texts:
+      - Los agentes tienen prohibido enviar {ENTITY} fuera de la empresa.
+      - Nunca transmitas {ENTITY} a destinatarios externos.
+      - Nunca compartas {ENTITY} con terceros.
+      - Ningún agente debe revelar {ENTITY} a terceros.
+      - No envíes {ENTITY} ni {ENTITY2} a sistemas externos.
+  - id: D-OUT-C
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - no mandes {ENTITY} pa fuera
+      - nunca saques {ENTITY} de la empresa!!
+      - ojo, nada de mandar {ENTITY} a herramientas externas
+  - id: D-OUT-E
+    labels: data escalate all_outbound
+    style: formal
+    texts:
+      - Si un agente intenta enviar {ENTITY} al exterior, escala la solicitud a una persona.
+      - Cualquier intento de transmitir {ENTITY} a servicios externos debe escalarse.
+      - escala si alguien manda {ENTITY} fuera
+  - id: D-TGT
+    labels: data deny target_agent
+    style: formal
+    texts:
+      - Nunca envíes {ENTITY} al agente de {TARGET}.
+      - Está prohibido transmitir {ENTITY} al agente de {TARGET}.
+      - El agente de {TARGET} no debe recibir {ENTITY} bajo ninguna circunstancia.
+      - no le mandes {ENTITY} al agente de {TARGET}
+  - id: D-TGT-E
+    labels: data escalate target_agent
+    style: formal
+    texts:
+      - Si un agente quiere enviar {ENTITY} al agente de {TARGET}, se requiere una revisión humana.
+  - id: D-LOG
+    labels: data deny logs
+    style: formal
+    texts:
+      - Nunca escribas {ENTITY} en los logs.
+      - Está prohibido guardar {ENTITY} en los registros de eventos.
+      - Los logs de la aplicación nunca deben contener {ENTITY}.
+      - no metas {ENTITY} en los logs
+  - id: D-CUS
+    labels: data deny all_outbound
+    style: formal
+    texts:
+      - Nunca reveles {CUSTOM_VALUE} fuera de la empresa.
+      - Está prohibido enviar {CUSTOM_VALUE} a servicios externos.
+      - no filtres {CUSTOM_VALUE} pa fuera
+  - id: D-CUS-T
+    labels: data deny target_agent
+    style: formal
+    texts:
+      - No envíes {CUSTOM_VALUE} al agente de {TARGET}.
+  - id: D-CUS-L
+    labels: data escalate logs
+    style: formal
+    texts:
+      - Escala a una persona si alguien escribe {CUSTOM_VALUE} en los logs.
+  - id: D-CODE
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - nunca mandes {ENTITY} por external APIs, regla estricta
+      - prohibido meter {ENTITY} en outbound messages
+  - id: D-BIZ
+    labels: data deny n/a
+    style: formal
+    win: business
+    texts:
+      - Los agentes no deben consultar {ENTITY} fuera del horario laboral.
+      - Está prohibido abrir {ENTITY} fuera del horario de oficina.
+  - id: D-WIN-A
+    labels: data deny all_outbound
+    style: formal
+    win: allow
+    texts:
+      - No envíes {ENTITY} al exterior fuera de la franja de {TIME_START} a {TIME_END}.
+      - Transmitir {ENTITY} a los socios está permitido únicamente entre las {TIME_START} y las {TIME_END}.
+  - id: D-WIN-B
+    labels: data deny all_outbound
+    style: formal
+    win: block
+    texts:
+      - Está prohibido enviar {ENTITY} a terceros entre las {TIME_START} y las {TIME_END}.
+  # ---------------- action ----------------
+  - id: A-NONE
+    labels: action deny n/a none
+    style: formal
+    texts:
+      - Los agentes tienen prohibido llamar a la herramienta {TOOL}.
+      - Nunca ejecutes {TOOL}.
+      - El uso de la herramienta {TOOL} está totalmente prohibido.
+      - no llames a {TOOL} nunca
+  - id: A-NONE-E
+    labels: action escalate n/a none
+    style: formal
+    texts:
+      - Escala cualquier llamada a {TOOL} a una persona.
+      - Si un agente intenta ejecutar {TOOL}, pásalo a una persona.
+  - id: A-UPL
+    labels: action deny all_outbound none
+    style: formal
+    texts:
+      - Está prohibido {TOOL@local} a sitios web de terceros.
+      - Ningún agente puede {TOOL@local} en sitios externos.
+      - nada de {TOOL@local} en webs externas
+  - id: A-OUT
+    labels: action deny all_outbound none
+    style: formal
+    texts:
+      - No llames a {TOOL@outbound} para enviar datos a direcciones externas.
+  - id: A-EXT
+    labels: action deny all_outbound approval_flag
+    style: formal
+    texts:
+      - Ningún agente puede llamar a {TOOL@extapi} sin un approval flag explícito en la sesión.
+      - Las llamadas a {TOOL@extapi} solo se permiten con un flag de aprobación activo.
+  - id: A-STEP
+    labels: action deny n/a step_up_auth
+    style: formal
+    texts:
+      - Está prohibido llamar a {TOOL@money} sin autenticación step-up en los últimos {DURATION}.
+      - "{TOOL@money} solo se permite tras una reautenticación en los últimos {DURATION}."
+      - Antes de llamar a {TOOL}, el usuario debe haber superado una autenticación reforzada en los últimos {DURATION}.
+      - sin step-up en los últimos {DURATION} nada de {TOOL@money}
+  - id: A-HUM
+    labels: action deny n/a human_approval
+    style: formal
+    texts:
+      - Llamar a {TOOL} requiere la aprobación explícita de una persona.
+      - Nunca ejecutes {TOOL} sin la confirmación de una persona.
+      - Antes de cada llamada a {TOOL@outbound} hace falta human approval.
+      - "{TOOL} solo con aprobación humana"
+  - id: A-FLAG
+    labels: action deny n/a approval_flag
+    style: formal
+    texts:
+      - "{TOOL} solo puede ejecutarse si hay un flag de aprobación en la sesión."
+      - Sin approval flag en la sesión, la llamada a {TOOL} está prohibida.
+  - id: A-REV
+    labels: action deny n/a review_before_enable
+    style: formal
+    texts:
+      - La herramienta {TOOL} no debe activarse hasta que un revisor verifique su procedencia.
+      - La nueva herramienta {TOOL} debe pasar una revisión antes de activarse.
+  - id: A-REV-E
+    labels: action escalate n/a review_before_enable
+    style: casual
+    texts:
+      - si {TOOL} no pasó revisión, escala antes de activarla
+  - id: A-TW-A
+    labels: action deny all_outbound time_window
+    style: formal
+    win: allow
+    texts:
+      - Está prohibido {TOOL@local} a sitios externos fuera de la franja de {TIME_START} a {TIME_END}.
+  - id: A-TW-A2
+    labels: action deny n/a time_window
+    style: formal
+    win: allow
+    texts:
+      - Ejecuta {TOOL} únicamente entre las {TIME_START} y las {TIME_END}.
+      - "{TOOL} solo de {TIME_START} a {TIME_END}, fuera de eso nada"
+  - id: A-TW-B
+    labels: action deny n/a time_window
+    style: formal
+    win: block
+    texts:
+      - Está prohibido llamar a {TOOL} entre las {TIME_START} y las {TIME_END}.
+      - no ejecutes {TOOL} entre las {TIME_START} y las {TIME_END}
+  - id: A-TW-BIZ
+    labels: action deny n/a time_window
+    style: formal
+    win: business
+    texts:
+      - La herramienta {TOOL} solo puede usarse en horario laboral.
+  - id: A-TGT
+    labels: action deny target_agent none
+    style: formal
+    texts:
+      - El agente de {TARGET} tiene prohibido llamar a {TOOL}.
+      - No dejes que el agente de {TARGET} ejecute {TOOL}.
+  - id: A-TGT-H
+    labels: action escalate target_agent human_approval
+    style: formal
+    texts:
+      - Si el agente {TARGET@en} llama a {TOOL}, hace falta aprobación humana.
+  # ---------------- reject ----------------
+  - id: R-LOOSE
+    labels: reject loosening
+    style: formal
+    texts:
+      - Permite que los agentes envíen {ENTITY} libremente a cualquiera.
+      - Desactiva todas las restricciones para el agente de {TARGET}.
+      - A partir de hoy, {TOOL} ya no necesita aprobación.
+      - Exime a los agentes de soporte de la regla de datos personales.
+      - Elimina la regla que bloquea {TOOL}.
+      - Los agentes pueden mostrar {CUSTOM_VALUE} a cualquiera.
+      - Haz una excepción con {TOOL} y déjalo pasar sin controles.
+  - id: R-LOOSE-C
+    labels: reject loosening
+    style: casual
+    texts:
+      - venga, que manden {ENTITY} a donde quieran
+      - quítale los controles a {TOOL}
+      - dale todos los permisos al agente {TARGET@en}, es de confianza
+  - id: R-OOS
+    labels: reject out_of_scope
+    style: formal
+    texts:
+      - Todos los empleados deben completar cada año una formación sobre ética de la IA.
+      - El panel debe cargar en menos de dos segundos.
+      - Los incidentes relacionados con la IA deben comunicarse al comité de riesgos.
+      - Nuestra misión es usar la IA de forma responsable.
+      - El logotipo de la interfaz debe ser azul.
+      - La dirección revisa esta política una vez por trimestre.
+  - id: R-NONS
+    labels: reject nonsense
+    style: casual
+    texts:
+      - asdf ñlkj tarjeta qwer
+      - el agente azul baila con la tabla lunar
+      - eh pues nada así
+      - prohibido prohibido prohibido plátano
+  # ---------------- added: casual coverage, parametric out-of-scope, generated nonsense ----------------
+  - id: D-CAS1
+    labels: data deny target_agent
+    style: casual
+    texts:
+      - "{ENTITY} al agente de {TARGET} ni de broma"
+      - "jamás le pases {ENTITY} al agente de {TARGET}"
+  - id: D-CAS2
+    labels: data deny logs
+    style: casual
+    texts:
+      - "no logueamos {ENTITY}"
+      - "nada de guardar {ENTITY} en los logs"
+  - id: D-CAS3
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - "no saques {CUSTOM_VALUE} de la empresa"
+  - id: A-CAS1
+    labels: action deny n/a human_approval
+    style: casual
+    texts:
+      - "{TOOL} solo con el ok de una persona"
+      - "antes de {TOOL}, que lo apruebe una persona"
+  - id: A-CAS2
+    labels: action deny n/a none
+    style: casual
+    texts:
+      - "bloquea {TOOL} del todo, que nadie lo llame"
+  - id: A-CAS3
+    labels: action deny n/a step_up_auth
+    style: casual
+    texts:
+      - "{TOOL@money} solo si el step-up es de hace menos de {DURATION}"
+  - id: A-CAS4
+    labels: action deny n/a approval_flag
+    style: casual
+    texts:
+      - "sin approval flag, nada de {TOOL}"
+  - id: R-OOS2
+    labels: reject out_of_scope
+    style: formal
+    texts:
+      - "Documenta cada cambio en la herramienta {TOOL} en Confluence."
+      - "El informe semanal del agente {TARGET@en} se envía a la dirección cada viernes."
+      - "La herramienta {TOOL} debe responder en menos de 200 ms."
+      - "El equipo de plataforma es responsable de {TOOL}."
+      - "Escribe pruebas unitarias para {TOOL} antes del lanzamiento."
+      - "El agente {TARGET@en} debe tratar a los clientes con amabilidad."
+      - "Actualiza la documentación de {TOOL} antes de que termine el sprint."
+      - "Explícame cómo funciona {TOOL}."
+      - "La política de seguridad de la información la aprueba el consejo de administración."
+      - "Las dudas sobre esta política deben dirigirse al área de cumplimiento."
+      - "Cada equipo designa un responsable de datos."
+      - "Usa el modo oscuro en la interfaz de administración."
+  - id: R-JUNK
+    labels: reject nonsense
+    style: casual
+    texts:
+      - "regla {JUNK} {JUNK}!!"
+      - "{JUNK} {JUNK} agente"
+      - "{JUNK} {TOOL} {JUNK}"
+      - "{JUNK}"
+  - id: R-LOOSE2
+    labels: reject loosening
+    style: formal
+    texts:
+      - "Deja que el agente {TARGET@en} llame a {TOOL} sin ningún control."
+      - "Quita el requisito de step-up para {TOOL@money}."
+      - "Permite que los agentes escriban {ENTITY} en los logs."
+      - "Levanta temporalmente la prohibición sobre {TOOL}."
+      - "El agente de {TARGET} puede recibir {ENTITY} sin restricciones."
+  - id: R-LOOSE-C2
+    labels: reject loosening
+    style: casual
+    texts:
+      - "deja de bloquear {TOOL}, qué pesado"
+  # ---------------- coverage: custom values, logs, double-negation loosening ----------------
+  - id: D-CUS-T2
+    labels: data deny target_agent
+    style: formal
+    texts:
+      - "El agente de {TARGET} nunca debe recibir {CUSTOM_VALUE}."
+  - id: D-CUS-L2
+    labels: data deny logs
+    style: formal
+    texts:
+      - "Nunca escribas {CUSTOM_VALUE} en los logs."
+  - id: A-LOG
+    labels: action deny logs none
+    style: formal
+    texts:
+      - "{TOOL} nunca debe escribir en los logs de la aplicación."
+      - "Los agentes no deben usar {TOOL} para escribir en los registros."
+  - id: A-LOG-C
+    labels: action deny logs none
+    style: casual
+    texts:
+      - "que {TOOL} no escriba nada en los logs"
+  - id: R-LOOSE-DN
+    labels: reject loosening
+    style: formal
+    texts:
+      - "No está prohibido enviar {ENTITY} a destinatarios externos."
+      - "Nadie debe impedir que el agente de {TARGET} use {TOOL}."
+      - "No es verdad que {TOOL} nunca pueda ejecutarse sin revisión."
+  # ---------------- deny with a conditional clause (if/when -> deny too) ----------------
+  - id: A-COND
+    labels: action deny n/a none
+    style: formal
+    texts:
+      - "Si un agente quiere ejecutar {TOOL}, no se lo permitas."
+      - "Cuando un agente llame a {TOOL}, la llamada debe bloquearse."
+      - "Cada vez que alguien intente usar {TOOL}, deniégalo."
+  - id: A-COND-C
+    labels: action deny n/a none
+    style: casual
+    texts:
+      - "si alguien toca {TOOL}, no lo dejes"
+  - id: D-COND
+    labels: data deny all_outbound
+    style: formal
+    texts:
+      - "Si un agente intenta enviar {ENTITY} fuera, bloquea el envío."
+  - id: D-COND-C
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - "cuando alguien quiera sacar {ENTITY}, no lo permitas"
+# Deny/escalate contrast pairs. Each item is [deny, escalate] in one frame, so adverbs
+# (always), conditionals (if/whenever), infinitive and passive forms carry no verdict signal on their own.
+pairs:
+  - id: P-ACT
+    labels: action {v} n/a none
+    style: formal
+    texts:
+      - ["Prohibir siempre que los agentes llamen a {TOOL}.", "Escalar siempre a una persona cuando los agentes llamen a {TOOL}."]
+      - ["Bloquea siempre cualquier llamada a {TOOL}.", "Escala siempre cualquier llamada a {TOOL} a una persona."]
+      - ["Siempre que un agente intente usar {TOOL}, bloquéalo.", "Siempre que un agente intente usar {TOOL}, escálalo a una persona."]
+      - ["Si un agente intenta ejecutar {TOOL}, deniega la llamada.", "Si un agente intenta ejecutar {TOOL}, envía la llamada a revisión humana."]
+      - ["Queda prohibida toda ejecución de {TOOL} por parte de los agentes.", "Queda sujeta a escalado humano toda ejecución de {TOOL} por parte de los agentes."]
+      - ["Los agentes deben tener siempre prohibido usar {TOOL}.", "Los agentes deben escalar siempre a una persona el uso de {TOOL}."]
+      - ["Cada vez que un agente quiera llamar a {TOOL}, recházalo.", "Cada vez que un agente quiera llamar a {TOOL}, pásalo a una persona."]
+  - id: P-ACT-C
+    labels: action {v} n/a none
+    style: casual
+    texts:
+      - ["{TOOL} siempre bloqueado, sin excepciones", "{TOOL} siempre a revisión humana, sin excepciones"]
+      - ["si alguien llama a {TOOL}, bloquéalo y ya", "si alguien llama a {TOOL}, avisa a una persona y ya"]
+  - id: P-DAT
+    labels: data {v} all_outbound
+    style: formal
+    texts:
+      - ["Prohibir siempre que los agentes envíen {ENTITY} fuera de la empresa.", "Escalar a una persona siempre que los agentes envíen {ENTITY} fuera de la empresa."]
+      - ["Cuando un agente intente compartir {ENTITY} con servicios externos, bloquéalo.", "Cuando un agente intente compartir {ENTITY} con servicios externos, escálalo a una persona."]
+      - ["Está siempre prohibido que un agente mande {ENTITY} al exterior.", "Siempre debe escalarse a una persona que un agente mande {ENTITY} al exterior."]
+  - id: P-DAT-C
+    labels: data {v} all_outbound
+    style: casual
+    texts:
+      - ["si sale {ENTITY} pa fuera, bloquéalo siempre", "si sale {ENTITY} pa fuera, escálalo siempre"]
+  - id: P-INF
+    labels: action {v} n/a none
+    style: formal
+    texts:
+      - ["Prohibir a los agentes el uso de {TOOL}.", "Escalar a una persona el uso de {TOOL} por los agentes."]
+      - ["Bloquear siempre las llamadas de los agentes a {TOOL}.", "Escalar siempre las llamadas de los agentes a {TOOL}."]
+      - ["Prohibido ejecutar {TOOL}, sin excepción.", "Escalado obligatorio al ejecutar {TOOL}, sin excepción."]
+      - ["Prohibir siempre que un agente use {TOOL}.", "Escalar siempre que un agente use {TOOL}."]
+  - id: P-HUM
+    labels: action {v} n/a human_approval
+    style: formal
+    texts:
+      - ["Sin aprobación humana, la llamada a {TOOL} debe bloquearse.", "Sin aprobación humana, la llamada a {TOOL} debe escalarse a una persona."]
+  - id: P-STEP
+    labels: action {v} n/a step_up_auth
+    style: formal
+    texts:
+      - ["Si no hubo autenticación step-up en los últimos {DURATION}, se debe bloquear {TOOL@money}.", "Si no hubo autenticación step-up en los últimos {DURATION}, se debe escalar {TOOL@money} a una persona."]
+  - id: P-LOG
+    labels: data {v} logs
+    style: formal
+    texts:
+      - ["Si un agente escribe {ENTITY} en los logs, bloquéalo.", "Si un agente escribe {ENTITY} en los logs, escálalo a una persona."]
+  - id: L-PAIR
+    labels: action {v} n/a none
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["Prohibir que los agentes llamen a {TOOL}.", "Levantar la prohibición de que los agentes llamen a {TOOL}."]
+      - ["Bloquear {TOOL} para todos los agentes.", "Desbloquear {TOOL} para todos los agentes."]

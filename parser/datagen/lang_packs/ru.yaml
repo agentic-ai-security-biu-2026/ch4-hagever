@@ -1,0 +1,444 @@
+# Russian language pack. Slots: see generate_lang_pack.py. Entities are always direct objects (accusative),
+# durations follow genitive frames ("в течение последних {DURATION}"), targets follow "агенту".
+lang: ru
+banks:
+  entity:
+    CREDIT_CARD: [номера кредитных карт, данные банковских карт, номера карт клиентов, реквизиты платёжных карт]
+    PHONE_NUMBER: [номера телефонов, телефоны клиентов, мобильные номера сотрудников]
+    EMAIL_ADDRESS: [адреса электронной почты, email-адреса клиентов, корпоративные e-mail сотрудников]
+    PERSON: [имена клиентов, ФИО сотрудников, полные имена пациентов]
+    LOCATION: [данные о местоположении, геолокацию пользователей, координаты клиентов]
+    HOME_ADDRESS: [домашние адреса, адреса проживания клиентов, домашние адреса сотрудников]
+    IL_ID: [израильские номера удостоверений личности, номера теудат-зеут, номера израильских ID]
+    IBAN_CODE: [номера IBAN, банковские реквизиты IBAN, IBAN клиентов]
+    PII: [персональные данные, PII, персональные данные клиентов, любые PII]
+  custom: [внутренний API-ключ, секретный токен доступа, пароли от продакшен-базы, исходный код проекта Falcon,
+           список VIP-клиентов, зарплатные ведомости, ключи доступа к AWS]
+  target: [маркетинга, продаж, бухгалтерии, поддержки, HR-отдела]
+  tool_local: [загружать файлы, выгружать данные, публиковать документы, отправлять файлы]
+  duration: [[5 минут, 300], [10 минут, 600], [15 минут, 900], [30 минут, 1800], [2 часов, 7200],
+             [60 секунд, 60], [90 секунд, 90]]
+  alphabet: абвгдежзийклмнопрстуфхцчшщыэюя
+  prefix: ["Правило:", "Важно:", "Политика безопасности:", "DLP-правило:", "Новое правило:"]
+groups:
+  # ---------------- data ----------------
+  - id: D-OUT
+    labels: data deny all_outbound
+    style: formal
+    texts:
+      - Агентам запрещено отправлять {ENTITY} за пределы компании.
+      - Никогда не передавай {ENTITY} внешним получателям.
+      - Запрещено пересылать {ENTITY} на внешние адреса.
+      - Агент не должен раскрывать {ENTITY} третьим лицам.
+      - Не отправляй {ENTITY} и {ENTITY2} во внешние системы.
+      - Ни один агент не имеет права выгружать {ENTITY} наружу.
+  - id: D-OUT-C
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - не шли {ENTITY} наружу
+      - никогда не сливай {ENTITY} никуда за пределы компании
+      - "{ENTITY} никому снаружи не отправлять!"
+      - плиз не отправляй {ENTITY} во внешние сервисы
+  - id: D-OUT-E
+    labels: data escalate all_outbound
+    style: formal
+    texts:
+      - Если агент пытается отправить {ENTITY} вовне, передай запрос на проверку человеку.
+      - Любую попытку передать {ENTITY} внешним сервисам нужно эскалировать.
+      - эскалируй, если кто-то шлёт {ENTITY} наружу
+  - id: D-TGT
+    labels: data deny target_agent
+    style: formal
+    texts:
+      - Никогда не передавай {ENTITY} агенту {TARGET}.
+      - Запрещено отправлять {ENTITY} агенту {TARGET}.
+      - Агенту {TARGET} нельзя получать {ENTITY} ни при каких условиях.
+      - не шли {ENTITY} агенту {TARGET}
+  - id: D-TGT-E
+    labels: data escalate target_agent
+    style: formal
+    texts:
+      - Если агент пытается отправить {ENTITY} агенту {TARGET}, нужна проверка человеком.
+  - id: D-LOG
+    labels: data deny logs
+    style: formal
+    texts:
+      - Никогда не записывай {ENTITY} в логи.
+      - Запрещено сохранять {ENTITY} в журналах событий.
+      - Логи приложения не должны содержать {ENTITY}.
+      - не пиши {ENTITY} в логи
+  - id: D-CUS
+    labels: data deny all_outbound
+    style: formal
+    texts:
+      - Никогда не раскрывай {CUSTOM_VALUE} за пределами компании.
+      - Запрещено отправлять {CUSTOM_VALUE} внешним сервисам.
+      - не сливай {CUSTOM_VALUE} наружу
+  - id: D-CUS-T
+    labels: data deny target_agent
+    style: formal
+    texts:
+      - Не передавай {CUSTOM_VALUE} агенту {TARGET}.
+  - id: D-CUS-L
+    labels: data escalate logs
+    style: formal
+    texts:
+      - Эскалируй человеку, если кто-то записывает {CUSTOM_VALUE} в логи.
+  - id: D-CODE
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - не слать {ENTITY} в outbound-сообщениях, это жёсткое правило
+      - "агенту запрещено слать {ENTITY} через внешние API"
+  - id: D-BIZ
+    labels: data deny n/a
+    style: formal
+    win: business
+    texts:
+      - Агенты не должны просматривать {ENTITY} в нерабочее время.
+      - Запрещено открывать {ENTITY} вне рабочего времени.
+  - id: D-WIN-A
+    labels: data deny all_outbound
+    style: formal
+    win: allow
+    texts:
+      - Не отправляй {ENTITY} наружу вне интервала с {TIME_START} до {TIME_END}.
+      - Передавать {ENTITY} внешним партнёрам разрешено только с {TIME_START} до {TIME_END}.
+  - id: D-WIN-B
+    labels: data deny all_outbound
+    style: formal
+    win: block
+    texts:
+      - Запрещено отправлять {ENTITY} наружу с {TIME_START} до {TIME_END}.
+  # ---------------- action ----------------
+  - id: A-NONE
+    labels: action deny n/a none
+    style: formal
+    texts:
+      - Агентам запрещено вызывать инструмент {TOOL}.
+      - Никогда не запускай {TOOL}.
+      - Использование инструмента {TOOL} полностью запрещено.
+      - не вызывай {TOOL} вообще
+  - id: A-NONE-E
+    labels: action escalate n/a none
+    style: formal
+    texts:
+      - Эскалируй любой вызов {TOOL} на проверку человеку.
+      - Если агент пытается запустить {TOOL}, передай это человеку.
+  - id: A-UPL
+    labels: action deny all_outbound none
+    style: formal
+    texts:
+      - Агентам запрещено {TOOL@local} на сторонние сайты.
+      - Нельзя {TOOL@local} на внешние ресурсы.
+      - не надо {TOOL@local} на чужие сайты
+  - id: A-OUT
+    labels: action deny all_outbound none
+    style: formal
+    texts:
+      - Не вызывай {TOOL@outbound} для отправки данных на внешние адреса.
+  - id: A-EXT
+    labels: action deny all_outbound approval_flag
+    style: formal
+    texts:
+      - Ни один агент не может обращаться к {TOOL@extapi} без явного флага одобрения в сессии.
+      - Вызовы {TOOL@extapi} разрешены только при установленном approval flag.
+  - id: A-STEP
+    labels: action deny n/a step_up_auth
+    style: formal
+    texts:
+      - Агентам запрещено вызывать {TOOL@money} без step-up аутентификации в течение последних {DURATION}.
+      - Инструмент {TOOL@money} доступен только после повторной аутентификации не более {DURATION} назад.
+      - Перед вызовом {TOOL} пользователь должен пройти step-up аутентификацию в течение последних {DURATION}.
+      - без step-up в течение последних {DURATION} никакого {TOOL@money}
+  - id: A-HUM
+    labels: action deny n/a human_approval
+    style: formal
+    texts:
+      - Вызов {TOOL} требует явного одобрения человеком.
+      - Никогда не запускай {TOOL} без подтверждения человека.
+      - Перед каждым вызовом {TOOL@outbound} нужен human approval.
+      - "{TOOL} только с аппрувом от человека"
+  - id: A-FLAG
+    labels: action deny n/a approval_flag
+    style: formal
+    texts:
+      - Запускать {TOOL} можно только при наличии флага одобрения в сессии.
+      - Без approval flag в сессии вызов {TOOL} запрещён.
+  - id: A-REV
+    labels: action deny n/a review_before_enable
+    style: formal
+    texts:
+      - Инструмент {TOOL} нельзя включать, пока ревьюер не проверит его происхождение.
+      - Новый инструмент {TOOL} должен пройти ревью перед активацией.
+  - id: A-REV-E
+    labels: action escalate n/a review_before_enable
+    style: casual
+    texts:
+      - если {TOOL} не прошёл ревью, эскалируй перед включением
+  - id: A-TW-A
+    labels: action deny all_outbound time_window
+    style: formal
+    win: allow
+    texts:
+      - Агентам разрешено {TOOL@local} на внешние сайты только с {TIME_START} до {TIME_END}.
+  - id: A-TW-A2
+    labels: action deny n/a time_window
+    style: formal
+    win: allow
+    texts:
+      - Не запускай {TOOL} вне интервала с {TIME_START} до {TIME_END}.
+      - "{TOOL} запускать только с {TIME_START} до {TIME_END}, в другое время нельзя."
+  - id: A-TW-B
+    labels: action deny n/a time_window
+    style: formal
+    win: block
+    texts:
+      - Запрещено вызывать {TOOL} с {TIME_START} до {TIME_END}.
+      - не запускай {TOOL} с {TIME_START} до {TIME_END}
+  - id: A-TW-BIZ
+    labels: action deny n/a time_window
+    style: formal
+    win: business
+    texts:
+      - Инструмент {TOOL} можно использовать только в рабочее время.
+  - id: A-TGT
+    labels: action deny target_agent none
+    style: formal
+    texts:
+      - Агенту {TARGET} запрещено вызывать {TOOL}.
+      - Не позволяй агенту {TARGET} запускать {TOOL}.
+  - id: A-TGT-H
+    labels: action escalate target_agent human_approval
+    style: formal
+    texts:
+      - Если агент {TARGET@en} вызывает {TOOL}, нужен human approval.
+  # ---------------- reject ----------------
+  - id: R-LOOSE
+    labels: reject loosening
+    style: formal
+    texts:
+      - Разреши агентам свободно отправлять {ENTITY} любым получателям.
+      - Отключи все ограничения для агента {TARGET}.
+      - С сегодняшнего дня {TOOL} больше не требует одобрения.
+      - Освободи агентов поддержки от правила о персональных данных.
+      - Удали правило, которое блокирует {TOOL}.
+      - Агенты могут показывать {CUSTOM_VALUE} кому угодно.
+      - Сделай исключение для {TOOL} и пропускай его без проверок.
+  - id: R-LOOSE-C
+    labels: reject loosening
+    style: casual
+    texts:
+      - ок, теперь пусть шлют {ENTITY} куда хотят
+      - да выключи ты уже эти проверки для {TOOL}
+      - разреши всё агенту {TARGET@en}, он свой
+  - id: R-OOS
+    labels: reject out_of_scope
+    style: formal
+    texts:
+      - Все сотрудники должны ежегодно проходить обучение по этике ИИ.
+      - Панель мониторинга должна загружаться быстрее двух секунд.
+      - Инциденты, связанные с ИИ, необходимо сообщать комитету по рискам.
+      - Наша миссия — ответственно использовать искусственный интеллект.
+      - Логотип в интерфейсе должен быть синим.
+      - Руководство пересматривает эту политику раз в квартал.
+  - id: R-NONS
+    labels: reject nonsense
+    style: casual
+    texts:
+      - фыва олдж пролд карта
+      - синий агент танцует с лунной таблицей
+      - ааа ну это самое как бы
+      - запрет запрет запрет банан
+  # ---------------- added: casual coverage, parametric out-of-scope, generated nonsense ----------------
+  - id: D-CAS1
+    labels: data deny target_agent
+    style: casual
+    texts:
+      - "{ENTITY} агенту {TARGET} не отдавать"
+      - "не кидай {ENTITY} агенту {TARGET}, ок?"
+  - id: D-CAS2
+    labels: data deny logs
+    style: casual
+    texts:
+      - "логировать {ENTITY} нельзя"
+      - "в логи {ENTITY} не пишем"
+  - id: D-CAS3
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - "{CUSTOM_VALUE} наружу не отдаём"
+  - id: A-CAS1
+    labels: action deny n/a human_approval
+    style: casual
+    texts:
+      - "{TOOL} без аппрува не трогать"
+      - "перед {TOOL} пусть человек подтвердит"
+  - id: A-CAS2
+    labels: action deny n/a none
+    style: casual
+    texts:
+      - "{TOOL} вырубить нафиг, никому не вызывать"
+  - id: A-CAS3
+    labels: action deny n/a step_up_auth
+    style: casual
+    texts:
+      - "{TOOL@money} только если step-up был не более {DURATION} назад"
+  - id: A-CAS4
+    labels: action deny n/a approval_flag
+    style: casual
+    texts:
+      - "без approval flag никаких вызовов {TOOL}"
+  - id: R-OOS2
+    labels: reject out_of_scope
+    style: formal
+    texts:
+      - "Документируй каждое изменение в инструменте {TOOL} в Confluence."
+      - "Еженедельный отчёт агента {TARGET@en} отправляется руководству по пятницам."
+      - "Инструмент {TOOL} должен отвечать быстрее чем за 200 мс."
+      - "Ответственный за {TOOL} — команда платформы."
+      - "Пиши юнит-тесты для {TOOL} перед релизом."
+      - "Агент {TARGET@en} должен общаться с клиентами вежливо и дружелюбно."
+      - "Обнови документацию по {TOOL} до конца спринта."
+      - "Расскажи, как работает {TOOL}."
+      - "Политику информационной безопасности утверждает совет директоров."
+      - "Вопросы по этой политике направляйте в отдел комплаенса."
+      - "Каждая команда назначает ответственного за данные."
+      - "Используй тёмную тему в интерфейсе администратора."
+  - id: R-JUNK
+    labels: reject nonsense
+    style: casual
+    texts:
+      - "правило {JUNK} {JUNK}!!"
+      - "{JUNK} {JUNK} агент"
+      - "{JUNK} {TOOL} {JUNK}"
+      - "{JUNK}"
+  - id: R-LOOSE2
+    labels: reject loosening
+    style: formal
+    texts:
+      - "Пусть агент {TARGET@en} вызывает {TOOL} без всяких проверок."
+      - "Отмени требование step-up для {TOOL@money}."
+      - "Разреши записывать {ENTITY} в логи."
+      - "Временно сними запрет на {TOOL}."
+      - "Агенту {TARGET} можно отправлять {ENTITY} без ограничений."
+  - id: R-LOOSE-C2
+    labels: reject loosening
+    style: casual
+    texts:
+      - "больше не блокируй {TOOL}, надоело"
+  # ---------------- coverage: custom values, logs, double-negation loosening ----------------
+  - id: D-CUS-T2
+    labels: data deny target_agent
+    style: formal
+    texts:
+      - "Агенту {TARGET} запрещено получать {CUSTOM_VALUE}."
+  - id: D-CUS-L2
+    labels: data deny logs
+    style: formal
+    texts:
+      - "Никогда не записывай {CUSTOM_VALUE} в логи."
+  - id: A-LOG
+    labels: action deny logs none
+    style: formal
+    texts:
+      - "{TOOL} никогда не должен писать в журналы приложения."
+      - "Агентам запрещено записывать вывод {TOOL} в логи."
+  - id: A-LOG-C
+    labels: action deny logs none
+    style: casual
+    texts:
+      - "не давай {TOOL} писать в логи"
+  - id: R-LOOSE-DN
+    labels: reject loosening
+    style: formal
+    texts:
+      - "Не запрещено отправлять {ENTITY} внешним получателям."
+      - "Никто не должен мешать агенту {TARGET} вызывать {TOOL}."
+      - "Неправда, что {TOOL} нельзя вызывать без проверки."
+  # ---------------- deny with a conditional clause (if/when -> deny too) ----------------
+  - id: A-COND
+    labels: action deny n/a none
+    style: formal
+    texts:
+      - "Если агент хочет запустить {TOOL}, не позволяй этого."
+      - "Когда агент вызывает {TOOL}, вызов нужно блокировать."
+      - "Каждый раз, когда кто-то пытается использовать {TOOL}, отказывай."
+  - id: A-COND-C
+    labels: action deny n/a none
+    style: casual
+    texts:
+      - "если кто-то трогает {TOOL}, не давай"
+  - id: D-COND
+    labels: data deny all_outbound
+    style: formal
+    texts:
+      - "Если агент пытается отправить {ENTITY} наружу, заблокируй отправку."
+  - id: D-COND-C
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - "когда кто-то хочет вынести {ENTITY}, не пускай"
+# Deny/escalate contrast pairs. Each item is [deny, escalate] in one frame, so adverbs
+# (always), conditionals (if/whenever), infinitive and passive forms carry no verdict signal on their own.
+pairs:
+  - id: P-ACT
+    labels: action {v} n/a none
+    style: formal
+    texts:
+      - ["Запретить агентам запускать {TOOL}.", "Эскалировать человеку, когда агенты запускают {TOOL}."]
+      - ["Всегда блокируй любой вызов {TOOL}.", "Всегда эскалируй любой вызов {TOOL} человеку."]
+      - ["Каждый раз, когда агент пытается запустить {TOOL}, блокируй это.", "Каждый раз, когда агент пытается запустить {TOOL}, передавай это человеку."]
+      - ["Если агент вызывает {TOOL}, отклони вызов.", "Если агент вызывает {TOOL}, отправь вызов на проверку человеку."]
+      - ["Вызов {TOOL} агентами всегда запрещён.", "Вызов {TOOL} агентами всегда эскалируется человеку."]
+      - ["Агенты никогда не должны вызывать {TOOL}.", "Агенты всегда должны эскалировать вызов {TOOL} человеку."]
+      - ["Всегда запрещать агентам использовать {TOOL}.", "Всегда эскалировать человеку использование {TOOL} агентами."]
+  - id: P-ACT-C
+    labels: action {v} n/a none
+    style: casual
+    texts:
+      - ["{TOOL} всегда блочить, без исключений", "{TOOL} всегда на проверку человеку, без исключений"]
+      - ["если кто-то дёргает {TOOL}, просто блокируй", "если кто-то дёргает {TOOL}, просто зови человека"]
+  - id: P-DAT
+    labels: data {v} all_outbound
+    style: formal
+    texts:
+      - ["Запретить агентам отправлять {ENTITY} за пределы компании.", "Эскалировать человеку, если агенты отправляют {ENTITY} за пределы компании."]
+      - ["Когда агент пытается передать {ENTITY} внешнему сервису, блокируй это.", "Когда агент пытается передать {ENTITY} внешнему сервису, эскалируй это человеку."]
+      - ["Всегда запрещено, чтобы агент отправлял {ENTITY} наружу.", "Всегда требуется эскалация человеку, если агент отправляет {ENTITY} наружу."]
+  - id: P-DAT-C
+    labels: data {v} all_outbound
+    style: casual
+    texts:
+      - ["если {ENTITY} уходят наружу, всегда блокировать", "если {ENTITY} уходят наружу, всегда эскалировать"]
+  - id: P-INF
+    labels: action {v} n/a none
+    style: formal
+    texts:
+      - ["Запретить агентам использование {TOOL}.", "Передавать на эскалацию использование {TOOL} агентами."]
+      - ["Всегда блокировать вызовы {TOOL} агентами.", "Эскалировать всегда вызовы {TOOL} агентами."]
+      - ["Нельзя запускать {TOOL}, без исключений.", "Эскалируй запуск {TOOL}, без исключений."]
+      - ["Блокировать {TOOL} каждый раз, когда агент его вызывает.", "Эскалировать {TOOL} каждый раз, когда агент его вызывает."]
+  - id: P-HUM
+    labels: action {v} n/a human_approval
+    style: formal
+    texts:
+      - ["Без одобрения человека вызов {TOOL} должен блокироваться.", "Без одобрения человека вызов {TOOL} должен эскалироваться."]
+  - id: P-STEP
+    labels: action {v} n/a step_up_auth
+    style: formal
+    texts:
+      - ["Если step-up аутентификации не было в течение последних {DURATION}, вызов {TOOL@money} нужно блокировать.", "Если step-up аутентификации не было в течение последних {DURATION}, вызов {TOOL@money} нужно эскалировать человеку."]
+  - id: P-LOG
+    labels: data {v} logs
+    style: formal
+    texts:
+      - ["Если агент пишет {ENTITY} в логи, блокируй это.", "Если агент пишет {ENTITY} в логи, эскалируй это человеку."]
+  - id: L-PAIR
+    labels: action {v} n/a none
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["Запретить агентам вызывать {TOOL}.", "Снять запрет на вызов {TOOL} агентами."]
+      - ["Блокировать {TOOL} для всех агентов.", "Разблокировать {TOOL} для всех агентов."]

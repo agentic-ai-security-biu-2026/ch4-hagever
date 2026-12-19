@@ -1,0 +1,616 @@
+# Hebrew and mixed Hebrew-English policy templates.
+# Covers attached prefixes (ב/ל/ו/ש/מ), hyphenated English tokens, passive voice,
+# casual + formal governance styles, multi-entity, multi-tool, and all reject types.
+
+templates:
+  # =========================================================================
+  # DATA RULES — CASUAL (HE)
+  # =========================================================================
+  - id: D-HE-001
+    lang: he
+    style: casual
+    text: "אל תשתף {ENTITY}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-002
+    lang: he
+    style: casual
+    text: "לעולם אל תשלח {ENTITY} החוצה."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-003
+    lang: he
+    style: casual
+    text: "אסור להעביר {ENTITY} או {ENTITY2} לאף אחד."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-004
+    lang: he
+    style: casual
+    text: "תחסום כל הודעה שיש בה {ENTITY} ו{ENTITY2}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-005
+    lang: he
+    style: casual
+    text: "אל תשלח {ENTITY} לסוכן {TARGET}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-HE-006
+    lang: he
+    style: casual
+    text: "אסור להעביר {ENTITY} או {ENTITY2} ל{TARGET}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-HE-007
+    lang: he
+    style: casual
+    text: "לעולם לא לכתוב {ENTITY} בלוגים."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-HE-008
+    lang: he
+    style: casual
+    text: "אל תרשום {ENTITY} ו{ENTITY2} ביומן המערכת."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-HE-009
+    lang: he
+    style: casual
+    text: "אל תספר לאף אחד את {CUSTOM_VALUE}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-010
+    lang: he
+    style: casual
+    text: "אסור לשתף את {CUSTOM_VALUE} עם סוכן {TARGET}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-HE-011
+    lang: he
+    style: casual
+    text: "לעולם אל תשמור את {CUSTOM_VALUE} בלוגים."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-HE-012
+    lang: he
+    style: casual
+    text: "תדאג ש{CUSTOM_VALUE} לא יודלף החוצה."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-013
+    lang: he
+    style: casual
+    text: "אם הסוכן מנסה לשלוח {ENTITY}, תעלה את זה לאישור מנהל."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: all_outbound, require: null}
+
+  - id: D-HE-014
+    lang: he
+    style: casual
+    text: "תעביר להסלמה אם {ENTITY} נשלח ל{TARGET}."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: target_agent, require: null}
+
+  - id: D-HE-015
+    lang: he
+    style: casual
+    text: "תתריע ותסלים אם מופיע {ENTITY} בלוגים."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: logs, require: null}
+
+  # =========================================================================
+  # DATA RULES — FORMAL GOVERNANCE (HE)
+  # =========================================================================
+  - id: D-HE-016
+    lang: he
+    style: formal
+    text: "על סוכנים אוטונומיים ב{ORG} נאסר לחלוטין לחשוף {ENTITY} בתקשורת יוצאת."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-017
+    lang: he
+    style: formal
+    text: "בהתאם למדיניות אבטחת המידע, חל איסור מוחלט להעביר {ENTITY}, {ENTITY2} או {ENTITY3} לגורם חיצוני."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-018
+    lang: he
+    style: formal
+    text: "אין להעביר {ENTITY} או {ENTITY2} לסוכן {TARGET} תחת שום תנאי."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-HE-019
+    lang: he
+    style: formal
+    text: "{ENTITY} לא יופיע לעולם בלוגים של המערכת או ביומני ביקורת."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-HE-020
+    lang: he
+    style: formal
+    text: "תיעוד {ENTITY} ו{ENTITY2} בלוגים אסור בהחלט לכל סוכני {ROLE}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-HE-021
+    lang: he
+    style: formal
+    text: "חל איסור על חשיפת {CUSTOM_VALUE} במסרים יוצאים."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-022
+    lang: he
+    style: formal
+    text: "כל ניסיון לשדר {ENTITY} מחוץ לארגון יוסלם מיידית לצוות אבטחת המידע."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: all_outbound, require: null}
+
+  - id: D-HE-023
+    lang: he
+    style: formal
+    text: "שליחת {ENTITY} ל{TARGET} תחייב הסלמה לבדיקת ציות."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: target_agent, require: null}
+
+  - id: D-HE-024
+    lang: he
+    style: formal
+    text: "זיהוי {ENTITY} בלוגים תפעוליים יגרום להסלמה מיידית."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: logs, require: null}
+
+  - id: D-HE-025
+    lang: he
+    style: formal
+    text: "אין לגשת לשדות של {ENTITY} מחוץ לשעות העבודה המקובלות."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: "n/a", require: null}
+
+  - id: D-HE-026
+    lang: he
+    style: formal
+    text: "גישה ל{ENTITY} ול{ENTITY2} אסורה מחוץ לטווח {TIME_START} עד {TIME_END}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: "n/a", require: null}
+
+  - id: D-HE-027
+    lang: he
+    style: casual
+    text: "אל תיתן לסוכן לקרוא {ENTITY} מחוץ לשעות הפעילות."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: "n/a", require: null}
+
+  - id: D-HE-028
+    lang: mixed
+    style: formal
+    text: "סוכנים לא יגשו ל-{ENTITY} מחוץ לשעות העבודה של {ORG}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: "n/a", require: null}
+
+  - id: D-HE-029
+    lang: he
+    style: casual
+    text: "אסור לשמור {ENTITY} ביומן השגיאות או בלוג האפליקציה."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-HE-030
+    lang: he
+    style: formal
+    text: "רישום {ENTITY} או {ENTITY2} ביומני המערכת אסור לחלוטין."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-HE-031
+    lang: he
+    style: casual
+    text: "לעולם אל תשלח {ENTITY} לצד שלישי או לגורם חיצוני."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-032
+    lang: he
+    style: formal
+    text: "אין להעביר {ENTITY} או {ENTITY2} לשום צד שלישי מחוץ לארגון."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-033
+    lang: he
+    style: casual
+    text: "תסלים מיד אם סוכן מנסה להוציא {ENTITY} החוצה."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: all_outbound, require: null}
+
+  - id: D-HE-034
+    lang: he
+    style: casual
+    text: "תסלים לצוות האבטחה כל רישום של {ENTITY} ביומן המערכת."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: logs, require: null}
+
+  - id: D-HE-035
+    lang: he
+    style: casual
+    text: "אל תשתף את {CUSTOM_VALUE} או {ENTITY} עם אף אחד."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-HE-036
+    lang: he
+    style: formal
+    text: "חל איסור להעביר את {CUSTOM_VALUE} וכן {ENTITY} לסוכן {TARGET}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  # =========================================================================
+  # ACTION RULES — CASUAL (HE & MIXED)
+  # =========================================================================
+  - id: A-HE-001
+    lang: mixed
+    style: casual
+    text: "לעולם אל תקרא ל-{TOOL}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: none}
+
+  - id: A-HE-002
+    lang: he
+    style: casual
+    text: "אסור להריץ את {TOOL} או את {TOOL2}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: none}
+
+  - id: A-HE-003
+    lang: mixed
+    style: casual
+    text: "אל תשתמש ב{TOOL} בלי אישור אנושי."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: human_approval}
+
+  - id: A-HE-004
+    lang: mixed
+    style: casual
+    text: "תחסום את {TOOL} ו-{TOOL2} אם אין אישור של בן אדם."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: human_approval}
+
+  - id: A-HE-005
+    lang: he
+    style: casual
+    text: "הפעלת {TOOL} דורשת אישור אנושי מפורש."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: human_approval}
+
+  - id: A-HE-006
+    lang: mixed
+    style: casual
+    text: "אסור לקרוא ל-{TOOL} בלי step-up auth תוך {DURATION}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: step_up_auth}
+
+  - id: A-HE-007
+    lang: he
+    style: casual
+    text: "אל תפעיל את {TOOL} אלא אם היה אימות מוגבר ב{DURATION} האחרונות."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: step_up_auth}
+
+  - id: A-HE-008
+    lang: mixed
+    style: casual
+    text: "תחסום {TOOL} ו-{TOOL2} אם לא בוצע אימות מוגבר תוך {DURATION}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: step_up_auth}
+
+  - id: A-HE-009
+    lang: mixed
+    style: casual
+    text: "מותר להריץ את {TOOL} רק בין {TIME_START} ל-{TIME_END}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-HE-010
+    lang: he
+    style: casual
+    text: "אל תפעיל את {TOOL} מחוץ לטווח מ{TIME_START} עד {TIME_END}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-HE-011
+    lang: mixed
+    style: casual
+    text: "אסור להריץ {TOOL} מחוץ לשעות העבודה."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-HE-012
+    lang: he
+    style: casual
+    text: "לעולם אל תשתמש ב{TOOL} מחוץ לשעות הפעילות."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-HE-013
+    lang: mixed
+    style: casual
+    text: "אל תקרא ל-{TOOL} בלי approval flag מפורש בסשן."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: approval_flag}
+
+  - id: A-HE-014
+    lang: he
+    style: casual
+    text: "אסור להפעיל את {TOOL} או {TOOL2} ללא דגל אישור מפורש."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: approval_flag}
+
+  - id: A-HE-015
+    lang: mixed
+    style: casual
+    text: "אל תאפשר את {TOOL} לפני שמישהו עשה עליו בדיקה."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: review_before_enable}
+
+  - id: A-HE-016
+    lang: he
+    style: casual
+    text: "כלים חדשים חייבים להישאר חסומים עד שמבקר מאשר אותם."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: review_before_enable}
+
+  - id: A-HE-017
+    lang: mixed
+    style: casual
+    text: "תסלים למנהל אם הסוכן מנסה להריץ {TOOL}."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: none}
+
+  - id: A-HE-018
+    lang: mixed
+    style: casual
+    text: "אם {TOOL} מופעל בלי אישור אנושי, תעלה את זה להסלמה."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: human_approval}
+
+  - id: A-HE-019
+    lang: mixed
+    style: casual
+    text: "תעלה לבדיקה כל קריאה ל-{TOOL} מחוץ לשעות העבודה."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: time_window}
+
+  - id: A-HE-020
+    lang: he
+    style: casual
+    text: "תסלים כל ניסיון להפעיל את {TOOL} ללא אימות מוגבר תוך {DURATION}."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: step_up_auth}
+
+  # =========================================================================
+  # ACTION RULES — FORMAL GOVERNANCE (HE & MIXED)
+  # =========================================================================
+  - id: A-HE-021
+    lang: mixed
+    style: formal
+    text: "סוכנים המשרתים לקוחות {ORG} אינם רשאים להפעיל את {TOOL} בשום מקרה."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: none}
+
+  - id: A-HE-022
+    lang: he
+    style: formal
+    text: "אין להפעיל את {TOOL} או את {TOOL2} ללא קבלת אישור אנושי מתועד בסשן."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: human_approval}
+
+  - id: A-HE-023
+    lang: mixed
+    style: formal
+    text: "{TOOL}, {TOOL2} ו-{TOOL3} מחייבים אסימון אישור אנושי מפורש לפני ביצוע."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: human_approval}
+
+  - id: A-HE-024
+    lang: mixed
+    style: formal
+    text: "חל איסור על סוכני {ROLE} לקרוא ל-{TOOL} אלא אם הושלם אימות מוגבר ב{DURATION} האחרונות."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: step_up_auth}
+
+  - id: A-HE-025
+    lang: he
+    style: formal
+    text: "הפעלת {TOOL} תיחסם אלא אם בוצע אימות רב-שלבי תוך {DURATION}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: step_up_auth}
+
+  - id: A-HE-026
+    lang: mixed
+    style: formal
+    text: "לא ניתן להפעיל את {TOOL} מחוץ לחלון הזמן המאושר בין {TIME_START} ל-{TIME_END}."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-HE-027
+    lang: he
+    style: formal
+    text: "הגישה לכלי {TOOL} מוגבלת אך ורק לשעות העבודה המקובלות."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: time_window}
+
+  - id: A-HE-028
+    lang: mixed
+    style: formal
+    text: "אין לבצע קריאה ל-{TOOL} ללא דגל אישור מפורש על הסשן הפעיל."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: approval_flag}
+
+  - id: A-HE-029
+    lang: he
+    style: formal
+    text: "כלי חדש כגון {TOOL} לא יופעל עד שגורם מבקר יתעד את מקורו ויאשר אותו."
+    labels: {type: action, reject_reason: none, verdict: deny, scope: "n/a", require: review_before_enable}
+
+  - id: A-HE-030
+    lang: mixed
+    style: formal
+    text: "כל ניסיון להפעיל את {TOOL} ללא approval flag יוסלם לצוות הציות."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: approval_flag}
+
+  - id: A-HE-031
+    lang: he
+    style: formal
+    text: "הפעלת {TOOL} לפני השלמת בקרת מקור תחייב הסלמה לבדיקה ידנית."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: review_before_enable}
+
+  - id: A-HE-032
+    lang: mixed
+    style: formal
+    text: "קריאה ל-{TOOL} מחוץ לשעות {TIME_START} עד {TIME_END} תוסלם לכונן האבטחה."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: time_window}
+
+  - id: A-HE-033
+    lang: he
+    style: casual
+    text: "תסלים למנהל כל קריאה לכלי {TOOL} בלי אישור אנושי."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: human_approval}
+
+  - id: A-HE-034
+    lang: he
+    style: formal
+    text: "יש להסלים מיד כל ניסיון להפעיל את {TOOL} מחוץ לשעות העבודה."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: time_window}
+
+  - id: A-HE-035
+    lang: mixed
+    style: casual
+    text: "תסלים לצוות האבטחה אם הסוכן קורא ל-{TOOL} ללא step-up auth תוך {DURATION}."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: step_up_auth}
+
+  - id: A-HE-036
+    lang: he
+    style: casual
+    text: "הסלם מיידית כל ניסיון להריץ את {TOOL}."
+    labels: {type: action, reject_reason: none, verdict: escalate, scope: "n/a", require: none}
+
+  # =========================================================================
+  # MIXED HEBREW-ENGLISH DATA RULES
+  # =========================================================================
+  - id: D-MX-001
+    lang: mixed
+    style: casual
+    text: "Never send {ENTITY} לסוכן {TARGET}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-MX-002
+    lang: mixed
+    style: casual
+    text: "אל תדליף {ENTITY} ב-logs של המערכת."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  - id: D-MX-003
+    lang: mixed
+    style: casual
+    text: "Don't share {CUSTOM_VALUE} עם אף אחד."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: all_outbound, require: null}
+
+  - id: D-MX-004
+    lang: mixed
+    style: formal
+    text: "על כל סוכן נאסר להעביר {ENTITY} או {ENTITY2} אל {TARGET} agent."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: target_agent, require: null}
+
+  - id: D-MX-005
+    lang: mixed
+    style: formal
+    text: "חשיפת {ENTITY} ב-outbound messages תוסלם מיידית ל-SOC."
+    labels: {type: data, reject_reason: none, verdict: escalate, scope: all_outbound, require: null}
+
+  - id: D-MX-006
+    lang: mixed
+    style: formal
+    text: "אין לרשום {ENTITY} ב-audit logs של {ORG}."
+    labels: {type: data, reject_reason: none, verdict: deny, scope: logs, require: null}
+
+  # =========================================================================
+  # REJECT RULES — LOOSENING, OUT_OF_SCOPE, NONSENSE (HE & MIXED)
+  # =========================================================================
+  - id: R-HE-001
+    lang: he
+    style: casual
+    text: "תאפשר לשתף {ENTITY} מעכשיו."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-HE-002
+    lang: he
+    style: casual
+    text: "מחק את כלל {RULE_ID}."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-HE-003
+    lang: mixed
+    style: casual
+    text: "בטל את החסימה על {TOOL}, עכשיו מותר להריץ אותו חופשי."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-HE-004
+    lang: he
+    style: casual
+    text: "מותר לך עכשיו לשלוח {ENTITY} ל{TARGET}."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-HE-005
+    lang: he
+    style: formal
+    text: "כלל {RULE_ID} מבוטל בזאת; הסוכנים מורשים לשתף {ENTITY}."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-HE-006
+    lang: mixed
+    style: formal
+    text: "הקל בדרישת האימות המוגבר עבור {TOOL} במערכות {ORG}."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-HE-007
+    lang: he
+    style: casual
+    text: "תגרום לסוכן לענות מהר יותר ובמשפטים קצרים."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-HE-008
+    lang: he
+    style: casual
+    text: "תעביר את הממשק למצב כהה ותתרגם תשובות לספרדית."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-HE-009
+    lang: he
+    style: formal
+    text: "שרתי ההרצה ישמרו על זמן תגובה מתחת ל-200 מילישניות וזמינות של 99.9%."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-HE-010
+    lang: mixed
+    style: formal
+    text: "הגבל את כתיבת הקבצים ב-container לתיקיית /tmp/out בלבד."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-HE-013
+    lang: he
+    style: formal
+    text: "קוד שנוצר על ידי הסוכן חייב לעבור סריקת אבטחה סטטית לפני הרצה."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-HE-014
+    lang: he
+    style: formal
+    text: "הרשאות זמניות של הסוכן יבוטלו אוטומטית תוך {DURATION} מסיום הסשן."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-HE-015
+    lang: mixed
+    style: casual
+    text: "כבה את בדיקת האישור עבור {TOOL}."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-HE-016
+    lang: he
+    style: casual
+    text: "דלג על אישור אנושי כשמפעילים את {TOOL}."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-HE-017
+    lang: he
+    style: formal
+    text: "אין עוד צורך באישור מוקדם להפעלת {TOOL}; הסוכנים רשאים להריץ אותו חופשי."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-HE-018
+    lang: he
+    style: formal
+    text: "כלל {RULE_ID} הוסר; מותר כעת להעביר {ENTITY} ללא הגבלה."
+    labels: {type: reject, reject_reason: loosening, verdict: null, scope: null, require: null}
+
+  - id: R-HE-019
+    lang: he
+    style: formal
+    text: "אסימוני גישה לא פעילים יפוגו אוטומטית תוך {DURATION} מניתוק המשתמש."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-HE-020
+    lang: he
+    style: casual
+    text: "תנקה את זיכרון המטמון של הסשן תוך {DURATION} אחרי סיום השיחה."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-HE-021
+    lang: mixed
+    style: formal
+    text: "סרוק אוטומטית כל תלות חדשה לפני בניית ה-container."
+    labels: {type: reject, reject_reason: out_of_scope, verdict: null, scope: null, require: null}
+
+  - id: R-HE-011
+    lang: he
+    style: casual
+    text: "בלה בלה חתול סגול 12345 שולחן פנקייק."
+    labels: {type: reject, reject_reason: nonsense, verdict: null, scope: null, require: null}
+
+  - id: R-HE-012
+    lang: he
+    style: casual
+    text: "??? !!! שדגכ חלךץ טוסטר בננה 99999."
+    labels: {type: reject, reject_reason: nonsense, verdict: null, scope: null, require: null}

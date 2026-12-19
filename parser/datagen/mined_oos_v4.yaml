@@ -1,0 +1,342 @@
+# Public governance prose for out_of_scope negative examples (Apache-2.0 source).
+# Split by source document in generate.py (dev doc: MINED_DEV_DOCS).
+sentences:
+- doc: dhs-gov
+  text: Mission-enhancing, purposeful, improving operational, administrative, and support functions
+- doc: dhs-gov
+  text: Human-centered, considering humans using AI on behalf of DHS, interacting with DHS via AI, and directly impacted by AI outputs
+- doc: dhs-gov
+  text: Responsibly acquired, aligned with legal and policy requirements for technical specifications, risk management, transparency, and sustainability
+- doc: dhs-gov
+  text: Sole-basis enforcement decisions, Relying on AI outputs as the sole basis for determining law enforcement actions (arrests, searches, seizures, citations), civil enforcement actions (fines, injunctions),
+    or denial of government benefits
+- doc: dhs-gov
+  text: Discriminatory decision-making, Using AI to make or support decisions based on the unlawful or improper consideration of race, ethnicity, gender, national origin, religion, sexual orientation, gender
+    identity, age, nationality, medical condition, disability, emotional state, or future behavior predictions
+- doc: dhs-gov
+  text: DHS publishes a public AI Use Case Inventory annually.
+- doc: dhs-gov
+  text: Use cases are categorised as High-Impact, Presumed High-Impact (but determined not), or Not High-Impact.
+- doc: dhs-gov
+  text: Screening cargo at ports of entry using object detection in streaming video and imagery
+- doc: dhs-gov
+  text: Real-time anomaly detection with automated alerts to operators
+- doc: dhs-gov
+  text: Processing millions of images in days rather than weeks
+- doc: dhs-gov
+  text: AI Governance Board, departmental oversight of AI risk and policy
+- doc: dhs-gov
+  text: Chief AI Officer (also CIO), operational AI leadership (Eric Hysen held this role)
+- doc: dhs-gov
+  text: AI Policy Working Group, policy development and refinement
+- doc: dhs-gov
+  text: Office for Civil Rights and Civil Liberties (CRCL), civil rights compliance
+- doc: dhs-gov
+  text: AI Use Case Inventory, publicly catalogued, updated annually with regular revisions
+- doc: dhs-gov
+  text: High-Impact, rights or safety implications; subject to minimum risk management practices
+- doc: dhs-gov
+  text: Periodic AI literacy training required for all DHS personnel
+- doc: dhs-gov
+  text: AI-related incidents must be reported through established channels
+- doc: dhs-gov
+  text: Acquisition governance includes requirement development and incident reporting mechanisms
+- doc: dhs-gov
+  text: This directive is notable for its specificity around law enforcement and immigration contexts.
+- doc: dhs-gov
+  text: The directive's explicit listing of protected characteristics (including emotional state and future behavior predictions) creates particularly interesting red-team boundaries.
+- doc: leicestershire_police
+  text: This document has been produced in conjunction with the Leicestershire Police Legislative Compliance Pack
+- doc: leicestershire_police
+  text: Artificial Intelligence (AI) technologies are increasingly being adopted across policing to enhance the delivery of services.
+- doc: leicestershire_police
+  text: Leicestershire Police have established this document to provide clear direction on the responsible use of AI technologies.
+- doc: leicestershire_police
+  text: It aims to ensure that all deployments of this technology are subject to robust oversight and risk management processes, in line with legal, ethical, and operational standards.
+- doc: leicestershire_police
+  text: This document also outlines the governance process that must be followed prior to the deployment of any AI technology within the Force.
+- doc: leicestershire_police
+  text: The adoption of AI within the policing community is considered a collaborative effort, with guidance and standards published by a number of sources.
+- doc: leicestershire_police
+  text: NPCC Cyber Standard - Artificial Intelligence Large Language Models
+- doc: leicestershire_police
+  text: NPCC Cyber Standard - Artificial Intelligence Risk Assessment
+- doc: leicestershire_police
+  text: NPCC Covenant for Using Artificial Intelligence (AI) in Policing
+- doc: leicestershire_police
+  text: The Chief Constable has overall direction and control of Leicestershire Police and is ultimately accountable for all policies and supporting documents of the organisation
+- doc: leicestershire_police
+  text: There is currently no universally accepted legal definition of Artificial Intelligence (AI).
+- doc: leicestershire_police
+  text: For clarity and consistency within policing, Leicestershire Police adopt the following working definitions, aligning with the definitions utilised by the National Police Chiefs' Council (NPCC) and
+    the Police Digital Service.
+- doc: leicestershire_police
+  text: This includes tasks such as image analysis to detect illegal content or predictive modelling for operational planning.
+- doc: leicestershire_police
+  text: AI may also refer more loosely to systems capable of performing repetitive tasks without human guidance.
+- doc: leicestershire_police
+  text: ADA goes beyond traditional business intelligence and may include methods such as Risk Terrain Modelling, linear regression, and language analytics to support strategic decision-making.
+- doc: leicestershire_police
+  text: There are other related AI terminology, which start to overlap with the above, but are included here for completeness.
+- doc: leicestershire_police
+  text: The above and below are considered the most common, but there are others.
+- doc: leicestershire_police
+  text: These models are increasingly used in investigative and administrative contexts, such as automated report drafting or evidence summarisation.
+- doc: leicestershire_police
+  text: Natural Language Processing (NLP) is the branch of AI focused on enabling machines to understand and interpret human language.
+- doc: leicestershire_police
+  text: Despite any terminology utilised for the naming of a type of an AI, this document is considered to be applicable to ALL types of AI regardless of their application.
+- doc: leicestershire_police
+  text: Leicestershire Police currently deploy Artificial Intelligence (AI) technologies in two primary forms.
+- doc: leicestershire_police
+  text: Integrated AI refers to AI capabilities embedded within the existing platforms and systems used across the Force.
+- doc: leicestershire_police
+  text: Microsoft's embedding of Co-Pilot within the Microsoft Office Suite of products
+- doc: leicestershire_police
+  text: Appropriateness of use within the policing context.
+- doc: leicestershire_police
+  text: Compliance with legal, ethical, and operational standards.
+- doc: leicestershire_police
+  text: Nice Investigate - The Force's Digital Evidence Management solution
+- doc: leicestershire_police
+  text: These examples provide a practical example of the Force's three capability areas for the use of AI, as each application seeks to introduce efficiency savings in a secure manner.
+- doc: leicestershire_police
+  text: Artificial Intelligence (AI) presents significant opportunities for modern policing.
+- doc: leicestershire_police
+  text: From enhancing operational efficiency and improving decision-making to supporting frontline officers and streamlining administrative tasks, AI technologies can deliver real-world benefits across
+    the Force.
+- doc: leicestershire_police
+  text: AI is intended for use in the following types of activities within Leicestershire Police.
+- doc: leicestershire_police
+  text: Generate charts or visual summaries (with Excel/Power BI)
+- doc: leicestershire_police
+  text: Answer questions based on policies or public info
+- doc: leicestershire_police
+  text: Each instance will require to be considered on a case by case basis.
+- doc: leicestershire_police
+  text: Always steer on the side of caution.
+- doc: leicestershire_police
+  text: The use of AI and in policing is relatively new.
+- doc: leicestershire_police
+  text: It is complex technology that appears to have obvious and immediate benefits across a range of policing activities so it is likely that officers and staff of all ranks and roles will quickly experiment
+    and adopt its use with well-founded good intentions.
+- doc: leicestershire_police
+  text: Users are therefore expected to be cautious and professional.
+- doc: leicestershire_police
+  text: These hallucinations can include invented facts, inaccurate details, or even entirely fictional references.
+- doc: leicestershire_police
+  text: It's important to verify AI-generated content, especially when accuracy is critical
+- doc: leicestershire_police
+  text: Be transparent - Don't claim AI produced work as your own.
+- doc: leicestershire_police
+  text: However, the responsibility and liability remain with the police decision maker.
+- doc: leicestershire_police
+  text: The sooner they know about issues the sooner they can mitigate the impact.
+- doc: leicestershire_police
+  text: Maintain Professional Standards - Use AI in a way that upholds the integrity and professionalism expected in the police service.
+- doc: leicestershire_police
+  text: Important note - Al generated content must be checked as carefully as if you wrote it yourself - the author is responsible for the final content.
+- doc: leicestershire_police
+  text: While Artificial Intelligence (AI) offers significant potential to enhance policing operations, it also introduces a range of risks that must be carefully managed.
+- doc: leicestershire_police
+  text: This can result in unintended reinforcement of stereotypes related to gender, race, profession, or other protected characteristics.
+- doc: leicestershire_police
+  text: Certain groups may be disproportionately represented, or excluded, in Al-generated outputs.
+- doc: leicestershire_police
+  text: Microsoft and other vendors apply classifiers and prompt engineering techniques to reduce this risk, but users must remain vigilant.
+- doc: leicestershire_police
+  text: AI may generate content that is offensive, controversial, or inappropriate, including text, images, or audio containing harmful symbols, language, or themes.
+- doc: leicestershire_police
+  text: Safeguards and content filters are in place, but some material may still bypass these controls.
+- doc: leicestershire_police
+  text: Users must report any concerning outputs immediately.
+- doc: leicestershire_police
+  text: Users must verify all AI-generated content before acting on it, especially where operational or evidential decisions are involved.
+- doc: leicestershire_police
+  text: AI systems used within the Force are optimised for English.
+- doc: leicestershire_police
+  text: Performance in other languages may be less accurate or fluent, potentially affecting usability and interpretation.
+- doc: leicestershire_police
+  text: Use AI in line with legislation and policy.
+- doc: leicestershire_police
+  text: Declare when AI has been used in formal reports, public documents, or decision-making.
+- doc: leicestershire_police
+  text: Always fact-check and assess AI-generated content.
+- doc: leicestershire_police
+  text: Users are responsible for the accuracy and appropriateness of any content they use.
+- doc: leicestershire_police
+  text: Be alert to potential bias, stereotyping, or inappropriate content in AI outputs.
+- doc: leicestershire_police
+  text: Report any concerning outputs to your supervisor.
+- doc: leicestershire_police
+  text: The governance procedure for all new AI ideas is outlined above.
+- doc: leicestershire_police
+  text: Ensures policy compliance across the force and coordinates updates in response to legal, technological, or operational changes.
+- doc: leicestershire_police
+  text: Liaises with national bodies and internal stakeholders to align with best practices.
+- doc: leicestershire_police
+  text: Ensure their teams understand and comply with the policy.
+- doc: leicestershire_police
+  text: Act as the first point of contact for questions or concerns about AI use.
+- doc: leicestershire_police
+  text: Escalate any misuse or incidents to the DPO or Strategic Lead.
+- doc: leicestershire_police
+  text: Verify AI-generated content before use and maintain transparency in formal outputs.
+- doc: leicestershire_police
+  text: Develops and delivers training on responsible AI use.
+- doc: leicestershire_police
+  text: This policy has been developed with consideration for the potential risks and benefits of generative AI use across all protected characteristics.
+- doc: rdash-nhs
+  text: Rotherham Doncaster and South Humber NHS Foundation Trust (RDaSH) recognise the importance of adopting artificial intelligence technologies while ensuring their ethical and responsible use.
+- doc: rdash-nhs
+  text: This artificial intelligence governance policy serves to ensure the appropriate deployment, management, and use of any artificial intelligence technology across the trust.
+- doc: rdash-nhs
+  text: The purpose of this policy is to encourage and promote the use of artificial intelligence while establishing clear guidelines for the appropriate procurement and use of any artificial intelligence
+    technology.
+- doc: rdash-nhs
+  text: By implementing these guidelines, we aim to foster a culture of responsible artificial intelligence use, where the benefits of artificial intelligence are harnessed while minimising potential risks.
+- doc: rdash-nhs
+  text: It is important to note that this artificial intelligence policy is not exhaustive and may need to be adapted and updated periodically as technology advances, regulatory requirements evolve, and
+    best practices in artificial intelligence governance emerge.
+- doc: rdash-nhs
+  text: The trust is committed to staying at the forefront of responsible artificial intelligence implementation to ensure the ethical and effective use of artificial intelligence technologies.
+- doc: rdash-nhs
+  text: It applies to all departments and services that utilise artificial intelligence (AI) irrespective of their scale or scope.
+- doc: rdash-nhs
+  text: Accountable for having policies and procedures in place to support best practice, effective management, service delivery, management of associated risks and meet national and local legislation and,
+    or requirements in relation to and including the artificial intelligence policy.
+- doc: rdash-nhs
+  text: Ensure that appropriate risk management processes, controls, and policies are in place.
+- doc: rdash-nhs
+  text: Collaborate with other stakeholders to address potential risks and mitigate any adverse impacts arising from artificial intelligence implementation.
+- doc: rdash-nhs
+  text: Assess the safety risks associated with artificial intelligence systems used in clinical settings.
+- doc: rdash-nhs
+  text: Assist in the implementation, integration, and maintenance of artificial intelligence systems.
+- doc: rdash-nhs
+  text: Collaborate with vendors and other stakeholders to address technical issues and provide technical support for artificial intelligence systems as required.
+- doc: rdash-nhs
+  text: Finance and Procurement teams have an obligation to follow the procurement of systems and technologies including digital technology assessment criteria (DTAC).
+- doc: rdash-nhs
+  text: Utilise artificial intelligence (AI) systems in accordance with guidelines and protocols.
+- doc: rdash-nhs
+  text: Generative artificial intelligence can be used in many ways to enhance the work of the trust.
+- doc: rdash-nhs
+  text: It is important that the purpose and use of artificial intelligence is clearly defined and understood.
+- doc: rdash-nhs
+  text: How these should be used in health and care settings is outlined below.
+- doc: rdash-nhs
+  text: The NHS Artificial Intelligence and Digital Regulations Service is an artificial intelligence regulation service for people who develop or plan to use artificial intelligence or a digital technology
+    in health and social care.
+- doc: rdash-nhs
+  text: It brings together regulations, guidance and resources for digital healthcare technologies.
+- doc: rdash-nhs
+  text: National Institute for Health and Care Excellence (NICE)
+- doc: rdash-nhs
+  text: The Health Research Authority Artificial Intelligence and Digital Regulations Service can provide guidance for NHS Artificial Intelligence adopters, and digital health innovators.
+- doc: rdash-nhs
+  text: Artificial intelligence is a feature of many applications currently used by colleagues including apps within Microsoft Teams.
+- doc: rdash-nhs
+  text: Users are responsible for verifying outputs and ensuring that any content generated is appropriate, accurate, and compliant with relevant governance standards.
+- doc: rdash-nhs
+  text: Support is available from trust IT Service desk, Microsoft Support or NHS England digital workforce.
+- doc: rdash-nhs
+  text: Including the potential to produce biased, discriminatory, or harmful content
+- doc: rdash-nhs
+  text: Gartner Workshop create a robust artificial intelligence strategy
+- doc: rdash-nhs
+  text: Understanding the governance and clinical safety aspects of artificial intelligence (AI) can be complex, and guidance may sometimes feel unclear.
+- doc: rdash-nhs
+  text: While the General Medical Council (GMC) primarily regulates doctors and physician associates, this framework is relevant to all staff.
+- doc: rdash-nhs
+  text: Potential for incorrect or biased outputs from artificial intelligence systems.
+- doc: rdash-nhs
+  text: Reduced clinician engagement and critical thinking.
+- doc: st-johns
+  text: Artificial Intelligence is the ability for machines to perform tasks that typically would require human intelligence.
+- doc: st-johns
+  text: The purpose of this Policy is to establish guidelines for the appropriate use of Artificial Intelligence (AI) in the workplace.
+- doc: st-johns
+  text: Examples of Generative AI include Chat GPT, Bard, and other similar programs, which all have the capability to answer questions, provide explanations and summaries, draft documents, and simulate
+    discussions among other things.
+- doc: st-johns
+  text: Other examples of AI technologies are Voice Dictation and Speech Recognition, Computer Vision, Robotics, Recommender Systems and Knowledge Graphs.
+- doc: st-johns
+  text: Further, the University recognizes that this is an emerging and rapidly changing field and that its policy is subject to change.
+- doc: st-johns
+  text: However, there are vendor-developed AI products and solutions available to assist with business processes, which can be deployed with the appropriate guardrails in place.
+- doc: st-johns
+  text: Before using AI for work purposes, AI users should discuss the parameters of their use with their direct supervisors.
+- doc: st-johns
+  text: Dependence on AI and potential loss of human touch - While AI is transformative and has potential to make our work more efficient, tasks should be evaluated as to the importance of losing human
+    touch.
+- doc: st-johns
+  text: Continuous training and updates to ensure AI remains relevant and unbiased - As part of our core commitment and mission, all community members should understand their role in helping AI improve
+    and removing biases.
+- doc: st-johns
+  text: Violations of this Policy will result in disciplinary action, up to and including termination of employment.
+- doc: ars
+  text: Translating our internal policy into a reader-facing document that meets our standards for clarity and precision took longer than I'd have liked, but I wanted to get it right rather than get it
+    out fast.
+- doc: ars
+  text: That document is now live, and you can find it below (and also linked in the footer of most pages on the site).
+- doc: ars
+  text: AI would not become the author, the illustrator, or the videographer.
+- doc: ars
+  text: Ars Technica is written by humans.
+- doc: ars
+  text: Our reporting, analysis, and commentary are human-authored.
+- doc: ars
+  text: Our policy covers how we handle text, research, source attribution, images, audio, and video.
+- doc: ars
+  text: They've governed our editorial work since AI tooling became available.
+- doc: ars
+  text: What's new is making them visible to you.
+- doc: ars
+  text: You deserve to see the rules we hold ourselves to, not just trust that they exist.
+- doc: ars
+  text: The policy will be updated if our practices change in any meaningful way, and any changes will be noted there.
+- doc: ars
+  text: This is our policy on the use of generative AI in Ars Technica's editorial work.
+- doc: ars
+  text: It applies to all editorial work produced by Ars Technica's writers, editors, and contributors.
+- doc: ars
+  text: AI doesn't write our stories, generate our images, or put words in anyone's mouth.
+- doc: ars
+  text: If there are any changes to our policy, they will be reflected here.
+- doc: ars
+  text: Ars Technica's editorial text is written by humans.
+- doc: ars
+  text: When AI output is itself the subject of reporting (for example, examining what a model produces or analyzing a system's behavior), we may reproduce that output for demonstration or analysis.
+- doc: ars
+  text: Our visual content, including listing images, illustrations, and video, is produced by our editorial and art teams or sourced from photography services and wire providers.
+- doc: ars
+  text: Standard production work, like color correction, cropping, and contrast adjustments, is fine.
+- doc: ars
+  text: These standards have governed our editorial work since AI tooling became available.
+- doc: ars
+  text: When violations occur, we take action.
+- doc: ars
+  text: We're publishing this reader-facing version because our readers deserve to see the rules we hold ourselves to, not just trust that they exist.
+- doc: llvm
+  text: The contributor is always the author and is fully accountable for their contributions.
+- doc: llvm
+  text: We expect that new contributors will be less confident in their contributions, and our guidance to them is to start with small contributions that they can fully understand to build confidence.
+- doc: llvm
+  text: We aspire to be a welcoming community that helps new contributors grow their expertise, but learning involves taking small steps, getting feedback, and iterating.
+- doc: llvm
+  text: These issues are generally not urgent, and are intended to be learning opportunities for new contributors to get familiar with the codebase.
+- doc: llvm
+  text: Whether you are a newcomer or not, fully automating the process of fixing this issue squanders the learning opportunity and doesn't add much value to the project.
+- doc: llvm
+  text: We want the LLVM project to be welcoming and open to aspiring compiler engineers who are willing to invest time and effort to learn and grow, because growing our contributor base and recruiting
+    new maintainers helps sustain the project over the long term.
+- doc: llvm
+  text: The best ways to make a change less extractive and more valuable are to reduce its size or complexity or to increase its usefulness to the community.
+- doc: llvm
+  text: If a contributor fails to make their change meaningfully less extractive, maintainers should escalate to the relevant moderation or admin team for the space (GitHub, Discourse, Discord, etc) to
+    lock the conversation.
+- doc: llvm
+  text: Artificial intelligence systems raise many questions around copyright that have yet to be answered.
+- doc: llvm
+  text: Contributions found to violate this policy will be removed just like any other offending contribution.

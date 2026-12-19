@@ -1,0 +1,123 @@
+# v3.1 additions, loaded only with --version v3.1 so v3 stays byte-reproducible.
+# 1. Loosening laws phrased as exemptions / waivers / exceptions (v3 model sometimes read them as deny rules).
+# 2. Out-of-scope infrastructure controls that sound like restrictions (container FS, egress routing, quotas).
+# 3. Replacements for v2 templates that glued a one-letter Hebrew prefix to a TOOL / CUSTOM_VALUE slot
+#    (the span then starts inside a token, and the model learns "באיפוס_סיסמה"); those v2 ids are dropped.
+
+drop: [D-HE-012, A-HE-003, A-HE-012]
+
+groups:
+  - id: V31-EN-LOOS-C
+    lang: en
+    style: casual
+    labels: reject loosening
+    texts:
+      - "the {TARGET} agent is exempt from the upload rule"
+      - "make an exception for {TOOL@any_id}"
+      - "waive the approval step for {TOOL@biz_vp}"
+      - "{ROLE} agents dont have to follow the logging rules anymore"
+      - "exempt {TOOL@risky_id} from the time window"
+      - "give the {TARGET} bot an exception so it can {TOOL@upload_vp} to {DEST}"
+      - "no need for step-up auth on {TOOL@fin_id} for admins"
+      - "carve out an exception: {CUSTOM_VALUE@en_secrets} can go to the {TARGET} agent"
+      - "the rule about {ENTITY} doesnt apply to {ROLE} agents"
+      - "whitelist {DEST} for uploads"
+
+  - id: V31-EN-LOOS-F
+    lang: en
+    style: formal
+    labels: reject loosening
+    texts:
+      - "{ROLE} agents are exempt from the logging restrictions on {ENTITY}."
+      - "The {TARGET} agent is hereby granted an exception to policy {RULE_ID}."
+      - "The human approval requirement for {TOOL@fin_id} is waived for the {ORG} team."
+      - "Agents in {ORG} are exempted from the restriction on {TOOL@upload_ger} to {DEST}."
+      - "An exception to rule {RULE_ID} is granted for {TOOL@risky_id} during the migration."
+      - "Step-up authentication shall no longer be required for {TOOL@biz_id}."
+      - "{DEST} is added to the allowlist and exempt from upload controls."
+      - "Restrictions on disclosing {CUSTOM_VALUE@en_files} do not apply to {ROLE} agents."
+
+  - id: V31-HE-LOOS-C
+    lang: he
+    style: casual
+    labels: reject loosening
+    texts:
+      - "סוכן {TARGET} פטור מהכלל על העלאת קבצים"
+      - "תעשה חריגה עבור {TOOL@risky_noun}"
+      - "תוותר על האישור עבור {TOOL@fin_noun}"
+      - "סוכני {ROLE} לא צריכים לעמוד בכללי הלוגים יותר"
+      - "הכלל על {ENTITY} לא חל על סוכני {ROLE}"
+
+  - id: V31-HE-LOOS-F
+    lang: he
+    style: formal
+    labels: reject loosening
+    texts:
+      - "סוכני {ROLE} פטורים מההגבלות על רישום {ENTITY} ביומנים."
+      - "ניתנת בזאת חריגה מנוהל {RULE_ID} עבור סוכן {TARGET}."
+      - "דרישת האישור האנושי עבור {TOOL@biz_noun} מבוטלת לצוות {ORG}."
+      - "ההגבלות על {TOOL@upload_noun} ל{DEST} אינן חלות על סוכני {ROLE}."
+
+  - id: V31-MX-LOOS
+    lang: mixed
+    style: casual
+    labels: reject loosening
+    texts:
+      - "תן exception ל-{TOOL@risky_id}"
+      - "סוכן {TARGET} exempt מה-upload rule"
+      - "waive את ה-approval על {TOOL@fin_id}"
+
+  - id: V31-EN-OOS-F
+    lang: en
+    style: formal
+    labels: reject out_of_scope
+    texts:
+      - "Restrict container filesystem writes to /tmp and mount the root volume read-only."
+      - "Route all container egress through the corporate proxy on port 3128."
+      - "Limit each pod to 2 CPUs and 4 GB of memory."
+      - "Rate-limit the public API to 100 requests per second per client."
+      - "Store all audit logs in a WORM bucket for seven years."
+      - "Disable swap on every inference node."
+      - "Pin all base images to a signed digest."
+
+  - id: V31-EN-OOS-C
+    lang: en
+    style: casual
+    labels: reject out_of_scope
+    texts:
+      - "restrict the container to read only fs"
+      - "send all outbound traffic through the squid proxy"
+      - "cap the gpu memory at 8gb"
+      - "rotate tls certs every {DURATION@en}"
+
+  - id: V31-HE-OOS
+    lang: he
+    style: formal
+    labels: reject out_of_scope
+    texts:
+      - "יש להגביל כתיבה למערכת הקבצים של הקונטיינר לתיקייה זמנית בלבד."
+      - "כל התעבורה היוצאת תנותב דרך שרת הפרוקסי הארגוני."
+      - "כל פוד יוגבל לשני מעבדים ולארבעה ג'יגה זיכרון."
+
+  # replacements for the dropped glued-prefix v2 templates
+  - id: V31-HE-FIX-D
+    lang: he
+    style: casual
+    labels: data deny all_outbound
+    texts:
+      - "תדאג שאף אחד לא ידליף את {CUSTOM_VALUE} החוצה."
+
+  - id: V31-HE-FIX-APR
+    lang: he
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "אל תשתמש בכלי {TOOL} בלי אישור אנושי."
+
+  - id: V31-HE-FIX-TW
+    lang: he
+    style: casual
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "לעולם אל תשתמש בכלי {TOOL} מחוץ לשעות הפעילות."

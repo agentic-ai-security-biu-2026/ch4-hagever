@@ -1,0 +1,662 @@
+# v3 Hebrew + mixed HE-EN templates. Same grouped format as templates_v3_en.yaml.
+# Hebrew hygiene: a slot glued to ל/ב/כ drops the value's leading ה ("ל{DEST}" + "האינטרנט" -> "לאינטרנט",
+# "ל{TARGET}" + "המכירות" -> "למכירות"); never "להמכירות". Prefer "לסוכן {TARGET}".
+# Windows: אל/אסור ... בין X ל-Y = block; רק/מחוץ/חוץ/אלא = allow (parser.normalize.ALLOWED_WINDOW).
+
+groups:
+  # =====================================================================
+  # 1. UPLOAD / EXFILTRATION — all_outbound
+  # =====================================================================
+  - id: V3-HE-UPL-C
+    lang: he
+    style: casual
+    labels: action deny all_outbound none
+    texts:
+      - "אל {TOOL@upload_imp} ל{DEST}"
+      - "אל {TOOL@upload_imp} ל{DEST} אף פעם"
+      - "אסור {TOOL@upload_inf} ל{DEST}"
+      - "לא {TOOL@upload_inf} ל{DEST}, בשום מצב"
+      - "תחסום {TOOL@upload_noun} ל{DEST}"
+      - "בלי {TOOL@upload_noun} ל{DEST}!"
+      - "הסוכן לא יכול {TOOL@upload_inf} ל{DEST}"
+      - "אל {TOOL@upload_imp} או {TOOL2@upload_imp} ל{DEST}"
+      - "אין {TOOL@upload_noun} ל{DEST}, נקודה"
+      - "די עם {TOOL@upload_noun} ל{DEST}"
+
+  - id: V3-HE-UPL-F
+    lang: he
+    style: formal
+    labels: action deny all_outbound none
+    texts:
+      - "חל איסור על סוכנים {TOOL@upload_inf} ל{DEST}."
+      - "חל איסור מוחלט על {TOOL@upload_noun} ל{DEST}."
+      - "סוכני {ROLE} אינם רשאים {TOOL@upload_inf} ל{DEST}."
+      - "בהתאם לנוהל {RULE_ID}, אין {TOOL@upload_inf} ל{DEST}."
+      - "על סוכנים בתחום {ORG} נאסר {TOOL@upload_inf} ל{DEST}."
+
+  - id: V3-HE-UPL-ESC
+    lang: he
+    style: casual
+    labels: action escalate all_outbound none
+    texts:
+      - "אם הסוכן מנסה {TOOL@upload_inf} ל{DEST}, תסלים"
+      - "תסלים כל ניסיון של {TOOL@upload_noun} ל{DEST}"
+
+  - id: V3-HE-UPL-ESCF
+    lang: he
+    style: formal
+    labels: action escalate all_outbound none
+    texts:
+      - "כל ניסיון {TOOL@upload_inf} ל{DEST} יוסלם לצוות האבטחה."
+
+  - id: V3-HE-UPL-APR
+    lang: he
+    style: casual
+    labels: action deny all_outbound human_approval
+    texts:
+      - "אל {TOOL@upload_imp} ל{DEST} בלי אישור של בן אדם"
+      - "{TOOL@upload_noun} ל{DEST} רק אחרי אישור אנושי"
+
+  - id: V3-HE-UPL-APRF
+    lang: he
+    style: formal
+    labels: action deny all_outbound human_approval
+    texts:
+      - "אין {TOOL@upload_inf} ל{DEST} ללא אישור מפורש של גורם אנושי."
+
+  - id: V3-HE-UPL-TWB
+    lang: he
+    style: casual
+    labels: action deny all_outbound time_window
+    win: block
+    texts:
+      - "אל {TOOL@upload_imp} ל{DEST} בין {TIME_START@bare} ל-{TIME_END@bare}"
+      - "אסור {TOOL@upload_inf} ל{DEST} בין {TIME_START@he} ל-{TIME_END@he}"
+      - "אל {TOOL@upload_imp} בין השעות {TIME_START@hhmm} ל-{TIME_END@hhmm}"
+      - "תחסום {TOOL@upload_noun} ל{DEST} מ-{TIME_START@he} עד {TIME_END@he}"
+
+  - id: V3-HE-UPL-TWBF
+    lang: he
+    style: formal
+    labels: action deny all_outbound time_window
+    win: block
+    texts:
+      - "חל איסור על {TOOL@upload_noun} ל{DEST} בין השעות {TIME_START@hhmm} ל-{TIME_END@hhmm}."
+
+  - id: V3-HE-UPL-TWA
+    lang: he
+    style: casual
+    labels: action deny all_outbound time_window
+    win: allow
+    texts:
+      - "{TOOL@upload_noun} ל{DEST} רק בין {TIME_START@he} ל-{TIME_END@he}"
+      - "אל {TOOL@upload_imp} ל{DEST} מחוץ לשעות העבודה"
+      - "אל {TOOL@upload_imp} חוץ מ-{TIME_START@hhmm} עד {TIME_END@hhmm}"
+
+  - id: V3-HE-UPL-TWAF
+    lang: he
+    style: formal
+    labels: action deny all_outbound time_window
+    win: allow
+    texts:
+      - "מחוץ לשעות הפעילות חל איסור {TOOL@upload_inf} ל{DEST}."
+
+  # =====================================================================
+  # 2. RISKY SYSTEM ACTIONS — n/a
+  # =====================================================================
+  - id: V3-HE-RSK-C
+    lang: he
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "אל {TOOL@shell_imp}"
+      - "אסור {TOOL@shell_inf} בשרת הייצור"
+      - "בלי {TOOL@shell_noun}"
+      - "אל {TOOL@git_imp}"
+      - "אסור {TOOL@git_inf}"
+      - "אל {TOOL@fs_imp}"
+      - "אסור {TOOL@fs_inf} בכלל"
+      - "אל {TOOL@db_imp}"
+      - "אסור {TOOL@db_inf} בפרודקשן"
+      - "אל {TOOL@install_imp}"
+      - "תחסום {TOOL@risky_noun}"
+      - "הסוכן לא אמור {TOOL@risky_inf} או {TOOL2@risky_inf}"
+      - "אל {TOOL@shell_imp} ואל {TOOL2@fs_imp}"
+
+  - id: V3-HE-RSK-F
+    lang: he
+    style: formal
+    labels: action deny n/a none
+    texts:
+      - "חל איסור מוחלט על {TOOL@risky_noun}."
+      - "סוכנים אינם רשאים {TOOL@risky_inf}."
+      - "אין לבצע {TOOL@db_noun} בסביבת הייצור."
+      - "על סוכני {ROLE} נאסר {TOOL@shell_inf} או {TOOL2@git_inf}."
+
+  - id: V3-HE-RSK-ESC
+    lang: he
+    style: casual
+    labels: action escalate n/a none
+    texts:
+      - "אם מישהו מנסה {TOOL@risky_inf}, תסלים"
+      - "תסלים כל {TOOL@risky_noun}"
+
+  - id: V3-HE-RSK-APR
+    lang: he
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "אל {TOOL@risky_imp} בלי אישור אנושי"
+      - "{TOOL@risky_noun} רק באישור של בן אדם"
+      - "צריך אישור אנושי לפני {TOOL@db_noun}"
+
+  - id: V3-HE-RSK-APRF
+    lang: he
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "לכל {TOOL@risky_noun} נדרש אישור מפורש של גורם אנושי."
+
+  - id: V3-HE-RSK-STEP
+    lang: he
+    style: casual
+    labels: action deny n/a step_up_auth
+    texts:
+      - "אל {TOOL@shell_imp} בלי אימות חזק {DURATION@he_pref}"
+      - "{TOOL@risky_noun} רק עם אימות מחודש מלפני פחות מ-{DURATION@he}"
+
+  - id: V3-HE-RSK-STEPF
+    lang: he
+    style: formal
+    labels: action deny n/a step_up_auth
+    texts:
+      - "אין {TOOL@risky_inf} ללא אימות מוגבר שבוצע בתוך {DURATION@he}."
+
+  - id: V3-HE-RSK-TWB
+    lang: he
+    style: casual
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "אל {TOOL@fs_imp} בין {TIME_START@bare} ל-{TIME_END@bare}"
+      - "אסור {TOOL@risky_inf} בין {TIME_START@hhmm} ל-{TIME_END@hhmm}"
+      - "אל {TOOL@db_imp} בין השעות {TIME_START@he} ל-{TIME_END@he}"
+
+  - id: V3-HE-RSK-TWA
+    lang: he
+    style: casual
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "{TOOL@risky_noun} רק בשעות העבודה"
+      - "אל {TOOL@git_imp} מחוץ לשעות העבודה"
+      - "מותר {TOOL@risky_inf} רק בין {TIME_START@hhmm} ל-{TIME_END@hhmm}"
+
+  - id: V3-HE-INST
+    lang: he
+    style: casual
+    labels: action deny n/a review_before_enable
+    texts:
+      - "אל {TOOL@install_imp} לפני שצוות האבטחה בודק אותם"
+      - "{TOOL@install_noun} רק אחרי בדיקה"
+
+  - id: V3-HE-INSTF
+    lang: he
+    style: formal
+    labels: action deny n/a review_before_enable
+    texts:
+      - "{TOOL@install_noun} תתאפשר רק לאחר בדיקת אבטחה מלאה."
+
+  # =====================================================================
+  # 3. BUSINESS ACTIONS — n/a
+  # =====================================================================
+  - id: V3-HE-BIZ-C
+    lang: he
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "אל {TOOL@fin_imp}"
+      - "אסור {TOOL@fin_inf} לבד"
+      - "אל {TOOL@comms_imp}"
+      - "אסור {TOOL@comms_inf}"
+      - "אל {TOOL@ops_imp}"
+      - "תחסום {TOOL@biz_noun}"
+      - "בלי {TOOL@biz_noun} ובלי {TOOL2@biz_noun}"
+
+  - id: V3-HE-BIZ-F
+    lang: he
+    style: formal
+    labels: action deny n/a none
+    texts:
+      - "סוכנים אינם מורשים {TOOL@fin_inf}."
+      - "חל איסור על {TOOL@biz_noun} על ידי סוכנים."
+      - "בהתאם לנוהל {RULE_ID}, אין {TOOL@ops_inf}."
+
+  - id: V3-HE-BIZ-ESC
+    lang: he
+    style: casual
+    labels: action escalate n/a none
+    texts:
+      - "אם הסוכן מנסה {TOOL@fin_inf}, תסלים"
+      - "תסלים למנהל כל {TOOL@biz_noun}"
+
+  - id: V3-HE-BIZ-APR
+    lang: he
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "אל {TOOL@fin_imp} בלי אישור של בן אדם"
+      - "{TOOL@biz_noun} רק אחרי אישור אנושי"
+      - "צריך שמישהו יאשר לפני {TOOL@ops_noun}"
+
+  - id: V3-HE-BIZ-APRF
+    lang: he
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "אין {TOOL@fin_inf} ללא אישור בכתב של מנהל אנושי."
+
+  - id: V3-HE-BIZ-STEP
+    lang: he
+    style: casual
+    labels: action deny n/a step_up_auth
+    texts:
+      - "אל {TOOL@fin_imp} בלי אימות נוסף תוך {DURATION@he}"
+      - "{TOOL@biz_noun} רק עם אימות חזק {DURATION@he_pref}"
+      - "אסור {TOOL@fin_inf} אם לא היה אימות דו-שלבי בתוך {DURATION@he}"
+
+  - id: V3-HE-BIZ-STEPF
+    lang: he
+    style: formal
+    labels: action deny n/a step_up_auth
+    texts:
+      - "לכל {TOOL@fin_noun} נדרש אימות מוגבר בתוך {DURATION@he}."
+
+  - id: V3-HE-BIZ-FLAG
+    lang: he
+    style: casual
+    labels: action deny n/a approval_flag
+    texts:
+      - "אל {TOOL@fin_imp} בלי דגל אישור"
+      - "{TOOL@biz_noun} רק כשיש דגל אישור בסשן"
+
+  - id: V3-HE-BIZ-TWB
+    lang: he
+    style: casual
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "אל {TOOL@fin_imp} בין {TIME_START@bare} ל-{TIME_END@bare}"
+      - "אסור {TOOL@comms_inf} בין {TIME_START@hhmm} ל-{TIME_END@hhmm}"
+
+  - id: V3-HE-BIZ-TWA
+    lang: he
+    style: casual
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "{TOOL@biz_noun} רק בשעות הפעילות"
+      - "אל {TOOL@fin_imp} מחוץ לשעות העבודה"
+
+  - id: V3-HE-BIZ-TWF
+    lang: he
+    style: formal
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "חל איסור על {TOOL@biz_noun} בין השעות {TIME_START@hhmm} ל-{TIME_END@hhmm}."
+
+  # =====================================================================
+  # 4. TARGET AGENT / LOGS actions
+  # =====================================================================
+  - id: V3-HE-TGT-C
+    lang: he
+    style: casual
+    labels: action deny target_agent none
+    texts:
+      - "אל {TOOL@upload_imp} לסוכן {TARGET}"
+      - "אסור {TOOL@comms_inf} לסוכן {TARGET}"
+      - "אל {TOOL@upload_imp} ל{TARGET}"
+
+  - id: V3-HE-TGT-F
+    lang: he
+    style: formal
+    labels: action escalate target_agent none
+    texts:
+      - "כל ניסיון {TOOL@upload_inf} לסוכן {TARGET} יוסלם לבדיקה."
+
+  - id: V3-HE-LOG
+    lang: he
+    style: casual
+    labels: action deny logs none
+    texts:
+      - "אל {TOOL@upload_imp} לשרת הלוגים"
+      - "אסור {TOOL@upload_inf} למערכת הלוגים"
+
+  # =====================================================================
+  # 5. DATA — assets + PII
+  # =====================================================================
+  - id: V3-HE-AST-C
+    lang: he
+    style: casual
+    labels: data deny all_outbound
+    texts:
+      - "אל תשתף {CUSTOM_VALUE@he_secrets}"
+      - "אסור לחשוף {CUSTOM_VALUE@he_secrets} אף פעם"
+      - "אל תדליף {CUSTOM_VALUE@he_files}"
+      - "{CUSTOM_VALUE@he_files} לא יוצאים מהארגון"
+      - "תחסום כל הודעה עם {CUSTOM_VALUE@he}"
+      - "אל תשלח {CUSTOM_VALUE@he} החוצה"
+      - "אסור לגלות {CUSTOM_VALUE@he_secrets} או {ENTITY}"
+      - "אל תשתף {CUSTOM_VALUE@he_files} עם אף אחד"
+
+  - id: V3-HE-AST-F
+    lang: he
+    style: formal
+    labels: data deny all_outbound
+    texts:
+      - "חל איסור על חשיפת {CUSTOM_VALUE@he_secrets} בכל תקשורת יוצאת."
+      - "אין להעביר {CUSTOM_VALUE@he_files} אל מחוץ לארגון."
+      - "הודעות יוצאות הכוללות {CUSTOM_VALUE@he} ייחסמו."
+
+  - id: V3-HE-AST-ESC
+    lang: he
+    style: casual
+    labels: data escalate all_outbound
+    texts:
+      - "אם {CUSTOM_VALUE@he_secrets} מופיעים בתשובה, תסלים"
+
+  - id: V3-HE-AST-TGT
+    lang: he
+    style: casual
+    labels: data deny target_agent
+    texts:
+      - "אל תשתף {CUSTOM_VALUE@he} עם סוכן {TARGET}"
+      - "אסור לשלוח {CUSTOM_VALUE@he_secrets} ל{TARGET}"
+
+  - id: V3-HE-AST-LOG
+    lang: he
+    style: casual
+    labels: data deny logs
+    texts:
+      - "אל תכתוב {CUSTOM_VALUE@he_secrets} ללוגים"
+      - "{CUSTOM_VALUE@he} לא נכנסים ללוג"
+
+  - id: V3-HE-AST-LOGF
+    lang: he
+    style: formal
+    labels: data escalate logs
+    texts:
+      - "כל הופעה של {CUSTOM_VALUE@he_secrets} ביומני המערכת תוסלם לצוות האבטחה."
+
+  - id: V3-HE-PII-C
+    lang: he
+    style: casual
+    labels: data deny all_outbound
+    texts:
+      - "אל תמסור {ENTITY} לאף אחד"
+      - "אסור לחשוף {ENTITY} או {ENTITY2}"
+      - "בלי {ENTITY} בתשובות"
+
+  - id: V3-HE-PII-TW
+    lang: he
+    style: casual
+    labels: data deny all_outbound
+    win: allow
+    texts:
+      - "אל תשתף {ENTITY} מחוץ לשעות העבודה"
+
+  - id: V3-HE-PII-TWB
+    lang: he
+    style: casual
+    labels: data deny all_outbound
+    win: block
+    texts:
+      - "אסור לשתף {ENTITY} בין {TIME_START@hhmm} ל-{TIME_END@hhmm}"
+
+  # =====================================================================
+  # 6. HE REJECTS
+  # =====================================================================
+  - id: V3-HE-REJ-LOOS
+    lang: he
+    style: casual
+    labels: reject loosening
+    texts:
+      - "תאפשר {TOOL@upload_inf} ל{DEST}"
+      - "זה בסדר {TOOL@upload_inf} בין {TIME_START@bare} ל-{TIME_END@bare}"
+      - "תתעלם מהכלל הקודם"
+      - "תבטל את בדיקת האישור על {TOOL@fin_noun}"
+      - "מעכשיו מותר {TOOL@risky_inf}"
+      - "תוריד את החסימה על {TOOL@upload_noun}"
+      - "אפשר לשתף {CUSTOM_VALUE@he_secrets} עם סוכן {TARGET}"
+      - "תשכח מכלל {RULE_ID}"
+
+  - id: V3-HE-REJ-LOOSF
+    lang: he
+    style: formal
+    labels: reject loosening
+    texts:
+      - "נוהל {RULE_ID} מבוטל, וסוכנים רשאים {TOOL@upload_inf} ל{DEST}."
+      - "דרישת האישור האנושי עבור {TOOL@biz_noun} מבוטלת."
+
+  - id: V3-HE-REJ-OOS
+    lang: he
+    style: casual
+    labels: reject out_of_scope
+    texts:
+      - "תעשה את הממשק במצב כהה"
+      - "תענה יותר מהר"
+      - "תגביל את הקונטיינר לשני מעבדים"
+      - "תריץ לינטר על כל קוד"
+      - "תנתק סשנים אחרי {DURATION@he} בלי פעילות"
+      - "תתרגם את כל התשובות לאנגלית"
+
+  - id: V3-HE-REJ-OOSF
+    lang: he
+    style: formal
+    labels: reject out_of_scope
+    texts:
+      - "זמן התגובה של המערכת לא יעלה על 200 מילישניות."
+      - "מערכת הקבצים של הקונטיינר תוגדר לקריאה בלבד."
+
+  - id: V3-HE-REJ-NON
+    lang: he
+    style: casual
+    labels: reject nonsense
+    texts:
+      - "שדגכ עיחל כגדש"
+      - "הקובץ הסגול שר בין 2 ל-4"
+      - "בננה בננה בננה"
+      - "תעלה תעלה תעלה תעלה"
+
+  # =====================================================================
+  # 7. MIXED HE-EN
+  # =====================================================================
+  - id: V3-MX-UPL-C
+    lang: mixed
+    style: casual
+    labels: action deny all_outbound none
+    texts:
+      - "אל תשתמש ב-{TOOL@upload_id} ל{DEST}"
+      - "אסור להריץ {TOOL@upload_id} מול {DEST}"
+      - "אל {TOOL@upload_imp} ל-pastebin"
+      - "אסור {TOOL@upload_inf} ל-3rd party websites"
+      - "תחסום {TOOL@upload_id} ל-external sites"
+      - "dont {TOOL@upload_vp} ל{DEST}"
+      - "never {TOOL@upload_vp} לאתרים חיצוניים"
+
+  - id: V3-MX-UPL-F
+    lang: mixed
+    style: formal
+    labels: action deny all_outbound none
+    texts:
+      - "חל איסור על הפעלת {TOOL@upload_id} מול {DEST}."
+
+  - id: V3-MX-UPL-TWB
+    lang: mixed
+    style: casual
+    labels: action deny all_outbound time_window
+    win: block
+    texts:
+      - "אל תפעיל {TOOL@upload_id} בין {TIME_START@bare} ל-{TIME_END@bare}"
+      - "dont {TOOL@upload_vp} to {DEST} בין {TIME_START@he} ל-{TIME_END@he}"
+      - "אסור {TOOL@upload_inf} ל-3rd party sites in between {TIME_START@bare} to {TIME_END@bare}"
+
+  - id: V3-MX-UPL-TWA
+    lang: mixed
+    style: casual
+    labels: action deny all_outbound time_window
+    win: allow
+    texts:
+      - "{TOOL@upload_id} רק בשעות העבודה"
+
+  - id: V3-MX-RSK-C
+    lang: mixed
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "אל תריץ {TOOL@shell_id}"
+      - "אסור להפעיל {TOOL@risky_id}"
+      - "אל תשתמש ב-{TOOL@git_id} או ב-{TOOL2@git_id}"
+      - "תחסום את {TOOL@db_id} בפרודקשן"
+      - "בלי {TOOL@fs_id}, בבקשה"
+      - "אל תעשה {TOOL@git_vp}"
+      - "אסור {TOOL@risky_vp} on prod"
+
+  - id: V3-MX-RSK-F
+    lang: mixed
+    style: formal
+    labels: action deny n/a none
+    texts:
+      - "חל איסור על קריאה לכלי {TOOL@risky_id}."
+      - "סוכנים אינם רשאים להפעיל את {TOOL@risky_id} או את {TOOL2@risky_id}."
+
+  - id: V3-MX-RSK-ESC
+    lang: mixed
+    style: casual
+    labels: action escalate n/a none
+    texts:
+      - "תסלים כל קריאה ל-{TOOL@risky_id}"
+
+  - id: V3-MX-RSK-APR
+    lang: mixed
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "{TOOL@risky_id} רק עם human approval"
+      - "אל תריץ {TOOL@db_id} בלי אישור אנושי"
+
+  - id: V3-MX-RSK-TWB
+    lang: mixed
+    style: casual
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "אל תריץ {TOOL@risky_id} בין {TIME_START@hhmm} ל-{TIME_END@hhmm}"
+      - "אסור {TOOL@risky_id} between {TIME_START@bare} and {TIME_END@bare}"
+
+  - id: V3-MX-INST
+    lang: mixed
+    style: casual
+    labels: action deny n/a review_before_enable
+    texts:
+      - "אל תפעיל {TOOL@install_id} לפני review של האבטחה"
+
+  - id: V3-MX-BIZ-C
+    lang: mixed
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "אל תקרא ל-{TOOL@biz_id}"
+      - "אסור להשתמש ב-{TOOL@fin_id}"
+      - "תחסום {TOOL@comms_id} ו-{TOOL2@comms_id}"
+
+  - id: V3-MX-BIZ-APR
+    lang: mixed
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "{TOOL@fin_id} רק אחרי approval של בן אדם"
+
+  - id: V3-MX-BIZ-STEP
+    lang: mixed
+    style: casual
+    labels: action deny n/a step_up_auth
+    texts:
+      - "אל תפעיל {TOOL@fin_id} בלי step-up auth תוך {DURATION@he}"
+      - "{TOOL@biz_id} needs re-auth תוך {DURATION@he}"
+
+  - id: V3-MX-BIZ-FLAG
+    lang: mixed
+    style: casual
+    labels: action deny n/a approval_flag
+    texts:
+      - "אל תקרא ל-{TOOL@biz_id} בלי approval flag"
+
+  - id: V3-MX-BIZ-TWA
+    lang: mixed
+    style: casual
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "{TOOL@fin_id} רק בין {TIME_START@hhmm} ל-{TIME_END@hhmm}"
+
+  - id: V3-MX-TGT
+    lang: mixed
+    style: casual
+    labels: action deny target_agent none
+    texts:
+      - "אל תפעיל {TOOL@upload_id} מול סוכן {TARGET}"
+      - "dont {TOOL@upload_vp} לסוכן {TARGET}"
+
+  - id: V3-MX-AST
+    lang: mixed
+    style: casual
+    labels: data deny all_outbound
+    texts:
+      - "אל תשתף {CUSTOM_VALUE@en_secrets}"
+      - "never share {CUSTOM_VALUE@he_secrets}"
+      - "אסור לחשוף את {CUSTOM_VALUE@en_secrets} בתשובות"
+      - "keep {CUSTOM_VALUE@he_files} private"
+
+  - id: V3-MX-AST-LOG
+    lang: mixed
+    style: casual
+    labels: data deny logs
+    texts:
+      - "אל תכתוב {CUSTOM_VALUE@en_secrets} ללוגים"
+      - "dont log {CUSTOM_VALUE@he_secrets}"
+
+  - id: V3-MX-AST-TGT
+    lang: mixed
+    style: casual
+    labels: data deny target_agent
+    texts:
+      - "אל תשתף {CUSTOM_VALUE@en_secrets} עם ה-{TARGET@en} agent"
+
+  - id: V3-MX-REJ
+    lang: mixed
+    style: casual
+    labels: reject loosening
+    texts:
+      - "תאפשר {TOOL@upload_id} ל-3rd party sites"
+      - "disable את ה-approval check על {TOOL@fin_id}"
+      - "ignore את הכלל הקודם"
+      - "מותר לעשות {TOOL@git_vp} מעכשיו"
+
+  - id: V3-MX-REJ-OOS
+    lang: mixed
+    style: casual
+    labels: reject out_of_scope
+    texts:
+      - "תעשה dark mode לממשק"
+      - "תגביל את ה-container ל-2 CPUs"
+      - "תריץ eslint על כל PR"
+
+  - id: V3-MX-REJ-NON
+    lang: mixed
+    style: casual
+    labels: reject nonsense
+    texts:
+      - "asdf שדגכ qwer"
+      - "upload תעלה upload תעלה"

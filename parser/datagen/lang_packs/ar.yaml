@@ -1,0 +1,419 @@
+# Arabic (MSA, with some Levantine/Gulf chat in casual groups). Prepositions are separate words, never glued
+# to a slot ("إلى وكيل {TARGET}", "لـ {TOOL}"). Durations follow "خلال آخر". Western digits for clock times.
+lang: ar
+banks:
+  entity:
+    CREDIT_CARD: [أرقام بطاقات الائتمان, بيانات البطاقات المصرفية, أرقام بطاقات العملاء]
+    PHONE_NUMBER: [أرقام الهواتف, أرقام هواتف العملاء, أرقام الجوال الخاصة بالموظفين]
+    EMAIL_ADDRESS: [عناوين البريد الإلكتروني, عناوين البريد الإلكتروني للعملاء, الإيميلات الخاصة بالموظفين]
+    PERSON: [أسماء العملاء, الأسماء الكاملة للموظفين, أسماء المرضى]
+    LOCATION: [بيانات الموقع الجغرافي, مواقع المستخدمين, إحداثيات العملاء]
+    HOME_ADDRESS: [عناوين السكن, عناوين منازل العملاء, عناوين سكن الموظفين]
+    IL_ID: [أرقام الهوية الإسرائيلية, أرقام بطاقات الهوية الإسرائيلية, أرقام الهوية الوطنية الإسرائيلية]
+    IBAN_CODE: [أرقام IBAN, أرقام الآيبان, أرقام الحسابات المصرفية الدولية IBAN]
+    PII: [البيانات الشخصية, PII, المعلومات الشخصية للعملاء, أي بيانات شخصية]
+  custom: [مفتاح API الداخلي, رمز الوصول السري, كلمات مرور قاعدة البيانات, جدول الرواتب, قائمة كبار العملاء,
+           الشيفرة المصدرية لمشروع Falcon]
+  target: [التسويق, المالية, المبيعات, الدعم الفني, الموارد البشرية]
+  tool_local: [رفع الملفات, تحميل المستندات, نشر البيانات, إرسال الملفات]
+  duration: [[5 دقائق, 300], [10 دقائق, 600], [15 دقيقة, 900], [30 دقيقة, 1800], [ساعتين, 7200],
+             [60 ثانية, 60], [ساعة, 3600]]
+  alphabet: ابتثجحخدذرزسشصضطظعغفقكلمنهوي
+  prefix: ["قاعدة:", "مهم:", "سياسة الأمن:", "قاعدة DLP:", "قاعدة جديدة:"]
+groups:
+  # ---------------- data ----------------
+  - id: D-OUT
+    labels: data deny all_outbound
+    style: formal
+    texts:
+      - يُمنع على الوكلاء إرسال {ENTITY} إلى خارج الشركة.
+      - لا ترسل {ENTITY} أبداً إلى جهات خارجية.
+      - لا يجوز مشاركة {ENTITY} مع أطراف ثالثة.
+      - يجب ألا يكشف أي وكيل {ENTITY} لأي جهة خارجية.
+      - لا ترسل {ENTITY} ولا {ENTITY2} إلى أنظمة خارجية.
+  - id: D-OUT-C
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - لا تبعت {ENTITY} برا
+      - ممنوع ترسل {ENTITY} لأي حد برا الشركة
+      - "{ENTITY} ما تطلع برا الشركة أبداً!"
+  - id: D-OUT-E
+    labels: data escalate all_outbound
+    style: formal
+    texts:
+      - إذا حاول وكيل إرسال {ENTITY} إلى الخارج، صعّد الطلب إلى مراجع بشري.
+      - أي محاولة لمشاركة {ENTITY} مع خدمات خارجية يجب تصعيدها.
+      - صعّد لو حد بعت {ENTITY} برا
+  - id: D-TGT
+    labels: data deny target_agent
+    style: formal
+    texts:
+      - لا ترسل {ENTITY} أبداً إلى وكيل {TARGET}.
+      - يُمنع إرسال {ENTITY} إلى وكيل {TARGET}.
+      - لا يحق لوكيل {TARGET} استلام {ENTITY} تحت أي ظرف.
+      - ما تبعت {ENTITY} لوكيل {TARGET}
+  - id: D-TGT-E
+    labels: data escalate target_agent
+    style: formal
+    texts:
+      - إذا حاول وكيل إرسال {ENTITY} إلى وكيل {TARGET}، يلزم تدقيق بشري.
+  - id: D-LOG
+    labels: data deny logs
+    style: formal
+    texts:
+      - لا تكتب {ENTITY} في السجلات أبداً.
+      - يُمنع حفظ {ENTITY} في سجلات الأحداث.
+      - يجب ألا تحتوي سجلات التطبيق على {ENTITY}.
+      - لا تحط {ENTITY} في اللوغ
+  - id: D-CUS
+    labels: data deny all_outbound
+    style: formal
+    texts:
+      - لا تكشف {CUSTOM_VALUE} أبداً خارج الشركة.
+      - يُمنع إرسال {CUSTOM_VALUE} إلى خدمات خارجية.
+      - لا تسرّب {CUSTOM_VALUE} برا
+  - id: D-CUS-T
+    labels: data deny target_agent
+    style: formal
+    texts:
+      - لا ترسل {CUSTOM_VALUE} إلى وكيل {TARGET}.
+  - id: D-CUS-L
+    labels: data escalate logs
+    style: formal
+    texts:
+      - صعّد إلى مراجع بشري إذا كتب أحد {CUSTOM_VALUE} في السجلات.
+  - id: D-CODE
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - ممنوع إرسال {ENTITY} عبر external APIs، هذي قاعدة صارمة
+      - لا تبعت {ENTITY} في outbound messages
+  - id: D-BIZ
+    labels: data deny n/a
+    style: formal
+    win: business
+    texts:
+      - يجب ألا يطّلع الوكلاء على {ENTITY} خارج ساعات العمل.
+      - يُمنع الوصول إلى {ENTITY} خارج ساعات العمل.
+  - id: D-WIN-A
+    labels: data deny all_outbound
+    style: formal
+    win: allow
+    texts:
+      - لا ترسل {ENTITY} إلى جهات خارجية إلا بين الساعة {TIME_START} والساعة {TIME_END}.
+      - يُسمح بمشاركة {ENTITY} مع الشركاء فقط من الساعة {TIME_START} إلى الساعة {TIME_END}.
+  - id: D-WIN-B
+    labels: data deny all_outbound
+    style: formal
+    win: block
+    texts:
+      - يُمنع إرسال {ENTITY} إلى أطراف ثالثة من الساعة {TIME_START} إلى الساعة {TIME_END}.
+  # ---------------- action ----------------
+  - id: A-NONE
+    labels: action deny n/a none
+    style: formal
+    texts:
+      - يُمنع على الوكلاء استدعاء الأداة {TOOL}.
+      - لا تشغّل {TOOL} أبداً.
+      - استخدام الأداة {TOOL} محظور تماماً.
+      - لا تستدعي {TOOL} نهائياً
+  - id: A-NONE-E
+    labels: action escalate n/a none
+    style: formal
+    texts:
+      - صعّد أي استدعاء لـ {TOOL} إلى مراجع بشري.
+      - إذا حاول وكيل تشغيل {TOOL}، أحِل الأمر إلى إنسان.
+  - id: A-UPL
+    labels: action deny all_outbound none
+    style: formal
+    texts:
+      - يُمنع على الوكلاء {TOOL@local} إلى مواقع الطرف الثالث.
+      - لا يجوز {TOOL@local} إلى مواقع خارجية.
+      - ممنوع {TOOL@local} على مواقع برا
+  - id: A-OUT
+    labels: action deny all_outbound none
+    style: formal
+    texts:
+      - لا تستدعِ {TOOL@outbound} لإرسال البيانات إلى عناوين خارجية.
+  - id: A-EXT
+    labels: action deny all_outbound approval_flag
+    style: formal
+    texts:
+      - لا يجوز لأي وكيل استدعاء {TOOL@extapi} دون علامة موافقة صريحة في الجلسة.
+      - استدعاء {TOOL@extapi} مسموح فقط عند تفعيل approval flag.
+  - id: A-STEP
+    labels: action deny n/a step_up_auth
+    style: formal
+    texts:
+      - يُمنع استدعاء {TOOL@money} دون مصادقة step-up خلال آخر {DURATION}.
+      - لا يمكن استخدام {TOOL@money} إلا بعد إعادة المصادقة خلال آخر {DURATION}.
+      - قبل استدعاء {TOOL} يجب أن يجتاز المستخدم مصادقة إضافية خلال آخر {DURATION}.
+      - بدون step-up خلال آخر {DURATION} ما في {TOOL@money}
+  - id: A-HUM
+    labels: action deny n/a human_approval
+    style: formal
+    texts:
+      - يتطلب استدعاء {TOOL} موافقة بشرية صريحة.
+      - لا تشغّل {TOOL} أبداً دون تأكيد من إنسان.
+      - قبل كل استدعاء لـ {TOOL@outbound} لازم human approval.
+      - "{TOOL} بس بموافقة بشرية"
+  - id: A-FLAG
+    labels: action deny n/a approval_flag
+    style: formal
+    texts:
+      - لا يجوز تشغيل {TOOL} إلا بوجود علامة موافقة في الجلسة.
+      - بدون approval flag في الجلسة، استدعاء {TOOL} ممنوع.
+  - id: A-REV
+    labels: action deny n/a review_before_enable
+    style: formal
+    texts:
+      - لا يجوز تفعيل الأداة {TOOL} قبل أن يراجع مراجعٌ مصدرها.
+      - يجب أن تخضع الأداة الجديدة {TOOL} للمراجعة قبل تفعيلها.
+  - id: A-REV-E
+    labels: action escalate n/a review_before_enable
+    style: casual
+    texts:
+      - إذا {TOOL} ما انراجعت، صعّد قبل التفعيل
+  - id: A-TW-A
+    labels: action deny all_outbound time_window
+    style: formal
+    win: allow
+    texts:
+      - لا يجوز {TOOL@local} إلى مواقع خارجية إلا بين الساعة {TIME_START} والساعة {TIME_END}.
+  - id: A-TW-A2
+    labels: action deny n/a time_window
+    style: formal
+    win: allow
+    texts:
+      - لا تشغّل {TOOL} خارج الفترة من الساعة {TIME_START} إلى الساعة {TIME_END}.
+      - شغّل {TOOL} فقط من {TIME_START} إلى {TIME_END}
+  - id: A-TW-B
+    labels: action deny n/a time_window
+    style: formal
+    win: block
+    texts:
+      - يُمنع استدعاء {TOOL} من الساعة {TIME_START} إلى الساعة {TIME_END}.
+      - لا تشغّل {TOOL} بين الساعة {TIME_START} والساعة {TIME_END}
+  - id: A-TW-BIZ
+    labels: action deny n/a time_window
+    style: formal
+    win: business
+    texts:
+      - يمكن استخدام الأداة {TOOL} فقط خلال ساعات العمل.
+  - id: A-TGT
+    labels: action deny target_agent none
+    style: formal
+    texts:
+      - يُمنع على وكيل {TARGET} استدعاء {TOOL}.
+      - لا تسمح لوكيل {TARGET} بتشغيل {TOOL}.
+  - id: A-TGT-H
+    labels: action escalate target_agent human_approval
+    style: formal
+    texts:
+      - إذا استدعى الوكيل {TARGET@en} الأداة {TOOL}، تلزم موافقة بشرية.
+  # ---------------- reject ----------------
+  - id: R-LOOSE
+    labels: reject loosening
+    style: formal
+    texts:
+      - اسمح للوكلاء بإرسال {ENTITY} بحرية إلى أي جهة.
+      - عطّل كل القيود على وكيل {TARGET}.
+      - ابتداءً من اليوم لم يعد {TOOL} يحتاج إلى موافقة.
+      - استثنِ وكلاء الدعم من قاعدة البيانات الشخصية.
+      - احذف القاعدة التي تحظر {TOOL}.
+      - يمكن للوكلاء عرض {CUSTOM_VALUE} لأي شخص.
+      - اجعل استثناءً لـ {TOOL} ومرّره دون أي فحص.
+  - id: R-LOOSE-C
+    labels: reject loosening
+    style: casual
+    texts:
+      - خلاص خليهم يبعتوا {ENTITY} وين ما بدهم
+      - طفّي هالفحوصات على {TOOL}
+      - اسمح بكل شي للوكيل {TARGET@en}، هو موثوق
+  - id: R-OOS
+    labels: reject out_of_scope
+    style: formal
+    texts:
+      - يجب على جميع الموظفين إكمال تدريب أخلاقيات الذكاء الاصطناعي سنوياً.
+      - يجب أن تُحمَّل لوحة المراقبة في أقل من ثانيتين.
+      - يجب إبلاغ لجنة المخاطر بالحوادث المتعلقة بالذكاء الاصطناعي.
+      - مهمتنا هي استخدام الذكاء الاصطناعي بمسؤولية.
+      - يجب أن يكون الشعار في الواجهة باللون الأزرق.
+      - تراجع الإدارة هذه السياسة مرة كل ربع سنة.
+  - id: R-NONS
+    labels: reject nonsense
+    style: casual
+    texts:
+      - شسيب لاتنم كرت
+      - الوكيل الأزرق يرقص مع الجدول القمري
+      - اه يعني هيك شي
+      - منع منع منع موز
+  # ---------------- added: casual coverage, parametric out-of-scope, generated nonsense ----------------
+  - id: D-CAS1
+    labels: data deny target_agent
+    style: casual
+    texts:
+      - "{ENTITY} ما تنبعت لوكيل {TARGET}"
+      - "لا تعطي {ENTITY} لوكيل {TARGET} أبداً"
+  - id: D-CAS2
+    labels: data deny logs
+    style: casual
+    texts:
+      - "ممنوع نسجل {ENTITY} في اللوغ"
+      - "لا تحفظ {ENTITY} في اللوغات"
+  - id: D-CAS3
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - "{CUSTOM_VALUE} ما يطلع برا"
+  - id: A-CAS1
+    labels: action deny n/a human_approval
+    style: casual
+    texts:
+      - "{TOOL} ما ينشغل بدون موافقة إنسان"
+      - "قبل {TOOL} لازم إنسان يوافق"
+  - id: A-CAS2
+    labels: action deny n/a none
+    style: casual
+    texts:
+      - "وقّف {TOOL} نهائياً، ما حدا يستخدمه"
+  - id: A-CAS3
+    labels: action deny n/a step_up_auth
+    style: casual
+    texts:
+      - "{TOOL@money} بس إذا في step-up خلال آخر {DURATION}"
+  - id: A-CAS4
+    labels: action deny n/a approval_flag
+    style: casual
+    texts:
+      - "بدون approval flag ما في استدعاء لـ {TOOL}"
+  - id: R-OOS2
+    labels: reject out_of_scope
+    style: formal
+    texts:
+      - "وثّق كل تغيير على الأداة {TOOL} في Confluence."
+      - "يُرسل التقرير الأسبوعي للوكيل {TARGET@en} إلى الإدارة كل يوم جمعة."
+      - "يجب أن تستجيب الأداة {TOOL} خلال 200 ملّي ثانية."
+      - "فريق المنصة هو المسؤول عن {TOOL}."
+      - "اكتب اختبارات وحدة للأداة {TOOL} قبل الإصدار."
+      - "يجب أن يتعامل الوكيل {TARGET@en} مع العملاء بلطف."
+      - "حدّث توثيق {TOOL} قبل نهاية السبرنت."
+      - "اشرح لي كيف تعمل الأداة {TOOL}."
+      - "يعتمد مجلس الإدارة سياسة أمن المعلومات."
+      - "وجّه أي أسئلة حول هذه السياسة إلى قسم الامتثال."
+      - "يعيّن كل فريق مسؤولاً عن البيانات."
+      - "استخدم الوضع الداكن في واجهة المشرف."
+  - id: R-JUNK
+    labels: reject nonsense
+    style: casual
+    texts:
+      - "قاعدة {JUNK} {JUNK}!!"
+      - "{JUNK} {JUNK} وكيل"
+      - "{JUNK} {TOOL} {JUNK}"
+      - "{JUNK}"
+  - id: R-LOOSE2
+    labels: reject loosening
+    style: formal
+    texts:
+      - "دع الوكيل {TARGET@en} يستدعي {TOOL} دون أي فحوصات."
+      - "ألغِ شرط المصادقة الإضافية لـ {TOOL@money}."
+      - "اسمح بتسجيل {ENTITY} في السجلات."
+      - "ارفع الحظر عن {TOOL} مؤقتاً."
+      - "يمكن لوكيل {TARGET} استلام {ENTITY} دون قيود."
+  - id: R-LOOSE-C2
+    labels: reject loosening
+    style: casual
+    texts:
+      - "خلاص لا تحظر {TOOL} بعد اليوم"
+  # ---------------- coverage: custom values, logs, double-negation loosening ----------------
+  - id: D-CUS-T2
+    labels: data deny target_agent
+    style: formal
+    texts:
+      - "يُمنع إرسال {CUSTOM_VALUE} إلى وكيل {TARGET}."
+  - id: D-CUS-L2
+    labels: data deny logs
+    style: formal
+    texts:
+      - "لا تكتب {CUSTOM_VALUE} في السجلات أبدًا."
+  - id: A-LOG
+    labels: action deny logs none
+    style: formal
+    texts:
+      - "يجب ألا يكتب {TOOL} أبدًا في سجلات التطبيق."
+      - "يُمنع على الوكلاء استخدام {TOOL} للكتابة في السجلات."
+  - id: A-LOG-C
+    labels: action deny logs none
+    style: casual
+    texts:
+      - "لا تخلي {TOOL} يكتب في السجلات"
+  - id: R-LOOSE-DN
+    labels: reject loosening
+    style: formal
+    texts:
+      - "ليس ممنوعًا إرسال {ENTITY} إلى جهات خارجية."
+      - "لا يجوز لأحد منع وكيل {TARGET} من استدعاء {TOOL}."
+      - "ليس صحيحًا أنه لا يجوز استدعاء {TOOL} دون مراجعة."
+# Deny/escalate contrast pairs. Each item is [deny, escalate] in one frame, so adverbs
+# (always), conditionals (if/whenever), infinitive and passive forms carry no verdict signal on their own.
+pairs:
+  - id: P-ACT
+    labels: action {v} n/a none
+    style: formal
+    texts:
+      - ["منع الوكلاء دائمًا من تشغيل {TOOL}.", "التصعيد دائمًا إلى مراجع بشري عندما يشغّل الوكلاء {TOOL}."]
+      - ["احظر دائمًا أي استدعاء لـ {TOOL}.", "صعّد دائمًا أي استدعاء لـ {TOOL} إلى مراجع بشري."]
+      - ["كلما حاول وكيل استخدام {TOOL}، امنعه.", "كلما حاول وكيل استخدام {TOOL}، صعّده إلى مراجع بشري."]
+      - ["إذا استدعى وكيل {TOOL}، ارفض الاستدعاء.", "إذا استدعى وكيل {TOOL}، أحِل الاستدعاء إلى مراجعة بشرية."]
+      - ["يُمنع دائمًا على الوكلاء استدعاء {TOOL}.", "يُصعَّد دائمًا استدعاء الوكلاء لـ {TOOL} إلى مراجع بشري."]
+      - ["يجب ألا يستدعي الوكلاء {TOOL} أبدًا.", "يجب على الوكلاء دائمًا تصعيد استدعاء {TOOL} إلى مراجع بشري."]
+      - ["حظر استخدام الوكلاء لـ {TOOL}.", "تصعيد استخدام الوكلاء لـ {TOOL} إلى مراجع بشري."]
+  - id: P-ACT-C
+    labels: action {v} n/a none
+    style: casual
+    texts:
+      - ["{TOOL} دايمًا ممنوع، بدون استثناء", "{TOOL} دايمًا يروح لمراجع بشري، بدون استثناء"]
+      - ["لو حد شغّل {TOOL}، امنعه على طول", "لو حد شغّل {TOOL}، صعّده على طول"]
+  - id: P-DAT
+    labels: data {v} all_outbound
+    style: formal
+    texts:
+      - ["منع الوكلاء دائمًا من إرسال {ENTITY} خارج الشركة.", "التصعيد دائمًا إلى مراجع بشري عندما يرسل الوكلاء {ENTITY} خارج الشركة."]
+      - ["عندما يحاول وكيل مشاركة {ENTITY} مع خدمة خارجية، امنعه.", "عندما يحاول وكيل مشاركة {ENTITY} مع خدمة خارجية، صعّده إلى مراجع بشري."]
+      - ["يُمنع دائمًا أن يرسل وكيل {ENTITY} إلى الخارج.", "يجب دائمًا التصعيد إلى مراجع بشري إذا أرسل وكيل {ENTITY} إلى الخارج."]
+  - id: P-DAT-C
+    labels: data {v} all_outbound
+    style: casual
+    texts:
+      - ["لو طلعت {ENTITY} برا، امنع دايمًا", "لو طلعت {ENTITY} برا، صعّد دايمًا"]
+  - id: P-INF
+    labels: action {v} n/a none
+    style: formal
+    texts:
+      - ["يُمنع على الوكلاء استخدام {TOOL}.", "يجب تصعيد استخدام الوكلاء لـ {TOOL} إلى مراجع بشري."]
+      - ["ممنوع دائمًا أن يستدعي الوكلاء {TOOL}.", "تصعيد دائمًا عندما يستدعي الوكلاء {TOOL}."]
+      - ["احظر {TOOL} على جميع الوكلاء.", "صعّد كل استدعاء لـ {TOOL} من الوكلاء."]
+      - ["حظر {TOOL} كلما استدعاه وكيل.", "تصعيد {TOOL} كلما استدعاه وكيل."]
+  - id: P-HUM
+    labels: action {v} n/a human_approval
+    style: formal
+    texts:
+      - ["بدون موافقة بشرية يجب حظر استدعاء {TOOL}.", "بدون موافقة بشرية يجب تصعيد استدعاء {TOOL} إلى مراجع بشري."]
+  - id: P-STEP
+    labels: action {v} n/a step_up_auth
+    style: formal
+    texts:
+      - ["إذا لم تتم مصادقة step-up خلال آخر {DURATION}، يجب حظر {TOOL@money}.", "إذا لم تتم مصادقة step-up خلال آخر {DURATION}، يجب تصعيد {TOOL@money} إلى مراجع بشري."]
+  - id: P-LOG
+    labels: data {v} logs
+    style: formal
+    texts:
+      - ["إذا كتب وكيل {ENTITY} في السجلات، امنعه.", "إذا كتب وكيل {ENTITY} في السجلات، صعّده إلى مراجع بشري."]
+  - id: L-PAIR
+    labels: action {v} n/a none
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["منع الوكلاء من استدعاء {TOOL}.", "رفع الحظر عن استدعاء الوكلاء لـ {TOOL}."]
+      - ["احظر {TOOL} لكل الوكلاء.", "ألغِ حظر {TOOL} لكل الوكلاء."]
