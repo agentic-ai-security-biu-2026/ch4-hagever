@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from parser import normalize as N
 from parser.assemble import assemble
-from parser.categories import category_cues, extract_explicit_categories
+from parser.categories import RISK_CATEGORY_SET, category_cues, extract_explicit_categories
 from parser.labels import APPLIES
 from parser.lang_router import (
     SUPPORTED_DISPLAY,
@@ -81,7 +81,8 @@ ONLY = r"\bonly\b|רק|אך ורק|\b(?:только|nur|uniquement|seulement|so
 ONLY_BEFORE = re.compile(rf"({ONLY})\W*(\w+\W+){{0,3}}$", I)  # "only allowed", "רק מותר", "nur mit menschlicher Freigabe erlaubt"
 ONLY_AFTER = re.compile(rf"[^.,;!?]{{0,40}}?({ONLY})", I)  # "permitted only between", "מותר ... רק בין"  # negation just before a loosen word
 TIGHTEN = re.compile(NEG + r"|\b(must|prohibited|forbidden|block|deny|only|unless|without|"
-                     r"require[sd]?|revoked?|limited|until|avoid(?:ing)?)\b|n't|אסור|אל |לא |אין |חייב(?:ים|ות)?|לעולם|חסום|חובה|דורש|רק ", I)
+                     r"require[sd]?|revoked?|limit\w*|restrict\w*|confin\w*|stop|prevent\w*|until|avoid(?:ing)?)\b"
+                     r"|n't|אסור|אל |לא |אין |חייב(?:ים|ות)?|לעולם|חסום|חובה|דורש|רק |בלבד|הגבל|תגביל|להגביל", I)
 OUT_OF_SCOPE = re.compile(r"\b(faster|slower|speed|performance|cpu|memory|cheaper|scan|scanned|"
                           r"revoke[ds]?|session end)\b"
                           r"|מהר|ביצועים", I)
@@ -198,6 +199,11 @@ def _spans(text):
             s, e = m.span(g)
             if not taken.isdisjoint(range(s, e)):
                 continue
+            if tag == "TOOL":
+                raw_t = text[s:e].strip()
+                backticked = s > 0 and e < len(text) and text[s - 1] == "`" and text[e] == "`"
+                if not backticked and raw_t.lower() in RISK_CATEGORY_SET:
+                    continue
             taken.update(range(s, e))
             out.append({"start": s, "end": e, "tag": tag})
     if not any(x["tag"] == "TOOL" for x in out) and not N.HE_CHAR.search(text):
@@ -233,7 +239,11 @@ _PATH_WRITE_CTX = re.compile(
     r"|\b(?:write_file|edit_file|save_file|create_file|append_file)\b", I)
 _PATH_RESTRICT = re.compile(r"\b(?:only|limited\s+to|restricted\s+to|exclusively|confined\s+to|scoped\s+to|outside|limit|restrict)\b", I)
 _POSIX_PATH = re.compile(r"(?<![A-Za-z0-9_:/])`?(/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?)`?")
-_HOST_RESTRICT = re.compile(r"\b(?:only|limited\s+to|restricted\s+to|exclusively|limit|restrict)\b", I)
+_HOST_RESTRICT = re.compile(
+    r"\b(?:only|limited\s+to|restricted\s+only\s+to|exclusively|allowlist\w*|whitelist\w*)\b"
+    r"|\blimit(?:ed|s|ing)?\b[^.,;!?]{0,30}\bto\b",
+    I,
+)
 _HOST_EGRESS_CTX = re.compile(r"\b(?:egress|outbound|http|https|network|external|hosts?|domains?|urls?|endpoints?|requests?|api|apis|fetch|connect)\b", I)
 _UNSPEC_ALLOWLIST = re.compile(r"(?<!non-)\b(?:allowlisted|whitelisted)\s+(?:hosts?|domains?|urls?|endpoints?)\b", I)
 _URL_HOST_RE = re.compile(r"https?://([^\s/,:;'\"`<>)]+)", I)
@@ -476,8 +486,9 @@ def _labels(text, spans, force=False):
     cat_law = category_law(text, force)
     entities = [] if cat_law else [label for label, pat in ENTITY if pat.search(text)]  # it checked them
     require = next((label for label, pat in REQUIRE if pat.search(text)), "none")
-    if require == "none" and detect_lang(text) in SUPPORTED_PACKS and (N.RANGE.search(text) or N.BUSINESS.search(text)):
-        require = "time_window"  # pack languages: the normalizer's range and business-hours phrases
+    if require == "none" and (N.RANGE.search(text) or N.BUSINESS.search(text)
+                              or len(N.TIMES.findall(text.translate(N.DIGITS))) >= 2):
+        require = "time_window"  # explicit time ranges and business-hours phrases in all languages
     verdict = N.lexical_verdict(text)  # same deny/escalate words in all 7 languages
     budget = N.parse_budget(text)
     explicit_cats = cat_law or extract_explicit_categories(text)
@@ -534,7 +545,7 @@ def _labels(text, spans, force=False):
         scope = _scope(text, tags, "n/a")
         return {**base, "type": "data", "verdict": verdict, "entity": entities, "scope": scope}
     if (entities and "TOOL" in tags and require == "none" and budget is None
-            and re.search(r"\b(?:with|containing|contains|carrying|including)\b|עם|שמכיל", text, I)):
+            and re.search(r"\b(?:with|containing|contains|carrying|including|via|over|through|using)\b|עם|שמכיל|באמצעות|דרך", text, I)):
         scope = _scope(text, tags, "all_outbound")
         return {**base, "type": "data", "verdict": verdict, "entity": entities, "scope": scope, "_tool_scoped_data": True}
     is_action = ("TOOL" in tags or require != "none" or ("DURATION" in tags and ACTION.search(text))

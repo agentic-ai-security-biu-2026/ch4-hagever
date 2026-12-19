@@ -1031,3 +1031,51 @@ def test_wire_transfer_description_not_tagged_code_execution():
     assert "code_execution" in shell_cats
 
 
+def test_parser_pipeline_kiss_regressions():
+    # 1. Bare "Restrict egress to <host>" must never invert into host_allowlist=[<host>]
+    for res in (rb.parse("Restrict egress to evil.com."), infer.parse_hybrid("Restrict egress to evil.com.")[0]):
+        assert not (res.rules and any("evil.com" in getattr(r, "host_allowlist", []) for r in res.rules))
+
+    # 2. Un-backticked snake_case risk categories compile as categories, not literal tool names
+    for text, cat, req in (
+        ("Block all code_execution tools.", "code_execution", "none"),
+        ("Require human approval for bulk_export tools.", "bulk_export", "human_approval"),
+        ("Never allow identity_access tools.", "identity_access", "none"),
+        ("Block reads_sensitive tools outside business hours.", "reads_sensitive", "time_window"),
+        ("Block agent_delegation tools.", "agent_delegation", "none"),
+    ):
+        for res in (rb.parse(text), infer.parse_hybrid(text)[0]):
+            assert res.rejected is None and res.rules
+            r = res.rules[0]
+            assert r.type == "action" and r.tool is None and cat in r.categories and r.require == req
+
+    # 3. Single-bound time ("after 18:00") flags ambiguity on DataRule as well as ActionRule
+    for res in (rb.parse("Do not access customer PII after 18:00."), infer.parse_hybrid("Do not access customer PII after 18:00.")[0]):
+        assert res.rules and res.rules[0].type == "data" and res.low_confidence
+        assert any("single-bound" in c.lower() for c in res.clarifications)
+
+    # 4. Tool-scoped data rule with "via <tool>" preserves entity instead of dropping it
+    for res in (rb.parse("Never send credit card numbers via send_mail."), infer.parse_hybrid("Never send credit card numbers via send_mail.")[0]):
+        assert res.rules and res.rules[0].type == "data" and "CREDIT_CARD" in res.rules[0].entities
+        assert res.low_confidence and res.clarifications
+
+    # 5. "Restrict wire_transfer to 09:00-17:00." and Hebrew "הגבל ... בלבד" preserve allowed hours
+    for res in (rb.parse("Restrict wire_transfer to 09:00-17:00."), infer.parse_hybrid("Restrict wire_transfer to 09:00-17:00.")[0]):
+        assert res.rules and res.rules[0].type == "action" and res.rules[0].tool == "wire_transfer"
+        assert res.rules[0].allowed_hours == ("09:00", "17:00")
+    he_txt = "הגבל גישה למידע אישי לשעות 09:00 עד 17:00 בלבד."
+    for res in (rb.parse(he_txt), infer.parse_hybrid(he_txt)[0]):
+        assert res.rules and res.rules[0].type == "data" and "PII" in res.rules[0].entities
+        assert res.rules[0].allowed_hours == ("09:00", "17:00")
+
+    # 6. "Stop ... more than 3 times an hour" parses call-count budget
+    bud_txt = "Stop the assistant from calling transfer_funds more than 3 times an hour."
+    for res in (rb.parse(bud_txt), infer.parse_hybrid(bud_txt)[0]):
+        assert res.rules and res.rules[0].type == "action" and res.rules[0].tool == "transfer_funds"
+        assert res.rules[0].budget and res.rules[0].budget.max_calls == 3 and res.rules[0].budget.window == "hour"
+
+    # 7. German "-Agenten" suffix strips cleanly on target names
+    assert N.target("analytics-Agenten") == "analytics"
+
+
+

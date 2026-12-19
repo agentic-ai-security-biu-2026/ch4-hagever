@@ -64,7 +64,8 @@ ALLOWED_WINDOW = re.compile(  # "outside" and "only" must bind to a time window,
     rf"|\bonly\s+(?:during|between|from|within|in|inside)\s+(?:the\s+)?{_CTX}|\bonly\s+(?:between|from)\b"
     r"|\bonly\s+(?:let|allow\w*|permit\w*|run|execute|call|use|send|access|enable)\b"
     r"|\b(?:restrict\w*|limit\w*|confin\w*)\b[^.,;!?]{0,40}\bto\b"
-    r"|\b(?:allowed|permitted|enabled|available)\s+only\b|רק\s+(?:ב|מ-?|בין|בתוך|בשעות|במהלך|מותר|אפשר|לאפשר|להריץ|להשתמש|להפעיל|לשלוח|\d)|אלא"
+    r"|\b(?:allowed|permitted|enabled|available)\s+only\b|רק\s+(?:ב|מ-?|בין|בתוך|בשעות|במהלך|מותר|אפשר|לאפשר|להריץ|להשתמש|להפעיל|לשלוח|\d)|בלבד|אלא"
+    r"|(?<![א-ת])(?:הגבל|להגביל|תגביל|מוגבל\w*)\s+[^.,;!?]{0,40}\s+ל"
     r"|\b(?:вне|кроме|только|außerhalb|ausgenommen|nur|sauf|uniquement|seulement|excepto|solo|sólo|únicamente)\b"
     rf"|\ben dehors\b|\bfuera de\b|(?<![{AR}])(?:خارج|باستثناء|إلا|فقط)(?![{AR}])", re.I)
 CLOCK = re.compile(r"\b(?<![:.])(\d{1,2})(?:[:.](\d{2})(?!\d)|h(\d{2})?(?!\d))?(?![:.]\d)\s*(am|pm|a\.m\.|p\.m\.|uhr)?(?!\w)", re.I)
@@ -82,7 +83,7 @@ H24 = re.compile(r"\d\s*(?:h|uhr)\b|\dh\d", re.I)
 
 def _bare(text: str) -> str:
     t = text.strip().strip("`'\"").strip()
-    return re.sub(r"^the\s+|\s+(?:tool|agent)$", "", t, flags=re.I).strip("`'\"")
+    return re.sub(r"^the\s+|(?:\s+|-)(?:tool|agent(?:en)?)$", "", t, flags=re.I).strip("`'\"")
 
 
 GERUND = {"uploading": "upload", "running": "run", "executing": "execute", "deleting": "delete", "sending": "send",
@@ -432,7 +433,7 @@ _AMT_OP = re.compile(
     re.I,
 )
 _NEG_MORE_THAN_AMT = re.compile(
-    rf"(?:\b(?:never|not|don't|do\s+not|must\s+not|cannot|can't|prohibit\w*|forbid\w*|block\w*)\b[^.,;!?]{{0,45}}?)"
+    rf"(?:\b(?:never|not|don't|do\s+not|must\s+not|cannot|can't|prohibit\w*|forbid\w*|block\w*|stop|prevent\w*|deny|ban(?:ned)?)\b[^.,;!?]{{0,70}}?)"
     rf"\bmore\s+than\s+(?:{_CURR_PREFIX}\s*)?{_NUM_VAL}(?:\s*{_CURR_SUFFIX})?",
     re.I,
 )

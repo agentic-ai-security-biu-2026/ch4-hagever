@@ -5,7 +5,7 @@ The model never writes JSON: this deterministic code builds every field.
 import re
 
 from parser import normalize as N
-from parser.categories import extract_explicit_categories, extract_explicit_category_spans, predict_categories
+from parser.categories import RISK_CATEGORY_SET, extract_explicit_categories, extract_explicit_category_spans, predict_categories
 from parser.labels import APPLIES
 from parser.readback import readback
 from parser.schema import MAX_TEXT, ActionRule, Budget, DataRule, ParseResult, Reject
@@ -67,9 +67,10 @@ def _is_subword_fragment(text: str, start: int, end: int) -> bool:
 
 def _is_code_tool_span(text: str, start: int, end: int) -> bool:
     raw = text[start:end].strip()
-    if "`" in raw or "_" in raw:
+    backticked = "`" in raw or (start > 0 and end < len(text) and text[start - 1] == "`" and text[end] == "`")
+    if backticked:
         return True
-    return start > 0 and end < len(text) and text[start - 1] == "`" and text[end] == "`"
+    return "_" in raw and raw.lower() not in RISK_CATEGORY_SET
 
 
 def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, float] | None = None) -> ParseResult:
@@ -148,13 +149,6 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
                 "This rule combines a time window with another requirement; split into two separate laws "
                 "so neither condition is dropped."
             )
-        if not hrs and re.search(
-            r"\b(?:after|before|until|past|since)\s+(?:\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?))\b", nl, re.I
-        ):
-            questions.append(
-                "Single-bound time expression (e.g. 'after 18:00') is ambiguous; specify both start and end hours "
-                "(e.g. 'between 08:00 and 18:00')."
-            )
         within = N.duration_s(first["DURATION"]) if "DURATION" in first else None
         if "DURATION" in first and within is None:  # "5 fortnights", "0 minutes": never drop it silently
             questions.append(f"Could not parse duration '{first['DURATION']}'. Specify seconds, minutes, or hours.")
@@ -219,6 +213,13 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
                for r in rules):
             questions.append(QUESTION["catch_all"])  # would match every tool call: confirm before enforcing
 
+    if not hrs and re.search(
+        r"\b(?:after|before|until|past|since)\s+(?:\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?))\b", nl, re.I
+    ):
+        questions.append(
+            "Single-bound time expression (e.g. 'after 18:00') is ambiguous; specify both start and end hours "
+            "(e.g. 'between 08:00 and 18:00')."
+        )
     questions += list(dict.fromkeys(q for r in rules for q in _target_question(r)))
     _EXC_ONLY = re.compile(
         r"\b(?:only\s+(?:to|for|with|by)\s+(?:the\s+)?[\w-]+"

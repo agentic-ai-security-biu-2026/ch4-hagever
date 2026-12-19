@@ -296,8 +296,18 @@ def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseR
         return res, f"hybrid → onnx reject (min conf {min_conf:.2f})"  # never let rule_based accept it
     was_low_rej = res.low_confidence and res.rejected is not None
     if min_conf < threshold or was_low_rej:
+        rb = rule_based.parse(text)
+        if rb.rejected and rb.rejected.reason == "loosening":
+            return rb, "hybrid → rule_based (loosening veto)"
+        if res.rejected and rb.rejected:
+            return res, f"hybrid → onnx reject (both rejected, conf {min_conf:.2f})"
+        if (res.rules and rb.rejected and rb.rejected.reason != "nonsense"
+                and not rule_based.OUT_OF_SCOPE.search(text) and min_conf >= 0.65):
+            q = f"The model is unsure about this law (confidence {min_conf:.2f}). Check the rule before confirming."
+            res = res.model_copy(update={"low_confidence": True, "clarifications": [*res.clarifications, q]})
+            return res, f"hybrid → onnx (low conf {min_conf:.2f})"
         why = "low-conf reject" if (was_low_rej and min_conf >= threshold) else f"model conf {min_conf:.2f} < {threshold}"
-        return rule_based.parse(text), f"hybrid → rule_based ({why})"
+        return rb, f"hybrid → rule_based ({why})"
     if res.clarifications and any("specific tool or scope" in q for q in res.clarifications):
         rb = rule_based.parse(text)
         if rb.rules and not rb.clarifications:
