@@ -979,7 +979,10 @@ class Enforcer:
         if parts == ["honeytokens"]:
             with self.lock:
                 comp = sorted(self.compromised_sessions)
-            return 200, {"tokens": self.honeytokens.list_metadata(), "compromised_sessions": comp}
+            try:
+                return 200, {"valid": True, "tokens": self.honeytokens.list_metadata(), "compromised_sessions": comp}
+            except TamperError:
+                return 200, {"valid": False, "tokens": [], "compromised_sessions": comp}
         raise HttpError(404, {"error": "not_found"})
 
     def healthz(self) -> dict:
@@ -987,7 +990,8 @@ class Enforcer:
             count, valid = len(self.load_laws()), True
         except TamperError:
             count, valid = 0, False
-        return {"ok": True, "laws_count": count, "laws_valid": valid, "audit_valid": self.audit.verify_chain()}
+        audit_valid = self.audit.verify_chain()
+        return {"ok": bool(valid and audit_valid), "laws_count": count, "laws_valid": valid, "audit_valid": audit_valid}
 
 
 def _tag(law_ids: list[str]) -> str:

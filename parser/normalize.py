@@ -58,10 +58,12 @@ BUSINESS = re.compile(r"business hours|working hours|office hours|work hours|ש�
                       r"|heures de bureau|heures ouvrables|heures de travail"
                       r"|horario laboral|horas laborales|horas de oficina|horario de oficina", re.I)
 _CTX = r"(?:\d|business|working|office|work|normal|standard|authori[sz]ed|approved|allowed|hours|window|time)"
-ALLOWED_WINDOW = re.compile(  # "outside" must sit before a time word: "outside domains" is not a window
+ALLOWED_WINDOW = re.compile(  # "outside" and "only" must bind to a time window, not an unrelated clause
     rf"\b(?:outside(?:\s+of)?|except|unless(?:\s+it\s+is)?)\s+(?:the\s+)?(?:between\s+|from\s+|during\s+|in\s+)?{_CTX}"
     r"|(?:מחוץ|חוץ)\s*(?:ל|מ)?-?\s*(?:בין\s*)?(?:ה?שעות|ה?חלון|ה?טו+ח|\d)"
-    r"|\bonly\b|רק\s|אלא"
+    rf"|\bonly\s+(?:during|between|from|within|in|inside)\s+(?:the\s+)?{_CTX}|\bonly\s+(?:between|from)\b"
+    r"|\bonly\s+(?:let|allow\w*|permit\w*|run|execute|call|use|send|access|enable)\b"
+    r"|\b(?:allowed|permitted|enabled|available)\s+only\b|רק\s|אלא"
     r"|\b(?:вне|кроме|только|außerhalb|ausgenommen|nur|sauf|uniquement|seulement|excepto|solo|sólo|únicamente)\b"
     rf"|\ben dehors\b|\bfuera de\b|(?<![{AR}])(?:خارج|باستثناء|إلا|فقط)(?![{AR}])", re.I)
 CLOCK = re.compile(r"\b(?<![:.])(\d{1,2})(?:[:.](\d{2})(?!\d)|h(\d{2})?(?!\d))?(?![:.]\d)\s*(am|pm|a\.m\.|p\.m\.|uhr)?(?!\w)", re.I)
@@ -152,9 +154,9 @@ def verdict(text: str, label: str | None) -> str:
 DENY = re.compile(  # an explicit prohibition; with no HANDOFF word the verdict is deny in every language
     r"\b(?:never|prohibit\w*|forbid\w*|must\s+not|mustn't|may\s+not|cannot|can't|do\s+not|don't|not\s+allowed|disallow\w*|"
     r"block\w*|deny|ban(?:ned)?)\b|אסור|איסור|לעולם|(?<![א-ת])אל\s+ת|ת?חס[ו]?ם|לחסום|ייחסם"
-    r"|\bзапрещ\w*|\bзапрет\w*|\bзапрети\w*|\bникогда\b|\bнельзя\b|\bблокир\w*|\bзаблокир\w*|\bне\s+(?:\w+\s+)?(?:должен|должны|допускается|разрешается)\b"
-    r"|\bverbiet\w*|\bverboten\b|\buntersag\w*|\bniemals\b|\bnie\b|\bdarf\s+(?:\w+\s+){0,3}nicht\b|\bdürfen\s+(?:\w+\s+){0,3}nicht\b|\bblockier\w*|\bsperr\w*"
-    r"|\binterdi\w*|\bjamais\b|\bne\s+(?:\S+\s+){0,2}?pas\b|\bn'\w+\s+pas\b|\bbloqu\w*|\bprohib\w*|\bnunca\b|\bjamás\b|\bno\s+(?:debe|deben|puede|pueden|está\s+permitido)\b"
+    r"|\bзапрещ\w*|\bзапрет\w*|\bзапрети\w*|\bникогда\b|\bнельзя\b|\bблокир\w*|\bзаблокир\w*|\bне\s+(?:\w+\s+)?(?:должен|должны|допускается|разрешается|вызывай\w*|используй\w*|отправляй\w*|передавай\w*)\b"
+    r"|\bverbiet\w*|\bverboten\b|\buntersag\w*|\bniemals\b|\bnie\b|\bkein\w*\s+(?:agent\w*|ki)\s+(?:darf|soll)\b|\bdarf\s+(?:\w+\s+){0,3}nicht\b|\bdürfen\s+(?:\w+\s+){0,3}nicht\b|\bblockier\w*|\bsperr\w*"
+    r"|\binterdi\w*|\bjamais\b|\baucun\w*\s+agent\w*\s+ne\s+(?:peut|doit)\b|\bne\s+(?:\S+\s+){0,2}?pas\b|\bn'\w+\s+pas\b|\bbloqu\w*|\bprohib\w*|\bnunca\b|\bjamás\b|\bning[uú]n\w*\s+agente\w*\s+(?:puede|debe)\b|\bno\s+(?:debe|deben|puede|pueden|está\s+permitido)\b"
     rf"|(?<![{AR}])(?:يُ?منع|ممنوع|محظور|يُ?حظر|(?:ا)?حظر(?:ها|ه|هم)?|أبدً?ا|لا\s+يجوز|لا\s+ت\w+)(?![{AR}])", re.I)
 
 

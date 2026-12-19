@@ -889,6 +889,39 @@ def test_rule_based_audit_regressions():
     r_de = rb.parse("Niemals Dateien löschen.")
     assert r_de.rules and r_de.rules[0].tool == "delete_files"
 
+    # 16. 'Only block wire_transfer between 02:00 and 04:00' does NOT invert the blocked window,
+    #     while permissive 'Only let the bot run send_campaign from 8am to 6pm' keeps allowed 08:00-18:00
+    r_ob = rb.parse("Only block wire_transfer between 02:00 and 04:00.")
+    assert r_ob.rules and r_ob.rules[0].allowed_hours == ("04:00", "02:00")
+    r_ow = rb.parse("Block upload_files from 14:00 to 16:00 only on weekdays.")
+    assert r_ow.rules and r_ow.rules[0].allowed_hours == ("16:00", "14:00")
+    r_ol = rb.parse("Only let the bot run send_campaign from 8am to 6pm.")
+    assert r_ol.rules and r_ol.rules[0].allowed_hours == ("08:00", "18:00")
+
+    # 17. 'human reviewer' does NOT hijack data rules into review_before_enable
+    r_hr = rb.parse("Escalate credit card leaks to a human reviewer.")
+    assert r_hr.rules and r_hr.rules[0].type == "data" and "CREDIT_CARD" in r_hr.rules[0].entities and r_hr.rules[0].verdict == "escalate"
+
+    # 18. Backticked camelCase/hyphenated/dotted tool names compile cleanly
+    for txt, want_tool in (
+        ("Never run `sendEmail`.", "sendemail"),
+        ("Never call `create-ticket`.", "create_ticket"),
+        ("Block `Microsoft.Graph.SendMail`.", "microsoft_graph_sendmail"),
+    ):
+        r_bt = rb.parse(txt)
+        assert r_bt.rules and r_bt.rules[0].tool == want_tool, (txt, r_bt)
+
+    # 19. Hebrew 'כתובות מייל' extracts EMAIL_ADDRESS; 'may/never require' loosening rejected
+    r_he_mail = rb.parse("לעולם אל תעביר מספרי טלפון וכתובות מייל לסוכן מכירות.")
+    assert r_he_mail.rules and set(r_he_mail.rules[0].entities) == {"PHONE_NUMBER", "EMAIL_ADDRESS"}
+    for loose_txt in (
+        "Agents may call wire_transfer without human approval.",
+        "Never require step-up auth for wire_transfer.",
+        "Allow wire_transfer without human approval only between 09:00 and 17:00.",
+    ):
+        r_l = rb.parse(loose_txt)
+        assert r_l.rejected is not None and r_l.rejected.reason == "loosening", (loose_txt, r_l)
+
 
 def test_wire_transfer_description_not_tagged_code_execution():
     from parser.categories import suggest_tool_categories

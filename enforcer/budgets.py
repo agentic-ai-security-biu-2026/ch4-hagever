@@ -29,7 +29,7 @@ _CURRENCY_NORM = {
     "€": "EUR", "eur": "EUR", "euro": "EUR", "euros": "EUR",
     "£": "GBP", "gbp": "GBP", "pound": "GBP", "pounds": "GBP",
 }
-_CURRENCY_KEYS = ("currency", "curr", "ccy")
+_CURRENCY_KEYS = ("currency", "curr", "ccy", "currency_code", "ccy_code")
 _AMOUNT_SUFFIXES = ("_amount", "_total", "_sum", "_value")
 
 
@@ -49,35 +49,42 @@ def _is_amount_key(key: str, primary: str) -> bool:
     return low in {primary.lower(), "amount", "value", "sum", "total"} or low.endswith(_AMOUNT_SUFFIXES)
 
 
+def _collect_keys(obj: Any, pred, out: list[tuple[str, Any]]) -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str) and pred(k):
+                out.append((k, v))
+            _collect_keys(v, pred, out)
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            _collect_keys(item, pred, out)
+
+
 def _check_currency(args: dict[str, Any], want_currency: str | None) -> str | None:
     if not want_currency:
         return None
     want = want_currency.strip().upper()
-    for k in _CURRENCY_KEYS:
-        if k in args and args[k] is not None:
-            raw = str(args[k]).strip()
-            norm = _CURRENCY_NORM.get(raw.lower(), raw.upper())
-            if norm != want:
-                return f"currency mismatch: call currency {raw!r} != law currency {want!r}"
+    found: list[tuple[str, Any]] = []
+    _collect_keys(args, lambda k: k.strip().lower() in _CURRENCY_KEYS, found)
+    for _, val in found:
+        if val is None:
+            continue
+        raw = str(val).strip()
+        norm = _CURRENCY_NORM.get(raw.lower(), raw.upper())
+        if norm != want:
+            return f"currency mismatch: call currency {raw!r} != law currency {want!r}"
     return None
 
 
 def extract_amount(args: dict[str, Any], amount_field: str = "amount") -> tuple[float | None, str | None]:
-    """Fail-closed numeric extraction for amount-capped budget laws (rejects multi-key amount smuggling)."""
-    amount_keys = [k for k in args if isinstance(k, str) and _is_amount_key(k, amount_field)]
-    if len(amount_keys) > 1:
-        return None, f"ambiguous multiple amount fields rejected ({', '.join(sorted(amount_keys))})"
-    keys = list(dict.fromkeys([amount_field, "amount", "value", "sum", "total"]))
-    raw = None
-    found = False
-    for k in keys:
-        if k in args:
-            raw = args[k]
-            found = True
-            break
-    if not found and amount_keys:
-        raw = args[amount_keys[0]]
-        found = True
+    """Fail-closed recursive numeric extraction for amount-capped budget laws (rejects multi-key/nested smuggling)."""
+    amount_hits: list[tuple[str, Any]] = []
+    _collect_keys(args, lambda k: _is_amount_key(k, amount_field), amount_hits)
+    if len(amount_hits) > 1:
+        names = ", ".join(sorted({k for k, _ in amount_hits}))
+        return None, f"ambiguous multiple amount fields rejected ({names})"
+    raw = amount_hits[0][1] if amount_hits else None
+    found = bool(amount_hits)
     if not found or raw is None:
         return None, f"missing numeric amount field ('{amount_field}')"
     if isinstance(raw, bool):
@@ -134,8 +141,8 @@ class BudgetLedger:
         try:
             raw = self._path.read_text(encoding="utf-8")
             doc = json.loads(raw)
-            if not isinstance(doc, dict) or doc.get("version") != 1:
-                raise ValueError("bad version")
+            if not isinstance(doc, dict) or set(doc) != {"version", "usage", "hmac_sha256"} or doc.get("version") != 1:
+                raise ValueError("bad version or extra keys")
             rows = doc["usage"]
             sig = str(doc["hmac_sha256"])
             if not isinstance(rows, list):
@@ -150,6 +157,8 @@ class BudgetLedger:
                 norm_rows.append([sid, lid, bkt, calls, amt])
             if not hmac.compare_digest(sig, self._sign(norm_rows)):
                 raise ValueError("bad signature")
+            if raw != _canon({"version": 1, "usage": norm_rows, "hmac_sha256": sig}):
+                raise ValueError("non-canonical budgets file")
             if sig != self._sig:
                 self._usage = parsed
                 self._sig = sig

@@ -17,6 +17,7 @@ from enforcer.budgets import BudgetLedger
 from enforcer.types import Decision, RuleMatch, SessionState, ToolCall
 from enforcer.window import extract_outbound_texts
 from parser.normalize import canon, tool_name
+from parser.rule_based import CONFUSABLE
 from parser.schema import TZ, ActionRule, DataRule, Rule
 
 DEFAULT_TZ = TZ
@@ -30,7 +31,11 @@ URL_TARGETED_TOOLS = {
     "http_post", "http_get", "http_put", "http_patch", "http_delete", "http_request",
     "curl", "wget", "fetch",
 }
-URL_DEST_KEYS = ("url", "uri", "endpoint", "target_url", "href", "host", "hostname", "domain", "base_url", "target_host", "server")
+URL_DEST_KEYS = (
+    "url", "uri", "endpoint", "target_url", "href", "host", "hostname", "domain",
+    "base_url", "target_host", "server", "destination", "webhook", "webhook_url",
+    "target", "callback", "callback_url",
+)
 HOST_ARG_KEYS = frozenset(URL_DEST_KEYS)
 MESSAGING_TOKENS = {  # inherently outbound tools: NEVER exempted by an internal/localhost URL decoy in args
     "send", "publish", "share", "broadcast", "notify", "reply", "forward",
@@ -72,8 +77,13 @@ def _extract_hosts_from_str(s: str, *, allow_bare: bool = False) -> list[str]:
     found: list[str] = []
     for url in URL.findall(s):
         try:
+            after_scheme = url.split("://", 1)[1]
+            authority = after_scheme.split("/", 1)[0]
+            if "\\" in authority:  # backslash authority confusion (e.g. https://evil.com\@127.0.0.1) -> fail closed external
+                found.append("")
+                continue
             found.append((urlsplit(url).hostname or "").lower())  # hostname drops user@ and :port
-        except ValueError:
+        except (ValueError, IndexError):
             found.append("")  # unparsable URL: treat as external
     for rel in PROTO_REL_URL.findall(s):
         try:
@@ -150,8 +160,9 @@ _VER_SUFFIX_RE = re.compile(r"_v\d+$")
 
 
 def _match_key(name: str) -> str:
-    """Canonicalize camelCase ('wireTransfer') and version suffixes ('wire_transfer_v2') for rule matching."""
-    snake = tool_name(_CAMEL_RE.sub(r"\1_\2", canon(name)))
+    """Canonicalize confusables, camelCase ('wireTransfer'), and version suffixes ('wire_transfer_v2')."""
+    folded = canon(name).translate(CONFUSABLE)
+    snake = tool_name(_CAMEL_RE.sub(r"\1_\2", folded))
     return _VER_SUFFIX_RE.sub("", snake)
 
 
@@ -182,7 +193,8 @@ def _norm_target(name: str) -> str:
 
 
 def _words(s: str) -> str:
-    return f" {' '.join(w for w in re.split(r'[\W_]+', canon(s).casefold()) if w)} "
+    folded = _CAMEL_RE.sub(r"\1 \2", canon(s).translate(CONFUSABLE))
+    return f" {' '.join(w for w in re.split(r'[\W_]+', folded.casefold()) if w)} "
 
 
 def _in_scope(rule: Rule, call: ToolCall, tool_categories: set[str] | None = None) -> bool:

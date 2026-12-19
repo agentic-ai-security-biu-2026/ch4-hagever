@@ -85,7 +85,7 @@ def _packs() -> tuple[lang_packs.PackManager, frozenset]:
 
 
 def reload() -> None:
-    """Forget the loaded model, packs and language config (after the language picker saves)."""
+    """Forget the loaded model, packs, and language config (for reload after updating lang_config.json)."""
     _model.cache_clear()
     _packs.cache_clear()
 

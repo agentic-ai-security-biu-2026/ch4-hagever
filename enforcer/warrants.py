@@ -76,15 +76,17 @@ class WarrantAuthority:
         try:
             raw = self._path.read_text(encoding="utf-8")
             doc = json.loads(raw)
-            if not isinstance(doc, dict) or doc.get("version") != 1:
-                raise ValueError("bad version")
+            if not isinstance(doc, dict) or set(doc) != {"version", "spent", "hmac_sha256"} or doc.get("version") != 1:
+                raise ValueError("bad version or extra keys")
             spent_raw = doc["spent"]
             sig = str(doc["hmac_sha256"])
             if not isinstance(spent_raw, dict):
                 raise ValueError("bad spent map")
-            spent = {str(k): float(v) for k, v in spent_raw.items()}
+            spent = {str(k): float(v) for k, v in sorted(spent_raw.items())}
             if not hmac.compare_digest(sig, self._sign_spent(spent)):
                 raise ValueError("bad signature")
+            if raw != _store_canon({"version": 1, "spent": spent, "hmac_sha256": sig}):
+                raise ValueError("non-canonical warrants file")
             if sig != self._sig:
                 self._spent = spent
                 self._sig = sig

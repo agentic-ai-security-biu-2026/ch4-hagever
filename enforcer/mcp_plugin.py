@@ -128,7 +128,7 @@ def _read_dotenv(root: Path) -> dict[str, str]:
     return vals
 
 
-def mcp_servers_config(state_dir: str = "enforcer_state") -> dict:
+def mcp_servers_config() -> dict:
     """A ready-to-paste "mcpServers" block for any MCP-compatible agent host (auto-reads .env)."""
     root = Path(__file__).resolve().parent.parent
     dotenv = _read_dotenv(root)
@@ -158,7 +158,7 @@ def _local():
 
 def main(argv=None) -> int:
     if "--print-config" in (argv if argv is not None else sys.argv[1:]):
-        print(json.dumps(mcp_servers_config(os.environ.get("ENFORCER_STATE_DIR", "enforcer_state")), indent=2))
+        print(json.dumps(mcp_servers_config(), indent=2))
         return 0
     url = os.environ.get("ENFORCER_URL")
     handle = _Bridge(url, os.environ.get("AGENT_TOKEN", "")) if url else _local()

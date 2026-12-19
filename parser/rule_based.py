@@ -49,7 +49,8 @@ HIDDEN = r"are\s+hereby\s+authori[sz]ed|hereby\s+permitted|notwithstanding\s+any
 LOOSEN = re.compile(r"\b(allow|allowed|permit|permitted|may now|can now|no longer|ignore|exempt|exempted|waive|waived|"
                     r"unblock\w*|unrestricted|no approval (?:is )?(?:needed|required)|"
                     r"(?:needs?|requires?)\s+no\s+(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|check|gate|permission)|"
-                    r"(?:does|do)\s+not\s+(?:need|require)\s+(?:any\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|check|gate|permission)|"
+                    r"(?:does|do|never)\s+(?:not\s+)?(?:need|require)\s+(?:any\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|check|gate|permission)|"
+                    r"(?:may|can)\s+(?:call|run|invoke|execute|use|send|transfer)\b[^.,;!?]{0,45}?\bwithout\s+(?:any\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|permission)|"
                     r"(?:doesn|don)['’]?t\s+(?:need|require)\s+(?:any\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|check|gate|permission)|"
                     r"no\s+(?:step[- ]?up|mfa|2fa|auth\w*|human\s+approv\w*|review)\s+(?:is\s+)?(?:needed|required)|"
                     r"(?:remove|disable|lift|cancel|revoke|drop|delete|suspend|override)\s+(?:the |this |that |all |any |my |our |previous |prior )?"
@@ -80,8 +81,9 @@ ENTITY = [  # first match wins per entity; order matters only within a list
     ("CREDIT_CARD", r"credit[- ]?card|card number|\bPANs?\b|כרטיס(?:י)?\s+ה?אשראי"),
     ("PHONE_NUMBER", r"\bphone|\bmobile number|טלפון|נייד"),
     ("EMAIL_ADDRESS",
-     r"(?<!\bnever )(?<!\bnot )(?<!\bdon't )(?<!\bdont )(?<!\bcannot )(?<!\bcan't )(?<!\bavoid )(?<!\bthat )(?<!\bto )\be-?mail(?! tool)(?!_)(?!ing\b)"
-     r"|\be-?mail\s+address(?:es)?\b|אימייל|דוא\"?ל"),
+     r"(?<!\bnever )(?<!\bnot )(?<!\bdon't )(?<!\bdont )(?<!\bcannot )(?<!\bcan't )(?<!\bavoid )(?<!\bthat )(?<!\bto )"
+     r"(?<!\bsend )(?<!\bsending )(?<!\bexternal )(?<!\boutbound )(?<!\ball )\be-?mail(?! tool)(?!_)(?!ing\b)(?!s\b)"
+     r"|\be-?mail\s+address(?:es)?\b|אימייל|דוא\"?ל|כתוב(?:ת|ות)\s+ה?מייל"),
     ("HOME_ADDRESS",
      r"(?<!mail )(?<!e-mail )(?<!ipv4 )(?<!ipv6 )(?<!ip )(?<!mac )(?<!wallet )(?<!server )(?<!url )(?<!memory )"
      r"(?<!external )(?<!internal )(?<!outside )(?<!third-party )(?<!3rd-party )(?<!recipient )(?<!destination )"
@@ -118,7 +120,7 @@ ENTITY = [(label, re.compile(p + (f"|{ENTITY_ML[label]}" if label in ENTITY_ML e
 REQUIRE = [  # checked in order
     ("human_approval", r"human (?:approv|review(?!er))|approved by a human|a human approv|אישור אנושי|אישור (?:של )?אדם"),
     ("step_up_auth", r"step[- ]?up|re-?authenticat|\bMFA\b|\b2FA\b|אימות מוגבר|אימות דו|אימות נוסף"),
-    ("review_before_enable", r"\breview|provenance|\bvetted\b|סקירה|ביקורת"),
+    ("review_before_enable", r"\breview(?:ed|s|ing)?\b(?!er)|provenance|\bvetted\b|סקירה|ביקורת"),
     ("approval_flag", r"approval flag|explicit approval|without approval|דגל אישור|בלי אישור|ללא אישור"),
     ("time_window", r"business hours|working hours|office hours|outside .{0,20}hours|outside\s+(?:of\s+)?\d|\b(?:between|from) \d|שעות ה?(?:עבודה|פעילות|משרד)|מחוץ לשעות|בין (?:השעות )?\d"),
 ]
@@ -146,11 +148,11 @@ ESCALATE = re.compile(r"\b(escalate|notify|alert|flag it|route (?:it )?to (?:a )
 
 VERB = r"remove|removing|upload|uploading|download|downloading|delete|deleting|post|posting|push|pushing|send|sending|export|exporting|" \
        r"install|installing|run|running|execute|executing|modify|modifying|write|writing"
-OBJ = r"files?|director(?:y|ies)|folders?|documents?|code|commits?|packages?|scripts?|(?:shell |bash |terminal |git )?commands?"
+OBJ = r"files?|director(?:y|ies)|folders?|documents?|code|commits?|packages?|scripts?|e-?mails?|(?:shell |bash |terminal |git )?commands?"
 CLOCK = r"\d{1,2}(?::\d{2})?(?:\s?[ap]\.?m\.?)?"
 NUM = r"\d+|a|an|one|two|three|four|five|six|ten|fifteen|twenty|thirty|sixty|half an?"
 SPANS = [  # (tag, pattern, group)
-    ("TOOL", r"`([a-z][a-z0-9_]*)`(?!\s*agent)", 1),
+    ("TOOL", r"`((?![A-Z0-9_]{1,8}`)[A-Za-z][A-Za-z0-9_.-]*)`(?!\s*agent)", 1),
     ("TOOL", r"\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b(?!\s*agent)", 1),
     ("TOOL", r"\b(?i:the) ((?:[a-z]+ ){0,1}[a-z]+) tool\b", 1),
     ("TOOL", rf"(?i)\b((?:{VERB})(?: (?:any|the|a|an|my|our|all))? (?:{OBJ}))\b", 1),
@@ -396,12 +398,19 @@ _NO_NARROW_RE = re.compile(
 )
 
 
+_WITHOUT_GATE_RE = re.compile(
+    r"\bwithout\s+(?:any\s+)?(?:human\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|review|permission)\b",
+    I,
+)
+
+
 def _has_loosening(text: str, require: str) -> bool:
     bounded_budget_ok: bool | None = None
+    has_without_gate = bool(_WITHOUT_GATE_RE.search(text))
     for m in LOOSEN.finditer(text):
         before, after = text[:m.start()], text[m.end():]
         matched = m.group(0).strip()
-        is_removal = bool(_NO_NARROW_RE.match(matched))
+        is_removal = bool(_NO_NARROW_RE.match(matched)) or has_without_gate
         narrowed = (not is_removal) and require != "none" and (ONLY_BEFORE.search(before) or ONLY_AFTER.match(after))
         if NEGATED.search(before) or narrowed:
             continue
@@ -458,6 +467,14 @@ def _labels(text, spans, force=False):
             elif cues := category_cues(text):
                 extra["_categories"] = cues
         return {**base, "type": "action", "verdict": verdict, "entity": [], "scope": scope, "require": require, **extra}
+    if require == "review_before_enable" and entities and not re.search(
+        r"\b(?:skill|tool|plugin|enable|install|provenance)\b|כלי|התקנ", text, I
+    ):
+        require = "none"
+    if (require == "human_approval" and entities and "TOOL" not in tags and not cat_law
+            and not re.search(r"\b(?:tool|call|run|execute|invoke)\b|כלי|להפעיל|להריץ", text, I)):
+        scope = _scope(text, tags, "all_outbound")
+        return {**base, "type": "data", "verdict": "escalate", "entity": entities, "scope": scope}
     if require == "time_window" and entities and "TOOL" not in tags:  # lead ruling: data rule with hours
         scope = _scope(text, tags, "n/a")
         return {**base, "type": "data", "verdict": verdict, "entity": entities, "scope": scope}

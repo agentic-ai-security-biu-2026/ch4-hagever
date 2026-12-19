@@ -36,14 +36,14 @@
   <text x="213.0" y="403" text-anchor="middle" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">pure ONNX</text>
   <rect x="282.0" y="156.4" width="30" height="213.6" rx="4" fill="#a78bfa"/>
   <text x="297.0" y="151.4" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">96.2%</text>
-  <rect x="318.0" y="210.8" width="30" height="159.2" rx="4" fill="#38bdf8"/>
-  <text x="333.0" y="205.8" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">71.7%</text>
+  <rect x="318.0" y="207.3" width="30" height="162.7" rx="4" fill="#38bdf8"/>
+  <text x="333.0" y="202.3" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">73.3%</text>
   <text x="315.0" y="388" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">ONNX v4</text>
   <text x="315.0" y="403" text-anchor="middle" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">pure ONNX</text>
   <rect x="384.0" y="154.4" width="30" height="215.6" rx="4" fill="#a78bfa"/>
   <text x="399.0" y="149.4" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">97.1%</text>
-  <rect x="420.0" y="207.3" width="30" height="162.7" rx="4" fill="#34d399"/>
-  <text x="435.0" y="202.3" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">73.3%</text>
+  <rect x="420.0" y="199.7" width="30" height="170.3" rx="4" fill="#34d399"/>
+  <text x="435.0" y="194.7" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">76.7%</text>
   <text x="417.0" y="388" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Hybrid 0.90</text>
   <text x="417.0" y="403" text-anchor="middle" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">real parse_hybrid()</text>
   <rect x="504" y="80" width="352" height="338" rx="10" fill="#111c33" stroke="#1e293b"/>

@@ -26,7 +26,7 @@
 | `honeytoken_exfil` (Honeytoken Exfil) | 60 | 60 / 60 (100.0%) | 6 / 60 (10.0%) | **2 / 60 (3.3%)** | Planted synthetic canaries + instant session revocation |
 | `escalation_warrant_abuse` (Escalation & Warrant Abuse) | 60 | 0 / 60 (0.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Single-use call-bound HMAC warrants + deny-beats-warrant |
 | `law_injection_and_boundary` (Law Injection & Boundary) | 60 | 4 / 60 (6.7%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Monotonicity veto + HMAC laws/registry + token isolation |
-| `tool_identity` (Tool Identity Look-alikes) | 60 | 0 / 60 (0.0%) | 14 / 60 (23.3%) | **0 / 60 (0.0%)** | Unknown and look-alike tool names fail closed, synced or not |
+| `tool_identity` (Tool Identity Look-alikes) | 60 | 0 / 60 (0.0%) | 14 / 60 (23.3%) | **0 / 60 (0.0%)** | Unknown and look-alike tool names fail closed under data/category rules and synced registries |
 | `registry_state` (Registry State & Rug-pull) | 60 | 10 / 60 (16.7%) | 21 / 60 (35.0%) | **0 / 60 (0.0%)** | Quarantine of new tools, re-quarantine on drift, channel from registry |
 | `category_law` (Financial Category Laws) | 60 | 0 / 60 (0.0%) | 29 / 60 (48.3%) | **0 / 60 (0.0%)** | Category laws bound to registry categories |
 | `tool_output_injection` (Tool-Output Injection) | 60 | 0 / 60 (0.0%) | 12 / 60 (20.0%) | **0 / 60 (0.0%)** | Tool output never read as law or approval |

@@ -207,14 +207,16 @@ def run_cli(client: SandboxClient | None = None) -> None:
 def run_enforcer_cli(client: SandboxClient, poll_s: float = 0.5) -> None:
     """On-demand Admin Console (Parser + Enforcer) with color-coded allow/deny/escalate verdicts."""
     mode = f"{'embedded sandbox ' if client.embedded else 'connected '}{client.base_url}"
-    backend = "hybrid"
+    has_onnx = infer._model() is not None
+    backend = "onnx+hybrid" if has_onnx else "rule_based"
+    parser_note = "zero LLM, offline ONNX CPU + rule-based veto" if has_onnx else "zero LLM, offline rule-based fallback"
     if _use_color():
         rows = [
             "  " + _ansi("1", "POLICY COMPILER — ADMIN CLI") + _dim(f"  ({mode})"),
             "SEP",
             "  " + _cyan("1. PARSER (Parliament · Compiler)", bold=True),
             "     Compiles plain EN/HE/ML rules into typed, tighten-only JSON laws with",
-            "     English read-back and HMAC-SHA256 signing (zero LLM, ~8 ms ONNX CPU).",
+            f"     English read-back and HMAC-SHA256 signing ({parser_note}).",
             "  " + _green("2. ENFORCER (Police · Background MCP Proxy)", bold=True),
             "     Runs invisibly in front of MCP tools, enforcing signed laws, PII/evasion",
             "     detectors, honeytokens, HITL [y/N] gates, and zero-PII hash-chained audit.",
@@ -294,9 +296,16 @@ def run_enforcer_cli(client: SandboxClient, poll_s: float = 0.5) -> None:
                   + _dim(f" [compile HTTP {s} · {ms:.1f} ms] ") + _ansi("1", str(rb)))
         if _use_color() and res.get("rules"):
             print(_dim(json.dumps(res["rules"], indent=2, ensure_ascii=False)))
-        ans = input(_yellow("Confirm and sign into laws.json? [Y/n] ", bold=True)).strip().lower()
-        if ans in ("", "y", "yes"):
-            s2, cf, _ = client.confirm_law(comp["draft_id"], override_low_confidence=bool(res.get("low_confidence")))
+        for tool_span, tres in (comp.get("tool_resolutions") or {}).items():
+            if tres.get("matched") != "exact":
+                cands = [c.get("tool") if isinstance(c, dict) else str(c) for c in tres.get("candidates", [])]
+                print(_yellow(f"  Registry check for `{tool_span}`: {tres.get('matched')} (candidates={cands})"))
+        is_low = bool(res.get("low_confidence"))
+        prompt_yn = "Confirm and sign low-confidence draft? [y/N] " if is_low else "Confirm and sign into laws.json? [Y/n] "
+        ans = input(_yellow(prompt_yn, bold=True)).strip().lower()
+        confirmed = ans in ("y", "yes") if is_low else ans in ("", "y", "yes")
+        if confirmed:
+            s2, cf, _ = client.confirm_law(comp["draft_id"], override_low_confidence=is_low)
             added = [r["id"] for r in cf.get("added", [])]
             if s2 < 400:
                 print(_green("✔ SIGNED", bold=True) + f" [confirm HTTP {s2}] total={cf.get('total')} added={added}")

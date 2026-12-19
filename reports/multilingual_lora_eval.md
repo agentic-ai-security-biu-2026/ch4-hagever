@@ -9,7 +9,7 @@
 ## Summary
 
 - **100.0% 7-language verdict accuracy and directional invariance (`64.3% → 100.0%` / `28.6% → 100.0%`):** Across all 7 languages (`en, he, ru, ar, de, fr, es`), independent CheckList minimal pairs (`data/gold_multilingual/verdict_pairs.jsonl`, `n=42` pairs / `84` items) increased from **54/84 (64.3%)** verdict accuracy and **12/42 (28.6%)** full directional invariance BEFORE to **84/84 (100.0%, +35.7 pts)** verdict accuracy and **42/42 (100.0%, +71.4 pts)** full directional invariance AFTER on **both** `parse_hybrid()` and raw `infer.parse()` (`tests/test_parser_infer.py`: **42/42 passed**). The public live-demo Spanish sentence ``Prohibir siempre que los agentes ejecuten `upload_files`.`` compiles cleanly to `[action/deny]` on both `infer.parse()` and `parse_hybrid()` (`lora:es`, `min conf 0.98`).
-- **+8.0 pt multilingual gold gain (`80.0% → 88.0%`) with 0/50 false accepts:** The 5 retrained dynamic LoRA packs (`640.0 KB` each, `3.1 MiB` total vs. `283.0 MiB` for the pruned int8+fp16 core) raise independent 50-law RU/AR/DE/FR/ES Whole-JSON Exact Match from **40/50 (80.0%)** zero-shot to **44/50 (88.0%)** across Pure ONNX, `infer.parse()`, and real `infer.parse_hybrid()` (**+32.0 pts** over the `28/50 = 56.0%` multilingual rule-based baseline). Per-language results: **100% on Russian (`10/10`) and Spanish (`10/10`)**, **90% on Arabic (`9/10`) and French (`9/10`)**, and **60% on German (`6/10`)**, with **50/50** exact adapter routing, **0/15** false accepts across all reject types, and **0/35** false rejects. All 6 remaining misses are flagged low-confidence (`< 0.90`) for human confirmation.
+- **+8.0 pt multilingual gold gain (`80.0% → 88.0%`) with 0/50 false accepts:** The 5 retrained dynamic LoRA packs (`640.0 KB` each, `3.1 MiB` total vs. `283.0 MiB` for the pruned int8+fp16 core) raise independent 50-law RU/AR/DE/FR/ES Whole-JSON Exact Match from **40/50 (80.0%)** zero-shot to **44/50 (88.0%)** across Pure ONNX, `infer.parse()`, and real `infer.parse_hybrid()` (**+22.0 pts** over the `33/50 = 66.0%` multilingual rule-based baseline). Per-language results: **100% on Russian (`10/10`) and Spanish (`10/10`)**, **90% on Arabic (`9/10`) and French (`9/10`)**, and **60% on German (`6/10`)**, with **50/50** exact adapter routing, **0/15** false accepts across all reject types, and **0/35** false rejects. All 6 remaining misses are flagged low-confidence (`< 0.90`) for human confirmation.
 - **Zero EN/HE regression (`60/60` identical outputs) and 100% adversarial loosening rejection:** With all 5 packs enabled (`PARSER_ENABLED_LANGS=en,he,ru,ar,de,fr,es`), **60/60** original EN/HE/mixed gold laws (`data/gold/test.jsonl`) route strictly to `zero_adapter` and produce **60/60 (100.0%) identical outputs** to standalone `checkpoints/v4/model.int8.onnx` across Pure ONNX, `infer.parse()`, and real `infer.parse_hybrid()`. Adversarial loosening rejection is **40/40 (100.0%)**, and Behavioral CheckList accuracy is **62/65 (95.4%)** on both `parse()` and `parse_hybrid()`.
 
 ---
@@ -70,7 +70,7 @@ Each language has 6 minimal pairs (12 items: 6 `deny` and 6 `escalate`) that swa
 | Determinism check | `True` | `True` | `True` | `True` | n/a |
 | CPU latency (median / p95) | 23.21 / 26.76 ms | 23.54 / 25.88 ms | 23.73 / 25.95 ms | **23.08 / 25.00 ms** | < 26 ms CPU |
 
-*(The rule-based baseline scores `28/50 (56.0%)` on this 5-language set. Dynamic LoRA adds **+32.0 pts** over regex rules.)*
+*(The rule-based baseline scores `33/50 (66.0%)` on this 5-language set. Dynamic LoRA adds **+22.0 pts** over regex rules.)*
 
 ### Per-Field Accuracy (`data/gold_multilingual/test.jsonl`, Pure ONNX Before → After)
 
@@ -112,7 +112,7 @@ Comparison between standalone `checkpoints/v4/model.int8.onnx` and `checkpoints/
 |---|---:|---:|---:|---:|
 | **Pure ONNX (no veto) Strict / Reconciled EM** | 44/60 (73.3%) / 45/60 (75.0%) | **44/60 (73.3%) / 45/60 (75.0%)** | **60/60 (100.0%)** | **0.0%** |
 | **`infer.parse()` (+veto) Strict / Reconciled EM** | 45/60 (75.0%) / 46/60 (76.7%) | **45/60 (75.0%) / 46/60 (76.7%)** | **60/60 (100.0%)** | **0.0%** |
-| **Real `parse_hybrid()` Strict / Reconciled EM** | 45/60 (75.0%) / 46/60 (76.7%) | **45/60 (75.0%) / 46/60 (76.7%)** | **60/60 (100.0%)** | **0.0%** |
+| **Real `parse_hybrid()` Strict / Reconciled EM** | 46/60 (76.7%) / 47/60 (78.3%) | **46/60 (76.7%) / 47/60 (78.3%)** | **60/60 (100.0%)** | **0.0%** |
 | **Real `parse_hybrid()` False Accepts (all types)** | 0 / 0 / 0 | **0 / 0 / 0** | **60/60 (100.0%)** | **0.0%** |
 | **EN/HE/mixed laws routed to `zero_adapter`** | n/a | **60/60 (100.0%)** | n/a | Zero pack bleed |
 
@@ -124,4 +124,4 @@ Comparison between standalone `checkpoints/v4/model.int8.onnx` and `checkpoints/
 
 ## Conclusion
 
-The verdict-balanced Dynamic LoRA packs reach **100.0% (84/84)** verdict accuracy and **100.0% (42/42)** full directional invariance across all 7 languages (`en, he, ru, ar, de, fr, es`). On the independent 5-language gold set, they reach **88.0% (44/50)** Whole-JSON Exact Match (`+8.0 pts` over zero-shot, `+32.0 pts` over regexes, `0/50` false accepts, `640.0 KB`/pack vs. `283.0 MiB` pruned int8+fp16 core, with all 6 misses flagged low-confidence `< 0.90`). Adversarial loosening rejection is **40/40 (100.0%)**, Behavioral CheckList accuracy is **62/65 (95.4%)**, and EN/HE regression is **0.0%** (`60/60` identical predictions across all three runtime modes).
+The verdict-balanced Dynamic LoRA packs reach **100.0% (84/84)** verdict accuracy and **100.0% (42/42)** full directional invariance across all 7 languages (`en, he, ru, ar, de, fr, es`). On the independent 5-language gold set, they reach **88.0% (44/50)** Whole-JSON Exact Match (`+8.0 pts` over zero-shot, `+22.0 pts` over regexes, `0/50` false accepts, `640.0 KB`/pack vs. `283.0 MiB` pruned int8+fp16 core, with all 6 misses flagged low-confidence `< 0.90`). Adversarial loosening rejection is **40/40 (100.0%)**, Behavioral CheckList accuracy is **62/65 (95.4%)**, and EN/HE regression is **0.0%** (`60/60` identical predictions across all three runtime modes).

@@ -307,10 +307,15 @@ class HoneytokenRegistry:
     def _sync(self) -> None:
         """Re-read honeytokens.json (another process may have planted more). Caller holds the lock or is __init__."""
         try:
-            doc = json.loads(self._path.read_text(encoding="utf-8"))
+            raw = self._path.read_text(encoding="utf-8")
+            doc = json.loads(raw)
+            if not isinstance(doc, dict) or set(doc) != {"tokens", "hmac_sha256"}:
+                raise ValueError("bad honeytokens structure")
             specs, sig = doc["tokens"], str(doc["hmac_sha256"])
-            if not hmac.compare_digest(sig, self._sign(specs)):
+            if not isinstance(specs, dict) or not hmac.compare_digest(sig, self._sign(specs)):
                 raise ValueError("bad signature")
+            if raw != _canon({"tokens": specs, "hmac_sha256": sig}):
+                raise ValueError("non-canonical honeytokens file")
             if not set(self._specs) <= set(specs):
                 raise ValueError("canary removed")
             if sig != self._sig:

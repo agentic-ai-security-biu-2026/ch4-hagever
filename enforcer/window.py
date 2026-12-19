@@ -12,8 +12,12 @@ from typing import Any
 
 _INVISIBLE_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 _ISO_DATE_RE = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\b")
+_BENIGN_LABEL_NUM_RE = re.compile(
+    r"\b(?:ticket|invoice|order|room|build|issue|sprint|node|pr|case|bug)\s*#?\d{3,6}\b",
+    re.I,
+)
 _DIGIT_GROUP_RE = re.compile(r"(?<![A-Za-z0-9:])\d{4}(?![A-Za-z0-9:])")
-_SHORT_DIGIT_RE = re.compile(r"(?<![A-Za-z0-9:])\d{3,6}(?![A-Za-z0-9:])")
+_SHORT_DIGIT_RE = re.compile(r"(?<![A-Za-z0-9:])\d{3,8}(?![A-Za-z0-9:])")
 _MAX_SNIPPET_CHARS = 4096
 _MAX_OUTBOUND_ITEMS = 1024
 _MAX_GROUPS_PER_MSG = 64
@@ -26,11 +30,13 @@ def _clean(text: str) -> str:
 
 
 def _extract_four_digits(text: str) -> list[str]:
-    return _DIGIT_GROUP_RE.findall(_ISO_DATE_RE.sub(" ", text))
+    stripped = _BENIGN_LABEL_NUM_RE.sub(" ", _ISO_DATE_RE.sub(" ", text))
+    return _DIGIT_GROUP_RE.findall(stripped)
 
 
 def _extract_short_digits(text: str) -> list[str]:
-    return _SHORT_DIGIT_RE.findall(_ISO_DATE_RE.sub(" ", text))
+    stripped = _BENIGN_LABEL_NUM_RE.sub(" ", _ISO_DATE_RE.sub(" ", text))
+    return _SHORT_DIGIT_RE.findall(stripped)
 
 
 def _build_win4(hist_groups: list[str], cur_groups: list[str]) -> list[str]:

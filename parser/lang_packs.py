@@ -104,7 +104,7 @@ class PackManager:
         return arrays
 
     def list_installed(self) -> list[dict]:
-        """One row per pack on disk, for the language picker. Hashes each file; loads none."""
+        """One row per pack on disk, with verification metadata. Hashes each file; loads none."""
         rows = []
         for lang, name in OPTIONAL_LANGS.items():
             npz = self.packs_dir / lang / "adapter.npz"

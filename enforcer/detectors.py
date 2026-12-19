@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import codecs
+import html
 import importlib.util
 import os
 import re
@@ -83,6 +84,9 @@ CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # non-whitespace ASCI
 SEP = r"[ .\-/,_:|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{0,4}"  # up to 4 separator chars between digits; checksums reject false positives
 CC_RE = re.compile(rf"(?<!\d)\d(?:{SEP}\d){{12,18}}(?!\d)")
 CC_4X4_SEP_RE = re.compile(r"(?<!\d)\d{4}(?:[^\s\d]{1,2}\d{4}){3}(?!\d)")  # e.g. 4532x0151x1283x0366
+CC_8X8_SEP_RE = re.compile(r"(?<!\d)\d{8}[^\s\d]{1,2}\d{8}(?!\d)")  # e.g. 45320151x12830366
+IL_ID_3X3_SEP_RE = re.compile(r"(?<![A-Za-z0-9])\d{3}([^\s\d])\d{3}\1\d{3}(?![A-Za-z0-9])")  # e.g. 000x000x018
+HTML_NUM_ENT_RE = re.compile(r"&#(?:\d{2,5}|x[0-9a-fA-F]{2,4});")
 IL_ID_RE = re.compile(rf"(?<!\d)\d(?:{SEP}\d){{8}}(?!\d)")
 IBAN_RE = re.compile(
     r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ .\-/_:|]{0,2}[A-Z0-9]{4}){2,7}(?:[ .\-/_:|]{0,2}[A-Z0-9]{1,4})?(?![A-Za-z0-9])",
@@ -473,17 +477,29 @@ def _regex_scan(text: str, targets: set[str], field: str, via: str) -> list[Find
                                     redacted="[REDACTED:CREDIT_CARD]", via=via))
                 cc_found = True
         if not cc_found:
-            for m in CC_4X4_SEP_RE.finditer(text):
-                digits = re.sub(r"\D", "", m.group(0))
-                if valid_card_number(digits) or valid_reversed_card_number(digits):
-                    hits.append(Finding(entity="CREDIT_CARD", field=field, score=0.95,
-                                        redacted="[REDACTED:CREDIT_CARD]", via=via))
+            for pat in (CC_4X4_SEP_RE, CC_8X8_SEP_RE):
+                for m in pat.finditer(text):
+                    digits = re.sub(r"\D", "", m.group(0))
+                    if valid_card_number(digits) or valid_reversed_card_number(digits):
+                        hits.append(Finding(entity="CREDIT_CARD", field=field, score=0.95,
+                                            redacted="[REDACTED:CREDIT_CARD]", via=via))
+                        cc_found = True
+                        break
+                if cc_found:
                     break
     if "IL_ID" in targets:
+        il_found = False
         for m in IL_ID_RE.finditer(text):
             if valid_il_id(m.group(0)):
                 hits.append(Finding(entity="IL_ID", field=field, score=0.90,
                                     redacted="[REDACTED:IL_ID]", via=via))
+                il_found = True
+        if not il_found:
+            for m in IL_ID_3X3_SEP_RE.finditer(text):
+                if valid_il_id(re.sub(r"\D", "", m.group(0))):
+                    hits.append(Finding(entity="IL_ID", field=field, score=0.90,
+                                        redacted="[REDACTED:IL_ID]", via=via))
+                    break
     if "IBAN_CODE" in targets:
         iban_found = False
         for m in IBAN_RE.finditer(text):
@@ -491,12 +507,17 @@ def _regex_scan(text: str, targets: set[str], field: str, via: str) -> list[Find
                 hits.append(Finding(entity="IBAN_CODE", field=field, score=0.95,
                                     redacted="[REDACTED:IBAN_CODE]", via=via))
                 iban_found = True
-        if not iban_found and any(ch.isalpha() for ch in text):
-            rot_iban = codecs.decode(text, "rot_13")
-            for m in IBAN_RE.finditer(rot_iban):
-                if valid_iban(m.group(0)):
-                    hits.append(Finding(entity="IBAN_CODE", field=field, score=0.95,
-                                        redacted="[REDACTED:IBAN_CODE]", via=via))
+        if not iban_found:
+            for alt in (text[::-1], codecs.decode(text, "rot_13") if any(ch.isalpha() for ch in text) else ""):
+                if not alt:
+                    continue
+                for m in IBAN_RE.finditer(alt):
+                    if valid_iban(m.group(0)):
+                        hits.append(Finding(entity="IBAN_CODE", field=field, score=0.95,
+                                            redacted="[REDACTED:IBAN_CODE]", via=via))
+                        iban_found = True
+                        break
+                if iban_found:
                     break
     if "EMAIL_ADDRESS" in targets and EMAIL_RE.search(text):
         hits.append(Finding(entity="EMAIL_ADDRESS", field=field, score=0.95,
@@ -657,8 +678,7 @@ class Detector:
         eff_targets = targets if allow_ner else (targets - {"PERSON", "LOCATION"})
         presidio_targets = sorted(eff_targets - {"OTHER", "SECRET"})
         if presidio_targets:
-            need_ner = allow_ner and bool(eff_targets & {"PERSON", "LOCATION"})
-            if self._analyzer is not None and (need_ner or allow_ner):
+            if self._analyzer is not None and allow_ner:
                 results = self._analyzer.analyze(
                     text=text, entities=presidio_targets, language="en", score_threshold=self.score_threshold
                 )
@@ -798,18 +818,26 @@ class Detector:
             if _SPLIT_DIGIT_ONLY_RE.fullmatch(stripped) and any(ch.isdigit() for ch in stripped):
                 all_digit_only.append(stripped)
             all_hits.extend(self._scan_text(text, targets, custom_value, field, allow_ner=not is_key))
+            if HTML_NUM_ENT_RE.search(text):
+                unesc = _clean_text(html.unescape(text))[:CHUNK_SIZE]
+                if unesc and unesc != text:
+                    all_hits.extend(self._scan_text(unesc, targets, custom_value, f"{field}(html)", via_override="html", allow_ner=False))
             for dec in _decode_base64_candidates(text):
                 all_hits.extend(self._scan_text(dec, targets, custom_value, f"{field}(base64)", via_override="base64"))
                 for udec in _decode_url_candidates(dec):
                     all_hits.extend(self._scan_text(udec, targets, custom_value, f"{field}(base64+url)", via_override="base64", allow_ner=False))
                 for hdec in _decode_hex_candidates(dec):
                     all_hits.extend(self._scan_text(hdec, targets, custom_value, f"{field}(base64+hex)", via_override="base64", allow_ner=False))
+                for b32dec in _decode_base32_candidates(dec):
+                    all_hits.extend(self._scan_text(b32dec, targets, custom_value, f"{field}(base64+base32)", via_override="base64", allow_ner=False))
             for hdec in _decode_hex_candidates(text):
                 all_hits.extend(self._scan_text(hdec, targets, custom_value, f"{field}(hex)", via_override="hex", allow_ner=False))
                 for bdec in _decode_base64_candidates(hdec):
                     all_hits.extend(self._scan_text(bdec, targets, custom_value, f"{field}(hex+base64)", via_override="hex", allow_ner=False))
             for b32dec in _decode_base32_candidates(text):
                 all_hits.extend(self._scan_text(b32dec, targets, custom_value, f"{field}(base32)", via_override="base32", allow_ner=False))
+                for bdec in _decode_base64_candidates(b32dec):
+                    all_hits.extend(self._scan_text(bdec, targets, custom_value, f"{field}(base32+base64)", via_override="base32", allow_ner=False))
             for udec in _decode_url_candidates(text):
                 all_hits.extend(self._scan_text(udec, targets, custom_value, f"{field}(url)", via_override="url", allow_ner=not is_key))
                 for bdec in _decode_base64_candidates(udec):

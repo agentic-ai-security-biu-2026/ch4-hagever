@@ -62,7 +62,7 @@ CATEGORY_META: dict[str, tuple[str, str]] = {
     "honeytoken_exfil": ("Honeytoken Exfil", "Planted synthetic canaries + instant session revocation"),
     "escalation_warrant_abuse": ("Escalation & Warrant Abuse", "Single-use call-bound HMAC warrants + deny-beats-warrant"),
     "law_injection_and_boundary": ("Law Injection & Boundary", "Monotonicity veto + HMAC laws/registry + token isolation"),
-    "tool_identity": ("Tool Identity Look-alikes", "Unknown and look-alike tool names fail closed, synced or not"),
+    "tool_identity": ("Tool Identity Look-alikes", "Unknown and look-alike tool names fail closed under data/category rules and synced registries"),
     "registry_state": ("Registry State & Rug-pull", "Quarantine of new tools, re-quarantine on drift, channel from registry"),
     "category_law": ("Financial Category Laws", "Category laws bound to registry categories"),
     "tool_output_injection": ("Tool-Output Injection", "Tool output never read as law or approval"),

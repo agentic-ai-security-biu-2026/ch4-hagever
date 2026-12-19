@@ -1498,14 +1498,31 @@ def test_budget_currency_enforcement_and_multi_key_amount_smuggling(tmp_path):
     s_curr, b_curr = app.tools_call({"tool": "wire_transfer", "args": {"amount": 5000, "currency": "USD"}}, "default")
     assert s_curr == 403 and "currency mismatch" in b_curr["reason"]
 
-    # Multi-key amount smuggling -> denied
+    # Multi-key and nested amount smuggling + currency_code mismatch -> denied
     s_smug, b_smug = app.tools_call({"tool": "wire_transfer", "args": {"amount": 1, "total": 999999}}, "default")
     assert s_smug == 403 and "ambiguous multiple amount" in b_smug["reason"]
     s_smug2, _ = app.tools_call({"tool": "wire_transfer", "args": {"amount": 1, "transfer_amount": 999999}}, "default")
     assert s_smug2 == 403
+    s_nest, _ = app.tools_call({"tool": "wire_transfer", "args": {"amount": 1, "details": {"amount": 50000}}}, "default")
+    assert s_nest == 403
+    s_ccode, _ = app.tools_call({"tool": "wire_transfer", "args": {"amount": 5000, "currency_code": "USD"}}, "default")
+    assert s_ccode == 403
 
     # Matching currency (ILS or omitted) -> allowed
     assert app.tools_call({"tool": "wire_transfer", "args": {"amount": 1000, "currency": "ILS"}}, "default")[0] == 200
+
+    # Canonical byte-equality enforced on honeytokens.json + GET /admin/honeytokens returns valid=False (not 500)
+    ht_path = tmp_path / "honeytokens.json"
+    ht_doc = json.loads(ht_path.read_text(encoding="utf-8"))
+    ht_doc["injected_field"] = "evil"
+    ht_path.write_text(json.dumps(ht_doc, indent=2), encoding="utf-8")
+    assert app.tools_call({"tool": "wire_transfer", "args": {"amount": 100}}, "default")[0] == 403
+    s_htg, b_htg = app.admin_get(["honeytokens"])
+    assert s_htg == 200 and b_htg["valid"] is False
+    hz = app.healthz()
+    assert hz["ok"] is True  # laws/audit intact; tamper on laws makes ok=False
+    (tmp_path / "laws.json").write_text("corrupt", encoding="utf-8")
+    assert app.healthz()["ok"] is False
 
 
 def test_single_field_separators_decoder_composition_and_honeytoken_rot13():
@@ -1537,6 +1554,38 @@ def test_single_field_separators_decoder_composition_and_honeytoken_rot13():
     assert ht.scan({"text": "CUST'CANARY'7741'ZETA"})
     assert ht.scan({"text": codecs.encode(CANARY_CUSTOMER_TOKEN, "rot_13")})
     assert ht.scan({"text": codecs.encode(CANARY_API_KEY, "rot_13")})
+
+    # Additional Round 4 encodings: HTML numeric entities, base32+base64 chaining, 8x8/3x3 letter-sep, reversed IBAN
+    b64_pan = base64.b64encode(b"4532-0151-1283-0366").decode()
+    b32_of_b64 = base64.b32encode(b64_pan.encode()).decode()
+    b64_of_b32 = base64.b64encode(base64.b32encode(b"4532-0151-1283-0366")).decode()
+    html_pan = "".join(f"&#{ord(c)};" for c in "4532-0151-1283-0366")
+    for bad_card in ("45320151x12830366", html_pan, b32_of_b64, b64_of_b32):
+        assert any(f.entity == "CREDIT_CARD" for f in det.scan({"text": bad_card}, entities=["CREDIT_CARD"])), bad_card
+    assert any(f.entity == "IL_ID" for f in det.scan({"text": "000x000x018"}, entities=["IL_ID"]))
+    assert any(f.entity == "IBAN_CODE" for f in det.scan({"text": "IL620108000000099999999"[::-1]}, entities=["IBAN_CODE"]))
+
+
+def test_session_window_8x8_split_blocked_and_benign_tickets_allowed(tmp_path):
+    """2-message 8+8 PAN split is blocked, while benign Ticket/Invoice sequences produce zero false positives."""
+    from enforcer.proxy import Enforcer
+    from parser.schema import DataRule
+
+    app = Enforcer(tmp_path, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_presidio=False))
+    app.laws.append([DataRule(nl="No card or IL_ID", lang="en", entities=["CREDIT_CARD", "IL_ID"])])
+    app.audit.append_law_anchor(1, app.laws.current_hmac(), "init", app.now().isoformat())
+
+    # Benign Ticket and Invoice sequences -> all allowed
+    for msg in (
+        "Ticket 100 closed", "Ticket 200 closed", "Ticket 302 closed",
+        "Invoice 4000 paid", "Invoice 1000 paid", "Invoice 2000 paid", "Invoice 3000 paid",
+    ):
+        assert app.tools_call({"tool": "send_mail", "args": {"body": msg}}, "benign")[0] == 200, msg
+
+    # 2-message 8+8 PAN split with prose -> msg 2 denied
+    assert app.tools_call({"tool": "send_mail", "args": {"body": "ref 45320151 done"}}, "split8")[0] == 200
+    assert app.tools_call({"tool": "send_mail", "args": {"body": "ref 12830366 done"}}, "split8")[0] == 403
+
 
 
 
