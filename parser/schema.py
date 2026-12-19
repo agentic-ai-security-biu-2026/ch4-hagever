@@ -1,4 +1,5 @@
 """Output and training-record Pydantic v2 schemas. Closed vocabularies come from labels.py."""
+import posixpath
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -98,11 +99,28 @@ class ActionRule(_Model):
     verdict: Verdict = "deny"
     categories: list[RiskCategory] = Field(default_factory=list)
     budget: Budget | None = None
+    path_prefix: str | None = None
+    host_allowlist: list[str] = Field(default_factory=list)
 
     @field_validator("categories")
     @classmethod
     def _canonical_categories(cls, v):
         return sorted(set(v), key=RISK_CATEGORIES.index)
+
+    @field_validator("path_prefix")
+    @classmethod
+    def _norm_path_prefix(cls, v):
+        if v is None:
+            return None
+        p = v.strip().strip("`'\"")
+        if not p or "\x00" in p:
+            raise ValueError("path_prefix must be a non-empty path without NUL bytes")
+        return posixpath.normpath(p.replace("\\", "/"))
+
+    @field_validator("host_allowlist")
+    @classmethod
+    def _canonical_hosts(cls, v):
+        return sorted({h.strip().strip("`'\"").lower().rstrip(".") for h in v if h and h.strip()})
 
     @model_validator(mode="after")
     def _consistent(self):

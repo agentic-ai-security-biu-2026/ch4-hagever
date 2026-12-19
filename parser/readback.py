@@ -72,7 +72,7 @@ def readback(item: DataRule | ActionRule | Reject) -> str:
         what = _join([f'"{item.custom_value}"' if e == "OTHER" else ENTITY[e] for e in item.entities])
         where = f" to the `{item.target}` agent" if item.target else WHERE[item.scope]
         cats = f" on {', '.join(item.categories)} tools" if item.categories else ""
-        verb = "calls carrying" if item.scope == "n/a" else "sending"
+        verb = "accessing or sending" if item.scope == "n/a" else "sending"
         lead = "Block" if item.verdict == "deny" else "Escalate before allowing"
         return f"{lead} {verb} {what}{where}{cats}{_hours(item)}."
     if item.tool:
@@ -87,4 +87,6 @@ def readback(item: DataRule | ActionRule | Reject) -> str:
     lead = f"Block {verb}" if item.verdict == "deny" else f"Escalate before {verb}"
     within = f" within the last {_duration(item.within_s)}" if item.within_s else ""
     where = f" toward the `{item.target}` agent" if item.target else ACTION_WHERE[item.scope]
-    return f"{lead} {tool}{where}{REQUIRE[item.require]}{within}{_hours(item)}{_budget(item)}."
+    path = f" outside path prefix `{item.path_prefix}`" if item.path_prefix else ""
+    hosts = f" to hosts outside allowlist [{', '.join(item.host_allowlist)}]" if item.host_allowlist else ""
+    return f"{lead} {tool}{where}{path}{hosts}{REQUIRE[item.require]}{within}{_hours(item)}{_budget(item)}."

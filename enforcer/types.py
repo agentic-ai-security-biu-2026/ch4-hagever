@@ -80,7 +80,7 @@ class AuditEntry(_Model):
                      "escalate_requested", "escalate_approved", "escalate_denied", "escalate_timeout",
                      "tool_quarantined", "tool_approved", "honeytoken_tripped",
                      "admin_session_update", "admin_session_token", "admin_session_revoke",
-                     "admin_session_reset", "warrant_issued", "honeytoken_planted"]
+                     "admin_session_reset", "warrant_issued", "honeytoken_planted", "response_denied"]
     matched_law_ids: list[str] = Field(default_factory=list)
     matched_nl: list[str] = Field(default_factory=list)
     detected_entities: list[str] = Field(default_factory=list)  # entity types only, NEVER raw values

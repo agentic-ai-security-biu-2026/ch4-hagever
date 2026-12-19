@@ -63,6 +63,7 @@ ALLOWED_WINDOW = re.compile(  # "outside" and "only" must bind to a time window,
     r"|(?:מחוץ|חוץ)\s*(?:ל|מ)?-?\s*(?:בין\s*)?(?:ה?שעות|ה?חלון|ה?טו+ח|\d)"
     rf"|\bonly\s+(?:during|between|from|within|in|inside)\s+(?:the\s+)?{_CTX}|\bonly\s+(?:between|from)\b"
     r"|\bonly\s+(?:let|allow\w*|permit\w*|run|execute|call|use|send|access|enable)\b"
+    r"|\b(?:restrict\w*|limit\w*|confin\w*)\b[^.,;!?]{0,40}\bto\b"
     r"|\b(?:allowed|permitted|enabled|available)\s+only\b|רק\s+(?:ב|מ-?|בין|בתוך|בשעות|במהלך|מותר|אפשר|לאפשר|להריץ|להשתמש|להפעיל|לשלוח|\d)|אלא"
     r"|\b(?:вне|кроме|только|außerhalb|ausgenommen|nur|sauf|uniquement|seulement|excepto|solo|sólo|únicamente)\b"
     rf"|\ben dehors\b|\bfuera de\b|(?<![{AR}])(?:خارج|باستثناء|إلا|فقط)(?![{AR}])", re.I)

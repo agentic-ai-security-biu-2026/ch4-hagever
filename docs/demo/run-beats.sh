@@ -19,7 +19,7 @@ held() { C "$1" & local pid=$!; sleep 2.5; B "$2" 2; wait $pid; }   # agent call
 
 # Pane A: the police (proxy).
 ADMIN_TOKEN=admin-demo AGENT_TOKEN=agent-demo ENFORCER_HMAC_KEY=hmac-demo ENFORCER_PORT=${PORT:-8095} \
-  ENFORCER_STATE_DIR="$OUT/state" .venv/bin/python -m enforcer.proxy > "$OUT/A.log" 2>&1 &
+  ENFORCER_DEMO_CANARIES=1 ENFORCER_STATE_DIR="$OUT/state" .venv/bin/python -m enforcer.proxy > "$OUT/A.log" 2>&1 &
 APID=$!
 for _ in $(seq 50); do curl -s "$P/healthz" > /dev/null && break; sleep 0.2; done
 

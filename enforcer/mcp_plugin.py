@@ -9,19 +9,169 @@ session binding, escalation queue, PII-free audit). Two transports:
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import secrets
+import select
+import shlex
+import subprocess
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "policy-compiler-mcp-plugin", "version": "1.0.0"}
 META_FIELDS = ("channel", "target_agent", "session_id", "warrant")
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "mcp-gateway"}
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a redirect could point off the machine
+
+
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
+def _validate_upstream_url(url: str | None) -> str:
+    url = (url or "").strip()
+    if url and (urlsplit(url).scheme not in ("http", "https") or urlsplit(url).hostname not in LOCAL_HOSTS):
+        raise ValueError(f"upstream must be local, got {url!r}")
+    return url.rstrip("/")
+
+
+class UpstreamMCPError(RuntimeError):
+    def __init__(self, code: str, reason: str):
+        super().__init__(reason)
+        self.code, self.reason = code, reason
+
+
+def _unwrap_rpc(msg: object) -> dict:
+    if isinstance(msg, dict) and msg.get("error") is not None:
+        err = msg["error"]
+        raise UpstreamMCPError("upstream_error", str(err.get("message") if isinstance(err, dict) else err) or "upstream MCP error")
+    if not isinstance(msg, dict) or not isinstance(msg.get("result"), dict):
+        raise UpstreamMCPError("upstream_error", "invalid JSON-RPC response from upstream MCP")
+    return msg["result"]
+
+
+class UpstreamMCPClient:
+    """Stdlib-only JSON-RPC 2.0 client for a real upstream MCP server (stdio subprocess or local HTTP)."""
+
+    def __init__(self, *, cmd: str = "", url: str = "", token: str = "", timeout: float | None = None):
+        cmd, url = (cmd or "").strip(), (url or "").strip()
+        self._url = _validate_upstream_url(url) if url else ""
+        self._argv = shlex.split(cmd) if cmd else None
+        if (cmd and not self._argv) or (not self._argv and not self._url):
+            raise ValueError("UpstreamMCPClient requires a non-empty cmd or local url")
+        self._token, self._lock, self._proc, self._buf, self._ids = token, threading.Lock(), None, bytearray(), itertools.count(1)
+        self._timeout = float(os.environ.get("UPSTREAM_MCP_TIMEOUT_S", 30.0) if timeout is None else timeout)
+
+    def _close_locked(self) -> None:
+        proc, self._proc = self._proc, None
+        self._buf.clear()
+        if proc is None:
+            return
+        with suppress(OSError):
+            proc.stdin and proc.stdin.close()
+        for fn in (lambda: None, proc.terminate, proc.kill):
+            if proc.poll() is not None:
+                break
+            with suppress(OSError, subprocess.TimeoutExpired):
+                fn()
+                proc.wait(timeout=0.5)
+        with suppress(OSError):
+            proc.stdout and proc.stdout.close()
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+    def __del__(self) -> None:
+        with suppress(Exception):
+            self.close()
+
+    def _send_locked(self, msg: dict) -> None:
+        self._proc.stdin.write((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
+        self._proc.stdin.flush()
+
+    def _exchange_locked(self, method: str, params: dict) -> dict:
+        req_id, deadline = next(self._ids), time.monotonic() + self._timeout
+        self._send_locked({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+        fd = self._proc.stdout.fileno()
+        while True:
+            while (nl := self._buf.find(b"\n")) == -1:
+                rem = deadline - time.monotonic()
+                if rem <= 0 or (os.name != "nt" and not select.select([fd], [], [], rem)[0]):
+                    raise UpstreamMCPError("upstream_unreachable", "upstream MCP timed out")
+                chunk = os.read(fd, 65536) if os.name != "nt" else self._proc.stdout.readline()
+                if not chunk:
+                    raise UpstreamMCPError("upstream_unreachable", "upstream MCP exited unexpectedly")
+                self._buf.extend(chunk)
+            raw = bytes(self._buf[:nl]).decode("utf-8", errors="replace").strip()
+            del self._buf[:nl + 1]
+            if not raw:
+                continue
+            msg = json.loads(raw)
+            if isinstance(msg, dict) and msg.get("id") == req_id:
+                return _unwrap_rpc(msg)
+
+    def _rpc(self, method: str, params: dict) -> dict:
+        if self._argv is None:
+            headers = {"Content-Type": "application/json", "Accept": "application/json",
+                       **({"Authorization": f"Bearer {self._token}"} if self._token else {})}
+            data = json.dumps({"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}).encode()
+            try:
+                with _OPENER.open(urllib.request.Request(self._url, data=data, method="POST", headers=headers),
+                                  timeout=self._timeout) as r:
+                    return _unwrap_rpc(json.loads(r.read() or b"{}"))
+            except urllib.error.HTTPError as e:
+                raise UpstreamMCPError("upstream_error", f"HTTP {e.code}") from None
+            except (urllib.error.URLError, OSError) as e:
+                raise UpstreamMCPError("upstream_unreachable", type(e).__name__) from None
+            except ValueError:
+                raise UpstreamMCPError("upstream_error", "malformed JSON from upstream MCP") from None
+        with self._lock:
+            starting = self._proc is None or self._proc.poll() is not None
+            try:
+                if starting:
+                    self._close_locked()
+                    self._proc = subprocess.Popen(self._argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                  stderr=subprocess.DEVNULL, shell=False)
+                    self._exchange_locked("initialize", {
+                        "protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {},
+                        "clientInfo": {"name": "policy-compiler-proxy", "version": "1.0.0"},
+                    })
+                    self._send_locked({"jsonrpc": "2.0", "method": "notifications/initialized"})
+                    starting = False
+                return self._exchange_locked(method, params)
+            except UpstreamMCPError as e:
+                if starting or e.code == "upstream_unreachable":
+                    self._close_locked()
+                raise
+            except OSError as e:
+                self._close_locked()
+                raise UpstreamMCPError("upstream_unreachable", type(e).__name__) from None
+            except ValueError:
+                self._close_locked()
+                raise UpstreamMCPError("upstream_error", "malformed JSON from upstream MCP") from None
+
+    def tools_list(self) -> list[dict]:
+        tools = self._rpc("tools/list", {}).get("tools")
+        if not isinstance(tools, list):
+            raise UpstreamMCPError("upstream_error", "upstream tools/list missing 'tools' list")
+        return tools
+
+    def tools_call(self, name: str, arguments: dict) -> dict:
+        return self._rpc("tools/call", {"name": name, "arguments": arguments})
 
 
 def _tool(name: str, description: str, **props: str) -> dict:
@@ -64,14 +214,17 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
     if method == "tools/list":
         if tools is not None:
             return _ok(req_id, {"tools": tools})
-        reg = getattr(enforcer, "registry", None)
-        if reg is not None:
-            try:
-                loaded = enforcer.load_registry() if hasattr(enforcer, "load_registry") else reg.load()
-                if loaded:
-                    return _ok(req_id, {"tools": reg.visible_tools()})
-            except Exception:
-                return _err(req_id, -32000, "registry_tampered")
+        try:
+            if getattr(enforcer, "upstream_mcp", None) is not None and hasattr(enforcer, "discover_upstream_tools"):
+                return _ok(req_id, {"tools": enforcer.discover_upstream_tools()})
+            reg = getattr(enforcer, "registry", None)
+            if reg is not None and (enforcer.load_registry() if hasattr(enforcer, "load_registry") else reg.load()):
+                return _ok(req_id, {"tools": reg.visible_tools()})
+        except (UpstreamMCPError, ValueError) as e:
+            code = e.code if isinstance(e, UpstreamMCPError) else "upstream_error"
+            return _err(req_id, -32000, f"UPSTREAM ERROR ({code}): {e}")
+        except Exception:
+            return _err(req_id, -32000, "registry_tampered")
         return _ok(req_id, {"tools": DEFAULT_TOOLS})
     if method != "tools/call":
         return _err(req_id, -32601, f"Method not found: {method}")
@@ -84,7 +237,11 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
     except ValidationError:
         return _err(req_id, -32602, "Invalid params")
     if code == 200:
-        return _ok(req_id, {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}], "isError": False})
+        res = out.get("result") if out.get("executed") == "upstream_mcp" else None
+        if isinstance(res, dict) and isinstance(res.get("content"), list):
+            return _ok(req_id, {"isError": False, **res})
+        payload = res if isinstance(res, dict) else out
+        return _ok(req_id, {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}], "isError": False})
     why = out.get("reason") or out.get("error", "denied")  # reasons and findings are redacted by the engine
     if (code >= 500 or out.get("error") in ("upstream_error", "upstream_unreachable")) and out.get("decision") != "deny":
         label = f"UPSTREAM ERROR ({out.get('error', 'upstream_error')}): {why}"
@@ -106,16 +263,16 @@ class _Bridge:
         req = urllib.request.Request(self.url, data=json.dumps(msg).encode(), method="POST", headers={
             "Content-Type": "application/json", "Authorization": f"Bearer {self.token}"})
         try:
-            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=self.timeout) as r:
+            with _OPENER.open(req, timeout=self.timeout) as r:
                 return json.loads(r.read() or b"{}") if r.status == 200 else None
         except (urllib.error.URLError, OSError, ValueError) as e:  # fail closed: the call did not happen
             rid = msg.get("id") if isinstance(msg, dict) else None
             return None if isinstance(msg, dict) and "id" not in msg else _err(rid, -32000, f"enforcer unreachable: {type(e).__name__}")
 
 
-def _read_dotenv(root: Path) -> dict[str, str]:
+def _read_dotenv(root: Path, filename: str = ".env") -> dict[str, str]:
     vals: dict[str, str] = {}
-    env_file = root / ".env"
+    env_file = root / filename
     if not env_file.is_file():
         return vals
     try:
@@ -139,14 +296,15 @@ def mcp_servers_config() -> dict:
     port = os.environ.get("ENFORCER_PORT") or dotenv.get("ENFORCER_PORT") or "8095"
     url = os.environ.get("ENFORCER_URL") or dotenv.get("ENFORCER_URL") or f"http://127.0.0.1:{port}"
     token = os.environ.get("AGENT_TOKEN") or dotenv.get("AGENT_TOKEN") or "agent-dev"
+    env_cfg = {"PYTHONPATH": str(root), "ENFORCER_URL": url, "AGENT_TOKEN": token}
+    for key in ("UPSTREAM_MCP_CMD", "UPSTREAM_MCP_URL"):
+        val = os.environ.get(key) or dotenv.get(key)
+        if val:
+            env_cfg[key] = val
     return {"mcpServers": {"policy-compiler": {
         "command": sys.executable,
         "args": ["-m", "enforcer.mcp_plugin"],
-        "env": {
-            "PYTHONPATH": str(root),
-            "ENFORCER_URL": url,
-            "AGENT_TOKEN": token,
-        },
+        "env": env_cfg,
     }}}
 
 
@@ -156,8 +314,15 @@ def _local():
     app = Enforcer(env.get("ENFORCER_STATE_DIR", "enforcer_state"), env.get("ADMIN_TOKEN") or secrets.token_hex(16),
                    env.get("AGENT_TOKEN") or secrets.token_hex(16), env.get("ENFORCER_HMAC_KEY", "").encode(),
                    env.get("UPSTREAM_URL", ""), env.get("UPSTREAM_TOKEN", ""), None, None,
-                   allow_escalation_hold=False)
-    return lambda msg: handle_jsonrpc(msg, app)
+                   allow_escalation_hold=False,
+                   upstream_mcp_cmd=env.get("UPSTREAM_MCP_CMD", ""),
+                   upstream_mcp_url=env.get("UPSTREAM_MCP_URL", ""))
+
+    def _handle(msg):
+        return handle_jsonrpc(msg, app)
+
+    _handle.close = app.close
+    return _handle
 
 
 def main(argv=None) -> int:
@@ -166,18 +331,22 @@ def main(argv=None) -> int:
         return 0
     url = os.environ.get("ENFORCER_URL")
     handle = _Bridge(url, os.environ.get("AGENT_TOKEN", "")) if url else _local()
-    for line in sys.stdin:
-        if not line.strip():
-            continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            reply = _err(None, -32700, "Parse error")
-        else:
-            reply = handle(msg)
-        if reply is not None:
-            sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+    try:
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                reply = _err(None, -32700, "Parse error")
+            else:
+                reply = handle(msg)
+            if reply is not None:
+                sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+    finally:
+        if hasattr(handle, "close"):
+            handle.close()
     return 0
 
 

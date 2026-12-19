@@ -52,22 +52,32 @@ def _model():
     if found is None:
         return None
     model_dir, path = found[0], os.path.join(*found)
+    meta_path = os.path.join(model_dir, "meta.json")
+    if not os.path.isfile(meta_path):
+        return None
     try:
         import onnxruntime as ort
         from tokenizers import Tokenizer
-        with open(os.path.join(model_dir, "meta.json"), encoding="utf-8") as f:
+    except ImportError:
+        return None
+    try:
+        with open(meta_path, encoding="utf-8") as f:
             meta = json.load(f)
         sha_key = "core_sha256" if found[1] == CORE_FILE else "model_sha256"
         want = meta.get(sha_key)
         if not isinstance(want, str) or not want.strip() or lang_packs._sha256(path) != want:
             raise lang_packs.PackTamperError("ONNX model sha256 missing or mismatch")
-        tok = Tokenizer.from_file(os.path.join(model_dir, "tokenizer.json"))  # same ids/offsets as AutoTokenizer
+        tok_path = os.path.join(model_dir, "tokenizer.json")
+        want_tok = meta.get("tokenizer_sha256")
+        if want_tok and (not os.path.isfile(tok_path) or lang_packs._sha256(tok_path) != want_tok):
+            raise lang_packs.PackTamperError("tokenizer.json sha256 mismatch")
+        tok = Tokenizer.from_file(tok_path)  # same ids/offsets as AutoTokenizer
         tok.enable_truncation(int(meta["max_len"]))  # _predict raises TooLong when anything is cut off
         return ort.InferenceSession(path, providers=["CPUExecutionProvider"]), tok
     except lang_packs.PackTamperError:
         raise
-    except Exception:
-        return None
+    except Exception as e:
+        raise lang_packs.PackTamperError(f"ONNX checkpoint failed verification: {type(e).__name__}") from None
 
 
 @cache
@@ -207,9 +217,15 @@ def parse(text: str) -> ParseResult:
             pm, enabled = _packs()
             if lang not in enabled or pm.get_adapter(lang) is None:
                 return _strict_pack_reject(text, lang)
-    if rej := rule_based.host_allowlist_reject(text) or rule_based.unsupported_pii_reject(text):
+    if rej := rule_based.unsupported_pii_reject(text):
         return rej
-    if N.parse_budget(text) is not None or rule_based.category_law(text):  # deterministic routes
+    clauses = rule_based.split_clauses(text)
+    if len(clauses) > 1:
+        if veto := rule_based.loosening_veto(text):
+            return veto
+        return rule_based.merge_clause_results(text, [parse(c) for c in clauses])
+    if (N.parse_budget(text) is not None or rule_based.category_law(text)
+            or rule_based.has_arg_constraint(text)):  # deterministic routes
         if veto := rule_based.loosening_veto(text):
             return veto
         return rule_based.parse(text)
@@ -248,16 +264,21 @@ def _min_conf(res: ParseResult) -> float:
 def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseResult, str]:
     """ONNX parse with confidence-gated fallback to rule_based (0/60 false-accepts on gold)."""
     text = rule_based.sanitize(text or "")
+    clauses = rule_based.split_clauses(text)
+    if len(clauses) > 1:
+        if veto := rule_based.loosening_veto(text):
+            return veto, "hybrid → deterministic guard (loosening)"
+        return rule_based.merge_clause_results(text, [parse_hybrid(c, threshold)[0] for c in clauses]), f"hybrid → compound ({len(clauses)} clauses)"
     res = parse(text)
     if res.rejected and res.low_confidence and "unsupported language" in res.readback:
         return res, "hybrid → unsupported_lang"
     if res.rejected and res.low_confidence and "language pack" in res.readback:
         return res, "hybrid → strict_lang_refusal"
-    if rule_based.host_allowlist_reject(text) or rule_based.unsupported_pii_reject(text):
+    if rule_based.unsupported_pii_reject(text):
         return res, "hybrid → deterministic guard (out_of_scope)"
-    if N.parse_budget(text) is not None or rule_based.category_law(text, force=bool(
-            res.rules and all(r.categories for r in res.rules))):
-        return res, "hybrid → rule_based (budget or category law)"
+    if (N.parse_budget(text) is not None or rule_based.has_arg_constraint(text)
+            or rule_based.category_law(text, force=bool(res.rules and all(r.categories for r in res.rules)))):
+        return res, "hybrid → rule_based (budget, category, or arg constraint)"
     if _model() is None:
         return res, "rule_based (fallback)"
     if res.rules and not res.confidence and rule_based.is_review_before_enable_law(text):

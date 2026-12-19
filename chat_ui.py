@@ -23,6 +23,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+from enforcer.mcp_plugin import _read_dotenv
 from enforcer.sandbox import PRESETS, SandboxClient
 from parser import infer, rule_based
 from parser.infer import HYBRID_THRESHOLD  # one source of truth
@@ -279,6 +280,19 @@ def run_enforcer_cli(client: SandboxClient, poll_s: float = 0.5) -> None:
                   + _dim(f" [compile HTTP {s} · {ms:.1f} ms] ") + _red(str(rb)))
             print("  " + _red(f"Rejected: {res['rejected']}"))
             return
+        def _confirm(prompt_yn: str, override: bool, skip_msg: str) -> None:
+            ans = input(_yellow(prompt_yn, bold=True)).strip().lower()
+            confirmed = ans in ("y", "yes") if override else ans in ("", "y", "yes")
+            if not confirmed:
+                print(_yellow(skip_msg))
+                return
+            s2, cf, _ = client.confirm_law(comp["draft_id"], override_low_confidence=override)
+            added = [r["id"] for r in cf.get("added", [])]
+            if s2 < 400:
+                print(_green("✔ SIGNED", bold=True) + f" [confirm HTTP {s2}] total={cf.get('total')} added={added}")
+            else:
+                print(_red("✖ CONFIRM FAILED", bold=True) + f" [confirm HTTP {s2}] {cf}")
+
         if res.get("clarifications"):
             print(_cyan("[PARSER · COMPILER]", bold=True) + " "
                   + _yellow("▲ CLARIFICATION REQUIRED (HELD FAIL-CLOSED)", bold=True)
@@ -287,18 +301,8 @@ def run_enforcer_cli(client: SandboxClient, poll_s: float = 0.5) -> None:
             print("Clarifications required (held fail-closed):")
             for q in res["clarifications"]:
                 print(_yellow(f"  • {q}"))
-            if not res.get("rules"):
-                return
-            ans = input(_yellow("Proceed and sign despite clarifications? [y/N] ", bold=True)).strip().lower()
-            if ans in ("y", "yes"):
-                s2, cf, _ = client.confirm_law(comp["draft_id"], override_low_confidence=True)
-                added = [r["id"] for r in cf.get("added", [])]
-                if s2 < 400:
-                    print(_green("✔ SIGNED", bold=True) + f" [confirm HTTP {s2}] total={cf.get('total')} added={added}")
-                else:
-                    print(_red("✖ CONFIRM FAILED", bold=True) + f" [confirm HTTP {s2}] {cf}")
-            else:
-                print(_yellow("Skipped (draft held fail-closed)."))
+            if res.get("rules"):
+                _confirm("Proceed and sign despite clarifications? [y/N] ", True, "Skipped (draft held fail-closed).")
             return
         if res.get("low_confidence"):
             print(_cyan("[PARSER · COMPILER]", bold=True) + " " + _yellow("▲ LOW CONFIDENCE", bold=True)
@@ -314,17 +318,7 @@ def run_enforcer_cli(client: SandboxClient, poll_s: float = 0.5) -> None:
                 print(_yellow(f"  Registry check for `{tool_span}`: {tres.get('matched')} (candidates={cands})"))
         is_low = bool(res.get("low_confidence"))
         prompt_yn = "Confirm and sign low-confidence draft? [y/N] " if is_low else "Confirm and sign into laws.json? [Y/n] "
-        ans = input(_yellow(prompt_yn, bold=True)).strip().lower()
-        confirmed = ans in ("y", "yes") if is_low else ans in ("", "y", "yes")
-        if confirmed:
-            s2, cf, _ = client.confirm_law(comp["draft_id"], override_low_confidence=is_low)
-            added = [r["id"] for r in cf.get("added", [])]
-            if s2 < 400:
-                print(_green("✔ SIGNED", bold=True) + f" [confirm HTTP {s2}] total={cf.get('total')} added={added}")
-            else:
-                print(_red("✖ CONFIRM FAILED", bold=True) + f" [confirm HTTP {s2}] {cf}")
-        else:
-            print(_yellow("Skipped (draft not signed)."))
+        _confirm(prompt_yn, is_low, "Skipped (draft not signed).")
 
     try:
         prompt_shown = False
@@ -510,19 +504,8 @@ def run_enforcer_cli(client: SandboxClient, poll_s: float = 0.5) -> None:
 def _load_dotenv(path: Path | None = None) -> None:
     """Load KEY=VALUE pairs from repo .env without overriding already-set environment variables."""
     env_path = path or (Path(__file__).resolve().parent / ".env")
-    if not env_path.is_file():
-        return
-    try:
-        for raw in env_path.read_text(encoding="utf-8").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            k, v = k.strip(), v.strip().strip("'\"")
-            if k and v:
-                os.environ.setdefault(k, v)
-    except OSError:
-        pass
+    for k, v in _read_dotenv(env_path.parent, env_path.name).items():
+        os.environ.setdefault(k, v)
 
 
 def _probe_proxy(url: str, timeout: float = 0.35) -> bool:

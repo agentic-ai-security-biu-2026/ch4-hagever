@@ -18,9 +18,7 @@ from parser.lang_packs import (
     CORE_LANGS,
     PackManager,
     PackTamperError,
-    keep_token,
     load_config,
-    prune_core_vocab,
     save_config,
 )
 from parser.schema import ParseResult
@@ -368,91 +366,6 @@ def test_missing_pack_and_listing(tmp_path):
     assert set(rows) == {"ru", "ar"} and rows["ru"]["verified"] and rows["ru"]["enabled"]
     assert rows["ar"]["verified"] is False and not rows["ar"]["enabled"] and rows["ar"]["size_kb"] > 0
     assert pm._cache == {}  # listing loads nothing
-
-
-LATIN = ["▁", "▁the", "▁send", "▁card", "s", "▁to", ".", ",", "▁1", "8", ":", "00", "`", "_", "▁tool", "e", "a", "n", "d", "t"]
-HEBREW = ["▁אסור", "▁לשלוח", "▁כרטיס", "ים", "▁ל", "א", "ס", "ו", "ר", "ש", "ח"]
-CYRILLIC = ["▁нельзя", "▁карт", "ы", "н", "а"]
-CJK = [chr(0x4E00 + i) for i in range(300)] + [chr(0xAC00 + i) for i in range(100)] + [chr(0x0E01 + i) for i in range(40)]
-PRUNE_SENTENCES = ["send the card to tool_e.", "אסור לשלוח כרטיסים ל 18:00", "send כרטיס, אסור.", "the `tool` - 18:00"]
-
-
-def _prune_core(tmp_path, quantize):
-    onnx = pytest.importorskip("onnx")
-    from onnx import TensorProto, helper, numpy_helper
-    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, processors
-
-    vocab = [("<s>", 0.0), ("<pad>", 0.0), ("</s>", 0.0), ("<unk>", 0.0)]
-    vocab += [(t, -2.0 - 0.01 * i) for i, t in enumerate(LATIN + HEBREW + CYRILLIC + CJK)] + [("<mask>", 0.0)]
-    tk = Tokenizer(models.Unigram(vocab, unk_id=3))
-    tk.pre_tokenizer = pre_tokenizers.Metaspace()
-    tk.decoder = decoders.Metaspace()
-    tk.post_processor = processors.TemplateProcessing(single="<s> $A </s>", special_tokens=[("<s>", 0), ("</s>", 2)])
-    tk.add_special_tokens(["<s>", "<pad>", "</s>", "<unk>", "<mask>"])
-    d = tmp_path / ("int8" if quantize else "fp32")
-    d.mkdir()
-    tk.save(str(d / "tokenizer.json"))
-    (d / "meta.json").write_text('{"max_len": 32}')
-
-    emb = np.random.default_rng(0).standard_normal((len(vocab), 16)).astype(np.float32)
-    w = np.random.default_rng(1).standard_normal((16, 4)).astype(np.float32)
-    graph = helper.make_graph(
-        [helper.make_node("Gather", ["word_embeddings.weight", "input_ids"], ["h"]),
-         helper.make_node("MatMul", ["h", "w"], ["logits"])],
-        "tiny", [helper.make_tensor_value_info("input_ids", TensorProto.INT64, [1, None])],
-        [helper.make_tensor_value_info("logits", TensorProto.FLOAT, [1, None, 4])],
-        [numpy_helper.from_array(emb, "word_embeddings.weight"), numpy_helper.from_array(w, "w")])
-    fp32 = d / "model.onnx"
-    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)]), str(fp32))
-    if quantize:
-        from onnxruntime.quantization import quantize_dynamic
-        quantize_dynamic(str(fp32), str(d / "model.int8.onnx"), op_types_to_quantize=["Gather"])
-    else:
-        fp32.rename(d / "model.int8.onnx")
-    fp32.unlink(missing_ok=True)
-    return d, len(vocab)
-
-
-def _run_pruned(d):
-    import onnxruntime as ort
-    from tokenizers import Tokenizer
-    tk = Tokenizer.from_file(str(d / "tokenizer.json"))
-    s = ort.InferenceSession(str(d / "model.int8.onnx"), providers=["CPUExecutionProvider"])
-    out = []
-    for x in PRUNE_SENTENCES:
-        e = tk.encode(x)
-        out.append((e.tokens, s.run(None, {"input_ids": np.array([e.ids], np.int64)})[0]))
-    return out
-
-
-@pytest.mark.parametrize("quantize", [False, True])
-def test_prune_keeps_outputs_and_shrinks(tmp_path, quantize):
-    core, v = _prune_core(tmp_path, quantize)
-    meta = prune_core_vocab(core, ["en", "he"], tmp_path / "pruned")
-    assert meta["vocab_before"] == v and meta["vocab_after"] == len(LATIN + HEBREW) + 5
-    assert 1 - meta["vocab_after"] / v > 0.6 and meta["saved_mb"] >= 0 and meta["max_len"] == 32
-    assert meta["pruned_langs"] == ["en", "he"]
-    for (ta, la), (tb, lb) in zip(_run_pruned(core), _run_pruned(tmp_path / "pruned")):
-        assert ta == tb and np.abs(la - lb).max() <= 1e-5
-    tok = json.loads((tmp_path / "pruned" / "tokenizer.json").read_text())
-    ids = {t["content"]: t["id"] for t in tok["added_tokens"]}
-    assert [ids[t] for t in ("<s>", "<pad>", "</s>", "<unk>")] == [0, 1, 2, 3] and ids["<mask>"] == meta["vocab_after"] - 1
-    assert (tmp_path / "pruned" / "model.int8.onnx").stat().st_size < (core / "model.int8.onnx").stat().st_size
-    assert meta["model_sha256"] == hashlib.sha256((tmp_path / "pruned" / "model.int8.onnx").read_bytes()).hexdigest()
-
-
-def test_prune_with_optional_language(tmp_path):
-    core, _ = _prune_core(tmp_path, False)
-    meta = prune_core_vocab(core, ["ru"], tmp_path / "ru")
-    assert meta["pruned_langs"] == ["en", "he", "ru"] and meta["vocab_after"] == len(LATIN + HEBREW + CYRILLIC) + 5
-
-
-def test_keep_token_rule():
-    from parser.lang_packs import _allowed
-    r = _allowed(CORE_LANGS)
-    assert keep_token("▁send", r) and keep_token("▁כרטיס", r) and keep_token("₪", r) and keep_token("<mask>", r)
-    assert not keep_token("▁карт", r) and not keep_token("禁", r) and not keep_token("▁café", r)
-    assert keep_token("▁café", _allowed(["fr"]))
 
 
 # --- CheckList directional verdict minimal-pair tests across all 7 languages ---

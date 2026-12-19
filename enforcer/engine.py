@@ -6,6 +6,8 @@ start == end allows nothing (fail closed).
 """
 from __future__ import annotations
 
+import os
+import posixpath
 import re
 import time
 from datetime import datetime, timezone
@@ -14,7 +16,8 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from enforcer.budgets import BudgetLedger
-from enforcer.types import Decision, RuleMatch, SessionState, ToolCall
+from enforcer.detectors import PII_ENTITIES, SECRET_HINT_RE
+from enforcer.types import Decision, Finding, RuleMatch, SessionState, ToolCall
 from enforcer.window import extract_outbound_texts
 from parser.normalize import canon, tool_name
 from parser.rule_based import CONFUSABLE
@@ -37,6 +40,11 @@ URL_DEST_KEYS = (
     "target", "callback", "callback_url", "remote", "origin", "site", "link",
 )
 HOST_ARG_KEYS = frozenset(URL_DEST_KEYS)
+WRITE_FILE_TOOLS = frozenset({"write_file", "write_files", "edit_file", "save_file", "create_file", "append_file"})
+PATH_ARG_KEYS = frozenset({
+    "path", "file", "filepath", "file_path", "dest", "destination",
+    "target_path", "filename", "dir", "directory",
+})
 MESSAGING_TOKENS = {  # inherently outbound tools: NEVER exempted by an internal/localhost URL decoy in args
     "send", "publish", "share", "broadcast", "notify", "reply", "forward",
     "comment", "tweet", "message", "msg", "dm", "chat", "mail", "email", "sms",
@@ -58,7 +66,7 @@ FAMILIES = [  # tool names that mean the same action
 URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.I)
 PROTO_REL_URL = re.compile(r"(?<![A-Za-z0-9:/])//[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d+)?(?:/[^\s'\"<>]*)?", re.I)
 BARE_HOST_RE = re.compile(
-    r"^(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost)(?::\d+)?(?:/[^\s'\"<>]*)?$",
+    r"^(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]|localhost)(?::\d+)?(?:/[^\s'\"<>]*)?$",
     re.I,
 )
 BARE_HOST_PATH_RE = re.compile(
@@ -79,36 +87,23 @@ def _strings(obj: Any) -> list[str]:
     return []
 
 
+def _parse_host(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
 def _extract_hosts_from_str(s: str, *, allow_bare: bool = False) -> list[str]:
     found: list[str] = []
     for url in URL.findall(s):
-        try:
-            after_scheme = url.split("://", 1)[1]
-            authority = after_scheme.split("/", 1)[0]
-            if "\\" in authority:  # backslash authority confusion (e.g. https://evil.com\@127.0.0.1) -> fail closed external
-                found.append("")
-                continue
-            found.append((urlsplit(url).hostname or "").lower())  # hostname drops user@ and :port
-        except (ValueError, IndexError):
-            found.append("")  # unparsable URL: treat as external
-    for rel in PROTO_REL_URL.findall(s):
-        try:
-            found.append((urlsplit("https:" + rel).hostname or "").lower())
-        except ValueError:
-            found.append("")
-    if allow_bare and not found:
-        stripped = s.strip()
-        if BARE_HOST_RE.fullmatch(stripped):
-            try:
-                found.append((urlsplit("https://" + stripped).hostname or "").lower())
-            except ValueError:
-                found.append("")
+        authority = url.split("://", 1)[1].split("/", 1)[0]
+        found.append("" if "\\" in authority else _parse_host(url))
+    found.extend(_parse_host("https:" + rel) for rel in PROTO_REL_URL.findall(s))
+    if allow_bare and not found and BARE_HOST_RE.fullmatch(s.strip()):
+        found.append(_parse_host("https://" + s.strip()))
     if not found:
-        for bp in BARE_HOST_PATH_RE.findall(s):
-            try:
-                found.append((urlsplit("https://" + bp).hostname or "").lower())
-            except ValueError:
-                found.append("")
+        found.extend(_parse_host("https://" + bp) for bp in BARE_HOST_PATH_RE.findall(s))
     return found
 
 
@@ -186,13 +181,71 @@ def _tool_matches(rule_tool: str | None, call: ToolCall, tool_categories: set[st
         hosts = _hosts(call.args)
         if any(_external(h) for h in hosts):
             return True
-        if tool_categories and "network" in tool_categories and not (hosts and all(not _external(h) for h in hosts)):
+        if tool_categories and "network" in tool_categories and not hosts:
             return True
-        return r == c and not (hosts and all(not _external(h) for h in hosts))
+        return r == c and not hosts
     return r == c or any(r in f and c in f for f in FAMILIES)
 
 
-def _action_applies(rule: ActionRule, call: ToolCall, tool_categories: set[str]) -> bool:
+def _extract_paths(args: Any) -> list[Any]:
+    found: list[Any] = []
+    if isinstance(args, dict):
+        dir_val = next((v for k, v in args.items() if str(k).strip().lower() in ("dir", "directory")
+                        and isinstance(v, str) and v.strip()), None)
+        for k, v in args.items():
+            kl = str(k).strip().lower()
+            if kl in PATH_ARG_KEYS:
+                if isinstance(v, dict) and v:
+                    found.extend(_extract_paths(v))
+                else:
+                    for item in (v if isinstance(v, (list, tuple)) else (v,)):
+                        found.append(f"{dir_val.rstrip('/')}/{item}" if kl == "filename" and dir_val
+                                     and isinstance(item, str) and "/" not in item and "\\" not in item else item)
+            elif isinstance(v, (dict, list, tuple)):
+                found.extend(_extract_paths(v))
+    elif isinstance(args, (list, tuple)):
+        for item in args:
+            found.extend(_extract_paths(item))
+    return found
+
+
+def _canon_path(raw: str) -> str | None:
+    if "\x00" in raw or not (cleaned := raw.strip().replace("\\", "/")).startswith("/"):
+        return None
+    return os.path.realpath(posixpath.normpath(cleaned))
+
+
+def _check_path_prefix(prefix: str, args: Any) -> str | None:
+    base = _canon_path(prefix)
+    paths = _extract_paths(args) if base is not None else []
+    if base is None or not paths:
+        return f"missing path argument for path_prefix '{prefix}'" if base else f"invalid path_prefix '{prefix}'"
+    base_slash = "/" if base == "/" else base.rstrip("/") + "/"
+    if any((c := _canon_path(p) if isinstance(p, str) else None) is None or (c != base and not c.startswith(base_slash))
+           for p in paths):
+        return f"path outside allowed prefix '{prefix}'"
+    return None
+
+
+def _check_host_allowlist(allowlist: list[str], args: Any) -> str | None:
+    allowed = {h.lower().rstrip(".") for h in allowlist if h}
+    hosts = _hosts(args)
+    if not hosts:
+        return "missing host for host_allowlist"
+    return "host not in allowlist" if any(not (h := r.lower().rstrip(".")) or h not in allowed for r in hosts) else None
+
+
+def _action_applies(rule: ActionRule, call: ToolCall, tool_categories: set[str], *, synced: bool = False) -> bool:
+    c = _match_key(call.tool)
+    if rule.path_prefix is not None:
+        return (c in WRITE_FILE_TOOLS
+                or (rule.tool is not None and _match_key(rule.tool) not in WRITE_FILE_TOOLS and _tool_matches(rule.tool, call, tool_categories))
+                or bool(synced and rule.categories and (tool_categories & set(rule.categories)) and _extract_paths(call.args)))
+    if rule.host_allowlist:
+        return (bool(_hosts(call.args)) or c in URL_TARGETED_TOOLS or c in ("external_api", "external_apis")
+                or (synced and "network" in tool_categories)
+                or (rule.tool is not None and _match_key(rule.tool) not in ("external_api", "external_apis")
+                    and _tool_matches(rule.tool, call, tool_categories)))
     if rule.categories:
         if tool_categories & set(rule.categories):
             return True
@@ -243,6 +296,11 @@ class LawIndex:
             if isinstance(rule, ActionRule):
                 for cat in rule.categories:
                     self.category_to_laws.setdefault(cat, []).append(idx)
+                if rule.host_allowlist:
+                    self.global_laws.append(idx)
+                if rule.path_prefix is not None:
+                    for alias in WRITE_FILE_TOOLS:
+                        self.tool_to_laws.setdefault(alias, []).append(idx)
                 if rule.tool is not None:
                     norm = _match_key(rule.tool)
                     if norm in ("external_api", "external_apis"):
@@ -313,6 +371,26 @@ def _unmet(rule: ActionRule, call: ToolCall, session: SessionState, now: datetim
     return None if ok else f"requirement '{req}' not met"
 
 
+def _as_utc(now: datetime | float | None) -> datetime:
+    if now is None or isinstance(now, (int, float)):
+        return datetime.fromtimestamp(time.time() if now is None else now, timezone.utc)
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    return now
+
+
+def _data_class_overlap(rule: DataRule, tool_classes: set[str]) -> list[str]:
+    rule_tags = set(rule.entities)
+    if "PII" in rule_tags and "PII" in tool_classes:
+        return ["PII"]
+    rule_exp = rule_tags | (set(PII_ENTITIES) if "PII" in rule_tags else set())
+    if rule.custom_value and SECRET_HINT_RE.search(rule.custom_value):
+        rule_exp.add("SECRET")
+    tool_exp = tool_classes | (set(PII_ENTITIES) if "PII" in tool_classes else set())
+    hits = rule_exp & tool_exp
+    return (sorted(hits & (rule_tags | tool_classes)) or sorted(hits)) if hits else []
+
+
 def evaluate(
     call: ToolCall,
     rules: list[Rule],
@@ -326,15 +404,16 @@ def evaluate(
     index: LawIndex | None = None,
 ) -> Decision:
     """`now`: aware datetime or Unix epoch seconds (injectable clock); default is the real UTC time."""
-    if now is None or isinstance(now, (int, float)):
-        now = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc)
-    elif now.tzinfo is None:
-        raise ValueError("now must be timezone-aware")
+    now = _as_utc(now)
 
     matched: list[RuleMatch] = []
     tool_categories: set[str] = set()
+    tool_data_classes: set[str] = set()
+    synced_registry = bool(registry is not None and hasattr(registry, "has_tools") and registry.has_tools())
     if registry is not None:  # unapproved tools carry all 10 categories, even before any tools/list sync
         tool_categories = registry.categories_for(call.tool)
+        if hasattr(registry, "data_classes_for"):
+            tool_data_classes = registry.data_classes_for(call.tool)
         quarantined, q_reason = registry.is_quarantined_or_unknown(call.tool)
         if quarantined and q_reason:
             matched.append(RuleMatch(
@@ -353,15 +432,21 @@ def evaluate(
         if not _in_scope(rule, call, tool_categories):
             continue
         if isinstance(rule, ActionRule):
-            if not _action_applies(rule, call, tool_categories):
+            if not _action_applies(rule, call, tool_categories, synced=synced_registry):
                 continue
             reasons: list[str] = []
-            if rule.budget is not None:
+            has_constraint = rule.budget is not None or rule.path_prefix is not None or bool(rule.host_allowlist)
+            if has_constraint:
                 if rule.require != "none" and (req_why := _unmet(rule, call, session, now, registry=registry)):
                     reasons.append(req_why)
-                ledger = budget_ledger if budget_ledger is not None else BudgetLedger()
-                if bud_why := ledger.check(call.session_id, rule, call, now):
-                    reasons.append(bud_why)
+                if rule.budget is not None:
+                    ledger = budget_ledger if budget_ledger is not None else BudgetLedger()
+                    if bud_why := ledger.check(call.session_id, rule, call, now):
+                        reasons.append(bud_why)
+                if rule.path_prefix is not None and (path_why := _check_path_prefix(rule.path_prefix, call.args)):
+                    reasons.append(path_why)
+                if rule.host_allowlist and (host_why := _check_host_allowlist(rule.host_allowlist, call.args)):
+                    reasons.append(host_why)
             elif why := _unmet(rule, call, session, now, registry=registry):
                 reasons.append(why)
             if reasons:
@@ -377,7 +462,11 @@ def evaluate(
                 continue
             if rule.allowed_hours and _in_allowed_hours(rule.allowed_hours, rule.tz, now):
                 continue  # data allowed inside its window (e.g. PII during business hours)
-            findings = list(detector.scan(call.args, entities=list(rule.entities), custom_value=rule.custom_value))
+            findings = [
+                Finding(entity=dc, field="tool.data_classes", score=1.0, redacted=f"[REDACTED:{dc}]", via="data_classes")
+                for dc in (_data_class_overlap(rule, tool_data_classes) if rule.scope == "n/a" and tool_data_classes else ())
+            ]
+            findings.extend(detector.scan(call.args, entities=list(rule.entities), custom_value=rule.custom_value))
             if window is not None and is_out and rule.scope != "logs" and hasattr(detector, "scan_texts"):
                 if win_cands is None:
                     win_cands = window.candidates(call.session_id, extract_outbound_texts(call.args), now.timestamp())
@@ -405,4 +494,30 @@ def evaluate(
     outcome = "deny" if "deny" in verdicts else "escalate" if verdicts else "allow"
     reason = "; ".join(f"[{m.law_id}] {m.reason}" for m in matched) or "No active laws violated."
     return Decision(outcome=outcome, tool=call.tool, session_id=call.session_id, matched=matched, reason=reason,
+                    evaluated_at=now.astimezone(timezone.utc).isoformat())
+
+
+def evaluate_response(call: ToolCall, result: Any, rules: list[Rule], session: SessionState,
+                      detector, now: datetime | float | None = None, registry=None) -> Decision | None:
+    """Post-call inspection of an upstream tool response against active data-access rules (fail-closed)."""
+    now = _as_utc(now)
+    if not result:
+        return None
+    tool_cats = registry.categories_for(call.tool) if registry is not None else set()
+    payload = result if isinstance(result, dict) else {"result": result}
+    matched: list[RuleMatch] = []
+    for rule in rules:
+        if (not isinstance(rule, DataRule)
+                or (rule.scope != "n/a" and not (rule.allowed_hours and _in_scope(rule, call, tool_cats)))
+                or (rule.categories and not (tool_cats & set(rule.categories)))
+                or (rule.allowed_hours and _in_allowed_hours(rule.allowed_hours, rule.tz, now))):
+            continue
+        if findings := list(detector.scan(payload, entities=list(rule.entities), custom_value=rule.custom_value)):
+            found = sorted({f.entity for f in findings})
+            matched.append(RuleMatch(law_id=rule.id, rule_type="data", verdict="deny", nl=rule.nl,
+                                     reason=f"protected data in response: {', '.join(found)}", findings=findings))
+    if not matched:
+        return None
+    reason = "; ".join(f"[{m.law_id}] {m.reason}" for m in matched)
+    return Decision(outcome="deny", tool=call.tool, session_id=call.session_id, matched=matched, reason=reason,
                     evaluated_at=now.astimezone(timezone.utc).isoformat())

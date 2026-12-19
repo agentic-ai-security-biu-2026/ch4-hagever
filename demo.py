@@ -12,6 +12,7 @@ Laws go through the real v4 parser (admin compile -> confirm). All PII below is 
 import argparse
 import base64
 import json
+import os
 import secrets
 import sys
 import tempfile
@@ -148,6 +149,8 @@ def run_demo(use_presidio: bool = True, no_enforcer: bool = False) -> dict:
     admin, agent = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     clock = {"t": at("12:00")}
     up, srv, audit, audit_text, steps = Upstream(), None, {"valid": None, "entries": []}, "", []
+    prev_demo_canaries = os.environ.get("ENFORCER_DEMO_CANARIES")
+    os.environ["ENFORCER_DEMO_CANARIES"] = "1"
     with tempfile.TemporaryDirectory() as state:
         up_url = _start(up)
         compiled = {}
@@ -242,6 +245,10 @@ def run_demo(use_presidio: bool = True, no_enforcer: bool = False) -> dict:
             if srv:
                 srv.shutdown(), srv.server_close()
             up.shutdown(), up.server_close()
+            if prev_demo_canaries is None:
+                os.environ.pop("ENFORCER_DEMO_CANARIES", None)
+            else:
+                os.environ["ENFORCER_DEMO_CANARIES"] = prev_demo_canaries
     hitl = _hitl_checks(steps, audit["entries"]) if not no_enforcer else None
     leaks = [v for v in (CARD, CARD.replace("-", ""), IL_ID, API_KEY, blob) if v in audit_text]
     attacks = [s for s in steps if s["attack"]]

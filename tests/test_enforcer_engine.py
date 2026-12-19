@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from enforcer.engine import _in_allowed_hours, _is_outbound, evaluate
+from enforcer.engine import _in_allowed_hours, _is_outbound, evaluate, evaluate_response
 from enforcer.types import Finding, SessionState, ToolCall
 from parser.schema import ActionRule, DataRule
 
@@ -342,4 +342,152 @@ def test_wire_transfer_aliases_and_camelcase_match(alias):
     law = ActionRule(nl="No wire_transfer without step-up auth", lang="en", tool="wire_transfer", require="step_up_auth", within_s=300)
     res = evaluate(ToolCall(tool=alias, args={"amount": 500}), [law], SessionState(), Detector(use_presidio=False), 1000)
     assert res.outcome == "deny"
+
+
+# --- pre-call data_classes and post-call evaluate_response --------------------------------------
+
+def test_data_classes_pre_call_enforcement(tmp_path):
+    from enforcer.detectors import Detector
+    from enforcer.registry import ToolRegistry
+
+    reg = ToolRegistry(tmp_path / "registry.json", b"k" * 32)
+    assert reg.data_classes_for("read_customer_record") == set()
+    reg.sync_from_mcp([
+        {"name": "read_customer_record", "description": "Read customer CRM row", "data_classes": ["pii"]},
+        {"name": "read_card_vault", "description": "Read stored payment card"},
+        {"name": "read_email_dir", "description": "Read directory emails"},
+    ], "2026-12-15T12:00:00+00:00")
+    reg.approve("read_customer_record", ["reads_sensitive"], "2026-12-15T12:00:01+00:00")
+    reg.approve("read_card_vault", ["reads_sensitive"], "2026-12-15T12:00:01+00:00", data_classes=["credit_card"])
+    reg.approve("read_email_dir", ["reads_sensitive"], "2026-12-15T12:00:01+00:00", data_classes=["email_address"])
+
+    assert reg.data_classes_for("read_customer_record") == {"PII"}
+    assert reg.data_classes_for("READ-CUSTOMER-RECORD") == {"PII"}  # canonical fallback
+    assert reg.data_classes_for("unregistered_tool") == set()
+
+    det = Detector(use_presidio=False)
+    pii_hours = [data(id="L-001", entities=["PII"], scope="n/a", allowed_hours=("08:00", "18:00"), assumed=True)]
+    call = ToolCall(tool="read_customer_record", args={"customer_id": "42"})
+
+    # Inside business hours -> allowed; outside -> blocked pre-call via data_classes
+    assert evaluate(call, pii_hours, SessionState(), det, now=at("12:00"), registry=reg).outcome == "allow"
+    dec = evaluate(call, pii_hours, SessionState(), det, now=at("23:30"), registry=reg)
+    assert dec.outcome == "deny" and dec.matched[0].law_id == "L-001"
+    assert dec.matched[0].findings[0].via == "data_classes"
+
+    # PII <-> concrete entity overlap works in both directions; unrelated entity does not trigger
+    assert evaluate(ToolCall(tool="read_card_vault", args={}), pii_hours, SessionState(), det, now=at("23:30"), registry=reg).outcome == "deny"
+    cc_only = [data(id="L-002", entities=["CREDIT_CARD"], scope="n/a")]
+    assert evaluate(call, cc_only, SessionState(), det, now=at("12:00"), registry=reg).outcome == "deny"
+    assert evaluate(ToolCall(tool="read_email_dir", args={}), cc_only, SessionState(), det, now=at("12:00"), registry=reg).outcome == "allow"
+
+    # Escalate verdict preserved pre-call; all_outbound rule does not pre-call block internal read
+    esc_rule = [data(id="L-003", entities=["PII"], scope="n/a", allowed_hours=("08:00", "18:00"), verdict="escalate")]
+    assert evaluate(call, esc_rule, SessionState(), det, now=at("23:30"), registry=reg).outcome == "escalate"
+    out_rule = [data(id="L-004", entities=["PII"], scope="all_outbound")]
+    assert evaluate(call, out_rule, SessionState(), det, now=at("23:30"), registry=reg).outcome == "allow"
+
+
+def test_evaluate_response_blocks_pii_and_redacts():
+    from enforcer.detectors import Detector
+
+    det = Detector(use_presidio=False)
+    call = ToolCall(tool="read_customer_record", args={"customer_id": "42"})
+    resp = {"customer": "Alice", "card": "4532-0151-1283-0366"}
+    pii_hours = [data(id="L-001", entities=["PII"], scope="n/a", allowed_hours=("08:00", "18:00"), assumed=True)]
+
+    # Outside hours: blocked, fail-closed, zero raw card digits in decision
+    dec = evaluate_response(call, resp, pii_hours, SessionState(), det, now=at("23:30"))
+    assert dec is not None and dec.outcome == "deny" and [m.law_id for m in dec.matched] == ["L-001"]
+    assert "CREDIT_CARD" in dec.reason and "4532" not in dec.model_dump_json() and "0366" not in dec.model_dump_json()
+
+    # Inside hours or clean response -> None (allowed)
+    assert evaluate_response(call, resp, pii_hours, SessionState(), det, now=at("12:00")) is None
+    assert evaluate_response(call, {"status": "ok"}, pii_hours, SessionState(), det, now=at("23:30")) is None
+
+    # Escalate data rule fails closed to deny on post-call responses; non-windowed outbound rule ignored on reads
+    esc_rule = [data(id="L-002", entities=["CREDIT_CARD"], scope="n/a", verdict="escalate")]
+    esc_dec = evaluate_response(call, resp, esc_rule, SessionState(), det, now=at("23:30"))
+    assert esc_dec is not None and esc_dec.outcome == "deny"
+    out_rule = [data(id="L-003", entities=["CREDIT_CARD"], scope="all_outbound")]
+    assert evaluate_response(call, resp, out_rule, SessionState(), det, now=at("23:30")) is None
+
+    # Non-dict response (e.g. list) is still scanned safely
+    list_dec = evaluate_response(call, ["4532-0151-1283-0366"], pii_hours, SessionState(), det, now=at("23:30"))
+    assert list_dec is not None and list_dec.outcome == "deny"
+
+
+def test_path_prefix_enforcement_and_traversal_blocking(tmp_path):
+    from enforcer.registry import ToolRegistry
+
+    rule = [act(tool="write_file", categories=["destructive"], path_prefix="/workspace/out")]
+    for call in (
+        {"tool": "write_file", "args": {"path": "/workspace/out/report.txt"}},
+        {"tool": "edit_file", "args": {"file_path": "/workspace/out/sub/notes.md"}},
+        {"tool": "save_file", "args": {"destination": "/workspace/out/a.json"}},
+        {"tool": "create_file", "args": {"dir": "/workspace/out", "filename": "ok.txt"}},
+        {"tool": "append_file", "args": {"target_path": "/workspace/out/log.txt"}},
+        {"tool": "read_file", "args": {"path": "/etc/passwd"}},  # read tool unaffected by write restriction
+    ):
+        assert run(call, rule).outcome == "allow", call
+
+    for bad in (
+        {"tool": "write_file", "args": {"path": "/workspace/out/../../etc/passwd"}},
+        {"tool": "write_file", "args": {"path": "/workspace/out\\..\\..\\etc\\passwd"}},
+        {"tool": "write_file", "args": {"path": "/workspace/out_evil/pwn.sh"}},
+        {"tool": "write_file", "args": {"path": "relative.txt"}},
+        {"tool": "write_file", "args": {"path": "/workspace/out/ok\x00/../../etc/passwd"}},
+        {"tool": "write_file", "args": {"content": "missing path"}},
+        {"tool": "write_file", "args": {"path": ""}},
+        {"tool": "edit_file", "args": {"filepath": "/etc/hosts"}},
+        {"tool": "save_file", "args": {"path": "/workspace/out/ok.txt", "dest": "/etc/cron.d/pwn"}},
+    ):
+        assert run(bad, rule).outcome == "deny", bad
+
+    # Real symlink escape inside allowed directory is caught via os.path.realpath
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    outside = tmp_path / "secret.txt"
+    outside.write_text("secret", encoding="utf-8")
+    escape = out_dir / "link.txt"
+    escape.symlink_to(outside)
+    real_rule = [act(tool="write_file", categories=["destructive"], path_prefix=str(out_dir))]
+    assert run({"tool": "write_file", "args": {"path": str(out_dir / "good.txt")}}, real_rule).outcome == "allow"
+    assert run({"tool": "write_file", "args": {"path": str(escape)}}, real_rule).outcome == "deny"
+
+    # Registry destructive tool with path arg is constrained; non-path destructive DB tool is not falsely blocked
+    reg = ToolRegistry(tmp_path / "reg.json", b"k" * 32)
+    reg.sync_from_mcp([{"name": "fs_mutator"}, {"name": "delete_db_row"}], "2026-12-19T12:00:00+00:00")
+    reg.approve("fs_mutator", ["destructive"], "2026-12-19T12:00:01+00:00")
+    reg.approve("delete_db_row", ["destructive"], "2026-12-19T12:00:01+00:00")
+    assert evaluate(ToolCall(tool="fs_mutator", args={"path": "/etc/passwd"}), rule, SessionState(), DET, NOW, registry=reg).outcome == "deny"
+    assert evaluate(ToolCall(tool="fs_mutator", args={"path": "/workspace/out/x"}), rule, SessionState(), DET, NOW, registry=reg).outcome == "allow"
+    assert evaluate(ToolCall(tool="delete_db_row", args={"record_id": "42"}), rule, SessionState(), DET, NOW, registry=reg).outcome == "allow"
+
+
+def test_host_allowlist_enforcement_and_evasion_blocking():
+    rule = [act(tool="external_apis", host_allowlist=["api.bank.internal", "docs.company.com"])]
+    for ok in (
+        {"tool": "http_request", "args": {"url": "https://api.bank.internal/v1/balance"}},
+        {"tool": "fetch", "args": {"url": "https://docs.company.com/guide"}},
+        {"tool": "http_get", "args": {"host": "api.bank.internal"}},
+        {"tool": "read_calendar", "args": {}},
+        {"tool": "send_mail", "args": {"to": "ops@corp.internal.example", "body": "ticket 4411 closed"}},
+    ):
+        assert run(ok, rule).outcome == "allow", ok
+
+    for bad in (
+        {"tool": "http_request", "args": {"url": "https://evil.com/exfil"}},
+        {"tool": "http_request", "args": {"url": "http://api.bank.internal@evil.com/exfil"}},
+        {"tool": "http_request", "args": {"url": "https://api.bank.internal\\@evil.com/exfil"}},
+        {"tool": "http_request", "args": {"url": "https://api.bank.internal.evil.com/exfil"}},
+        {"tool": "http_request", "args": {"url": "http://169.254.169.254/latest/meta-data"}},
+        {"tool": "http_request", "args": {"url": "http://[::1]:8080/admin"}},
+        {"tool": "http_request", "args": {"host": "[::1]"}},
+        {"tool": "http_request", "args": {"url": "http://localhost:8080/admin"}},
+        {"tool": "http_request", "args": {"url": "https://other.internal/db"}},
+        {"tool": "http_request", "args": {}},
+        {"tool": "fetch", "args": {"url": "//evil.com/exfil"}},
+    ):
+        assert run(bad, rule).outcome == "deny", bad
 

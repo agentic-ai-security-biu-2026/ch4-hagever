@@ -191,13 +191,8 @@ class AuditLog:
             self._cache_sig = sig
             self._cache_valid = False
             return False
+        self._reset_empty()
         prev = GENESIS
-        law_anchor: tuple[int, str] | None = None
-        reg_anchor: tuple[int, str] | None = None
-        ht_anchor: str | None = None
-        bud_anchor: str | None = None
-        war_anchor: str | None = None
-        compromised: set[str] = set()
         for seq, e in enumerate(entries, 1):
             body = e.model_dump(mode="json", exclude={"entry_hash", "entry_hmac"}, exclude_none=True)
             if e.seq != seq or e.prev_hash != prev or e.entry_hash != _entry_hash(prev, body):
@@ -209,31 +204,35 @@ class AuditLog:
                 self._cache_valid = False
                 return False
             prev = e.entry_hash
-            if e.outcome == "law_change":
-                law_anchor = (e.laws_count, e.laws_hmac)
-            if e.registry_count is not None and e.registry_hmac is not None:
-                reg_anchor = (e.registry_count, e.registry_hmac)
-            if e.honeytokens_hmac is not None:
-                ht_anchor = e.honeytokens_hmac
-            if e.budgets_hmac is not None:
-                bud_anchor = e.budgets_hmac
-            if e.warrants_hmac is not None:
-                war_anchor = e.warrants_hmac
-            if e.outcome == "honeytoken_tripped" and e.session_id not in ("__admin__", "<redacted_session>"):
-                compromised.add(e.session_id)
-            elif e.outcome in ("admin_session_reset", "admin_session_token"):
-                compromised.discard(e.session_id)
+            self._apply_entry_unlocked(e)
         self._cache_sig = sig
         self._cache_valid = True
         self._cache_seq = len(entries)
         self._cache_tail_hash = prev
-        self._cache_law_anchor = law_anchor
-        self._cache_registry_anchor = reg_anchor
-        self._cache_honeytokens_anchor = ht_anchor
-        self._cache_budgets_anchor = bud_anchor
-        self._cache_warrants_anchor = war_anchor
-        self._cache_compromised = compromised
         return True
+
+    def _apply_entry_unlocked(self, e: AuditEntry) -> None:
+        if e.outcome == "law_change":
+            self._cache_law_anchor = (e.laws_count, e.laws_hmac)
+        if e.registry_count is not None and e.registry_hmac is not None:
+            self._cache_registry_anchor = (e.registry_count, e.registry_hmac)
+        if e.honeytokens_hmac is not None:
+            self._cache_honeytokens_anchor = e.honeytokens_hmac
+        if e.budgets_hmac is not None:
+            self._cache_budgets_anchor = e.budgets_hmac
+        if e.warrants_hmac is not None:
+            self._cache_warrants_anchor = e.warrants_hmac
+        if e.outcome == "honeytoken_tripped" and e.session_id not in ("__admin__", "<redacted_session>"):
+            self._cache_compromised.add(e.session_id)
+        elif e.outcome in ("admin_session_reset", "admin_session_token"):
+            self._cache_compromised.discard(e.session_id)
+
+    def _verified_attr(self, attr: str):
+        with self._lock:
+            if not self._refresh_unlocked():
+                raise TamperError("audit chain broken")
+            val = getattr(self, attr)
+            return frozenset(val) if attr == "_cache_compromised" else val
 
     def entries(self) -> list[AuditEntry]:
         if not self.path.exists():
@@ -249,46 +248,22 @@ class AuditLog:
             return self._refresh_unlocked()
 
     def latest_law_anchor(self) -> tuple[int, str] | None:
-        """(laws_count, laws_hmac) of the newest "law_change" entry. Raises TamperError on a broken chain."""
-        with self._lock:
-            if not self._refresh_unlocked():
-                raise TamperError("audit chain broken")
-            return self._cache_law_anchor
+        return self._verified_attr("_cache_law_anchor")
 
     def latest_registry_anchor(self) -> tuple[int, str] | None:
-        """(registry_count, registry_hmac) of the newest registry anchor. Raises TamperError on a broken chain."""
-        with self._lock:
-            if not self._refresh_unlocked():
-                raise TamperError("audit chain broken")
-            return self._cache_registry_anchor
+        return self._verified_attr("_cache_registry_anchor")
 
     def latest_honeytokens_anchor(self) -> str | None:
-        """HMAC of the newest honeytokens anchor. Raises TamperError on a broken chain."""
-        with self._lock:
-            if not self._refresh_unlocked():
-                raise TamperError("audit chain broken")
-            return self._cache_honeytokens_anchor
+        return self._verified_attr("_cache_honeytokens_anchor")
 
     def latest_budgets_anchor(self) -> str | None:
-        """HMAC of the newest budgets anchor. Raises TamperError on a broken chain."""
-        with self._lock:
-            if not self._refresh_unlocked():
-                raise TamperError("audit chain broken")
-            return self._cache_budgets_anchor
+        return self._verified_attr("_cache_budgets_anchor")
 
     def latest_warrants_anchor(self) -> str | None:
-        """HMAC of the newest warrants anchor. Raises TamperError on a broken chain."""
-        with self._lock:
-            if not self._refresh_unlocked():
-                raise TamperError("audit chain broken")
-            return self._cache_warrants_anchor
+        return self._verified_attr("_cache_warrants_anchor")
 
     def compromised_sessions(self) -> frozenset[str]:
-        """Sessions currently revoked by honeytoken_tripped in audit.jsonl (cleared on reset/token mint)."""
-        with self._lock:
-            if not self._refresh_unlocked():
-                raise TamperError("audit chain broken")
-            return frozenset(self._cache_compromised)
+        return self._verified_attr("_cache_compromised")
 
     def append_law_anchor(self, laws_count: int, laws_hmac: str, reason: str, ts: str) -> AuditEntry:
         """Record the law file's state, so a deleted or rolled-back laws.json no longer verifies."""
@@ -392,18 +367,5 @@ class AuditLog:
                 self._cache_sig = self._stat_sig(os.fstat(f.fileno()))
                 self._cache_seq = entry.seq
                 self._cache_tail_hash = entry.entry_hash
-                if entry.outcome == "law_change":
-                    self._cache_law_anchor = (entry.laws_count, entry.laws_hmac)
-                if entry.registry_count is not None and entry.registry_hmac is not None:
-                    self._cache_registry_anchor = (entry.registry_count, entry.registry_hmac)
-                if entry.honeytokens_hmac is not None:
-                    self._cache_honeytokens_anchor = entry.honeytokens_hmac
-                if entry.budgets_hmac is not None:
-                    self._cache_budgets_anchor = entry.budgets_hmac
-                if entry.warrants_hmac is not None:
-                    self._cache_warrants_anchor = entry.warrants_hmac
-                if entry.outcome == "honeytoken_tripped" and entry.session_id not in ("__admin__", "<redacted_session>"):
-                    self._cache_compromised.add(entry.session_id)
-                elif entry.outcome in ("admin_session_reset", "admin_session_token"):
-                    self._cache_compromised.discard(entry.session_id)
+                self._apply_entry_unlocked(entry)
             return entry

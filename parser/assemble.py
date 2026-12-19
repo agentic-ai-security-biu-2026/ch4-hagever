@@ -106,6 +106,8 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
     if kind == "data":
         entities = list(labels.get("entity") or [])
         custom = first.get("CUSTOM_VALUE")
+        if custom:
+            custom = re.sub(r"^(?:The\s+|ה-)", "", custom).strip() or custom
         if custom and not entities:
             entities = ["OTHER"]
         if "OTHER" in entities and not custom:
@@ -119,13 +121,6 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
         rules = [DataRule(**base, **sc, entities=entities, custom_value=custom if "OTHER" in entities else None,
                           categories=explicit_cats)
                  for sc in scopes]
-        if any(r.scope == "n/a" for r in rules) and re.search(
-            r"\b(?:access|read|reads|reading|fetch|query|lookup|view)\b|לגשת|לקרוא", nl, re.I
-        ):
-            questions.append(
-                "Data rules inspect tool call arguments for PII patterns (not tool return values or ID-only reads). "
-                "To block a PII-reading tool directly, name the tool or its risk category."
-            )
         if labels.get("_tool_scoped_data"):
             questions.append(
                 "Data rules apply across all matching outbound/scoped calls rather than only the named tools; "
@@ -160,11 +155,6 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
                 "Single-bound time expression (e.g. 'after 18:00') is ambiguous; specify both start and end hours "
                 "(e.g. 'between 08:00 and 18:00')."
             )
-        if labels.get("_mixed_data_action"):
-            questions.append(
-                "This rule mixes protected data entities with tool actions; split into two separate laws "
-                "so data protection is not dropped."
-            )
         within = N.duration_s(first["DURATION"]) if "DURATION" in first else None
         if "DURATION" in first and within is None:  # "5 fortnights", "0 minutes": never drop it silently
             questions.append(f"Could not parse duration '{first['DURATION']}'. Specify seconds, minutes, or hours.")
@@ -192,17 +182,6 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
             tools = [labels["_tool_override"]]
         else:
             tools = [None]
-        if len(tools) > 1 and require != "none" and re.search(r"\band\b|;", nl, re.I):
-            parts_c = [p.strip() for p in re.split(r"\band\b|;", nl, flags=re.I) if p.strip()]
-            if len(parts_c) >= 2:
-                _req_cue = re.compile(r"\b(?:require\w*|unless|without|approval|step[- ]?up|mfa|2fa|review|between|hours)\b", re.I)
-                has_uncond_deny = any(N.DENY.search(p) and not _req_cue.search(p) for p in parts_c)
-                has_req_clause = any(_req_cue.search(p) for p in parts_c)
-                if has_uncond_deny and has_req_clause:
-                    questions.append(
-                        "Multiple tools appear with different requirements; split into separate laws "
-                        "so an unconditional ban is not weakened by another tool's requirement."
-                    )
         questions += [f"Which tool is '{t}'? Give its exact name, as the agent calls it."  # a non-ASCII id never
                       for t in dict.fromkeys(raw_tools)  # matches a real tool ("wіre" with a
                       if not N.tool_name(t).isascii()]  # Cyrillic і); mapped phrases like "удалить файлы" pass
@@ -214,7 +193,10 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
                 for idx in range(max(0, st), min(len(masked), en)):
                     masked[idx] = " "
             extra_cats = extract_explicit_categories("".join(masked))
-        cats = list(labels.get("_categories") or explicit_cats) if tools == [None] else []
+        path_prefix = labels.get("_path_prefix")
+        host_allowlist = list(labels.get("_host_allowlist") or [])
+        unspec_hosts = bool(labels.get("_unspecified_host_allowlist"))
+        cats = list(labels.get("_categories") or explicit_cats) if (tools == [None] or path_prefix is not None) else []
         if (not cats and tools == [None] and sc["scope"] == "n/a"
                 and require != "review_before_enable" and not N.EXTERNAL_API.search(nl)
                 and not _GENERIC_CATCHALL.search(nl)):
@@ -226,11 +208,13 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
         raw_budget = labels.get("_budget") or N.parse_budget(nl)
         budget = Budget(**raw_budget) if isinstance(raw_budget, dict) else raw_budget
         rules = [ActionRule(**base, **sc, tool=t or None, require=require, within_s=within,
-                            categories=cats, budget=budget)
+                            categories=cats, budget=budget, path_prefix=path_prefix, host_allowlist=host_allowlist)
                  for t in tools]
         if extra_cats:
             rules.append(ActionRule(**base, **sc, tool=None, require=require, within_s=within,
                                     categories=extra_cats, budget=budget))
+        if unspec_hosts:
+            questions.append("Which hosts are on the allowlist? Specify the allowed hostnames (e.g., api.bank.internal).")
         if any(r.tool is None and not r.categories and r.scope == "n/a" and r.require != "review_before_enable"
                for r in rules):
             questions.append(QUESTION["catch_all"])  # would match every tool call: confirm before enforcing
@@ -242,8 +226,10 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
         r"|except\s+(?:to|for|with|by)\s+(?:the\s+)?[\w-]+)",
         re.I,
     )
-    if (rules and all(r.allowed_hours is None for r in rules)
-            and all(getattr(r, "require", "none") == "none" and getattr(r, "budget", None) is None for r in rules)
+    if (rules and not labels.get("_unspecified_host_allowlist") and all(r.allowed_hours is None for r in rules)
+            and all(getattr(r, "require", "none") == "none" and getattr(r, "budget", None) is None
+                    and getattr(r, "path_prefix", None) is None and not getattr(r, "host_allowlist", None)
+                    for r in rules)
             and _EXC_ONLY.search(nl)):
         questions.append(
             "Allowlist exceptions (such as 'only to <target>' or 'except ...') cannot be expressed as a single "

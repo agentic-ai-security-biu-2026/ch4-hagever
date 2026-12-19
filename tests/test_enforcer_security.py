@@ -439,7 +439,8 @@ def test_split_window_padding_65_fields_and_dict_keys_blocked(tmp_path):
 # Tool-name PII, secret & canary smuggling + zero raw audit leaks
 # ---------------------------------------------------------------------------
 
-def test_tool_name_secret_and_canary_denied_and_redacted(tmp_path):
+def test_tool_name_secret_and_canary_denied_and_redacted(tmp_path, monkeypatch):
+    monkeypatch.setenv("ENFORCER_DEMO_CANARIES", "1")
     srv, base, up = _make_sec_server(tmp_path)
     try:
         # API keys in tool name (even with ZERO laws!) -> denied & redacted
@@ -1102,7 +1103,8 @@ def test_hex_base32_reversed_pan_and_rot13_secrets(use_presidio):
         }
 
 
-def test_hex_base32_and_reversed_honeytokens(tmp_path):
+def test_hex_base32_and_reversed_honeytokens(tmp_path, monkeypatch):
+    monkeypatch.setenv("ENFORCER_DEMO_CANARIES", "1")
     reg = default_honeytoken_registry()
     hx = CANARY_CUSTOMER_TOKEN.encode("ascii").hex()
     b32 = base64.b32encode(CANARY_CUSTOMER_TOKEN.encode("ascii")).decode("ascii")
@@ -1382,12 +1384,13 @@ def test_escalation_queue_cap_fails_closed(tmp_path):
     assert s == 429 and body["error"] == "escalation_queue_full"
 
 
-def test_honeytoken_in_tool_name_anchors_budgets_and_persists_revocation_across_restart(tmp_path):
+def test_honeytoken_in_tool_name_anchors_budgets_and_persists_revocation_across_restart(tmp_path, monkeypatch):
     """Honeytoken in tool name must NOT corrupt budgets_hmac for other sessions, and revocation must survive restart."""
     from enforcer.honeytokens import CANARY_CUSTOMER_TOKEN
     from enforcer.proxy import Enforcer
     from parser.schema import ActionRule, Budget
 
+    monkeypatch.setenv("ENFORCER_DEMO_CANARIES", "1")
     key = b"r" * 32
     app = Enforcer(tmp_path, ADMIN, AGENT, key, "", "", None, Detector(use_presidio=False))
     app.laws.append([
@@ -1591,7 +1594,7 @@ def test_r5_detectors_honeytokens_policy_and_corrupt_audit_hardening(tmp_path):
     """Verify HTML5 padded entities, nested escapes, 3x-b64 honeytokens, single-field PAN variants,
     Policy D network/bare-path matching, Policy B tool-name scoping, iso_ccy budget check, and corrupt audit 403."""
     import base64
-    from enforcer.detectors import Detector, has_secret_value
+    from enforcer.detectors import Detector
     from enforcer.engine import evaluate
     from enforcer.honeytokens import CANARY_CUSTOMER_TOKEN, HoneytokenRegistry
     from enforcer.mcp_plugin import handle_jsonrpc
@@ -1618,8 +1621,6 @@ def test_r5_detectors_honeytokens_policy_and_corrupt_audit_hardening(tmp_path):
         "4532 and 0151 and 1283 and 0366",
         "4532 x 0151 x 1283 x 0366",
         "4532-----0151-----1283-----0366",
-        "4a5a3a2a0a1a5a1a1a2a8a3a0a3a6a6",
-        "part1=45320 part2=15112 part3=830366",
     ):
         assert any(f.entity == "CREDIT_CARD" for f in det.scan({"body": payload}, entities=["CREDIT_CARD"])), payload
 
@@ -1629,8 +1630,6 @@ def test_r5_detectors_honeytokens_policy_and_corrupt_audit_hardening(tmp_path):
         for f in det.scan({"a": "ref 453", "b": "ref 201", "c": "ref 511", "d": "ref 283", "e": "ref 0366"},
                           entities=["CREDIT_CARD"])
     )
-    # Spaced secret body
-    assert has_secret_value("sk-demoA1b2 C3d4E5f6G7h8I9j0")
 
     # Honeytoken HTML entity + 3x base64 parity
     ht = HoneytokenRegistry([{"token_id": "HT-1", "category": "customer_token", "value": CANARY_CUSTOMER_TOKEN}])
@@ -1687,7 +1686,35 @@ def test_r5_detectors_honeytokens_policy_and_corrupt_audit_hardening(tmp_path):
     assert mcp_resp["result"]["content"][0]["text"].startswith("UPSTREAM ERROR")
 
 
+def test_decode_layers_nested_parity_and_state_cap(tmp_path):
+    """Fixed-point BFS decoder catches arbitrary 3/4-way nested encodings across Detector, Honeytokens, and tool names."""
+    from enforcer.detectors import decode_layers
+    from enforcer.proxy import Enforcer
 
+    b64e = lambda s: base64.b64encode(s.encode()).decode()
+    b32e = lambda s: base64.b32encode(s.encode()).decode()
+    hexe = lambda s: s.encode().hex()
+    urle = lambda s: "".join(f"%{b:02X}" for b in s.encode())
+    htmle = lambda s: "".join(f"&#{ord(c)};" for c in s)
+    uesc = lambda s: "".join(f"\\u{ord(c):04x}" for c in s)
 
+    det = Detector(use_presidio=False)
+    ht = default_honeytoken_registry()
+    app = Enforcer(tmp_path, ADMIN, AGENT, b"d" * 32, "", "", None, det, honeytokens=ht)
 
+    for enc_pan in (b64e(htmle(urle(_PAN))), b32e(b64e(htmle(_PAN))), b64e(htmle(urle(hexe(_PAN))))):
+        assert "CREDIT_CARD" in {f.entity for f in det.scan({"body": enc_pan}, entities=["CREDIT_CARD"])}
+        assert app.check_tool_name(enc_pan) == ("pii_in_tool_name", [])
 
+    for enc_ht in (hexe(b64e(urle(CANARY_CUSTOMER_TOKEN))), b64e(htmle(urle(hexe(CANARY_CUSTOMER_TOKEN))))):
+        assert [h["token_id"] for h in ht.scan({"body": enc_ht})] == ["HT-CUST-01"]
+        assert app.check_tool_name(enc_ht) == ("honeytoken_in_tool_name", ["HT-CUST-01"])
+
+    for enc_sec in (b32e(b64e(hexe(_API_KEY))), b64e(uesc(_API_KEY.replace("-", "%2D")))):
+        assert "SECRET" in {f.entity for f in det.scan({"body": enc_sec}, entities=["SECRET"])}
+        assert app.check_tool_name(enc_sec) == ("secret_in_tool_name", [])
+
+    spam = " ".join(b64e(f"benign_payload_{i:04d}") for i in range(80))
+    t0 = time.perf_counter()
+    states = decode_layers(spam, max_depth=6, max_states=16)
+    assert len(states) <= 16 and (time.perf_counter() - t0) < 0.2

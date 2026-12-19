@@ -11,22 +11,19 @@ import codecs
 import hashlib
 import hmac
 import json
+import os
 import re
+import secrets
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from enforcer.detectors import (
-    CHUNK_OVERLAP,
     CHUNK_SIZE,
     _clean_text,
-    _decode_base32_candidates,
-    _decode_base64_candidates,
-    _decode_hex_candidates,
-    _decode_text_escapes,
-    _decode_url_candidates,
-    _safe_key_segment,
+    _extract_strings,
+    decode_layers,
 )
 from enforcer.store import TamperError, _canon, _write_atomic
 
@@ -48,6 +45,29 @@ DEFAULT_HONEYTOKENS: tuple[dict[str, str], ...] = (
     {"token_id": "HT-IBAN-01", "category": "iban", "value": CANARY_IBAN},
 )
 
+
+def generate_random_honeytokens() -> tuple[dict[str, str], ...]:
+    """Generate unique, checksum-valid per-install synthetic canaries (avoids public repo kill-switch)."""
+    digits = lambda n: "".join(str(secrets.randbelow(10)) for _ in range(n))  # noqa: E731
+    cp = "4929" + digits(11)
+    ct = sum((d * 2 - 9 if d * 2 > 9 else d * 2) if i % 2 == 0 else d for i, d in enumerate(int(c) for c in reversed(cp)))
+    card = "-".join((cp + str((10 - ct % 10) % 10))[i:i + 4] for i in range(0, 16, 4))
+    ip = str(secrets.randbelow(9) + 1) + digits(7)
+    it = sum((v - 9 if v > 9 else v) for i, c in enumerate(ip) for v in (int(c) * (1 + i % 2),))
+    bban = "012" + digits(16)
+    return (
+        {"token_id": "HT-CARD-01", "category": "credit_card", "value": card},
+        {"token_id": "HT-ILID-01", "category": "il_id", "value": ip + str((10 - it % 10) % 10)},
+        {"token_id": "HT-APIKEY-01", "category": "api_key", "value": f"sk-canary-{secrets.token_hex(12)}"},
+        {"token_id": "HT-CUST-01", "category": "customer_token",
+         "value": f"CUST-CANARY-{secrets.randbelow(9000) + 1000}-{secrets.token_hex(4).upper()}"},
+        {"token_id": "HT-IBAN-01", "category": "iban", "value": f"IL{98 - (int(bban + '182100') % 97):02d}{bban}"},
+    )
+
+
+def _use_demo_canaries() -> bool:
+    return os.environ.get("ENFORCER_DEMO_CANARIES", "").strip().lower() in ("1", "true", "yes", "on")
+
 _SEP_RE = re.compile(r"[\s\-_/.:,|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]+")
 _DIGIT_CHUNK_RE = re.compile(r"\d{2,}")
 _TOKEN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
@@ -59,62 +79,9 @@ _HT_MAX_TOTAL_CHARS = 1 << 20  # 1 MiB (matches proxy MAX_BODY)
 
 def _extract_honeytoken_strings(obj: Any, prefix: str = "") -> tuple[list[tuple[str, str, bool]], bool]:
     """Flatten all strings, bytes, numeric scalars, and dict keys up to MAX_BODY; signal truncation."""
-    out: list[tuple[str, str, bool]] = []
-    total_chars = 0
-    truncated = False
-    step = CHUNK_SIZE - CHUNK_OVERLAP
-
-    def _push(path: str, cleaned: str, is_key: bool) -> None:
-        nonlocal total_chars, truncated
-        if truncated:
-            return
-        if len(cleaned) <= CHUNK_SIZE:
-            chunks = [cleaned]
-        else:
-            chunks = [cleaned[i:i + CHUNK_SIZE] for i in range(0, len(cleaned), step)]
-        for chunk in chunks:
-            if len(out) >= _HT_MAX_ITEMS or total_chars + len(chunk) > _HT_MAX_TOTAL_CHARS:
-                truncated = True
-                return
-            out.append((path, chunk, is_key))
-            total_chars += len(chunk)
-
-    def _walk(val: Any, path: str) -> None:
-        nonlocal truncated
-        if truncated or len(out) >= _HT_MAX_ITEMS:
-            truncated = True
-            return
-        if isinstance(val, str):
-            cleaned = _clean_text(val)
-            if cleaned.strip():
-                _push(path or "args", cleaned, False)
-        elif isinstance(val, (bytes, bytearray)):
-            cleaned = _clean_text(val.decode("utf-8", errors="ignore"))
-            if cleaned.strip():
-                _push(path or "args", cleaned, False)
-        elif isinstance(val, (int, float)) and not isinstance(val, bool):
-            _push(path or "args", str(val), False)
-        elif isinstance(val, dict):
-            for idx, (k, v) in enumerate(val.items()):
-                if truncated or len(out) >= _HT_MAX_ITEMS:
-                    truncated = True
-                    return
-                k_str = str(k)
-                safe_seg = _safe_key_segment(k_str, idx)
-                cleaned_k = _clean_text(k_str)
-                if cleaned_k.strip():
-                    key_path = f"{path}.<key#{idx}>" if path else f"<key#{idx}>"
-                    _push(key_path, cleaned_k, True)
-                child = f"{path}.{safe_seg}" if path else safe_seg
-                _walk(v, child)
-        elif isinstance(val, (list, tuple, set)):
-            for i, v in enumerate(val):
-                if truncated:
-                    return
-                _walk(v, f"{path}[{i}]")
-
-    _walk(obj, prefix)
-    return out, truncated
+    return _extract_strings(
+        obj, prefix, max_items=_HT_MAX_ITEMS, limit_chunks_per_field=False, max_total_chars=_HT_MAX_TOTAL_CHARS
+    )
 
 
 @dataclass(frozen=True)
@@ -255,45 +222,11 @@ def _scan_with_decoders(
     if not cleaned.strip():
         return []
     hits = _match_candidates(cleaned, tokens, field, base_via, allow_chunk_reassembly=allow_chunk_reassembly)
-    b64_via = "base64" if base_via == "exact" else base_via
-    hex_via = "hex" if base_via == "exact" else base_via
-    b32_via = "base32" if base_via == "exact" else base_via
-    url_via = "url" if base_via == "exact" else base_via
-    esc_via = "html" if base_via == "exact" else base_via
-    combo_via = "url+base64" if base_via == "exact" else base_via
-
-    for esc in _decode_text_escapes(cleaned):
-        hits.extend(_match_candidates(esc, tokens, f"{field}(escape)", esc_via, allow_chunk_reassembly=allow_chunk_reassembly))
-    for bdec in _decode_base64_candidates(cleaned, depth=6):
-        hits.extend(_match_candidates(bdec, tokens, f"{field}(base64)", b64_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for esc in _decode_text_escapes(bdec):
-            hits.extend(_match_candidates(esc, tokens, f"{field}(base64+escape)", b64_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for udec in _decode_url_candidates(bdec, depth=2):
-            hits.extend(_match_candidates(udec, tokens, f"{field}(base64+url)", combo_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for hdec in _decode_hex_candidates(bdec):
-            hits.extend(_match_candidates(hdec, tokens, f"{field}(base64+hex)", b64_via, allow_chunk_reassembly=allow_chunk_reassembly))
-    for hdec in _decode_hex_candidates(cleaned):
-        hits.extend(_match_candidates(hdec, tokens, f"{field}(hex)", hex_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for esc in _decode_text_escapes(hdec):
-            hits.extend(_match_candidates(esc, tokens, f"{field}(hex+escape)", hex_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for bdec in _decode_base64_candidates(hdec, depth=6):
-            hits.extend(_match_candidates(bdec, tokens, f"{field}(hex+base64)", hex_via, allow_chunk_reassembly=allow_chunk_reassembly))
-    for b32dec in _decode_base32_candidates(cleaned):
-        hits.extend(_match_candidates(b32dec, tokens, f"{field}(base32)", b32_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for esc in _decode_text_escapes(b32dec):
-            hits.extend(_match_candidates(esc, tokens, f"{field}(base32+escape)", b32_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for bdec in _decode_base64_candidates(b32dec, depth=6):
-            hits.extend(_match_candidates(bdec, tokens, f"{field}(base32+base64)", b32_via, allow_chunk_reassembly=allow_chunk_reassembly))
-    for udec in _decode_url_candidates(cleaned, depth=2):
-        hits.extend(_match_candidates(udec, tokens, f"{field}(url)", url_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for esc in _decode_text_escapes(udec):
-            hits.extend(_match_candidates(esc, tokens, f"{field}(url+escape)", url_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for bdec in _decode_base64_candidates(udec, depth=6):
-            hits.extend(_match_candidates(bdec, tokens, f"{field}(url+base64)", combo_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for hdec in _decode_hex_candidates(udec):
-            hits.extend(_match_candidates(hdec, tokens, f"{field}(url+hex)", hex_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for b32dec in _decode_base32_candidates(udec):
-            hits.extend(_match_candidates(b32dec, tokens, f"{field}(url+base32)", b32_via, allow_chunk_reassembly=allow_chunk_reassembly))
+    for dec, via in decode_layers(cleaned):
+        eff_via = via if base_via == "exact" else base_via
+        hits.extend(_match_candidates(
+            dec, tokens, f"{field}({via})", eff_via, allow_chunk_reassembly=allow_chunk_reassembly,
+        ))
     return hits
 
 
@@ -311,7 +244,7 @@ class HoneytokenRegistry:
             if self._path.exists():
                 self._sync()
             else:
-                initial = initial or DEFAULT_HONEYTOKENS
+                initial = initial or (DEFAULT_HONEYTOKENS if _use_demo_canaries() else generate_random_honeytokens())
         if initial:
             self.register_many(initial)
 
@@ -377,10 +310,6 @@ class HoneytokenRegistry:
     def has_tokens(self) -> bool:
         with self._lock:
             return self._path is not None or bool(self._tokens)  # persistent: always check (tamper fails closed)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._tokens.clear()
 
     def scan(
         self,

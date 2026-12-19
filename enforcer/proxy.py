@@ -7,6 +7,7 @@ Only the admin token decides. An approval is single-use and bound to the held ca
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -26,15 +27,13 @@ from enforcer.budgets import BudgetLedger
 from enforcer.detectors import (
     Detector,
     _clean_text,
-    _decode_base32_candidates,
-    _decode_base64_candidates,
-    _decode_hex_candidates,
-    _decode_url_candidates,
+    decode_layers,
     has_secret_value,
 )
-from enforcer.engine import LawIndex, _is_outbound, evaluate, matching_budget_rules
-from enforcer.honeytokens import HoneytokenRegistry
-from enforcer.mcp_plugin import handle_jsonrpc
+from enforcer.engine import LawIndex, _is_outbound, evaluate, evaluate_response, matching_budget_rules
+from enforcer.honeytokens import HoneytokenRegistry, _build_token
+from enforcer.mcp_plugin import (LOCAL_HOSTS, _OPENER, UpstreamMCPClient, UpstreamMCPError,
+                                 _validate_upstream_url, handle_jsonrpc)
 from enforcer.registry import DroppedSuggestedCategoriesError, ToolRegistry, resolve_tool
 from enforcer.store import AuditLog, LawStore, TamperError
 from enforcer.testgen import generate_pytest
@@ -52,7 +51,6 @@ MAX_BODY = 1 << 20
 MAX_PENDING_ESCALATIONS = 64
 MAX_PENDING_PER_SESSION = 16
 MAX_DRAFTS = 256
-LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "mcp-gateway"}
 SESSION_FIELDS = {"human_approval", "approved_tools", "approval_flag", "reviewed_tools", "step_up_auth"}
 ESCALATION_TIMEOUT_S = 120.0
 
@@ -86,14 +84,6 @@ def args_display(call: ToolCall) -> str:
     return f"{call.tool}({args})"
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None  # a redirect could point off the machine
-
-
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
-
-
 class HttpError(Exception):
     def __init__(self, code: int, body: dict):
         self.code, self.body = code, body
@@ -104,12 +94,13 @@ class Enforcer:
 
     def __init__(self, state_dir, admin_token, agent_token, hmac_key, upstream_url, upstream_token, clock, detector,
                  escalation_timeout_s: float | None = None, honeytokens: HoneytokenRegistry | None = None,
-                 allow_escalation_hold: bool = True):
+                 allow_escalation_hold: bool = True, upstream_mcp_cmd: str = "", upstream_mcp_url: str = ""):
         if not admin_token or not agent_token or admin_token == agent_token:
             raise ValueError("admin and agent tokens must be set and different")
-        if upstream_url and (urlsplit(upstream_url).scheme not in ("http", "https")
-                             or urlsplit(upstream_url).hostname not in LOCAL_HOSTS):
-            raise ValueError(f"upstream must be local, got {upstream_url!r}")
+        self.upstream = _validate_upstream_url(upstream_url)
+        mcp_url = _validate_upstream_url(upstream_mcp_url)
+        self.upstream_mcp = (UpstreamMCPClient(cmd=upstream_mcp_cmd or "", url=mcp_url, token=upstream_token)
+                             if ((upstream_mcp_cmd or "").strip() or mcp_url) else None)
         state = Path(state_dir)
         self.laws = LawStore(state / "laws.json", hmac_key)
         self.registry = ToolRegistry(state / "registry.json", hmac_key)
@@ -120,7 +111,7 @@ class Enforcer:
                             else HoneytokenRegistry(path=state / "honeytokens.json", hmac_key=hmac_key))
         self.audit = AuditLog(state / "audit.jsonl", hmac_key=hmac_key)
         self.admin, self.agent = admin_token.encode(), agent_token.encode()
-        self.upstream, self.upstream_token = upstream_url.rstrip("/"), upstream_token
+        self.upstream_token = upstream_token
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.detector = detector or Detector()
         self.sessions: dict[str, SessionState] = {}
@@ -161,7 +152,35 @@ class Enforcer:
                 return "agent", sid
         return None, None
 
+    def close(self) -> None:
+        if self.upstream_mcp is not None:
+            self.upstream_mcp.close()
+
+    def _execute_and_inspect(self, call: ToolCall, rules: list, now: datetime,
+                             approved_ids: set[str] | None = None, extra: dict | None = None) -> tuple[int, dict]:
+        """Run upstream and fail-closed on active DataRules matching the response payload."""
+        code, out = self.execute(call)
+        if code == 200 and not (isinstance(out, dict) and out.get("executed") == "local_stub"):
+            with self.lock:
+                session = self.sessions.get(call.session_id, SessionState(session_id=call.session_id))
+            resp_rules = [r for r in rules if not (r.verdict == "escalate" and r.id in (approved_ids or ()))]
+            try:
+                if resp_dec := evaluate_response(call, out, resp_rules, session, self.detector, now=now, registry=self.registry):
+                    self.audit.append(resp_dec, "response_denied")
+                    return 403, {"ok": False, "decision": "deny", "error": "response_blocked",
+                                 **resp_dec.model_dump(mode="json")}
+            except Exception as e:
+                return self._audit_error_deny(call, now, e)
+        return (code, {**(out if isinstance(out, dict) else {"result": out}), **extra}) if extra else (code, out)
+
     def execute(self, call: ToolCall) -> tuple[int, dict]:
+        if self.upstream_mcp is not None:
+            try:
+                res = self.upstream_mcp.tools_call(call.tool, call.args)
+            except UpstreamMCPError as e:
+                return 502, {"ok": False, "error": e.code, "reason": e.reason}
+            return 200, {"ok": not bool(res.get("isError")), "decision": "allow", "tool": call.tool,
+                         "executed": "upstream_mcp", "result": res}
         if not self.upstream:
             return 200, {"ok": True, "decision": "allow", "tool": call.tool, "args": call.args, "executed": "local_stub"}
         req = urllib.request.Request(
@@ -175,6 +194,27 @@ class Enforcer:
             return e.code, {"ok": False, "error": "upstream_error", "status": e.code}
         except (urllib.error.URLError, OSError, ValueError):
             return 502, {"ok": False, "error": "upstream_unreachable"}
+
+    def sync_tools(self, tools_list: list[dict]) -> dict:
+        """Sync MCP tool descriptors into the signed registry and anchor changes in audit.jsonl."""
+        ts = self.now().isoformat()
+        with self.registry_lock:
+            self._anchored_registry()  # never let sync paper over a deleted or rolled-back registry
+            out = self.registry.sync_from_mcp(tools_list, ts)
+            reg_count, reg_hmac = len(out["tools"]), self.registry.current_hmac()
+            for key, msg in (("quarantined", "new upstream tool quarantined"),
+                             ("re_quarantined", "tool schema changed: re-quarantined")):
+                for name in out[key]:
+                    self.audit.append_tool_event("tool_quarantined", self.sanitize_tool_label(name), msg, ts,
+                                                 registry_count=reg_count, registry_hmac=reg_hmac)
+        return out
+
+    def discover_upstream_tools(self) -> list[dict]:
+        """Fetch real tools/list from upstream MCP, sync & anchor into registry, return approved visible tools."""
+        assert self.upstream_mcp is not None
+        self.load_registry()  # fail closed on tampered registry before touching upstream
+        self.sync_tools(self.upstream_mcp.tools_list())
+        return self.registry.visible_tools()
 
     def _anchored_laws(self) -> list:
         """Verified laws that also match the newest audit anchor. Caller holds law_lock."""
@@ -223,23 +263,8 @@ class Enforcer:
         if self.detector.scan({"tool": tool}, entities=list(NAME_PII)):
             return "pii_in_tool_name", []
         cleaned = _clean_text(tool)
-        if has_secret_value(cleaned):
+        if has_secret_value(cleaned) or any(has_secret_value(dec) for dec, _ in decode_layers(cleaned)):
             return "secret_in_tool_name", []
-        for cand in _decode_url_candidates(cleaned):
-            if has_secret_value(cand):
-                return "secret_in_tool_name", []
-            for bdec in _decode_base64_candidates(cand):
-                if has_secret_value(bdec):
-                    return "secret_in_tool_name", []
-        for bdec in _decode_base64_candidates(cleaned):
-            if has_secret_value(bdec):
-                return "secret_in_tool_name", []
-        for hdec in _decode_hex_candidates(cleaned):
-            if has_secret_value(hdec):
-                return "secret_in_tool_name", []
-        for b32dec in _decode_base32_candidates(cleaned):
-            if has_secret_value(b32dec):
-                return "secret_in_tool_name", []
         return None, []
 
     def sanitize_tool_label(self, tool: str) -> str:
@@ -356,6 +381,46 @@ class Enforcer:
         self.window.clear(sid)
         self.budgets.clear(sid, session_only=True)
 
+    def _check_session_and_honeytokens(
+        self,
+        call: ToolCall,
+        now: datetime,
+        *,
+        revoked_outcome: str | None = None,
+        call_hash_val: str | None = None,
+        meta: dict | None = None,
+    ) -> tuple[str, Any] | None:
+        """Under eval_lock: check session revocation and outbound honeytokens. Returns action tuple or None."""
+        extra = meta or {}
+        with self.lock:
+            compromised = call.session_id in self.compromised_sessions
+        if compromised:
+            rev = Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool), session_id=call.session_id,
+                           reason="session_revoked: compromised by honeytoken trip", evaluated_at=now.isoformat())
+            self.audit.append(rev, revoked_outcome, call_hash=call_hash_val)
+            return ("return", (403, {"ok": False, "decision": "deny", "error": "session_revoked",
+                                     **rev.model_dump(mode="json"), **extra}))
+        if not self.honeytokens.has_tokens():
+            return None
+        try:
+            self.load_laws()  # preserve fail-closed tamper errors before honeytoken evaluation
+            self.load_registry()
+            ht_res = self._check_honeytokens(call, now)
+        except Exception as e:
+            code, body = self._audit_error_deny(call, now, e)
+            return ("return", (code, {**body, **extra}))
+        if ht_res is None:
+            return None
+        ht_dec, token_ids = ht_res
+        self._revoke_compromised_session(call.session_id)
+        self.audit.append(ht_dec, "honeytoken_tripped", call_hash=call_hash_val,
+                          budgets_hmac=self.budgets.current_hmac() or None)
+        return ("honeytoken_deny", (call.session_id, (403, {
+            "ok": False, "decision": "deny", "error": "honeytoken_tripped",
+            "honeytoken_ids": token_ids, "session_revoked": True,
+            **ht_dec.model_dump(mode="json"), **extra,
+        })))
+
     def tools_call(self, body: dict, bound_session: str = "default") -> tuple[int, dict]:
         payload = dict(body)
         raw_warrant = payload.pop("warrant", None)  # top-level only; args["warrant"] is never honored
@@ -363,10 +428,7 @@ class Enforcer:
         try:
             name_err, name_ht_ids = self.check_tool_name(call.tool)
         except Exception as e:
-            err = _tamper_error_code(e)
-            self.audit.append(Decision(outcome="deny", tool=REDACTED_TOOL_LABEL, session_id=bound_session,
-                                       reason=err, evaluated_at=self.now().isoformat()), "error")
-            return 403, {"ok": False, "decision": "deny", "error": err}
+            return self._audit_error_deny(call.model_copy(update={"tool": REDACTED_TOOL_LABEL, "session_id": bound_session}), self.now(), e)
         if name_err == "honeytoken_in_tool_name":  # canary smuggled in tool name: deny, revoke session, redact audit
             with self.eval_lock:
                 now = self.now()
@@ -374,10 +436,7 @@ class Enforcer:
                     self._revoke_compromised_session(bound_session)
                     bud_hmac = self.budgets.current_hmac() or None
                 except Exception as e:
-                    err = _tamper_error_code(e)
-                    self.audit.append(Decision(outcome="deny", tool=REDACTED_TOOL_LABEL, session_id=bound_session,
-                                               reason=err, evaluated_at=now.isoformat()), "error")
-                    return 403, {"ok": False, "decision": "deny", "error": err}
+                    return self._audit_error_deny(call.model_copy(update={"tool": REDACTED_TOOL_LABEL, "session_id": bound_session}), now, e)
                 d = Decision(outcome="deny", tool=REDACTED_TOOL_LABEL, session_id=bound_session,
                              reason=f"[HONEYTOKEN] honeytoken_in_tool_name: {', '.join(name_ht_ids)}",
                              evaluated_at=now.isoformat())
@@ -398,39 +457,9 @@ class Enforcer:
         call = call.model_copy(update={"session_id": bound_session})
         with self.eval_lock:
             now = self.now()
-            with self.lock:
-                compromised = call.session_id in self.compromised_sessions
-            if compromised:
-                rev = Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool), session_id=call.session_id,
-                               reason="session_revoked: compromised by honeytoken trip",
-                               evaluated_at=now.isoformat())
-                self.audit.append(rev)
-                return 403, {"ok": False, "decision": "deny", "error": "session_revoked",
-                             **rev.model_dump(mode="json")}
-            if self.honeytokens.has_tokens():
-                try:
-                    self.load_laws()  # preserve fail-closed tamper errors before honeytoken evaluation
-                    self.load_registry()
-                    ht_res = self._check_honeytokens(call, now)
-                except Exception as e:
-                    return self._audit_error_deny(call, now, e)
-                if ht_res is not None:
-                    ht_dec, token_ids = ht_res
-                    sid = call.session_id
-                    self._revoke_compromised_session(sid)
-                    self.audit.append(ht_dec, "honeytoken_tripped", budgets_hmac=self.budgets.current_hmac() or None)
-                    action = ("honeytoken_deny", (sid, (403, {
-                        "ok": False,
-                        "decision": "deny",
-                        "error": "honeytoken_tripped",
-                        "honeytoken_ids": token_ids,
-                        "session_revoked": True,
-                        **ht_dec.model_dump(mode="json"),
-                    })))
-                else:
-                    action = None
-            else:
-                action = None
+            action = self._check_session_and_honeytokens(call, now)
+            if action is not None and action[0] == "return":
+                return action[1]
             if action is None:
                 res = self._evaluate_with_rules(call, now)
                 if not isinstance(res[0], Decision):
@@ -442,7 +471,7 @@ class Enforcer:
                     except Exception as e:
                         return self._audit_error_deny(call, now, e)
                     self.audit.append(d, budgets_hmac=bud_hmac)
-                    action = ("execute", None)
+                    action = ("execute", (rules, now))
                 elif d.outcome == "deny":
                     self.audit.append(d)
                     action = ("deny", (403, {"ok": False, "decision": d.outcome, **d.model_dump(mode="json")}))
@@ -470,7 +499,7 @@ class Enforcer:
                         war_hmac = self.warrants.current_hmac() or None
                         self.audit.append(final, "escalate_approved", call_hash=h, warrant_id=warrant.warrant_id,
                                           budgets_hmac=bud_hmac, warrants_hmac=war_hmac)
-                        action = ("warrant_exec", (final, h, warrant))
+                        action = ("warrant_exec", (final, h, warrant, rules, now))
                 elif not self.allow_escalation_hold:
                     h = call_hash(call)
                     tag = _tag([m.law_id for m in d.matched])
@@ -489,14 +518,14 @@ class Enforcer:
             self.cancel_escalations("honeytoken_tripped", sid)
             return resp
         if action[0] == "execute":
-            return self.execute(call)
+            return self._execute_and_inspect(call, *action[1])
         if action[0] == "deny":
             return action[1]
         if action[0] == "warrant_exec":
-            final, h, warrant = action[1]
-            code, out = self.execute(call)
-            return code, {**out, **final.model_dump(mode="json"), "decision": "allow", "call_hash": h,
-                          "warrant_id": warrant.warrant_id, "warrant": warrant.model_dump(mode="json")}
+            final, h, warrant, w_rules, w_now = action[1]
+            return self._execute_and_inspect(call, w_rules, w_now, set(warrant.law_ids),
+                                             {**final.model_dump(mode="json"), "decision": "allow", "call_hash": h,
+                                              "warrant_id": warrant.warrant_id, "warrant": warrant.model_dump(mode="json")})
         return self._hold(call, action[1])
 
     def _readback(self, law_ids: list[str]) -> str:
@@ -544,41 +573,12 @@ class Enforcer:
         ht_revoke_resp: tuple[int, dict] | None = None
         with self.eval_lock:
             now = self.now()
-            with self.lock:
-                compromised = call.session_id in self.compromised_sessions
-            if compromised:
-                rev = Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool), session_id=call.session_id,
-                               reason="session_revoked: compromised by honeytoken trip",
-                               evaluated_at=now.isoformat())
-                self.audit.append(rev, "escalate_denied", call_hash=h)
-                return 403, {"ok": False, "decision": "deny", "error": "session_revoked",
-                             **rev.model_dump(mode="json"), **meta}
-            # Re-verify laws, registry, newly planted honeytokens, and live budgets atomically under eval_lock
-            if self.honeytokens.has_tokens():
-                try:
-                    self.load_laws()
-                    self.load_registry()
-                    ht_res = self._check_honeytokens(call, now)
-                except Exception as e:
-                    err = _tamper_error_code(e)
-                    self.audit.append(Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool),
-                                               session_id=call.session_id, reason=err,
-                                               evaluated_at=now.isoformat()), "error")
-                    return 403, {"ok": False, "decision": "deny", "error": err, **meta}
-                if ht_res is not None:
-                    ht_dec, token_ids = ht_res
-                    self._revoke_compromised_session(call.session_id)
-                    self.audit.append(ht_dec, "honeytoken_tripped", call_hash=h,
-                                      budgets_hmac=self.budgets.current_hmac() or None)
-                    ht_revoke_resp = (403, {
-                        "ok": False,
-                        "decision": "deny",
-                        "error": "honeytoken_tripped",
-                        "honeytoken_ids": token_ids,
-                        "session_revoked": True,
-                        **ht_dec.model_dump(mode="json"),
-                        **meta,
-                    })
+            pre = self._check_session_and_honeytokens(call, now, revoked_outcome="escalate_denied",
+                                                      call_hash_val=h, meta=meta)
+            if pre is not None and pre[0] == "return":
+                return pre[1]
+            if pre is not None and pre[0] == "honeytoken_deny":
+                ht_revoke_resp = pre[1][1]
             if ht_revoke_resp is None:
                 recheck_res = self._evaluate_with_rules(call, now)
                 if not isinstance(recheck_res[0], Decision):
@@ -602,19 +602,13 @@ class Enforcer:
                     return 403, {"ok": False, "decision": "deny", "error": e.code,
                                  **denied.model_dump(mode="json"), **meta}
                 except Exception as e:
-                    err = _tamper_error_code(e)
-                    self.audit.append(Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool),
-                                               session_id=call.session_id, reason=err,
-                                               evaluated_at=now.isoformat()), "error")
-                    return 403, {"ok": False, "decision": "deny", "error": err, **meta}
+                    ec, eb = self._audit_error_deny(call, now, e)
+                    return ec, {**eb, **meta}
                 try:
                     bud_hmac = self._commit_allow(call, rules, now)
                 except Exception as e:
-                    err = _tamper_error_code(e)
-                    self.audit.append(Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool),
-                                               session_id=call.session_id, reason=err,
-                                               evaluated_at=now.isoformat()), "error")
-                    return 403, {"ok": False, "decision": "deny", "error": err, **meta}
+                    ec, eb = self._audit_error_deny(call, now, e)
+                    return ec, {**eb, **meta}
                 approved_audit = d.model_copy(update={"reason": reason, "evaluated_at": now.isoformat()})
                 war_hmac = self.warrants.current_hmac() or None
                 self.audit.append(approved_audit, "escalate_approved", call_hash=h, warrant_id=warrant.warrant_id,
@@ -622,9 +616,9 @@ class Enforcer:
         if ht_revoke_resp is not None:
             self.cancel_escalations("honeytoken_tripped", call.session_id)
             return ht_revoke_resp
-        code, out = self.execute(call)  # exactly once, by the thread that held it
-        return code, {**out, **final.model_dump(mode="json"), "decision": "allow", **meta,
-                      "warrant_id": warrant.warrant_id, "warrant": warrant.model_dump(mode="json")}
+        return self._execute_and_inspect(call, rules, now, set(warrant.law_ids),
+                                         {**final.model_dump(mode="json"), "decision": "allow", **meta,
+                                          "warrant_id": warrant.warrant_id, "warrant": warrant.model_dump(mode="json")})
 
     def _resolve(self, esc: dict, outcome: str, reason: str, err: str | None = None) -> None:
         """Audit the end of an escalation and wake the held call. The caller already removed it from the queue."""
@@ -721,6 +715,14 @@ class Enforcer:
                 resp["tool_resolutions"] = resolutions
             return 200, resp
         if parts == ["laws", "confirm"]:
+            raw_secret = body.get("secret_value")
+            if raw_secret is not None:
+                if not isinstance(raw_secret, str):
+                    raise HttpError(400, {"error": "invalid_secret_value", "detail": "secret_value must be a string"})
+                try:
+                    _build_token("HT-SECRET-CHECK", "bound_secret", raw_secret)
+                except ValueError as e:
+                    raise HttpError(400, {"error": "invalid_secret_value", "detail": str(e)}) from None
             with self.lock:
                 res = self.drafts.get(str(body.get("draft_id")))
                 if res is None:
@@ -730,51 +732,48 @@ class Enforcer:
                 if (res.low_confidence or res.clarifications) and body.get("override_low_confidence") is not True:
                     raise HttpError(409, {"error": "clarifications_required", "clarifications": res.clarifications})
                 del self.drafts[str(body["draft_id"])]
-            with self.law_lock:
+            bound_meta: dict[str, str] | None = None
+            with (self.eval_lock if raw_secret is not None else contextlib.nullcontext()), self.law_lock:
                 try:
                     self._anchored_laws()  # never let a new law paper over a deleted or rolled-back file
-                except TamperError:
-                    raise HttpError(403, {"ok": False, "error": "laws_tampered"}) from None
+                    if raw_secret is not None:
+                        self.verify_state_anchors()
+                        self.honeytokens.current_hmac()
+                except TamperError as e:
+                    raise HttpError(403, {"ok": False, "error": _tamper_error_code(e)}) from None
                 added = self.laws.append(res.rules)
-                total = len(self.laws.load())
+                total, ts = len(self.laws.load()), self.now().isoformat()
                 self.audit.append_law_anchor(total, self.laws.current_hmac(),
-                                             "enacted " + ",".join(r.id for r in added), self.now().isoformat())
-            return 200, {"ok": True, "added": [r.model_dump(mode="json") for r in added], "total": total}
-        if len(parts) == 3 and parts[0] == "sessions" and parts[2] == "revoke":
-            sid = parts[1]
+                                             "enacted " + ",".join(r.id for r in added), ts)
+                if raw_secret is not None:
+                    bound_meta = self.honeytokens.register(f"HT-SECRET-{added[0].id}", "bound_secret", raw_secret)
+                    self.audit.append_admin_event("honeytoken_planted", "__admin__",
+                                                  f"bound secret for {added[0].id} token={bound_meta['token_id']}", ts,
+                                                  honeytokens_hmac=self.honeytokens.current_hmac() or None)
+            resp = {"ok": True, "added": [r.model_dump(mode="json") for r in added], "total": total}
+            return 200, ({**resp, "bound_secret": bound_meta} if bound_meta is not None else resp)
+        if len(parts) == 3 and parts[0] == "sessions" and parts[2] in ("revoke", "reset"):
+            sid, is_reset = parts[1], parts[2] == "reset"
             with self.eval_lock:
                 try:
                     self.verify_state_anchors()
                     with self.lock:
                         self.sessions.pop(sid, None)
                         self.session_tokens = {t: s for t, s in self.session_tokens.items() if s != sid}
+                        if is_reset:
+                            self.compromised_sessions.discard(sid)
                     self.window.clear(sid)
-                    self.budgets.clear(sid, session_only=True)
+                    self.budgets.clear(sid, session_only=not is_reset)
                     bud_hmac = self.budgets.current_hmac() or None
                 except TamperError as e:
                     raise HttpError(403, {"ok": False, "error": _tamper_error_code(e)}) from None
-                self.audit.append_admin_event("admin_session_revoke", sid, "admin revoked session",
-                                              self.now().isoformat(), budgets_hmac=bud_hmac)
-            self.cancel_escalations("session_revoked", sid)
-            return 200, {"ok": True, "session_id": sid, "revoked": True}
-        if len(parts) == 3 and parts[0] == "sessions" and parts[2] == "reset":
-            sid = parts[1]
-            with self.eval_lock:
-                try:
-                    self.verify_state_anchors()
-                    with self.lock:
-                        self.sessions.pop(sid, None)
-                        self.session_tokens = {t: s for t, s in self.session_tokens.items() if s != sid}
-                        self.compromised_sessions.discard(sid)
-                    self.window.clear(sid)
-                    self.budgets.clear(sid, session_only=False)
-                    bud_hmac = self.budgets.current_hmac() or None
-                except TamperError as e:
-                    raise HttpError(403, {"ok": False, "error": _tamper_error_code(e)}) from None
-                self.audit.append_admin_event("admin_session_reset", sid, "admin reset session",
-                                              self.now().isoformat(), budgets_hmac=bud_hmac)
-            self.cancel_escalations("session_reset", sid)
-            return 200, {"ok": True, "session_id": sid, "reset": True}
+                self.audit.append_admin_event(
+                    "admin_session_reset" if is_reset else "admin_session_revoke",
+                    sid, "admin reset session" if is_reset else "admin revoked session",
+                    self.now().isoformat(), budgets_hmac=bud_hmac,
+                )
+            self.cancel_escalations("session_reset" if is_reset else "session_revoked", sid)
+            return 200, {"ok": True, "session_id": sid, ("reset" if is_reset else "revoked"): True}
         if len(parts) == 3 and parts[0] == "sessions" and parts[2] == "token":
             sid = parts[1].strip()
             if not sid or len(sid) > 128:
@@ -837,28 +836,12 @@ class Enforcer:
             tools_list = body.get("tools")
             if not isinstance(tools_list, list):
                 raise HttpError(400, {"error": "tools must be a list"})
-            ts = self.now().isoformat()
-            with self.registry_lock:
-                try:
-                    self._anchored_registry()  # never let sync paper over a deleted or rolled-back registry
-                    out = self.registry.sync_from_mcp(tools_list, ts)
-                except TamperError:
-                    raise HttpError(403, {"ok": False, "error": "registry_tampered"}) from None
-                except ValueError as e:
-                    raise HttpError(400, {"error": "invalid_tool", "detail": str(e)}) from None
-                reg_count = len(out["tools"])
-                reg_hmac = self.registry.current_hmac()
-                for name in out["quarantined"]:
-                    self.audit.append_tool_event(
-                        "tool_quarantined", self.sanitize_tool_label(name), "new upstream tool quarantined", ts,
-                        registry_count=reg_count, registry_hmac=reg_hmac,
-                    )
-                for name in out["re_quarantined"]:
-                    self.audit.append_tool_event(
-                        "tool_quarantined", self.sanitize_tool_label(name),
-                        "tool schema changed: re-quarantined", ts,
-                        registry_count=reg_count, registry_hmac=reg_hmac,
-                    )
+            try:
+                out = self.sync_tools(tools_list)
+            except TamperError:
+                raise HttpError(403, {"ok": False, "error": "registry_tampered"}) from None
+            except ValueError as e:
+                raise HttpError(400, {"error": "invalid_tool", "detail": str(e)}) from None
             return 200, {"ok": True, **out}
         if parts == ["tools", "resolve"]:
             span = str(body.get("span") or "")
@@ -872,6 +855,9 @@ class Enforcer:
             cats = body.get("categories")
             if not isinstance(cats, list):
                 raise HttpError(400, {"error": "categories must be a list"})
+            raw_dc = body.get("data_classes")
+            if raw_dc is not None and (not isinstance(raw_dc, list) or any(not isinstance(x, str) for x in raw_dc)):
+                raise HttpError(400, {"error": "data_classes must be a list of strings"})
             ack_dropped = body.get("acknowledge_dropped_categories") is True
             ts = self.now().isoformat()
             try:
@@ -886,6 +872,7 @@ class Enforcer:
                         name,
                         [str(c) for c in cats],
                         ts,
+                        data_classes=raw_dc,
                         protected_categories=enacted_categories,
                         acknowledge_dropped_categories=ack_dropped,
                     )
@@ -947,27 +934,18 @@ class Enforcer:
         raise HttpError(404, {"error": "not_found"})
 
     def admin_get(self, parts: list[str]) -> tuple[int, dict]:
-        if parts == ["laws"]:
+        signed_routes = {
+            ("laws",): ("rules", [], lambda: [r.model_dump(mode="json") for r in self.load_laws()]),
+            ("laws", "openshell"): ("yaml", "", lambda: to_openshell_yaml(self.load_laws())),
+            ("laws", "export-tests"): ("pytest_code", "", lambda: generate_pytest(self.load_laws())),
+            ("tools",): ("tools", {}, lambda: {k: v.model_dump(mode="json") for k, v in sorted(self.load_registry().items())}),
+        }
+        if (spec := signed_routes.get(tuple(parts))) is not None:
+            key, empty, fn = spec
             try:
-                return 200, {"valid": True, "rules": [r.model_dump(mode="json") for r in self.load_laws()]}
+                return 200, {"valid": True, key: fn()}
             except TamperError:
-                return 200, {"valid": False, "rules": []}
-        if parts == ["laws", "openshell"]:
-            try:
-                return 200, {"valid": True, "yaml": to_openshell_yaml(self.load_laws())}
-            except TamperError:
-                return 200, {"valid": False, "yaml": ""}
-        if parts == ["laws", "export-tests"]:
-            try:
-                return 200, {"valid": True, "pytest_code": generate_pytest(self.load_laws())}
-            except TamperError:
-                return 200, {"valid": False, "pytest_code": ""}
-        if parts == ["tools"]:
-            try:
-                tools = {k: v.model_dump(mode="json") for k, v in sorted(self.load_registry().items())}
-                return 200, {"valid": True, "tools": tools}
-            except TamperError:
-                return 200, {"valid": False, "tools": {}}
+                return 200, {"valid": False, key: empty}
         if parts == ["audit"]:
             try:
                 entries = [e.model_dump(mode="json") for e in self.audit.entries()]
@@ -1072,16 +1050,25 @@ class _Server(ThreadingHTTPServer):
     request_queue_size = 64
     daemon_threads = True
 
+    def server_close(self) -> None:
+        try:
+            if hasattr(self, "app"):
+                self.app.close()
+        finally:
+            super().server_close()
+
 
 def create_server(state_dir, admin_token, agent_token, hmac_key, host="127.0.0.1", port=0,
                   upstream_url="", upstream_token="", clock=None, detector=None,
                   escalation_timeout_s: float | None = None,
-                  honeytokens: HoneytokenRegistry | None = None) -> ThreadingHTTPServer:
+                  honeytokens: HoneytokenRegistry | None = None,
+                  upstream_mcp_cmd: str = "", upstream_mcp_url: str = "") -> ThreadingHTTPServer:
     """Build (not start) a server. clock() may return epoch seconds or an aware datetime.
     escalation_timeout_s: how long a held call waits for the admin (default $ESCALATION_TIMEOUT_S or 120)."""
     key = hmac_key.encode() if isinstance(hmac_key, str) else hmac_key
     app = Enforcer(state_dir, admin_token, agent_token, key, upstream_url, upstream_token, clock, detector,
-                   escalation_timeout_s, honeytokens=honeytokens)
+                   escalation_timeout_s, honeytokens=honeytokens,
+                   upstream_mcp_cmd=upstream_mcp_cmd, upstream_mcp_url=upstream_mcp_url)
     srv = _Server((host, port), Handler)
     srv.app = app
     return srv
@@ -1093,9 +1080,13 @@ def main() -> None:
     srv = create_server(
         env.get("ENFORCER_STATE_DIR", "enforcer_state"), env.get("ADMIN_TOKEN", ""), env.get("AGENT_TOKEN", ""),
         env.get("ENFORCER_HMAC_KEY", ""), host=host, port=int(env.get("ENFORCER_PORT", "8095")),
-        upstream_url=env.get("UPSTREAM_URL", ""), upstream_token=env.get("UPSTREAM_TOKEN", ""))
+        upstream_url=env.get("UPSTREAM_URL", ""), upstream_token=env.get("UPSTREAM_TOKEN", ""),
+        upstream_mcp_cmd=env.get("UPSTREAM_MCP_CMD", ""), upstream_mcp_url=env.get("UPSTREAM_MCP_URL", ""))
     print(f"enforcer on http://{host}:{srv.server_address[1]}", flush=True)
-    srv.serve_forever()
+    try:
+        srv.serve_forever()
+    finally:
+        srv.server_close()
 
 
 if __name__ == "__main__":

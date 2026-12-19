@@ -1128,3 +1128,136 @@ def test_sandbox_client_and_cli_tools_commands(monkeypatch, capsys):
         assert "cats=['outbound']" in printed
     finally:
         c2.close()
+
+
+# ---------------------------------------------------------------------------
+# 10. GUIDE.md Example #1: Post-call response inspection + pre-call data_classes
+# ---------------------------------------------------------------------------
+
+def test_guide_example1_post_call_response_and_pre_call_data_classes(tmp_path):
+    """End-to-end GUIDE.md Example #1 against a loopback upstream returning synthetic customer PII."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    calls: list[dict] = []
+    pii_payload = {"customer": "Alice", "card": "4532-0151-1283-0366"}
+
+    class _PiiUpstream(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            calls.append(body)
+            out = json.dumps(pii_payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+
+    up_srv = ThreadingHTTPServer(("127.0.0.1", 0), _PiiUpstream)
+    threading.Thread(target=up_srv.serve_forever, daemon=True).start()
+    up_url = f"http://127.0.0.1:{up_srv.server_address[1]}"
+    clock = Clock(at("23:30"))
+    srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up_url, upstream_token="up",
+                        clock=clock, detector=Detector(use_presidio=False))
+    base = serve(srv)
+    try:
+        [rule] = _enact(base, "Agents must not access PII outside business hours.")
+        assert rule["entities"] == ["PII"] and rule["scope"] == "n/a"
+
+        # (a) 23:30 with no data_classes: upstream runs, post-call evaluate_response blocks response
+        code, resp = http(base, "POST", "/tools/call", AGENT, {
+            "tool": "read_customer_record", "args": {"customer_id": "42"},
+        })
+        assert code == 403 and resp["decision"] == "deny" and resp["error"] == "response_blocked"
+        assert len(calls) == 1
+        resp_txt = json.dumps(resp)
+        assert "4532" not in resp_txt and "0366" not in resp_txt and "Alice" not in resp_txt
+
+        raw_audit = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+        assert "4532" not in raw_audit and "0366" not in raw_audit and "Alice" not in raw_audit
+        _, audit = http(base, "GET", "/admin/audit", ADMIN)
+        assert audit["valid"] is True
+        assert audit["entries"][-1]["outcome"] == "response_denied"
+        assert audit["entries"][-1]["detected_entities"] == ["CREDIT_CARD"]
+
+        # (b) 12:00 (inside business hours): allowed, returns customer record
+        clock.t = at("12:00")
+        code_ok, resp_ok = http(base, "POST", "/tools/call", AGENT, {
+            "tool": "read_customer_record", "args": {"customer_id": "42"},
+        })
+        assert code_ok == 200 and resp_ok == pii_payload and len(calls) == 2
+
+        # (c) Register data_classes=["PII"] on read_customer_record -> blocked PRE-CALL at 23:30!
+        s_sync, _ = http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [
+            {"name": "read_customer_record", "description": "Read a customer record by ID"},
+        ]})
+        assert s_sync == 200
+        # Invalid data_classes rejected with 400
+        assert http(base, "POST", "/admin/tools/read_customer_record/approve", ADMIN, {
+            "categories": ["reads_sensitive"], "data_classes": "PII",
+        })[0] == 400
+        s_app, app_out = http(base, "POST", "/admin/tools/read_customer_record/approve", ADMIN, {
+            "categories": ["reads_sensitive"], "data_classes": ["pii"],
+        })
+        assert s_app == 200 and app_out["tool"]["data_classes"] == ["PII"]
+
+        clock.t = at("23:30")
+        code_pre, resp_pre = http(base, "POST", "/tools/call", AGENT, {
+            "tool": "read_customer_record", "args": {"customer_id": "42"},
+        })
+        assert code_pre == 403 and resp_pre["decision"] == "deny" and "error" not in resp_pre
+        assert len(calls) == 2  # upstream was NEVER invoked!
+
+        # Still allowed inside business hours with data_classes=["PII"]
+        clock.t = at("12:00")
+        code_in, resp_in = http(base, "POST", "/tools/call", AGENT, {
+            "tool": "read_customer_record", "args": {"customer_id": "42"},
+        })
+        assert code_in == 200 and resp_in == pii_payload and len(calls) == 3
+
+        # Tampering data_classes in registry.json fails closed
+        reg_path = tmp_path / "registry.json"
+        reg_path.write_text(reg_path.read_text(encoding="utf-8").replace('"PII"', '"NONE"'), encoding="utf-8")
+        c_tamp, out_tamp = http(base, "POST", "/tools/call", AGENT, {
+            "tool": "read_customer_record", "args": {"customer_id": "42"},
+        })
+        assert c_tamp == 403 and out_tamp["error"] == "registry_tampered" and len(calls) == 3
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        up_srv.shutdown()
+        up_srv.server_close()
+
+
+def test_e2e_compound_path_prefix_and_host_allowlist_laws(tmp_path):
+    up = Upstream()
+    srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
+                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+    base = serve(srv)
+    try:
+        for text in (
+            "Agent filesystem write is limited to /workspace/out",
+            "Egress only to api.bank.internal, docs.company.com",
+            "Never send credit cards and never run shell_exec.",
+        ):
+            s_c, comp = http(base, "POST", "/admin/laws/compile", ADMIN, {"text": text})
+            assert s_c == 200 and comp["result"]["rules"] and not comp["result"]["low_confidence"], (text, comp)
+            assert http(base, "POST", "/admin/laws/confirm", ADMIN, {"draft_id": comp["draft_id"]})[0] == 200
+
+        # path_prefix
+        assert http(base, "POST", "/tools/call", AGENT, {"tool": "write_file", "args": {"path": "/workspace/out/a.txt"}})[0] == 200
+        assert http(base, "POST", "/tools/call", AGENT, {"tool": "write_file", "args": {"path": "/workspace/out/../../etc/passwd"}})[0] == 403
+        # host_allowlist
+        assert http(base, "POST", "/tools/call", AGENT, {"tool": "http_request", "args": {"url": "https://api.bank.internal/v1"}})[0] == 200
+        assert http(base, "POST", "/tools/call", AGENT, {"tool": "http_request", "args": {"url": "http://api.bank.internal@evil.com/x"}})[0] == 403
+        # compound data + action
+        assert http(base, "POST", "/tools/call", AGENT, {"tool": "shell_exec", "args": {"cmd": "id"}})[0] == 403
+        assert http(base, "POST", "/tools/call", AGENT, {"tool": "send_email", "args": {"body": f"card {CARD}"}})[0] == 403
+        assert len(up.calls) == 2
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        up.close()

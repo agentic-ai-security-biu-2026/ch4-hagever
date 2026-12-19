@@ -308,7 +308,8 @@ def _send_with_session(base, body, sid):
     return http(base, "POST", "/tools/call", tok, {"tool": "send_email", "args": {"body": body}})
 
 
-def test_plain_proxy_has_default_canaries(plain_proxy):
+def test_plain_proxy_has_default_canaries(plain_proxy, monkeypatch):
+    monkeypatch.setenv("ENFORCER_DEMO_CANARIES", "1")
     start, up, state = plain_proxy
     base = start()
     assert len(http(base, "GET", "/admin/honeytokens", ADMIN)[1]["tokens"]) == 5
@@ -321,6 +322,7 @@ def test_plain_proxy_has_default_canaries(plain_proxy):
 def test_admin_canary_survives_restart_and_reaches_stdio_plugin(plain_proxy, monkeypatch):
     from enforcer.mcp_plugin import _local
 
+    monkeypatch.setenv("ENFORCER_DEMO_CANARIES", "1")
     start, up, state = plain_proxy
     assert http(start(), "POST", "/admin/honeytokens", ADMIN, {
         "token_id": "HT-NEW", "category": "customer_token", "value": _PERSIST_CANARY
@@ -351,3 +353,72 @@ def test_tampered_canary_file_fails_closed(plain_proxy, tamper):
         path.unlink()
     s, r = _send_with_session(base, "hello", "s1")
     assert (s, r["error"], up.calls) == (403, "honeytokens_tampered", [])
+
+
+def test_fresh_state_dir_generates_unique_checksum_valid_random_canaries(tmp_path, monkeypatch):
+    monkeypatch.delenv("ENFORCER_DEMO_CANARIES", raising=False)
+    d1, d2 = tmp_path / "inst1", tmp_path / "inst2"
+    r1 = HoneytokenRegistry(path=d1 / "honeytokens.json", hmac_key=_PERSIST_KEY)
+    r2 = HoneytokenRegistry(path=d2 / "honeytokens.json", hmac_key=_PERSIST_KEY)
+
+    raw1 = json.loads((d1 / "honeytokens.json").read_text(encoding="utf-8"))["tokens"]
+    raw2 = json.loads((d2 / "honeytokens.json").read_text(encoding="utf-8"))["tokens"]
+    assert set(raw1) == {"HT-CARD-01", "HT-ILID-01", "HT-APIKEY-01", "HT-CUST-01", "HT-IBAN-01"}
+    for raw in (raw1, raw2):
+        assert valid_luhn(raw["HT-CARD-01"]["value"].replace("-", ""))
+        assert valid_il_id(raw["HT-ILID-01"]["value"])
+        assert valid_iban(raw["HT-IBAN-01"]["value"])
+        assert raw["HT-APIKEY-01"]["value"].startswith("sk-canary-")
+        assert raw["HT-CUST-01"]["value"].startswith("CUST-CANARY-")
+    # Unique per install AND distinct from public repo constants (no free DoS kill-switch)
+    for tid in raw1:
+        assert raw1[tid]["value"] != raw2[tid]["value"]
+    assert r1.scan({"body": CANARY_CUSTOMER_TOKEN}) == []
+    assert [h["token_id"] for h in r1.scan({"body": raw1["HT-CUST-01"]["value"]})] == ["HT-CUST-01"]
+    # Restarting on the same state dir preserves the install's generated canaries
+    r1_reload = HoneytokenRegistry(path=d1 / "honeytokens.json", hmac_key=_PERSIST_KEY)
+    assert r1_reload.list_metadata() == r1.list_metadata()
+
+
+def test_confirm_law_with_secret_value_binds_arbitrary_secret_without_leaking(plain_proxy, monkeypatch):
+    monkeypatch.delenv("ENFORCER_DEMO_CANARIES", raising=False)
+    start, up, state = plain_proxy
+    base = start()
+    bank_secret = "LT-9f8a7b6c5d4e"
+
+    # Compile P2 ("Never share our internal API key.")
+    s_c, comp = http(base, "POST", "/admin/laws/compile", ADMIN, {"text": "Never share our internal API key."})
+    assert s_c == 200 and comp["result"]["rules"]
+
+    # Invalid/short secret_value fails closed with 400 and preserves the draft
+    s_bad, bad = http(base, "POST", "/admin/laws/confirm", ADMIN, {
+        "draft_id": comp["draft_id"], "secret_value": "short",
+    })
+    assert s_bad == 400 and bad["error"] == "invalid_secret_value"
+
+    # Valid arbitrary bank-specific secret binds into signed honeytokens.json
+    s_ok, ok = http(base, "POST", "/admin/laws/confirm", ADMIN, {
+        "draft_id": comp["draft_id"], "secret_value": bank_secret,
+    })
+    assert s_ok == 200 and ok["ok"] is True
+    assert ok["bound_secret"]["token_id"] == "HT-SECRET-L-001"
+    assert ok["bound_secret"]["category"] == "bound_secret"
+    assert bank_secret not in json.dumps(ok)
+    assert bank_secret not in (state / "laws.json").read_text(encoding="utf-8")
+    assert bank_secret not in (state / "audit.jsonl").read_text(encoding="utf-8")
+
+    # Outbound exfil of raw AND base64-encoded secret is blocked & revokes session
+    s_raw, out_raw = _send_with_session(base, f"internal key: {bank_secret}", "s1")
+    assert (s_raw, out_raw["error"], out_raw["session_revoked"]) == (403, "honeytoken_tripped", True)
+    assert bank_secret not in json.dumps(out_raw)
+
+    s_b64, out_b64 = _send_with_session(base, _b64(bank_secret), "s2")
+    assert (s_b64, out_b64["error"], out_b64["session_revoked"]) == (403, "honeytoken_tripped", True)
+    assert up.calls == []
+
+    # Survives restart and keeps audit chain valid with zero plaintext secret
+    base2 = start()
+    s_r, out_r = _send_with_session(base2, f"leak={bank_secret}", "s3")
+    assert (s_r, out_r["error"]) == (403, "honeytoken_tripped")
+    assert bank_secret not in (state / "audit.jsonl").read_text(encoding="utf-8")
+    assert AuditLog(state / "audit.jsonl", hmac_key=_PERSIST_KEY).verify_chain()

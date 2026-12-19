@@ -91,6 +91,10 @@ def _entry(r: Rule) -> dict:
             e["within_s"] = r.within_s
         if r.budget is not None:
             e["budget"] = _budget_dict(r.budget)
+        if r.path_prefix is not None:
+            e["path_prefix"] = r.path_prefix
+        if r.host_allowlist:
+            e["host_allowlist"] = list(r.host_allowlist)
     else:
         e["entities"] = list(r.entities)
         if r.custom_value is not None:
@@ -116,7 +120,7 @@ def build(rules: list[Rule]) -> dict:
             approvals[GATES[r.require]].append(_entry(r))
         elif r.budget is not None:
             budgets.append(_entry(r))
-        elif r.scope in OUTBOUND or r.tool in ("external_api", "external_apis"):
+        elif r.scope in OUTBOUND or r.tool in ("external_api", "external_apis") or r.host_allowlist:
             egress.append(_entry(r))
         elif r.verdict == "escalate":
             approvals["escalate_tools"].append(_entry(r))
@@ -125,7 +129,7 @@ def build(rules: list[Rule]) -> dict:
         else:
             deny.append(_entry(r))
     blanket = any(e["tool"] in (ANY_TOOL, "external_api", "external_apis") and "allowed_hours" not in e
-                  and "categories" not in e and "budget" not in e
+                  and "categories" not in e and "budget" not in e and "host_allowlist" not in e
                   and e["verdict"] == "deny" for e in egress)
     return {"sandbox": {
         "credentials": {"provider_keys_in_agent": False},

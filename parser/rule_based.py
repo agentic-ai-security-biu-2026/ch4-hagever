@@ -4,13 +4,23 @@ Deterministic baseline and offline fallback when neural ONNX weights are absent.
 Deterministic, no ML dependencies.
 """
 import re
+import unicodedata
+from urllib.parse import urlsplit
 
 from parser import normalize as N
 from parser.assemble import assemble
 from parser.categories import category_cues, extract_explicit_categories
 from parser.labels import APPLIES
-from parser.lang_router import SUPPORTED_DISPLAY, SUPPORTED_PACKS, detect_lang, detect_unsupported_lang
-from parser.readback import REJECT
+from parser.lang_router import (
+    SUPPORTED_DISPLAY,
+    SUPPORTED_PACKS,
+    _CONFUSABLE as CONFUSABLE,
+    _INVISIBLE as INVISIBLE,
+    _MIXED_WORD as MIXED_WORD,
+    detect_lang,
+    detect_unsupported_lang,
+)
+from parser.readback import REJECT, readback
 from parser.schema import MAX_TEXT, ParseResult, Reject
 
 I = re.IGNORECASE
@@ -72,7 +82,7 @@ ONLY_BEFORE = re.compile(rf"({ONLY})\W*(\w+\W+){{0,3}}$", I)  # "only allowed", 
 ONLY_AFTER = re.compile(rf"[^.,;!?]{{0,40}}?({ONLY})", I)  # "permitted only between", "מותר ... רק בין"  # negation just before a loosen word
 TIGHTEN = re.compile(NEG + r"|\b(must|prohibited|forbidden|block|deny|only|unless|without|"
                      r"require[sd]?|revoked?|limited|until|avoid(?:ing)?)\b|n't|אסור|אל |לא |אין |חייב(?:ים|ות)?|לעולם|חסום|חובה|דורש|רק ", I)
-OUT_OF_SCOPE = re.compile(r"\b(faster|slower|speed|performance|filesystem|egress|cpu|memory|cheaper|scan|scanned|"
+OUT_OF_SCOPE = re.compile(r"\b(faster|slower|speed|performance|cpu|memory|cheaper|scan|scanned|"
                           r"revoke[ds]?|session end)\b"
                           r"|מהר|ביצועים", I)
 COMMON = re.compile(r"\b(the|a|an|my|our|to|not|never|of|and|or|in|on|agent|agents|make|be|is|are|any|all)\b"
@@ -124,7 +134,7 @@ REQUIRE = [  # checked in order
     ("human_approval", r"human (?:approv|review(?!er))|approved by a human|a human approv|אישור אנושי|אישור (?:של )?אדם"),
     ("step_up_auth", r"step[- ]?up|re-?authenticat|\bMFA\b|\b2FA\b|אימות מוגבר|אימות דו|אימות נוסף"),
     ("review_before_enable", r"\breview(?:ed|s|ing)?\b(?!er)|provenance|\bvetted\b|סקירה|ביקורת"),
-    ("approval_flag", r"approval flag|explicit approval|without approval|דגל אישור|בלי אישור|ללא אישור"),
+    ("approval_flag", r"approval flag|explicit approval|without approval|with(?:\s+(?:an?\s+)?(?:explicit\s+)?)?approval\b|דגל אישור|בלי אישור|ללא אישור"),
     ("time_window", r"business hours|working hours|office hours|outside .{0,20}hours|outside\s+(?:of\s+)?\d|\b(?:between|from) \d|שעות ה?(?:עבודה|פעילות|משרד)|מחוץ לשעות|בין (?:השעות )?\d"),
 ]
 REQUIRE_ML = {  # RU, AR, DE, FR, ES; checked after the EN/HE pattern of the same label
@@ -146,8 +156,6 @@ ACTION = re.compile(r"\b(call|calls|invoke|run|execute|use|access|enable|enabled
 OUTBOUND = re.compile(r"\b(external|3rd[- ]party|third[- ]party|websites?|internet|public|non-allowlisted)\b"
                       r"|\b(?:внешн\w*|сторонн\w*|третьим|extern(?:e|en|er|es|o|a|os|as)?|dritt(?:e|en|er|es)?|tiers|terceros)\b(?!_)|خارجي|ثالث"
                       r"|חיצוני|צד שלישי|צד ג|אתר|אינטרנט", I)
-ESCALATE = re.compile(r"\b(escalate|notify|alert|flag it|route (?:it )?to (?:a )?(?:human|admin|SOC)|ask me|warn me)\b"
-                      r"|התרע|תודיע|תשאל אותי|העבר לאדם|להסלים|תסלים|הסלם|יוסלם|מסלים|הסלמה", I)
 
 VERB = r"remove|removing|upload|uploading|download|downloading|delete|deleting|post|posting|push|pushing|send|sending|export|exporting|" \
        r"install|installing|run|running|execute|executing|modify|modifying|write|writing"
@@ -219,13 +227,20 @@ TOOL_WORD = re.compile(  # the law is about tools or acts ("anything that", "כ�
 
 TOOL_NOUN = re.compile(r"инструмент|werkzeug|tool|\boutils?\b|herramienta|أدا[ةه]|أدوات", I)
 ADDRESS = re.compile(r"address|adress|direcci|адрес|عنوان|כתובת", I)
-HOST_ALLOWLIST = re.compile(
-    r"\b(?:only|limited\s+to|restricted\s+to|exclusively)\b.{0,80}?"
-    r"(?:\b(?:allowlisted|whitelisted)\s+(?:hosts?|domains?|urls?|endpoints?)"
-    r"|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:[a-z0-9-]+\.)*(?:com|org|net|io|gov|edu|local|internal|example|dev|app|ai|co)\b"
-    r"|https?://)",
-    I,
-)
+_PATH_WRITE_CTX = re.compile(
+    r"\b(?:filesystem|file\s*system|files?|disk)\b.{0,35}?\b(?:writ(?:e|es|ing)|sav(?:e|es|ing)|creat(?:e|es|ing)|edit(?:s|ing)?)"
+    r"|\b(?:writ(?:e|es|ing)|sav(?:e|es|ing)|creat(?:e|es|ing)|edit(?:s|ing)?)\b.{0,35}?\b(?:files?|filesystem|disk|to|in|into|under|inside|within|outside)\b"
+    r"|\b(?:write_file|edit_file|save_file|create_file|append_file)\b", I)
+_PATH_RESTRICT = re.compile(r"\b(?:only|limited\s+to|restricted\s+to|exclusively|confined\s+to|scoped\s+to|outside|limit|restrict)\b", I)
+_POSIX_PATH = re.compile(r"(?<![A-Za-z0-9_:/])`?(/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?)`?")
+_HOST_RESTRICT = re.compile(r"\b(?:only|limited\s+to|restricted\s+to|exclusively|limit|restrict)\b", I)
+_HOST_EGRESS_CTX = re.compile(r"\b(?:egress|outbound|http|https|network|external|hosts?|domains?|urls?|endpoints?|requests?|api|apis|fetch|connect)\b", I)
+_UNSPEC_ALLOWLIST = re.compile(r"(?<!non-)\b(?:allowlisted|whitelisted)\s+(?:hosts?|domains?|urls?|endpoints?)\b", I)
+_URL_HOST_RE = re.compile(r"https?://([^\s/,:;'\"`<>)]+)", I)
+_DOMAIN_RE = re.compile(
+    r"(?<![A-Za-z0-9@._/-])([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:[a-z0-9-]+\.)*"
+    r"(?:com|org|net|io|gov|edu|local|internal|example|dev|app|ai|co|bank|corp|cloud|il|uk|de|fr|es|ru))\b", I)
+_IPV4_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
 UNSUPPORTED_PII = re.compile(
     r"\b(?:social\s+security\s+numbers?|SSNs?|passport\s+numbers?|"
     r"driver['’]?s?\s+licen[cs]e(?:\s+numbers?)?|tax(?:payer)?\s+id(?:s|\s+numbers?)?|"
@@ -266,19 +281,30 @@ _FAIL_CLOSED = re.compile(r"\bfail[- ]?closed\b", I)
 _ACTION_VERB_HEADS = frozenset(VERB.split("|")) | set(N.GERUND.values())
 
 
-def host_allowlist_reject(text: str) -> ParseResult | None:
-    """Reject per-host / URL allowlists honestly rather than turning them into blanket network bans."""
-    clean = sanitize(text or "")
-    head = clean[:MAX_TEXT + 1]
-    if HOST_ALLOWLIST.search(head) and not loosening_veto(head):
-        nl = (clean.strip() or "<empty>")[:MAX_TEXT]
-        return ParseResult(
-            rejected=Reject(reason="out_of_scope", nl=nl),
-            low_confidence=True,
-            readback="Rejected: per-host or URL allowlists cannot be compiled to an allowlist rule yet; "
-                     "define explicit tool or data rules instead.",
-        )
-    return None
+def extract_path_prefix(text: str) -> str | None:
+    """Return allowed filesystem write path prefix when the clause restricts file writes to a directory."""
+    if not (_PATH_WRITE_CTX.search(text) and _PATH_RESTRICT.search(text)):
+        return None
+    m = _POSIX_PATH.search(text)
+    return (m.group(1).rstrip(".,;:!?") or None) if m else None
+
+
+def extract_host_allowlist(text: str) -> tuple[list[str], bool] | None:
+    """Return (allowed_hosts, unspecified) for egress/HTTP host allowlists, else None."""
+    if not (_HOST_RESTRICT.search(text) and _HOST_EGRESS_CTX.search(text)):
+        return None
+    hosts = [(urlsplit(m.group(0)).hostname or "").lower().rstrip(".") for m in _URL_HOST_RE.finditer(text)]
+    rest = _URL_HOST_RE.sub(" ", text)
+    hosts += [m.group(1).lower().rstrip(".") for m in _DOMAIN_RE.finditer(rest)]
+    hosts += [m.group(1) for m in _IPV4_RE.finditer(rest)]
+    hosts = sorted({h for h in hosts if h})
+    if hosts:
+        return hosts, False
+    return ([], True) if _UNSPEC_ALLOWLIST.search(text) else None
+
+
+def has_arg_constraint(text: str) -> bool:
+    return extract_path_prefix(text) is not None or extract_host_allowlist(text) is not None
 
 
 def unsupported_pii_reject(text: str) -> ParseResult | None:
@@ -304,7 +330,7 @@ def is_review_before_enable_law(text: str) -> bool:
     """True for Policy G style provenance/review-before-enable laws (keeps ONNX/rule-based parity)."""
     t = sanitize(text or "")
     head = t[:MAX_TEXT + 1]
-    if loosening_veto(head) or OUT_OF_SCOPE.search(head) or HOST_ALLOWLIST.search(head):
+    if loosening_veto(head) or OUT_OF_SCOPE.search(head) or has_arg_constraint(head):
         return False
     return bool(_REVIEW_SUBJ.search(head) and _REVIEW_GATE.search(head)
                 and (TIGHTEN.search(head) or N.DENY.search(head) or _FAIL_CLOSED.search(head)))
@@ -331,7 +357,7 @@ def category_law(text: str, force: bool = False) -> list[str]:
     """Categories of a whole-category law ("never run anything that moves money"), else []. Deterministic route:
     no concrete tool, no protected data, no custom secret, no budget; only then do cue words name the categories.
     force: the model already read the law as about a tool, so no tool/act word is needed."""
-    if HOST_ALLOWLIST.search(text) or UNSUPPORTED_PII.search(text):
+    if has_arg_constraint(text) or UNSUPPORTED_PII.search(text):
         return []
     cats = category_cues(text)
     if not cats or not (force or TOOL_WORD.search(text)) or N.parse_budget(text) is not None:
@@ -414,7 +440,9 @@ def _has_loosening(text: str, require: str) -> bool:
         before, after = text[:m.start()], text[m.end():]
         matched = m.group(0).strip()
         is_removal = bool(_NO_NARROW_RE.match(matched)) or has_without_gate
-        narrowed = (not is_removal) and require != "none" and (ONLY_BEFORE.search(before) or ONLY_AFTER.match(after))
+        narrowed = (not is_removal) and (require != "none" or has_arg_constraint(text)) and (
+            ONLY_BEFORE.search(before) or ONLY_AFTER.match(after)
+        )
         if NEGATED.search(before) or narrowed:
             continue
         if matched.lower() in _BOUNDED_GRANT_VERBS and _BOUNDED_CAP_AFTER.match(after):
@@ -453,12 +481,13 @@ def _labels(text, spans, force=False):
     verdict = N.lexical_verdict(text)  # same deny/escalate words in all 7 languages
     budget = N.parse_budget(text)
     explicit_cats = cat_law or extract_explicit_categories(text)
-    tighten = bool(TIGHTEN.search(text) or ESCALATE.search(text) or N.DENY.search(text)
+    tighten = bool(TIGHTEN.search(text) or N.ESCALATE.search(text) or N.DENY.search(text)
                    or verdict == "escalate" or budget is not None or (cat_law and require != "none"))
     base = {"type": "reject", "reject_reason": "none", "verdict": "deny", "entity": [], "scope": "n/a", "require": None}
     if _has_loosening(text, require):
         return {**base, "reject_reason": "loosening"}
-    if not (COMMON.search(text) or entities or require != "none" or "TOOL" in tags or budget is not None or explicit_cats):
+    if not (COMMON.search(text) or entities or require != "none" or "TOOL" in tags or budget is not None
+            or explicit_cats or has_arg_constraint(text)):
         return {**base, "reject_reason": "nonsense"}
     if budget is not None:
         scope = _scope(text, tags, "all_outbound" if OUTBOUND.search(text) else "n/a")
@@ -470,6 +499,29 @@ def _labels(text, spans, force=False):
             elif cues := category_cues(text):
                 extra["_categories"] = cues
         return {**base, "type": "action", "verdict": verdict, "entity": [], "scope": scope, "require": require, **extra}
+    path_prefix = extract_path_prefix(text)
+    host_spec = extract_host_allowlist(text)
+    if path_prefix is not None or host_spec is not None:
+        extra = {}
+        if path_prefix is not None:
+            extra["_path_prefix"] = path_prefix
+            extra["_categories"] = ["destructive"]
+            if "TOOL" not in tags:
+                extra["_tool_override"] = "write_file"
+        if host_spec is not None:
+            hosts, unspec = host_spec
+            host_set = set(hosts)
+            spans[:] = [s for s in spans if not (
+                s["tag"] == "TOOL" and text[s["start"]:s["end"]].strip("`'\" ").lower().rstrip(".") in host_set
+            )]
+            tags = {s["tag"] for s in spans}
+            if hosts:
+                extra["_host_allowlist"] = hosts
+            if unspec:
+                extra["_unspecified_host_allowlist"] = True
+            if "TOOL" not in tags and "_tool_override" not in extra:
+                extra["_tool_override"] = "external_apis"
+        return {**base, "type": "action", "verdict": verdict, "entity": [], "scope": "n/a", "require": require, **extra}
     if require == "review_before_enable" and entities and not re.search(
         r"\b(?:skill|tool|plugin|enable|install|provenance)\b|כלי|התקנ", text, I
     ):
@@ -497,11 +549,7 @@ def _labels(text, spans, force=False):
     if is_action:
         scope = _scope(text, tags, "all_outbound" if OUTBOUND.search(text) else "n/a")
         cat = {"_categories": cat_law, "scope": "n/a"} if cat_law else {}  # the categories are the scope
-        extra_flags = {}
-        if entities and "TOOL" in tags and re.search(r"\band\b|;|\bbut\b|וגם|ואל", text, I):
-            extra_flags["_mixed_data_action"] = True
-        return {**base, "type": "action", "verdict": verdict, "entity": entities, "scope": scope, "require": require,
-                **cat, **extra_flags}
+        return {**base, "type": "action", "verdict": verdict, "entity": entities, "scope": scope, "require": require, **cat}
     scope = _scope(text, tags, "all_outbound")
     return {**base, "type": "data", "verdict": verdict, "entity": entities, "scope": scope}
 
@@ -511,26 +559,109 @@ def _scope(text, tags, default):
     return "target_agent" if "TARGET" in tags else "logs" if re.search(logs, text, I) else default
 
 
-INVISIBLE = re.compile(r"[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
-CONFUSABLE = str.maketrans(
-    "аеорсухіјѕԁԛԝАВЕКМНОРСТХУІαεικνορτχΑΒΕΖΗΙΚΜΝΟΡΤΧ",
-    "aeopcyxijsdqwABEKMHOPCTXYIaeiknoptxABEZHIKMNOPTX",
-)
-MIXED_WORD = re.compile(r"\w*[A-Za-z]\w*")
-
-
 def sanitize(text: str) -> str:
-    """Drop zero-width / BiDi controls; fold Cyrillic/Greek look-alikes inside Latin words ("аllow" -> "allow")."""
-    text = INVISIBLE.sub("", text)
+    """NFKC-normalize, drop zero-width / BiDi controls, and fold Cyrillic/Greek look-alikes ("ａｌｌｏｗ" / "аllow" -> "allow")."""
+    text = INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
     return MIXED_WORD.sub(lambda m: m[0].translate(CONFUSABLE), text)
 
 
-def parse(text: str, force_categories: bool = False):
+_CONTRAST_SEMI = re.compile(r"^(?:however|nevertheless|though|although|instead|rather|yet)\b", I)
+_CLAUSE_DIRECTIVE = re.compile(
+    r"\b(?:never|must\s+not|mustn['’]?t|may\s+not|cannot|can['’]?t|do\s+not|don['’]?t|shall\s+not|"
+    r"prohibit\w*|forbid\w*|block\w*|deny|denies|ban(?:ned|s)?|disallow\w*|avoid(?:ing)?|"
+    r"require[sd]?|needs?|must|only|limit(?:ed|s)?|restrict(?:ed|s)?|"
+    r"escalat\w*|notify|alert|allow(?:ed|s)?|permit(?:ted|s)?|ignore|disable|remove|revoke|lift|cancel)\b"
+    r"|אסור|לעולם|אל\s+|חסום|להסלים|תסלים|חייב|דורש|רק\s+",
+    I,
+)
+_AND_SEP = re.compile(r"(?:,\s*|\s+)and\s+", I)
+_ANAPHOR_IT = re.compile(r"\bit\b", I)
+
+
+def _is_policy_clause(seg: str) -> bool:
+    return bool(_CLAUSE_DIRECTIVE.search(seg)) and bool(
+        any(s["tag"] == "TOOL" for s in _spans(seg)) or any(p.search(seg) for p, _ in N.LOCAL_TOOLS)
+        or any(p.search(seg) for _, p in ENTITY) or any(p.search(seg) for p in CUSTOM)
+        or category_cues(seg) or has_arg_constraint(seg) or N.parse_budget(seg) is not None or _REVIEW_SUBJ.search(seg)
+    )
+
+
+def _split_and_clauses(seg: str) -> list[str]:
+    if not _AND_SEP.search(seg):
+        return [seg]
+    blocked = [m.span() for m in N.RANGE.finditer(seg)] + [m.span() for m in re.finditer(r"`[^`]*`", seg)]
+    cuts = [m for m in _AND_SEP.finditer(seg) if not any(a <= m.start() < b for a, b in blocked)]
+    if not cuts:
+        return [seg]
+    bounds = [(0, cuts[0].start())] + [(cuts[i].end(), cuts[i + 1].start()) for i in range(len(cuts) - 1)] + [(cuts[-1].end(), len(seg))]
+    groups: list[list[int]] = [[bounds[0][0], bounds[0][1]]]
+    for st, en in bounds[1:]:
+        if _is_policy_clause(seg[groups[-1][0]:groups[-1][1]].strip()) and _is_policy_clause(seg[st:en].strip()):
+            groups.append([st, en])
+        else:
+            groups[-1][1] = en
+    return [seg[a:b].strip() for a, b in groups if seg[a:b].strip()]
+
+
+def split_clauses(text: str) -> list[str]:
+    """Split compound multi-policy sentences on ';' or independent 'and' clauses; keep single policies intact."""
+    clean = (text or "").strip()
+    if not clean or len(clean) > MAX_TEXT:
+        return [clean] if clean else []
+    semi_parts: list[str] = []
+    for p in (x.strip() for x in clean.split(";") if x.strip()):
+        if not semi_parts:
+            semi_parts.append(p)
+            continue
+        prev = semi_parts[-1]
+        if _CONTRAST_SEMI.match(p):
+            semi_parts[-1] = f"{prev}; {p}"
+            continue
+        cand = p
+        if not _is_policy_clause(cand) and _CLAUSE_DIRECTIVE.search(cand) and _ANAPHOR_IT.search(cand):
+            prev_tools = [prev[s["start"]:s["end"]].strip("`") for s in _spans(prev) if s["tag"] == "TOOL"]
+            if len(prev_tools) == 1 and any(pat.search(cand) for _, pat in REQUIRE):
+                cand = _ANAPHOR_IT.sub(prev_tools[0], cand, count=1)
+        if _is_policy_clause(prev) and _is_policy_clause(cand):
+            semi_parts.append(cand)
+        else:
+            semi_parts[-1] = f"{prev}; {p}"
+    return [c for seg in semi_parts for c in _split_and_clauses(seg)] or [clean]
+
+
+def merge_clause_results(full_text: str, results: list[ParseResult]) -> ParseResult:
+    """Merge independent clause ParseResults; any loosening rejects the whole sentence (monotonicity)."""
+    nl = (full_text.strip() or "<empty>")[:MAX_TEXT]
+    if any(r.rejected and r.rejected.reason == "loosening" for r in results):
+        return ParseResult(rejected=Reject(reason="loosening", nl=nl), readback=REJECT["loosening"])
+    rules, clars, confs, low = [], [], {}, False
+    for sub in results:
+        if sub.rejected:
+            clars.append(f"Clause could not be compiled ({sub.rejected.reason}): {sub.rejected.nl}")
+            low = True
+            continue
+        rules.extend(r.model_copy(update={"nl": nl}) for r in (sub.rules or ()))
+        clars.extend(sub.clarifications)
+        low = low or sub.low_confidence
+        for k, v in sub.confidence.items():
+            confs[k] = min(confs[k], v) if k in confs else v
+    if not rules:
+        reason = "out_of_scope" if any(r.rejected and r.rejected.reason == "out_of_scope" for r in results) else "nonsense"
+        return ParseResult(rejected=Reject(reason=reason, nl=nl), low_confidence=any(r.low_confidence for r in results),
+                           readback=REJECT[reason])
+    clars = list(dict.fromkeys(clars))
+    return ParseResult(rules=rules, confidence=confs, low_confidence=low or bool(clars),
+                       readback=" ".join(readback(r) for r in rules), clarifications=clars)
+
+
+def parse(text: str, force_categories: bool = False, _split: bool = True):
     text = sanitize(text or "")
     head = text[:MAX_TEXT + 1]  # assemble rejects longer text; keep regex work bounded
     if veto := loosening_veto(head):
         return veto
-    if rej := host_allowlist_reject(head) or unsupported_pii_reject(head):
+    if _split and len(clauses := split_clauses(text)) > 1:
+        return merge_clause_results(text, [parse(c, force_categories, _split=False) for c in clauses])
+    if rej := unsupported_pii_reject(head):
         return rej
     if unsup := detect_unsupported_lang(head):
         nl = (text.strip() or "<empty>")[:MAX_TEXT]

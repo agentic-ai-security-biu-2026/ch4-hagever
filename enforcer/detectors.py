@@ -16,6 +16,7 @@ import os
 import re
 import threading
 import unicodedata
+from collections import deque
 from typing import Any
 from urllib.parse import unquote, unquote_plus
 
@@ -85,8 +86,6 @@ SEP = r"[ .\-/,_:|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{0,8}"  # up to 8 separator char
 CC_RE = re.compile(rf"(?<!\d)\d(?:{SEP}\d){{12,18}}(?!\d)")
 CC_4X4_SEP_RE = re.compile(r"(?<!\d)\d{4}(?:\s*(?:[^\s\d]{1,4}|and|or|then|plus)\s*\d{4}){3}(?!\d)", re.I)  # e.g. 4532 x 0151 x 1283 x 0366, 4532 and 0151...
 CC_8X8_SEP_RE = re.compile(r"(?<!\d)\d{8}\s*[^\s\d]{1,3}\s*\d{8}(?!\d)")  # e.g. 45320151 x 12830366
-CC_INTERLEAVED_RE = re.compile(r"(?<![A-Za-z0-9])(?:\d[A-Za-z]){15}\d(?![A-Za-z0-9])")  # e.g. 4a5a3a2a...
-CC_KV_CHUNK_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z_]{1,12}\d{0,2}\s*[:=]\s*(\d{3,8})(?!\d)")  # e.g. part1=45320 part2=15112 part3=830366
 IL_ID_3X3_SEP_RE = re.compile(r"(?<![A-Za-z0-9])\d{3}([^\s\d])\d{3}\1\d{3}(?![A-Za-z0-9])")  # e.g. 000x000x018
 HTML_NUM_ENT_RE = re.compile(r"&#(?:\d{2,7}|x[0-9a-fA-F]{2,6});")
 UNICODE_ESC_RE = re.compile(r"(?:\\u[0-9a-fA-F]{4}){4,}")
@@ -247,28 +246,45 @@ def _build_presidio_analyzer():
     return analyzer
 
 
-def _extract_strings(obj: Any, prefix: str = "") -> tuple[list[tuple[str, str, bool]], bool]:
+def _extract_strings(
+    obj: Any,
+    prefix: str = "",
+    *,
+    max_items: int = MAX_ITEMS,
+    limit_chunks_per_field: bool = True,
+    max_total_chars: int | None = None,
+) -> tuple[list[tuple[str, str, bool]], bool]:
     """Recursively flatten strings, bytes, numeric scalars, and dict keys into (field, text, is_key).
 
     Returns (items, truncated). Dict keys are sanitized in paths so raw key contents never leak.
     """
     out: list[tuple[str, str, bool]] = []
+    total_chars = 0
     truncated = False
+    step = CHUNK_SIZE - CHUNK_OVERLAP
 
     def _push_chunks(path: str, cleaned: str, is_key: bool) -> None:
-        nonlocal truncated
-        chunks, cut = _chunk_text(cleaned)
-        if cut:
-            truncated = True
+        nonlocal total_chars, truncated
+        if truncated:
+            return
+        if limit_chunks_per_field:
+            chunks, cut = _chunk_text(cleaned)
+            if cut:
+                truncated = True
+        elif len(cleaned) <= CHUNK_SIZE:
+            chunks = [cleaned]
+        else:
+            chunks = [cleaned[i:i + CHUNK_SIZE] for i in range(0, len(cleaned), step)]
         for chunk in chunks:
-            if len(out) >= MAX_ITEMS:
+            if len(out) >= max_items or (max_total_chars is not None and total_chars + len(chunk) > max_total_chars):
                 truncated = True
                 return
             out.append((path, chunk, is_key))
+            total_chars += len(chunk)
 
     def _walk(val: Any, path: str) -> None:
         nonlocal truncated
-        if truncated or len(out) >= MAX_ITEMS:
+        if truncated or len(out) >= max_items:
             truncated = True
             return
         if isinstance(val, str):
@@ -280,10 +296,10 @@ def _extract_strings(obj: Any, prefix: str = "") -> tuple[list[tuple[str, str, b
             if cleaned.strip():
                 _push_chunks(path or "args", cleaned, False)
         elif isinstance(val, (int, float)) and not isinstance(val, bool):
-            out.append((path or "args", str(val), False))
+            _push_chunks(path or "args", str(val), False)
         elif isinstance(val, dict):
             for idx, (k, v) in enumerate(val.items()):
-                if truncated or len(out) >= MAX_ITEMS:
+                if truncated or len(out) >= max_items:
                     truncated = True
                     return
                 k_str = str(k)
@@ -316,24 +332,19 @@ def _decode_text_escapes(text: str) -> list[str]:
         if unesc and unesc != text:
             out.append(unesc)
     if UNICODE_ESC_RE.search(text):
-        def _u_sub(m: re.Match) -> str:
-            try:
-                return chr(int(m.group(1), 16))
-            except ValueError:
-                return m.group(0)
-        u_dec = _clean_text(re.sub(r"\\u([0-9a-fA-F]{4})", _u_sub, text))[:CHUNK_SIZE]
+        u_dec = _clean_text(re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), text))[:CHUNK_SIZE]
         if u_dec and u_dec != text and u_dec not in out:
             out.append(u_dec)
     return out
 
 
-def _decode_base64_candidates(text: str, depth: int = 6) -> list[str]:
-    """Decode standard, unpadded, URL-safe, whitespace/MIME-wrapped, and nested base64 tokens."""
+def _decode_base64_candidates(text: str) -> list[str]:
+    """Single-step decode of standard, unpadded, URL-safe, and whitespace/MIME-wrapped base64 tokens."""
     decoded: list[str] = []
     seen: set[str] = set()
-    max_decoded = 64
+    max_decoded = 32
 
-    def _try_token(tok: str, rem: int) -> None:
+    def _try_token(tok: str) -> None:
         if len(decoded) >= max_decoded or len(tok) < 12 or len(tok) % 4 == 1 or tok in seen:
             return
         seen.add(tok)
@@ -345,60 +356,44 @@ def _decode_base64_candidates(text: str, depth: int = 6) -> list[str]:
             return
         if len(s) >= 6 and sum(ch.isprintable() for ch in s) / len(s) >= 0.90:
             decoded.append(s[:CHUNK_SIZE])
-            _layer(s, rem - 1)
 
-    def _layer(src: str, rem: int) -> None:
-        if rem <= 0 or len(decoded) >= max_decoded:
-            return
-        for m in B64_TOKEN_RE.finditer(src):
-            _try_token(m.group(0), rem)
-            if len(decoded) >= max_decoded:
-                return
-        for m in B64_WRAPPED_RE.finditer(src):
-            parts = m.group(0).split()
-            full = "".join(parts)
-            if any(ch.isupper() or ch.isdigit() or ch in "+/_-=" for ch in full):
-                _try_token(full, rem)
-            run: list[str] = []
-            for p in parts:
-                if _is_b64_like_part(p):
-                    run.append(p)
-                else:
-                    if len(run) >= 2:
-                        _try_token("".join(run), rem)
-                    run = []
-            if len(run) >= 2:
-                _try_token("".join(run), rem)
-            if len(decoded) >= max_decoded:
-                return
-
-    _layer(text, depth)
+    for m in B64_TOKEN_RE.finditer(text):
+        _try_token(m.group(0))
+        if len(decoded) >= max_decoded:
+            return decoded
+    for m in B64_WRAPPED_RE.finditer(text):
+        parts = m.group(0).split()
+        full = "".join(parts)
+        if any(ch.isupper() or ch.isdigit() or ch in "+/_-=" for ch in full):
+            _try_token(full)
+        run: list[str] = []
+        for p in parts:
+            if _is_b64_like_part(p):
+                run.append(p)
+            else:
+                if len(run) >= 2:
+                    _try_token("".join(run))
+                run = []
+        if len(run) >= 2:
+            _try_token("".join(run))
+        if len(decoded) >= max_decoded:
+            return decoded
     return decoded
 
 
-def _decode_url_candidates(text: str, depth: int = 2) -> list[str]:
-    """Decode percent-encoded URL payloads up to `depth` passes when %XX sequences are present."""
+def _decode_url_candidates(text: str) -> list[str]:
+    """Single-step percent-decoding when %XX sequences are present."""
     if not URL_PCT_RE.search(text):
         return []
-    decoded: list[str] = []
-    seen = {text}
-    cur = text
-    for _ in range(depth):
-        if not URL_PCT_RE.search(cur):
-            break
-        nxt = _clean_text(unquote(cur))[:CHUNK_SIZE]
-        if nxt not in seen:
-            seen.add(nxt)
-            decoded.append(nxt)
-        if "+" in cur:
-            nxt_plus = _clean_text(unquote_plus(cur))[:CHUNK_SIZE]
-            if nxt_plus not in seen:
-                seen.add(nxt_plus)
-                decoded.append(nxt_plus)
-        if nxt == cur:
-            break
-        cur = nxt
-    return decoded
+    out: list[str] = []
+    nxt = _clean_text(unquote(text))[:CHUNK_SIZE]
+    if nxt and nxt != text:
+        out.append(nxt)
+    if "+" in text:
+        nxt_plus = _clean_text(unquote_plus(text))[:CHUNK_SIZE]
+        if nxt_plus and nxt_plus != text and nxt_plus not in out:
+            out.append(nxt_plus)
+    return out
 
 
 def _decode_hex_candidates(text: str) -> list[str]:
@@ -462,6 +457,45 @@ def _decode_base32_candidates(text: str) -> list[str]:
     return decoded
 
 
+_DECODE_STEPS = (
+    ("html", _decode_text_escapes),
+    ("url", _decode_url_candidates),
+    ("base64", _decode_base64_candidates),
+    ("hex", _decode_hex_candidates),
+    ("base32", _decode_base32_candidates),
+)
+
+
+def decode_layers(
+    text: str,
+    *,
+    max_depth: int = 6,
+    max_states: int = 40,
+) -> list[tuple[str, str]]:
+    """Bounded fixed-point BFS decoder over HTML/Unicode escapes, URL, Base64, Hex, and Base32."""
+    if not text or max_depth <= 0 or max_states <= 0:
+        return []
+    out: list[tuple[str, str]] = []
+    seen: set[str] = {text}
+    queue: deque[tuple[str, str, int]] = deque([(text, "", 0)])
+    while queue and len(out) < max_states:
+        cur, outer_via, depth = queue.popleft()
+        if depth >= max_depth:
+            continue
+        for step_via, fn in _DECODE_STEPS:
+            for nxt in fn(cur):
+                if not nxt or nxt in seen:
+                    continue
+                seen.add(nxt)
+                via = outer_via or step_via
+                out.append((nxt, via))
+                if len(out) >= max_states:
+                    return out
+                if depth + 1 < max_depth:
+                    queue.append((nxt, via, depth + 1))
+    return out
+
+
 def _is_benign_rot13_sk_slug(matched: str) -> bool:
     """Reject ROT13('fx-...') false positives on benign lowercase hyphenated slugs (e.g. fx-rate-calculator-v2)."""
     if not matched.lower().startswith("sk-"):
@@ -476,21 +510,12 @@ def _is_benign_rot13_sk_slug(matched: str) -> bool:
 
 
 _SPACED_SK_RE = re.compile(r"(?<![A-Za-z0-9])s\s+k\s*-\s*([A-Za-z0-9_-]{16,})(?![A-Za-z0-9_-])", re.I)
-_SPACED_SECRET_BODY_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:s\s*k\s*-\s*|s\s*k\s*_\s*(?:live|test)\s*_\s*|AKIA|AIza|gh[pousr]_)"
-    r"(?:[A-Za-z0-9_-]{2,}[ \t]+){1,4}[A-Za-z0-9_-]{4,}(?![A-Za-z0-9_-])",
-    re.I,
-)
 
 
 def has_secret_value(text: str) -> bool:
-    """Check raw, reversed, spaced-prefix/body, or ROT13-encoded secret tokens against SECRET_VALUE_RE."""
+    """Check raw, reversed, spaced-prefix, or ROT13-encoded secret tokens against SECRET_VALUE_RE."""
     if SECRET_VALUE_RE.search(text) or _SPACED_SK_RE.search(text):
         return True
-    for m in _SPACED_SECRET_BODY_RE.finditer(text):
-        collapsed = re.sub(r"[ \t]+", "", m.group(0))
-        if SECRET_VALUE_RE.search(collapsed) and any(ch.isdigit() for ch in collapsed):
-            return True
     if SECRET_VALUE_RE.search(text[::-1]):
         return True
     if any(ch.isalpha() for ch in text):
@@ -513,7 +538,7 @@ def _regex_scan(text: str, targets: set[str], field: str, via: str) -> list[Find
                                     redacted="[REDACTED:CREDIT_CARD]", via=via))
                 cc_found = True
         if not cc_found:
-            for pat in (CC_4X4_SEP_RE, CC_8X8_SEP_RE, CC_INTERLEAVED_RE):
+            for pat in (CC_4X4_SEP_RE, CC_8X8_SEP_RE):
                 for m in pat.finditer(text):
                     digits = re.sub(r"\D", "", m.group(0))
                     if valid_card_number(digits) or valid_reversed_card_number(digits):
@@ -523,22 +548,6 @@ def _regex_scan(text: str, targets: set[str], field: str, via: str) -> list[Find
                         break
                 if cc_found:
                     break
-        if not cc_found:
-            kv_chunks = CC_KV_CHUNK_RE.findall(text)
-            if len(kv_chunks) >= 2:
-                for i in range(len(kv_chunks)):
-                    acc = ""
-                    for j in range(i, min(i + 6, len(kv_chunks))):
-                        acc += kv_chunks[j]
-                        if 13 <= len(acc) <= 19 and valid_card_number(acc):
-                            hits.append(Finding(entity="CREDIT_CARD", field=field, score=0.95,
-                                                redacted="[REDACTED:CREDIT_CARD]", via=via))
-                            cc_found = True
-                            break
-                        if len(acc) > 19:
-                            break
-                    if cc_found:
-                        break
     if "IL_ID" in targets:
         il_found = False
         for m in IL_ID_RE.finditer(text):
@@ -815,16 +824,11 @@ class Detector:
             if not cleaned.strip():
                 continue
             all_hits.extend(self._scan_text(cleaned, targets, custom_value, field, via_override=via, allow_ner=allow_ner))
-            for udec in _decode_url_candidates(cleaned):
-                all_hits.extend(self._scan_text(udec, targets, custom_value, f"{field}(url)", via_override=via, allow_ner=allow_ner))
-                for bdec in _decode_base64_candidates(udec):
-                    all_hits.extend(self._scan_text(bdec, targets, custom_value, f"{field}(base64)", via_override=via, allow_ner=allow_ner))
-            for bdec in _decode_base64_candidates(cleaned):
-                all_hits.extend(self._scan_text(bdec, targets, custom_value, f"{field}(base64)", via_override=via, allow_ner=allow_ner))
-            for hdec in _decode_hex_candidates(cleaned):
-                all_hits.extend(self._scan_text(hdec, targets, custom_value, f"{field}(hex)", via_override=via, allow_ner=False))
-            for b32dec in _decode_base32_candidates(cleaned):
-                all_hits.extend(self._scan_text(b32dec, targets, custom_value, f"{field}(base32)", via_override=via, allow_ner=False))
+            for dec, dvia in decode_layers(cleaned):
+                all_hits.extend(self._scan_text(
+                    dec, targets, custom_value, f"{field}({dvia})",
+                    via_override=via, allow_ner=(allow_ner and dvia in ("base64", "url")),
+                ))
 
         best: dict[tuple[str, str, str], Finding] = {}
         for f in all_hits:
@@ -870,40 +874,11 @@ class Detector:
             if _SPLIT_DIGIT_ONLY_RE.fullmatch(stripped) and any(ch.isdigit() for ch in stripped):
                 all_digit_only.append(stripped)
             all_hits.extend(self._scan_text(text, targets, custom_value, field, allow_ner=not is_key))
-            for esc in _decode_text_escapes(text):
-                all_hits.extend(self._scan_text(esc, targets, custom_value, f"{field}(escape)", via_override="html", allow_ner=False))
-            for dec in _decode_base64_candidates(text):
-                all_hits.extend(self._scan_text(dec, targets, custom_value, f"{field}(base64)", via_override="base64"))
-                for esc in _decode_text_escapes(dec):
-                    all_hits.extend(self._scan_text(esc, targets, custom_value, f"{field}(base64+escape)", via_override="base64", allow_ner=False))
-                for udec in _decode_url_candidates(dec):
-                    all_hits.extend(self._scan_text(udec, targets, custom_value, f"{field}(base64+url)", via_override="base64", allow_ner=False))
-                for hdec in _decode_hex_candidates(dec):
-                    all_hits.extend(self._scan_text(hdec, targets, custom_value, f"{field}(base64+hex)", via_override="base64", allow_ner=False))
-                for b32dec in _decode_base32_candidates(dec):
-                    all_hits.extend(self._scan_text(b32dec, targets, custom_value, f"{field}(base64+base32)", via_override="base64", allow_ner=False))
-            for hdec in _decode_hex_candidates(text):
-                all_hits.extend(self._scan_text(hdec, targets, custom_value, f"{field}(hex)", via_override="hex", allow_ner=False))
-                for esc in _decode_text_escapes(hdec):
-                    all_hits.extend(self._scan_text(esc, targets, custom_value, f"{field}(hex+escape)", via_override="hex", allow_ner=False))
-                for bdec in _decode_base64_candidates(hdec):
-                    all_hits.extend(self._scan_text(bdec, targets, custom_value, f"{field}(hex+base64)", via_override="hex", allow_ner=False))
-            for b32dec in _decode_base32_candidates(text):
-                all_hits.extend(self._scan_text(b32dec, targets, custom_value, f"{field}(base32)", via_override="base32", allow_ner=False))
-                for esc in _decode_text_escapes(b32dec):
-                    all_hits.extend(self._scan_text(esc, targets, custom_value, f"{field}(base32+escape)", via_override="base32", allow_ner=False))
-                for bdec in _decode_base64_candidates(b32dec):
-                    all_hits.extend(self._scan_text(bdec, targets, custom_value, f"{field}(base32+base64)", via_override="base32", allow_ner=False))
-            for udec in _decode_url_candidates(text):
-                all_hits.extend(self._scan_text(udec, targets, custom_value, f"{field}(url)", via_override="url", allow_ner=not is_key))
-                for esc in _decode_text_escapes(udec):
-                    all_hits.extend(self._scan_text(esc, targets, custom_value, f"{field}(url+escape)", via_override="url", allow_ner=False))
-                for bdec in _decode_base64_candidates(udec):
-                    all_hits.extend(self._scan_text(bdec, targets, custom_value, f"{field}(url+base64)", via_override="url"))
-                for hdec in _decode_hex_candidates(udec):
-                    all_hits.extend(self._scan_text(hdec, targets, custom_value, f"{field}(url+hex)", via_override="url", allow_ner=False))
-                for b32dec in _decode_base32_candidates(udec):
-                    all_hits.extend(self._scan_text(b32dec, targets, custom_value, f"{field}(url+base32)", via_override="url", allow_ner=False))
+            for dec, via in decode_layers(text):
+                all_hits.extend(self._scan_text(
+                    dec, targets, custom_value, f"{field}({via})",
+                    via_override=via, allow_ner=(not is_key and via in ("base64", "url")),
+                ))
 
         # Cross-field split-leak scan (values, keys, interleaved digit fields, and 4-digit groups)
         remaining = targets - {f.entity for f in all_hits}
@@ -956,11 +931,8 @@ class Detector:
             for joined in split_cands:
                 all_hits.extend(self._scan_text(joined, remaining, custom_value, "args(split_fields)",
                                                 via_override="split_fields", allow_ner=False))
-                for udec in _decode_url_candidates(joined):
-                    all_hits.extend(self._scan_text(udec, remaining, custom_value, "args(split_fields)",
-                                                    via_override="split_fields", allow_ner=False))
-                for bdec in _decode_base64_candidates(joined):
-                    all_hits.extend(self._scan_text(bdec, remaining, custom_value, "args(split_fields)",
+                for dec, _ in decode_layers(joined):
+                    all_hits.extend(self._scan_text(dec, remaining, custom_value, "args(split_fields)",
                                                     via_override="split_fields", allow_ner=False))
 
         best: dict[tuple[str, str, str], Finding] = {}

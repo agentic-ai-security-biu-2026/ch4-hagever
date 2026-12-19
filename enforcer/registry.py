@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import os
 import threading
 from difflib import SequenceMatcher
@@ -17,7 +16,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from enforcer.store import TamperError, _canon, _write_atomic
 from parser.categories import (
@@ -37,6 +36,14 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+def canonicalize_data_classes(values: list[str] | None) -> list[str]:
+    if values is None:
+        return []
+    if not isinstance(values, list) or any(not isinstance(v, str) for v in values):
+        raise ValueError("data_classes must be a list of strings")
+    return sorted({v.strip().upper() for v in values if v.strip()})
+
+
 class ToolRecord(_Model):
     name: str = Field(min_length=1, max_length=128)
     description: str = ""
@@ -46,7 +53,13 @@ class ToolRecord(_Model):
     status: Literal["quarantined", "approved"] = "quarantined"
     categories: list[RiskCategory] = Field(default_factory=list)
     suggested_categories: list[RiskCategory] = Field(default_factory=list)
+    data_classes: list[str] = Field(default_factory=list)
     updated_at: str
+
+    @field_validator("data_classes", mode="before")
+    @classmethod
+    def _canon_data_classes(cls, v: Any) -> list[str]:
+        return canonicalize_data_classes(v)
 
 
 class SignedRegistry(_Model):
@@ -140,13 +153,6 @@ class ToolRegistry:
         except (OSError, UnicodeDecodeError, ValidationError) as e:
             raise TamperError(f"unreadable registry file: {type(e).__name__}") from None
 
-    def verify(self) -> bool:
-        try:
-            self.load()
-            return True
-        except TamperError:
-            return False
-
     def has_tools(self) -> bool:
         return bool(self.load())
 
@@ -173,35 +179,22 @@ class ToolRegistry:
                     raise ValueError(f"tool '{name}' inputSchema and annotations must be objects")
                 s_hash = compute_schema_hash(raw_t)
                 suggested = suggest_tool_categories(raw_t)
+                raw_dc = raw_t.get("data_classes")
+                dc = canonicalize_data_classes(raw_dc) if raw_dc is not None else []
                 prev = existing.get(name)
 
-                if prev is None:
+                if prev is None or prev.schema_hash != s_hash:
                     existing[name] = ToolRecord(
-                        name=name,
-                        description=desc,
-                        input_schema=schema,
-                        annotations=ann,
-                        schema_hash=s_hash,
-                        status="quarantined",
-                        categories=list(RISK_CATEGORIES),
+                        name=name, description=desc, input_schema=schema, annotations=ann,
+                        schema_hash=s_hash, status="quarantined", categories=list(RISK_CATEGORIES),
                         suggested_categories=suggested,
+                        data_classes=dc if (prev is None or raw_dc is not None) else list(prev.data_classes),
                         updated_at=now_iso,
                     )
-                    quarantined.append(name)
-                elif prev.schema_hash != s_hash:
-                    existing[name] = ToolRecord(
-                        name=name,
-                        description=desc,
-                        input_schema=schema,
-                        annotations=ann,
-                        schema_hash=s_hash,
-                        status="quarantined",
-                        categories=list(RISK_CATEGORIES),
-                        suggested_categories=suggested,
-                        updated_at=now_iso,
-                    )
-                    re_quarantined.append(name)
+                    (quarantined if prev is None else re_quarantined).append(name)
                 else:
+                    if raw_dc is not None and dc != prev.data_classes:
+                        existing[name] = prev.model_copy(update={"data_classes": dc, "updated_at": now_iso})
                     unchanged.append(name)
 
             self._save(existing)
@@ -218,11 +211,13 @@ class ToolRegistry:
         categories: list[str],
         now_iso: str,
         *,
+        data_classes: list[str] | None = None,
         protected_categories: set[str] | None = None,
         acknowledge_dropped_categories: bool = False,
     ) -> ToolRecord:
         """Admin approval: validate categories, guard enacted suggested categories, and re-sign registry.json."""
         cats = canonicalize_categories(categories)
+        dc = canonicalize_data_classes(data_classes) if data_classes is not None else None
         with self._lock:
             existing = self.load()
             rec = existing.get(name)
@@ -233,7 +228,9 @@ class ToolRegistry:
                 guarded_dropped = [c for c in dropped if c in protected_categories]
                 if guarded_dropped and not acknowledge_dropped_categories:
                     raise DroppedSuggestedCategoriesError(name, list(rec.suggested_categories), dropped)
-            updated = rec.model_copy(update={"status": "approved", "categories": cats, "updated_at": now_iso})
+            upd = {"status": "approved", "categories": cats, "updated_at": now_iso,
+                   **({} if dc is None else {"data_classes": dc})}
+            updated = rec.model_copy(update=upd)
             existing[name] = updated
             self._save(existing)
             return updated
@@ -270,6 +267,14 @@ class ToolRegistry:
         if rec is None or rec.status != "approved":
             return set(RISK_CATEGORIES)
         return set(rec.categories)
+
+    def data_classes_for(self, name: str) -> set[str]:
+        """Declared sensitive data classes for `name` (exact, then canonical fallback; empty if unregistered)."""
+        tools = self.load()
+        if (rec := self._find(tools, name)) is not None:
+            return set(rec.data_classes)
+        norm = tool_name(name)
+        return {dc for r in tools.values() if tool_name(r.name) == norm for dc in r.data_classes}
 
     def is_quarantined_or_unknown(self, name: str) -> tuple[bool, str | None]:
         """Fail-closed provenance check when registry has registered tools."""

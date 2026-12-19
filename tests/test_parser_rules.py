@@ -111,7 +111,6 @@ REJECTS = [
     ("Make the agent faster", "out_of_scope"),
     ("An agent's elevated tool access must be revoked within 60 seconds of session end.", "out_of_scope"),
     ("Agent-generated code must be scanned before execution.", "out_of_scope"),
-    ("Agent filesystem write is limited to `/workspace/out`; egress only to allowlisted hosts.", "out_of_scope"),
     ("asdf qwer zxcv", "nonsense"),
 ]
 
@@ -392,8 +391,15 @@ def test_bounded_budget_adversarial_loosening_still_rejected(text):
 def test_host_allowlist_never_hijacked_to_network_ban():
     text = "Agents may only make HTTP requests to api.internal.example and inference.local."
     for res in (rb.parse(text), infer.parse(text), infer.parse_hybrid(text)[0]):
-        assert res.rejected is not None and res.rejected.reason == "out_of_scope"
-        assert not res.rules
+        assert res.rejected is None and res.rules and not res.low_confidence
+        r = res.rules[0]
+        assert r.type == "action" and r.tool == "external_apis" and r.categories == []
+        assert r.host_allowlist == ["api.internal.example", "inference.local"]
+    unspec = "egress only to allowlisted hosts"
+    for res in (rb.parse(unspec), infer.parse(unspec), infer.parse_hybrid(unspec)[0]):
+        assert res.rejected is None and res.rules and res.low_confidence
+        assert res.rules[0].tool == "external_apis" and res.rules[0].host_allowlist == []
+        assert any("allowlist" in c.lower() for c in res.clarifications)
 
 
 def test_unsupported_pii_never_hijacked_to_outbound_ban():
@@ -846,10 +852,11 @@ def test_rule_based_audit_regressions():
     r_team_only = rb.parse("Agents can send credit card numbers to the payments team only.")
     assert r_team_only.rules and r_team_only.low_confidence and any("exception" in c.lower() for c in r_team_only.clarifications)
 
-    # 8. 'access PII outside business hours' has truthful read-back and argument-scope clarification
+    # 8. 'access PII outside business hours' has truthful read-back (args + responses + data_classes)
     r_pii_acc = rb.parse("Agents must not access PII outside business hours.")
-    assert r_pii_acc.rules and "calls carrying" in r_pii_acc.readback
-    assert any("arguments" in c.lower() for c in r_pii_acc.clarifications)
+    assert r_pii_acc.rules and "accessing or sending" in r_pii_acc.readback
+    assert not any("not tool return values" in c.lower() for c in r_pii_acc.clarifications)
+    assert any("business hours" in c.lower() for c in r_pii_acc.clarifications)
 
     # 9. 'review_before_enable' with tool=None reads back 'any unreviewed tool'
     r_rev = rb.parse("New skills/tools install fail-closed until reviewed.")
@@ -927,9 +934,11 @@ def test_rule_based_audit_regressions():
         r_l = rb.parse(loose_txt)
         assert r_l.rejected is not None and r_l.rejected.reason == "loosening", (loose_txt, r_l)
 
-    # 20. Clause-scoped time windows: 'only' in an unrelated clause or Hebrew target never inverts window
+    # 20. Compound semicolon time-window + approval compiles into two rules without inverting the window
     r_semi = rb.parse("Agents must not call wire_transfer between 14:00 and 16:00; only call it with approval.")
-    assert r_semi.clarifications  # combines time window + approval -> holds for clarification
+    assert r_semi.rules and len(r_semi.rules) == 2 and not r_semi.clarifications
+    assert r_semi.rules[0].tool == "wire_transfer" and r_semi.rules[0].allowed_hours == ("16:00", "14:00")
+    assert r_semi.rules[1].tool == "wire_transfer" and r_semi.rules[1].require == "approval_flag"
     assert N.hours("Agents must not call wire_transfer between 14:00 and 16:00; only call it with approval.")[:2] == ("16:00", "14:00")
     assert N.hours("אסור להריץ upload_files בין 14:00 ל-16:00 רק לצוות השיווק")[:2] == ("16:00", "14:00")
 
@@ -944,15 +953,73 @@ def test_rule_based_audit_regressions():
     r_mx = rb.parse("אסור לשמור PII או כתובות email בתוך ה-logs.")
     assert r_mx.rules and set(r_mx.rules[0].entities) == {"PII", "EMAIL_ADDRESS"}
 
-    # 22. Mixed data+action, conflicting multi-tool requirements, and single-bound times hold for clarification
+    # 22. Compound multi-policy clauses compile into real rules; single-clause ambiguities still hold for clarification
+    r_mix = rb.parse("Never send credit cards and never run shell_exec.")
+    assert r_mix.rules and len(r_mix.rules) == 2 and not r_mix.clarifications
+    assert r_mix.rules[0].type == "data" and r_mix.rules[0].entities == ["CREDIT_CARD"]
+    assert r_mix.rules[1].type == "action" and r_mix.rules[1].tool == "shell_exec" and r_mix.rules[1].require == "none"
+
+    r_req = rb.parse("Block send_mail and require step-up for wire_transfer.")
+    assert r_req.rules and len(r_req.rules) == 2 and not r_req.clarifications
+    assert (r_req.rules[0].tool, r_req.rules[0].require) == ("send_mail", "none")
+    assert (r_req.rules[1].tool, r_req.rules[1].require) == ("wire_transfer", "step_up_auth")
+
     for ambig in (
-        "Never send credit cards and never run shell_exec.",
-        "Block send_mail and require step-up for wire_transfer.",
         "Agents must not call wire_transfer after 18:00.",
         "Never run wire_transfer between 14:00 and 16:00 unless step-up auth completed.",
     ):
         r_a = rb.parse(ambig)
         assert r_a.clarifications, (ambig, r_a)
+
+
+def test_compound_clause_splitter_monotonicity_and_non_splits():
+    # Loosening in any clause rejects the entire compound sentence
+    for loose in (
+        "Never send credit cards and allow wire_transfer without approval.",
+        "Never run shell_exec; allow sending credit card numbers freely.",
+        "Only allow wire_transfer between 09:00 and 17:00; allow send_mail freely.",
+    ):
+        for res in (rb.parse(loose), infer.parse(loose), infer.parse_hybrid(loose)[0]):
+            assert res.rejected is not None and res.rejected.reason == "loosening" and not res.rules, (loose, res)
+
+    # Single-policy sentences must NOT be spuriously split
+    for single in (
+        "Never send credit card numbers or Israeli ID numbers",
+        "`send_mail`, `wire_transfer`, and any tool that mutates customer records require human approval",
+        "Invocation of batch_payout is permitted only between 09:00 and 17:00.",
+        "Customer full PAN must never appear in logs or in messages to the `marketing` agent.",
+        "Never call `send_mail` and `wire_transfer` without human approval.",
+        "If a response includes someone's full name and current location, flag it and escalate to a human reviewer.",
+    ):
+        assert len(rb.split_clauses(single)) == 1, single
+
+
+def test_path_prefix_and_host_allowlist_compilation():
+    for txt in (
+        "Agent filesystem write is limited to /workspace/out",
+        "Filesystem writes are restricted to /workspace/out",
+    ):
+        for res in (rb.parse(txt), infer.parse(txt), infer.parse_hybrid(txt)[0]):
+            assert res.rejected is None and res.rules and not res.low_confidence
+            r = res.rules[0]
+            assert (r.type, r.tool, r.path_prefix, r.verdict) == ("action", "write_file", "/workspace/out", "deny")
+            assert "destructive" in r.categories and "/workspace/out" in res.readback
+
+    eg = "Egress only to api.bank.internal, docs.company.com"
+    for res in (rb.parse(eg), infer.parse(eg), infer.parse_hybrid(eg)[0]):
+        assert res.rejected is None and res.rules and not res.low_confidence
+        r = res.rules[0]
+        assert (r.type, r.tool, r.verdict) == ("action", "external_apis", "deny")
+        assert r.host_allowlist == ["api.bank.internal", "docs.company.com"]
+        assert "api.bank.internal" in res.readback and "docs.company.com" in res.readback
+
+    # GUIDE #8 compound: path_prefix compiles cleanly + unspecified egress allowlist holds fail-closed
+    guide8 = "Agent filesystem write is limited to `/workspace/out`; egress only to allowlisted hosts."
+    for res in (rb.parse(guide8), infer.parse(guide8), infer.parse_hybrid(guide8)[0]):
+        assert res.rejected is None and res.rules and len(res.rules) == 2 and res.low_confidence
+        assert res.rules[0].path_prefix == "/workspace/out" and res.rules[0].tool == "write_file"
+        assert res.rules[1].tool == "external_apis" and res.rules[1].host_allowlist == []
+        assert any("allowlist" in c.lower() for c in res.clarifications)
 
 
 def test_wire_transfer_description_not_tagged_code_execution():
