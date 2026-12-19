@@ -161,9 +161,6 @@ class Enforcer:
                 return "agent", sid
         return None, None
 
-    def role(self, header: str) -> str | None:
-        return self.auth(header)[0]
-
     def execute(self, call: ToolCall) -> tuple[int, dict]:
         if not self.upstream:
             return 200, {"ok": True, "decision": "allow", "tool": call.tool, "args": call.args, "executed": "local_stub"}
@@ -275,6 +272,17 @@ class Enforcer:
             return self.budgets.current_hmac() or None
         return None
 
+    def _audit_error_deny(self, call: ToolCall, now: datetime, exc: Exception) -> tuple[int, dict]:
+        """Fail closed on tamper/internal errors; return 403 audit_tampered if audit.jsonl itself is unreadable."""
+        err = _tamper_error_code(exc)
+        try:
+            self.audit.append(Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool),
+                                       session_id=call.session_id, reason=err,
+                                       evaluated_at=now.isoformat()), "error")
+        except Exception:
+            return 403, {"ok": False, "decision": "deny", "error": "audit_tampered"}
+        return 403, {"ok": False, "decision": "deny", "error": err}
+
     def _evaluate_with_rules(self, call: ToolCall, now: datetime) -> tuple[Decision, list] | tuple[int, dict]:
         try:
             name_err, ht_ids = self.check_tool_name(call.tool)
@@ -293,10 +301,7 @@ class Enforcer:
                          window=self.window, budget_ledger=self.budgets, index=idx)
             return d, rules
         except Exception as e:
-            err = _tamper_error_code(e)
-            self.audit.append(Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool),
-                                       session_id=call.session_id, reason=err, evaluated_at=now.isoformat()), "error")
-            return 403, {"ok": False, "decision": "deny", "error": err}
+            return self._audit_error_deny(call, now, e)
 
     def decide(self, call: ToolCall) -> Decision | tuple[int, dict]:
         """Evaluate against freshly verified laws & registry. Any error is a deny (fail-closed), audited as "error"."""
@@ -408,11 +413,7 @@ class Enforcer:
                     self.load_registry()
                     ht_res = self._check_honeytokens(call, now)
                 except Exception as e:
-                    err = _tamper_error_code(e)
-                    self.audit.append(Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool),
-                                               session_id=call.session_id, reason=err,
-                                               evaluated_at=now.isoformat()), "error")
-                    return 403, {"ok": False, "decision": "deny", "error": err}
+                    return self._audit_error_deny(call, now, e)
                 if ht_res is not None:
                     ht_dec, token_ids = ht_res
                     sid = call.session_id
@@ -439,11 +440,7 @@ class Enforcer:
                     try:
                         bud_hmac = self._commit_allow(call, rules, now)
                     except Exception as e:
-                        err = _tamper_error_code(e)
-                        self.audit.append(Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool),
-                                                   session_id=call.session_id, reason=err,
-                                                   evaluated_at=now.isoformat()), "error")
-                        return 403, {"ok": False, "decision": "deny", "error": err}
+                        return self._audit_error_deny(call, now, e)
                     self.audit.append(d, budgets_hmac=bud_hmac)
                     action = ("execute", None)
                 elif d.outcome == "deny":
@@ -461,11 +458,7 @@ class Enforcer:
                         action = ("deny", (403, {"ok": False, "decision": "deny", "error": e.code, "call_hash": h,
                                                  **final.model_dump(mode="json")}))
                     except Exception as e:
-                        err = _tamper_error_code(e)
-                        self.audit.append(Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool),
-                                                   session_id=call.session_id, reason=err,
-                                                   evaluated_at=now.isoformat()), "error")
-                        return 403, {"ok": False, "decision": "deny", "error": err}
+                        return self._audit_error_deny(call, now, e)
                     else:
                         final = d.model_copy(update={"outcome": "allow",
                                                      "reason": f"approved by warrant {warrant.warrant_id} {tag}",
@@ -473,11 +466,7 @@ class Enforcer:
                         try:
                             bud_hmac = self._commit_allow(call, rules, now)
                         except Exception as e:
-                            err = _tamper_error_code(e)
-                            self.audit.append(Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool),
-                                                       session_id=call.session_id, reason=err,
-                                                       evaluated_at=now.isoformat()), "error")
-                            return 403, {"ok": False, "decision": "deny", "error": err}
+                            return self._audit_error_deny(call, now, e)
                         war_hmac = self.warrants.current_hmac() or None
                         self.audit.append(final, "escalate_approved", call_hash=h, warrant_id=warrant.warrant_id,
                                           budgets_hmac=bud_hmac, warrants_hmac=war_hmac)
@@ -701,24 +690,35 @@ class Enforcer:
         if parts == ["laws", "compile"]:
             text = str(body.get("text", "")).strip().removeprefix("/law ")
             res, _ = infer.parse_hybrid(text)
+            resolutions: dict[str, Any] = {}
+            if res.rules:
+                try:
+                    if self.registry.has_tools():
+                        extra_clars: list[str] = []
+                        for r in res.rules:
+                            r_tool = getattr(r, "tool", None)
+                            if not r_tool:
+                                continue
+                            tres = resolve_tool(r_tool, self.registry)
+                            resolutions[r_tool] = tres
+                            if tres.get("matched") in ("fuzzy", "embedding", "ambiguous") and tres.get("resolved") != r_tool:
+                                cands = tres.get("candidates") or ([tres["resolved"]] if tres.get("resolved") else [])
+                                extra_clars.append(
+                                    f"Synced registry has similar tool(s) {cands} instead of `{r_tool}`; "
+                                    f"confirm to keep `{r_tool}` or re-enter using the registered tool name."
+                                )
+                        if extra_clars:
+                            res = res.model_copy(update={"clarifications": list(res.clarifications) + extra_clars})
+                except TamperError:
+                    pass
             draft_id = secrets.token_hex(8)
             with self.lock:
                 while len(self.drafts) >= MAX_DRAFTS:
                     self.drafts.pop(next(iter(self.drafts)))
                 self.drafts[draft_id] = res
             resp: dict[str, Any] = {"draft_id": draft_id, "result": res.model_dump(mode="json")}
-            if res.rules:
-                try:
-                    if self.registry.has_tools():
-                        resolutions = {
-                            r.tool: resolve_tool(r.tool, self.registry)
-                            for r in res.rules
-                            if getattr(r, "tool", None)
-                        }
-                        if resolutions:
-                            resp["tool_resolutions"] = resolutions
-                except TamperError:
-                    pass
+            if resolutions:
+                resp["tool_resolutions"] = resolutions
             return 200, resp
         if parts == ["laws", "confirm"]:
             with self.lock:

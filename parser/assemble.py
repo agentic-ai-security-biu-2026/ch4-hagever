@@ -140,7 +140,31 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
             if tz_name:
                 base["tz"] = tz_name
         elif require != "time_window":
+            if hrs:
+                questions.append(
+                    "This rule combines a time window with another requirement; split into two separate laws "
+                    "so neither condition is dropped."
+                )
             base.pop("allowed_hours", None), base.pop("assumed", None), base.pop("tz", None)
+        if require == "time_window" and re.search(
+            r"\b(?:step[- ]?up|mfa|2fa|approv\w*|human\s+review)\b|אימות\s+דו|אישור\s+אנושי", nl, re.I
+        ):
+            questions.append(
+                "This rule combines a time window with another requirement; split into two separate laws "
+                "so neither condition is dropped."
+            )
+        if not hrs and re.search(
+            r"\b(?:after|before|until|past|since)\s+(?:\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?))\b", nl, re.I
+        ):
+            questions.append(
+                "Single-bound time expression (e.g. 'after 18:00') is ambiguous; specify both start and end hours "
+                "(e.g. 'between 08:00 and 18:00')."
+            )
+        if labels.get("_mixed_data_action"):
+            questions.append(
+                "This rule mixes protected data entities with tool actions; split into two separate laws "
+                "so data protection is not dropped."
+            )
         within = N.duration_s(first["DURATION"]) if "DURATION" in first else None
         if "DURATION" in first and within is None:  # "5 fortnights", "0 minutes": never drop it silently
             questions.append(f"Could not parse duration '{first['DURATION']}'. Specify seconds, minutes, or hours.")
@@ -168,6 +192,17 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
             tools = [labels["_tool_override"]]
         else:
             tools = [None]
+        if len(tools) > 1 and require != "none" and re.search(r"\band\b|;", nl, re.I):
+            parts_c = [p.strip() for p in re.split(r"\band\b|;", nl, flags=re.I) if p.strip()]
+            if len(parts_c) >= 2:
+                _req_cue = re.compile(r"\b(?:require\w*|unless|without|approval|step[- ]?up|mfa|2fa|review|between|hours)\b", re.I)
+                has_uncond_deny = any(N.DENY.search(p) and not _req_cue.search(p) for p in parts_c)
+                has_req_clause = any(_req_cue.search(p) for p in parts_c)
+                if has_uncond_deny and has_req_clause:
+                    questions.append(
+                        "Multiple tools appear with different requirements; split into separate laws "
+                        "so an unconditional ban is not weakened by another tool's requirement."
+                    )
         questions += [f"Which tool is '{t}'? Give its exact name, as the agent calls it."  # a non-ASCII id never
                       for t in dict.fromkeys(raw_tools)  # matches a real tool ("wіre" with a
                       if not N.tool_name(t).isascii()]  # Cyrillic і); mapped phrases like "удалить файлы" pass

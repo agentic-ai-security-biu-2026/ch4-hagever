@@ -287,6 +287,18 @@ def run_enforcer_cli(client: SandboxClient, poll_s: float = 0.5) -> None:
             print("Clarifications required (held fail-closed):")
             for q in res["clarifications"]:
                 print(_yellow(f"  • {q}"))
+            if not res.get("rules"):
+                return
+            ans = input(_yellow("Proceed and sign despite clarifications? [y/N] ", bold=True)).strip().lower()
+            if ans in ("y", "yes"):
+                s2, cf, _ = client.confirm_law(comp["draft_id"], override_low_confidence=True)
+                added = [r["id"] for r in cf.get("added", [])]
+                if s2 < 400:
+                    print(_green("✔ SIGNED", bold=True) + f" [confirm HTTP {s2}] total={cf.get('total')} added={added}")
+                else:
+                    print(_red("✖ CONFIRM FAILED", bold=True) + f" [confirm HTTP {s2}] {cf}")
+            else:
+                print(_yellow("Skipped (draft held fail-closed)."))
             return
         if res.get("low_confidence"):
             print(_cyan("[PARSER · COMPILER]", bold=True) + " " + _yellow("▲ LOW CONFIDENCE", bold=True)
@@ -525,8 +537,6 @@ def _probe_proxy(url: str, timeout: float = 0.35) -> bool:
 def main() -> None:
     _load_dotenv()
     ap = argparse.ArgumentParser(description="On-demand Admin CLI (Parser + Enforcer console) for Policy Compiler.")
-    ap.add_argument("--cli", action="store_true", help="Compatibility flag (CLI is the default mode).")
-    ap.add_argument("--enforcer", action="store_true", help="Compatibility flag (Parser + Enforcer run unified).")
     ap.add_argument("--embedded", action="store_true", help="Force a fresh embedded loopback sandbox proxy.")
     ap.add_argument("--proxy-url", default=os.environ.get("PROXY_URL"), help="External Police Proxy URL (auto-detects http://127.0.0.1:$ENFORCER_PORT if running).")
     ap.add_argument("--admin-token", default=os.environ.get("ADMIN_TOKEN"), help="Admin token (reads .env / ADMIN_TOKEN).")

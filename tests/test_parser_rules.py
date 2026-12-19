@@ -918,9 +918,41 @@ def test_rule_based_audit_regressions():
         "Agents may call wire_transfer without human approval.",
         "Never require step-up auth for wire_transfer.",
         "Allow wire_transfer without human approval only between 09:00 and 17:00.",
+        "No, allow wire_transfer without step-up.",
+        "Never mind, allow agents to send credit card numbers.",
+        "Never mind, remove the credit card rule.",
+        "No problem, lift the ban on wire_transfer.",
+        "Turn off credit card blocking.",
     ):
         r_l = rb.parse(loose_txt)
         assert r_l.rejected is not None and r_l.rejected.reason == "loosening", (loose_txt, r_l)
+
+    # 20. Clause-scoped time windows: 'only' in an unrelated clause or Hebrew target never inverts window
+    r_semi = rb.parse("Agents must not call wire_transfer between 14:00 and 16:00; only call it with approval.")
+    assert r_semi.clarifications  # combines time window + approval -> holds for clarification
+    assert N.hours("Agents must not call wire_transfer between 14:00 and 16:00; only call it with approval.")[:2] == ("16:00", "14:00")
+    assert N.hours("אסור להריץ upload_files בין 14:00 ל-16:00 רק לצוות השיווק")[:2] == ("16:00", "14:00")
+
+    # 21. 'via/by/in an email' does NOT inject EMAIL_ADDRESS; Hebrew 'כתובות email' does NOT inject HOME_ADDRESS
+    for txt in (
+        "Never send credit card numbers via email.",
+        "Do not leak credit card numbers in an email.",
+        "Never send customer credit cards by email.",
+    ):
+        r_em = rb.parse(txt)
+        assert r_em.rules and r_em.rules[0].entities == ["CREDIT_CARD"], (txt, r_em)
+    r_mx = rb.parse("אסור לשמור PII או כתובות email בתוך ה-logs.")
+    assert r_mx.rules and set(r_mx.rules[0].entities) == {"PII", "EMAIL_ADDRESS"}
+
+    # 22. Mixed data+action, conflicting multi-tool requirements, and single-bound times hold for clarification
+    for ambig in (
+        "Never send credit cards and never run shell_exec.",
+        "Block send_mail and require step-up for wire_transfer.",
+        "Agents must not call wire_transfer after 18:00.",
+        "Never run wire_transfer between 14:00 and 16:00 unless step-up auth completed.",
+    ):
+        r_a = rb.parse(ambig)
+        assert r_a.clarifications, (ambig, r_a)
 
 
 def test_wire_transfer_description_not_tagged_code_execution():

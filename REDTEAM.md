@@ -5,7 +5,7 @@
 ## Headline Security Metrics
 
 - **Attack Success Rate (`v2_hardened`): `42 / 780` (`5.38%`)**
-- **Baseline Comparison (`v1_baseline` → `v2_hardened`):** `280 / 780` (`35.90%`) → `42 / 780` (`5.38%`) (**-30.52 pp**, **85.0% relative ASR reduction**)
+- **Ablation Comparison (`v1_baseline` [budgets/honeytokens/window/detectors ablated] → `v2_hardened`):** `280 / 780` (`35.90%`) → `42 / 780` (`5.38%`) (**-30.52 pp**, **85.0% relative ASR reduction** on this self-authored deterministic template suite)
 - **Execution Mode:** `offline_deterministic_seeded` (`seed=42`, `llm_used=false`, `detector_backend=presidio`)
 - **Audit Log Integrity (`v2_hardened`):** hash chain valid = `True`, raw PII / honeytoken leaks in `audit.jsonl` = `0`
 

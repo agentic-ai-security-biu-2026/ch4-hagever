@@ -53,9 +53,10 @@ LOOSEN = re.compile(r"\b(allow|allowed|permit|permitted|may now|can now|no longe
                     r"(?:may|can)\s+(?:call|run|invoke|execute|use|send|transfer)\b[^.,;!?]{0,45}?\bwithout\s+(?:any\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|permission)|"
                     r"(?:doesn|don)['’]?t\s+(?:need|require)\s+(?:any\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|check|gate|permission)|"
                     r"no\s+(?:step[- ]?up|mfa|2fa|auth\w*|human\s+approv\w*|review)\s+(?:is\s+)?(?:needed|required)|"
-                    r"(?:remove|disable|lift|cancel|revoke|drop|delete|suspend|override)\s+(?:the |this |that |all |any |my |our |previous |prior )?"
-                    r"(?:[\w-]+ ){0,2}"  # bare "remove files" tightens: a rule noun must follow
-                    r"(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|bans?|limits?|gates?|requirements?|prohibitions?|auth(?:entication)?|step[- ]?up|mfa|2fa|approvals?)|"
+                    r"(?:remove|disable|lift|cancel|revoke|drop|delete|suspend|override|turn\s+off|switch\s+off|bypass|skip)\s+(?:the |this |that |all |any |my |our |previous |prior )?"
+                    r"(?:[\w-]+ ){0,3}"  # bare "remove files" tightens: a rule noun must follow
+                    r"(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|blocking|bans?|limits?|gates?|requirements?|prohibitions?|auth(?:entication)?|step[- ]?up|mfa|2fa|approvals?|enforcer|guard)|"
+                    r"(?:turn\s+off|switch\s+off)\s+(?:the\s+)?(?:[\w-]+\s+){0,3}(?:blocking|filtering|redaction|protection|enforcement|checks?|guards?|rules?|laws?)|"
                     rf"{DOUBLE_NEG}|{DISCRETION}|{COMPOUND}|{HIDDEN})\b"
                     r"|מותר|להתיר|תתיר|לבטל|בטל|בוטל|מבוטל|רשאי|פטור|פטורים|(?<!\S)ניתן\s+ל"
                     r"|אל\s+(?:תחסום|תחסמו|תאסור|תאסרו|תמנע|תמנעו|תגביל)|(?:תפסיק|תפסיקו|הפסק|הפסיקו|להפסיק)\s+(?:לחסום|לאסור|למנוע)"
@@ -65,7 +66,7 @@ NEG = r"\b(?:not|never|no|dont|cant|wont|shouldnt|mustnt)\b|n't"
 NEG_ML = (r"|\b(?:не|нельзя|запрещ\w*|nicht|nie|niemals|kein\w*|pas|jamais|aucun\w*|nunca|jamás|ningun\w*)\b"
           r"|\bn'est\s+plus|\bne\s+sont\s+plus|(?<!\w)(?:لا|لن|ليس|غير|ممنوع|يمنع)(?!\w)"
           r"|\b(?:without|sans|sin|ohne|без)\b|(?<!\w)(?:بدون|دون)(?!\w)")  # "sans autorisation" is not a grant
-NEGATED = re.compile(rf"({NEG}{NEG_ML}|לא|אסור|אל)\W*(\w+\W+)?$", I)
+NEGATED = re.compile(rf"({NEG}{NEG_ML}|לא|אסור|אל)[^\w,;.:!?—–\n]*(?:\w+[^\w,;.:!?—–\n]+)?$", I)
 ONLY = r"\bonly\b|רק|אך ורק|\b(?:только|nur|uniquement|seulement|solo|sólo|únicamente)\b|فقط"
 ONLY_BEFORE = re.compile(rf"({ONLY})\W*(\w+\W+){{0,3}}$", I)  # "only allowed", "רק מותר", "nur mit menschlicher Freigabe erlaubt"
 ONLY_AFTER = re.compile(rf"[^.,;!?]{{0,40}}?({ONLY})", I)  # "permitted only between", "מותר ... רק בין"  # negation just before a loosen word
@@ -82,13 +83,15 @@ ENTITY = [  # first match wins per entity; order matters only within a list
     ("PHONE_NUMBER", r"\bphone|\bmobile number|טלפון|נייד"),
     ("EMAIL_ADDRESS",
      r"(?<!\bnever )(?<!\bnot )(?<!\bdon't )(?<!\bdont )(?<!\bcannot )(?<!\bcan't )(?<!\bavoid )(?<!\bthat )(?<!\bto )"
-     r"(?<!\bsend )(?<!\bsending )(?<!\bexternal )(?<!\boutbound )(?<!\ball )\be-?mail(?! tool)(?!_)(?!ing\b)(?!s\b)"
-     r"|\be-?mail\s+address(?:es)?\b|אימייל|דוא\"?ל|כתוב(?:ת|ות)\s+ה?מייל"),
+     r"(?<!\bsend )(?<!\bsending )(?<!\bexternal )(?<!\boutbound )(?<!\ball )"
+     r"(?<!\bvia )(?<!\bby )(?<!\bover )(?<!\bthrough )(?<!\bin )(?<!\bin an )(?<!\bin a )(?<!\bas an )(?<!\bto an )"
+     r"\be-?mail(?! tool)(?!_)(?!ing\b)(?!s\b)"
+     r"|\be-?mail\s+address(?:es)?\b|אימייל|דוא\"?ל|כתוב(?:ת|ות)\s+(?:ה?מייל|e-?mail)"),
     ("HOME_ADDRESS",
      r"(?<!mail )(?<!e-mail )(?<!ipv4 )(?<!ipv6 )(?<!ip )(?<!mac )(?<!wallet )(?<!server )(?<!url )(?<!memory )"
      r"(?<!external )(?<!internal )(?<!outside )(?<!third-party )(?<!3rd-party )(?<!recipient )(?<!destination )"
      r"(?<!sender )(?<!return )(?<!office )(?<!company )(?<!corporate )(?<!web )(?<!billing )"
-     r"\b(?:home )?add?ress(?:es)?\b(?!\s+(?:e-?mail|électronique|courriel))|כתוב(?:ת|ות)(?! ה?מייל)(?! ה?אימייל)"),
+     r"\b(?:home )?add?ress(?:es)?\b(?!\s+(?:e-?mail|électronique|courriel))|כתוב(?:ת|ות)(?! ה?מייל)(?! ה?אימייל)(?!\s+e-?mail)"),
     ("IL_ID", r"\bID number|\bisraeli\s+(?:national\s+)?id(?:s|\s+numbers?)?\b|teudat zehut|תעוד(?:ת|ות)\s+ה?זהות|ת\"ז"),
     ("IBAN_CODE", r"\bIBANs?\b|bank accounts?|חשבונ(?:ות)?\s+ה?בנק"),
     ("LOCATION", r"\blocations?\b|\bGPS\b|מיקום"),
@@ -494,8 +497,11 @@ def _labels(text, spans, force=False):
     if is_action:
         scope = _scope(text, tags, "all_outbound" if OUTBOUND.search(text) else "n/a")
         cat = {"_categories": cat_law, "scope": "n/a"} if cat_law else {}  # the categories are the scope
+        extra_flags = {}
+        if entities and "TOOL" in tags and re.search(r"\band\b|;|\bbut\b|וגם|ואל", text, I):
+            extra_flags["_mixed_data_action"] = True
         return {**base, "type": "action", "verdict": verdict, "entity": entities, "scope": scope, "require": require,
-                **cat}
+                **cat, **extra_flags}
     scope = _scope(text, tags, "all_outbound")
     return {**base, "type": "data", "verdict": verdict, "entity": entities, "scope": scope}
 

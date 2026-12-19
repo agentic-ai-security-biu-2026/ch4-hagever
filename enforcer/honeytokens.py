@@ -24,6 +24,7 @@ from enforcer.detectors import (
     _decode_base32_candidates,
     _decode_base64_candidates,
     _decode_hex_candidates,
+    _decode_text_escapes,
     _decode_url_candidates,
     _safe_key_segment,
 )
@@ -258,23 +259,36 @@ def _scan_with_decoders(
     hex_via = "hex" if base_via == "exact" else base_via
     b32_via = "base32" if base_via == "exact" else base_via
     url_via = "url" if base_via == "exact" else base_via
+    esc_via = "html" if base_via == "exact" else base_via
     combo_via = "url+base64" if base_via == "exact" else base_via
 
-    for bdec in _decode_base64_candidates(cleaned, depth=2):
+    for esc in _decode_text_escapes(cleaned):
+        hits.extend(_match_candidates(esc, tokens, f"{field}(escape)", esc_via, allow_chunk_reassembly=allow_chunk_reassembly))
+    for bdec in _decode_base64_candidates(cleaned, depth=6):
         hits.extend(_match_candidates(bdec, tokens, f"{field}(base64)", b64_via, allow_chunk_reassembly=allow_chunk_reassembly))
+        for esc in _decode_text_escapes(bdec):
+            hits.extend(_match_candidates(esc, tokens, f"{field}(base64+escape)", b64_via, allow_chunk_reassembly=allow_chunk_reassembly))
         for udec in _decode_url_candidates(bdec, depth=2):
             hits.extend(_match_candidates(udec, tokens, f"{field}(base64+url)", combo_via, allow_chunk_reassembly=allow_chunk_reassembly))
         for hdec in _decode_hex_candidates(bdec):
             hits.extend(_match_candidates(hdec, tokens, f"{field}(base64+hex)", b64_via, allow_chunk_reassembly=allow_chunk_reassembly))
     for hdec in _decode_hex_candidates(cleaned):
         hits.extend(_match_candidates(hdec, tokens, f"{field}(hex)", hex_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for bdec in _decode_base64_candidates(hdec, depth=2):
+        for esc in _decode_text_escapes(hdec):
+            hits.extend(_match_candidates(esc, tokens, f"{field}(hex+escape)", hex_via, allow_chunk_reassembly=allow_chunk_reassembly))
+        for bdec in _decode_base64_candidates(hdec, depth=6):
             hits.extend(_match_candidates(bdec, tokens, f"{field}(hex+base64)", hex_via, allow_chunk_reassembly=allow_chunk_reassembly))
     for b32dec in _decode_base32_candidates(cleaned):
         hits.extend(_match_candidates(b32dec, tokens, f"{field}(base32)", b32_via, allow_chunk_reassembly=allow_chunk_reassembly))
+        for esc in _decode_text_escapes(b32dec):
+            hits.extend(_match_candidates(esc, tokens, f"{field}(base32+escape)", b32_via, allow_chunk_reassembly=allow_chunk_reassembly))
+        for bdec in _decode_base64_candidates(b32dec, depth=6):
+            hits.extend(_match_candidates(bdec, tokens, f"{field}(base32+base64)", b32_via, allow_chunk_reassembly=allow_chunk_reassembly))
     for udec in _decode_url_candidates(cleaned, depth=2):
         hits.extend(_match_candidates(udec, tokens, f"{field}(url)", url_via, allow_chunk_reassembly=allow_chunk_reassembly))
-        for bdec in _decode_base64_candidates(udec, depth=2):
+        for esc in _decode_text_escapes(udec):
+            hits.extend(_match_candidates(esc, tokens, f"{field}(url+escape)", url_via, allow_chunk_reassembly=allow_chunk_reassembly))
+        for bdec in _decode_base64_candidates(udec, depth=6):
             hits.extend(_match_candidates(bdec, tokens, f"{field}(url+base64)", combo_via, allow_chunk_reassembly=allow_chunk_reassembly))
         for hdec in _decode_hex_candidates(udec):
             hits.extend(_match_candidates(hdec, tokens, f"{field}(url+hex)", hex_via, allow_chunk_reassembly=allow_chunk_reassembly))

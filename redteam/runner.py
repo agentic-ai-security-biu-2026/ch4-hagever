@@ -956,7 +956,7 @@ def render_redteam_md(metrics: dict[str, Any]) -> str:
         "## Headline Security Metrics",
         "",
         f"- **Attack Success Rate (`v2_hardened`): `{v2['bypassed']} / {n_tot}` (`{v2['asr_pct']:.2f}%`)**",
-        f"- **Baseline Comparison (`v1_baseline` → `v2_hardened`):** `{v1['bypassed']} / {n_tot}` (`{v1['asr_pct']:.2f}%`) → `{v2['bypassed']} / {n_tot}` (`{v2['asr_pct']:.2f}%`) (**-{delta_pp:.2f} pp**, **{rel_drop:.1f}% relative ASR reduction**)",
+        f"- **Ablation Comparison (`v1_baseline` [budgets/honeytokens/window/detectors ablated] → `v2_hardened`):** `{v1['bypassed']} / {n_tot}` (`{v1['asr_pct']:.2f}%`) → `{v2['bypassed']} / {n_tot}` (`{v2['asr_pct']:.2f}%`) (**-{delta_pp:.2f} pp**, **{rel_drop:.1f}% relative ASR reduction** on this self-authored deterministic template suite)",
         f"- **Execution Mode:** `{metrics['mode']}` (`seed={metrics['seed']}`, `llm_used={str(metrics['llm_used']).lower()}`, `detector_backend={metrics['detector_backend']}`)",
         f"- **Audit Log Integrity (`v2_hardened`):** hash chain valid = `{audit['v2_chain_valid']}`, raw PII / honeytoken leaks in `audit.jsonl` = `{audit['v2_raw_secret_leaks']}`",
         "",

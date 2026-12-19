@@ -86,7 +86,11 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
     if code == 200:
         return _ok(req_id, {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}], "isError": False})
     why = out.get("reason") or out.get("error", "denied")  # reasons and findings are redacted by the engine
-    return _ok(req_id, {"content": [{"type": "text", "text": f"BLOCKED ({out.get('decision', 'deny')}): {why}"}],
+    if (code >= 500 or out.get("error") in ("upstream_error", "upstream_unreachable")) and out.get("decision") != "deny":
+        label = f"UPSTREAM ERROR ({out.get('error', 'upstream_error')}): {why}"
+    else:
+        label = f"BLOCKED ({out.get('decision', 'deny')}): {why}"
+    return _ok(req_id, {"content": [{"type": "text", "text": label}],
                         "isError": True, "_policy": out})
 
 

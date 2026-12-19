@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import math
+import re
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +30,7 @@ _CURRENCY_NORM = {
     "€": "EUR", "eur": "EUR", "euro": "EUR", "euros": "EUR",
     "£": "GBP", "gbp": "GBP", "pound": "GBP", "pounds": "GBP",
 }
-_CURRENCY_KEYS = ("currency", "curr", "ccy", "currency_code", "ccy_code")
+_CURRENCY_KEY_RE = re.compile(r"(?:^|_)(?:currency|ccy|curr)(?:$|_)", re.I)
 _AMOUNT_SUFFIXES = ("_amount", "_total", "_sum", "_value")
 
 
@@ -65,7 +66,7 @@ def _check_currency(args: dict[str, Any], want_currency: str | None) -> str | No
         return None
     want = want_currency.strip().upper()
     found: list[tuple[str, Any]] = []
-    _collect_keys(args, lambda k: k.strip().lower() in _CURRENCY_KEYS, found)
+    _collect_keys(args, lambda k: bool(_CURRENCY_KEY_RE.search(k.strip())), found)
     for _, val in found:
         if val is None:
             continue

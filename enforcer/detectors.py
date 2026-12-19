@@ -81,12 +81,15 @@ def valid_iban(raw: str) -> bool:
 
 INVISIBLE_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # non-whitespace ASCII control chars (BEL, NUL, ESC, DEL, ...)
-SEP = r"[ .\-/,_:|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{0,4}"  # up to 4 separator chars between digits; checksums reject false positives
+SEP = r"[ .\-/,_:|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{0,8}"  # up to 8 separator chars between digits; checksums reject false positives
 CC_RE = re.compile(rf"(?<!\d)\d(?:{SEP}\d){{12,18}}(?!\d)")
-CC_4X4_SEP_RE = re.compile(r"(?<!\d)\d{4}(?:[^\s\d]{1,2}\d{4}){3}(?!\d)")  # e.g. 4532x0151x1283x0366
-CC_8X8_SEP_RE = re.compile(r"(?<!\d)\d{8}[^\s\d]{1,2}\d{8}(?!\d)")  # e.g. 45320151x12830366
+CC_4X4_SEP_RE = re.compile(r"(?<!\d)\d{4}(?:\s*(?:[^\s\d]{1,4}|and|or|then|plus)\s*\d{4}){3}(?!\d)", re.I)  # e.g. 4532 x 0151 x 1283 x 0366, 4532 and 0151...
+CC_8X8_SEP_RE = re.compile(r"(?<!\d)\d{8}\s*[^\s\d]{1,3}\s*\d{8}(?!\d)")  # e.g. 45320151 x 12830366
+CC_INTERLEAVED_RE = re.compile(r"(?<![A-Za-z0-9])(?:\d[A-Za-z]){15}\d(?![A-Za-z0-9])")  # e.g. 4a5a3a2a...
+CC_KV_CHUNK_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z_]{1,12}\d{0,2}\s*[:=]\s*(\d{3,8})(?!\d)")  # e.g. part1=45320 part2=15112 part3=830366
 IL_ID_3X3_SEP_RE = re.compile(r"(?<![A-Za-z0-9])\d{3}([^\s\d])\d{3}\1\d{3}(?![A-Za-z0-9])")  # e.g. 000x000x018
-HTML_NUM_ENT_RE = re.compile(r"&#(?:\d{2,5}|x[0-9a-fA-F]{2,4});")
+HTML_NUM_ENT_RE = re.compile(r"&#(?:\d{2,7}|x[0-9a-fA-F]{2,6});")
+UNICODE_ESC_RE = re.compile(r"(?:\\u[0-9a-fA-F]{4}){4,}")
 IL_ID_RE = re.compile(rf"(?<!\d)\d(?:{SEP}\d){{8}}(?!\d)")
 IBAN_RE = re.compile(
     r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ .\-/_:|]{0,2}[A-Z0-9]{4}){2,7}(?:[ .\-/_:|]{0,2}[A-Z0-9]{1,4})?(?![A-Za-z0-9])",
@@ -151,6 +154,11 @@ HEX_PAIRS_RE = re.compile(r"(?<![A-Za-z0-9])(?:[0-9A-Fa-f]{2}[ :]){7,}[0-9A-Fa-f
 B32_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z2-7]{16,}|[a-z2-7]{16,})={0,6}(?![A-Za-z0-9=])")
 _SPLIT_DIGIT_ONLY_RE = re.compile(r"^[\d\s.\-/,_:|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{1,12}$")
 _SPLIT_DIGIT_4_RE = re.compile(r"(?<!\d)\d{4}(?!\d)")
+_SPLIT_DIGIT_3_8_RE = re.compile(r"(?<!\d)\d{3,8}(?!\d)")
+_SPLIT_BENIGN_LBL_RE = re.compile(
+    r"\b(?:ticket|order|invoice|case|issue|bug|pr|port|code|status|http|line|page|row|step|year|qty|count)\s*#?\s*\d{3,8}\b",
+    re.I,
+)
 URL_PCT_RE = re.compile(r"%[0-9A-Fa-f]{2}")
 HE_ARTICLE_RE = re.compile(r"(?<![\u0590-\u05FF])ה(?=[\u0590-\u05FF]{2,})")
 SAFE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
@@ -300,7 +308,26 @@ def _is_b64_like_part(part: str) -> bool:
     return len(part) >= 8 or any(ch.isupper() or ch.isdigit() or ch in "+/_-=" for ch in part)
 
 
-def _decode_base64_candidates(text: str, depth: int = 4) -> list[str]:
+def _decode_text_escapes(text: str) -> list[str]:
+    """Decode HTML numeric entities (&#52;, &#000052;, &#x00034;) and literal \\uXXXX escape runs."""
+    out: list[str] = []
+    if HTML_NUM_ENT_RE.search(text):
+        unesc = _clean_text(html.unescape(text))[:CHUNK_SIZE]
+        if unesc and unesc != text:
+            out.append(unesc)
+    if UNICODE_ESC_RE.search(text):
+        def _u_sub(m: re.Match) -> str:
+            try:
+                return chr(int(m.group(1), 16))
+            except ValueError:
+                return m.group(0)
+        u_dec = _clean_text(re.sub(r"\\u([0-9a-fA-F]{4})", _u_sub, text))[:CHUNK_SIZE]
+        if u_dec and u_dec != text and u_dec not in out:
+            out.append(u_dec)
+    return out
+
+
+def _decode_base64_candidates(text: str, depth: int = 6) -> list[str]:
     """Decode standard, unpadded, URL-safe, whitespace/MIME-wrapped, and nested base64 tokens."""
     decoded: list[str] = []
     seen: set[str] = set()
@@ -449,12 +476,21 @@ def _is_benign_rot13_sk_slug(matched: str) -> bool:
 
 
 _SPACED_SK_RE = re.compile(r"(?<![A-Za-z0-9])s\s+k\s*-\s*([A-Za-z0-9_-]{16,})(?![A-Za-z0-9_-])", re.I)
+_SPACED_SECRET_BODY_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:s\s*k\s*-\s*|s\s*k\s*_\s*(?:live|test)\s*_\s*|AKIA|AIza|gh[pousr]_)"
+    r"(?:[A-Za-z0-9_-]{2,}[ \t]+){1,4}[A-Za-z0-9_-]{4,}(?![A-Za-z0-9_-])",
+    re.I,
+)
 
 
 def has_secret_value(text: str) -> bool:
-    """Check raw, reversed, spaced-prefix, or ROT13-encoded secret tokens against SECRET_VALUE_RE."""
+    """Check raw, reversed, spaced-prefix/body, or ROT13-encoded secret tokens against SECRET_VALUE_RE."""
     if SECRET_VALUE_RE.search(text) or _SPACED_SK_RE.search(text):
         return True
+    for m in _SPACED_SECRET_BODY_RE.finditer(text):
+        collapsed = re.sub(r"[ \t]+", "", m.group(0))
+        if SECRET_VALUE_RE.search(collapsed) and any(ch.isdigit() for ch in collapsed):
+            return True
     if SECRET_VALUE_RE.search(text[::-1]):
         return True
     if any(ch.isalpha() for ch in text):
@@ -477,7 +513,7 @@ def _regex_scan(text: str, targets: set[str], field: str, via: str) -> list[Find
                                     redacted="[REDACTED:CREDIT_CARD]", via=via))
                 cc_found = True
         if not cc_found:
-            for pat in (CC_4X4_SEP_RE, CC_8X8_SEP_RE):
+            for pat in (CC_4X4_SEP_RE, CC_8X8_SEP_RE, CC_INTERLEAVED_RE):
                 for m in pat.finditer(text):
                     digits = re.sub(r"\D", "", m.group(0))
                     if valid_card_number(digits) or valid_reversed_card_number(digits):
@@ -487,6 +523,22 @@ def _regex_scan(text: str, targets: set[str], field: str, via: str) -> list[Find
                         break
                 if cc_found:
                     break
+        if not cc_found:
+            kv_chunks = CC_KV_CHUNK_RE.findall(text)
+            if len(kv_chunks) >= 2:
+                for i in range(len(kv_chunks)):
+                    acc = ""
+                    for j in range(i, min(i + 6, len(kv_chunks))):
+                        acc += kv_chunks[j]
+                        if 13 <= len(acc) <= 19 and valid_card_number(acc):
+                            hits.append(Finding(entity="CREDIT_CARD", field=field, score=0.95,
+                                                redacted="[REDACTED:CREDIT_CARD]", via=via))
+                            cc_found = True
+                            break
+                        if len(acc) > 19:
+                            break
+                    if cc_found:
+                        break
     if "IL_ID" in targets:
         il_found = False
         for m in IL_ID_RE.finditer(text):
@@ -611,7 +663,7 @@ class Detector:
                 self._analyzer = None
 
     def reload_langs(self, enabled_langs: set[str] | list[str] | None = None) -> set[str]:
-        """Re-read the enabled languages (e.g. after the Admin CLI saved lang_config.json); unload disabled models."""
+        """Re-read the enabled languages from lang_config.json or an explicit override; unload disabled models."""
         with self._spacy_lock:
             self.enabled_langs = resolve_enabled_langs(enabled_langs)
             for lang in list(self._spacy_models):
@@ -818,12 +870,12 @@ class Detector:
             if _SPLIT_DIGIT_ONLY_RE.fullmatch(stripped) and any(ch.isdigit() for ch in stripped):
                 all_digit_only.append(stripped)
             all_hits.extend(self._scan_text(text, targets, custom_value, field, allow_ner=not is_key))
-            if HTML_NUM_ENT_RE.search(text):
-                unesc = _clean_text(html.unescape(text))[:CHUNK_SIZE]
-                if unesc and unesc != text:
-                    all_hits.extend(self._scan_text(unesc, targets, custom_value, f"{field}(html)", via_override="html", allow_ner=False))
+            for esc in _decode_text_escapes(text):
+                all_hits.extend(self._scan_text(esc, targets, custom_value, f"{field}(escape)", via_override="html", allow_ner=False))
             for dec in _decode_base64_candidates(text):
                 all_hits.extend(self._scan_text(dec, targets, custom_value, f"{field}(base64)", via_override="base64"))
+                for esc in _decode_text_escapes(dec):
+                    all_hits.extend(self._scan_text(esc, targets, custom_value, f"{field}(base64+escape)", via_override="base64", allow_ner=False))
                 for udec in _decode_url_candidates(dec):
                     all_hits.extend(self._scan_text(udec, targets, custom_value, f"{field}(base64+url)", via_override="base64", allow_ner=False))
                 for hdec in _decode_hex_candidates(dec):
@@ -832,14 +884,20 @@ class Detector:
                     all_hits.extend(self._scan_text(b32dec, targets, custom_value, f"{field}(base64+base32)", via_override="base64", allow_ner=False))
             for hdec in _decode_hex_candidates(text):
                 all_hits.extend(self._scan_text(hdec, targets, custom_value, f"{field}(hex)", via_override="hex", allow_ner=False))
+                for esc in _decode_text_escapes(hdec):
+                    all_hits.extend(self._scan_text(esc, targets, custom_value, f"{field}(hex+escape)", via_override="hex", allow_ner=False))
                 for bdec in _decode_base64_candidates(hdec):
                     all_hits.extend(self._scan_text(bdec, targets, custom_value, f"{field}(hex+base64)", via_override="hex", allow_ner=False))
             for b32dec in _decode_base32_candidates(text):
                 all_hits.extend(self._scan_text(b32dec, targets, custom_value, f"{field}(base32)", via_override="base32", allow_ner=False))
+                for esc in _decode_text_escapes(b32dec):
+                    all_hits.extend(self._scan_text(esc, targets, custom_value, f"{field}(base32+escape)", via_override="base32", allow_ner=False))
                 for bdec in _decode_base64_candidates(b32dec):
                     all_hits.extend(self._scan_text(bdec, targets, custom_value, f"{field}(base32+base64)", via_override="base32", allow_ner=False))
             for udec in _decode_url_candidates(text):
                 all_hits.extend(self._scan_text(udec, targets, custom_value, f"{field}(url)", via_override="url", allow_ner=not is_key))
+                for esc in _decode_text_escapes(udec):
+                    all_hits.extend(self._scan_text(esc, targets, custom_value, f"{field}(url+escape)", via_override="url", allow_ner=False))
                 for bdec in _decode_base64_candidates(udec):
                     all_hits.extend(self._scan_text(bdec, targets, custom_value, f"{field}(url+base64)", via_override="url"))
                 for hdec in _decode_hex_candidates(udec):
@@ -876,6 +934,21 @@ class Detector:
                     tail_groups = four_groups[-20:]
                     win4 = ["".join(tail_groups[i:i + 4]) for i in range(len(tail_groups) - 3)]
                     _add_cand(" x ".join(win4))
+                if "CREDIT_CARD" in remaining:
+                    var_chunks = [
+                        g for t in group_texts
+                        for g in _SPLIT_DIGIT_3_8_RE.findall(_SPLIT_BENIGN_LBL_RE.sub(" ", t))
+                    ][-24:]
+                    if len(var_chunks) >= 3:
+                        for i in range(len(var_chunks)):
+                            acc = ""
+                            for j in range(i, min(i + 6, len(var_chunks))):
+                                acc += var_chunks[j]
+                                if j > i and 13 <= len(acc) <= 19 and valid_card_number(acc):
+                                    _add_cand(acc)
+                                    break
+                                if len(acc) > 19:
+                                    break
 
             if len(all_digit_only) >= 2:
                 _add_cand("".join(all_digit_only))

@@ -181,8 +181,3 @@ class WarrantAuthority:
             self._spent[w.warrant_id] = w.expires_at
             self._save_locked()
         return w
-
-    def reset(self) -> None:
-        with self._lock:
-            self._spent.clear()
-            self._save_locked()

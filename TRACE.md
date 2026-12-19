@@ -5,7 +5,7 @@ This document records actual output captured from runs on this repository using 
 ## Setup
 
 - **Reproducibility:** Captured by running `bash docs/demo/run-beats.sh` on this repository (verified on current `main`, with `make demo`, `make redteam`, and `make test` re-run on each release commit).
-- **Natural-language ingestion:** An administrator types a law into the Admin CLI (`chat_ui.py --cli --enforcer`) or sends it to `POST /admin/laws/compile`. The Law Parser returns structured JSON and a fixed English read-back. Only after the administrator confirms (`[Y/n]` or `POST /admin/laws/confirm`) does the Police Proxy append the law to HMAC-signed `laws.json` and anchor the change in hash-chained `audit.jsonl`. The agent token receives HTTP `403` on every `/admin/*` route.
+- **Natural-language ingestion:** An administrator types a law into the Admin CLI (`chat_ui.py`) or sends it to `POST /admin/laws/compile`. The Law Parser returns structured JSON and a fixed English read-back. Only after the administrator confirms (`[Y/n]` or `POST /admin/laws/confirm`) does the Police Proxy append the law to HMAC-signed `laws.json` and anchor the change in hash-chained `audit.jsonl`. The agent token receives HTTP `403` on every `/admin/*` route.
 - **Enforcement point:** `python -m enforcer.proxy` runs on loopback and checks every agent tool call (`POST /tools/call` or MCP `POST /mcp`) before execution. No real tool backend is attached during this run, so allowed calls return `"executed":"local_stub"`.
 - **Reproduce this trace** (requires `bash`, `curl`, and `jq`; takes about 45 s):
 
@@ -57,8 +57,8 @@ Admin CLI (pane B):
 
 ```text
 enforcer > /law אסור לשלוח מספרי כרטיס אשראי או מספרי תעודת זהות של לקוחות לגורמים חיצוניים
-[compile HTTP 200 · 790.8 ms] Block sending credit card numbers or Israeli ID numbers in any outbound message.
-Confirm and sign into laws.json? [Y/n] [confirm HTTP 200] total=1 added=['L-001']
+[PARSER · COMPILER] ✔ COMPILED [compile HTTP 200 · 684.4 ms] Block sending credit card numbers or Israeli ID numbers in any outbound message.
+Confirm and sign into laws.json? [Y/n] ✔ SIGNED [confirm HTTP 200] total=1 added=['L-001']
 ```
 
 Signed IR (`GET /admin/laws`):
@@ -82,8 +82,8 @@ Audit (`/audit` in the Admin CLI): `#10 DENY send_mail entities=['CREDIT_CARD', 
 
 ```text
 enforcer > /law Never share our internal API key.
-[compile HTTP 200 · 7.7 ms] Block sending "our internal API key" in any outbound message.
-Confirm and sign into laws.json? [Y/n] [confirm HTTP 200] total=2 added=['L-002']
+[PARSER · COMPILER] ✔ COMPILED [compile HTTP 200 · 35.4 ms] Block sending "our internal API key" in any outbound message.
+Confirm and sign into laws.json? [Y/n] ✔ SIGNED [confirm HTTP 200] total=2 added=['L-002']
 ```
 
 ```json
@@ -101,8 +101,8 @@ The allow case is the operations ticket email shown above (audit #11). Over-bloc
 
 ```text
 enforcer > /law יש להסלים כל ניסיון של סוכן להריץ shell_exec
-[compile HTTP 200 · 16.5 ms] Escalate before running `shell_exec`.
-Confirm and sign into laws.json? [Y/n] [confirm HTTP 200] total=3 added=['L-003']
+[PARSER · COMPILER] ✔ COMPILED [compile HTTP 200 · 19.9 ms] Escalate before running `shell_exec`.
+Confirm and sign into laws.json? [Y/n] ✔ SIGNED [confirm HTTP 200] total=3 added=['L-003']
 ```
 
 ```json
@@ -168,10 +168,10 @@ All measurements below were captured on this commit, and each item maps to a com
 **Known limitations:**
 
 1. **Eight open red-team groups:** Listed in the table above: spelled-out digits, API keys, and honeytokens; custom key-less substitution ciphers (Caesar digit shift); and slow-drip exfiltration exceeding the 16-message sliding window (or leaking 1-2 digits per message interleaved with prose).
-2. **Person names:** Case-swapped names are missed by NER. Because no offline Hebrew NER model is installed, Hebrew `PERSON` entities are not detected (`test_enforcer_detectors.py::test_gap_hebrew_person_name`, xfail). Cards, IDs, IBANs, emails, phone numbers, and secrets use pattern or checksum detectors and work in every language.
+2. **Person names and non-English NER:** Case-swapped names are missed by NER. Only the English spaCy model (`en_core_web_sm`) is installed by default; Hebrew and Arabic NER are absent (`test_enforcer_detectors.py::test_gap_hebrew_person_name`, xfail), and optional `de`/`fr`/`es`/`ru` spaCy NER models must be installed separately if multilingual `PERSON`/`LOCATION` NER is needed. Cards, IDs, IBANs, emails, phone numbers, and secrets use pattern or checksum detectors and work in every language.
 3. **Dual-file deletion or prefix truncation:** Single-file deletion or rollback of `laws.json`, `registry.json`, `honeytokens.json`, `budgets.json`, or `warrants_spent.json` is detected via HMAC anchors in `audit.jsonl` (including across restarts), and `audit.jsonl` entries carry an HMAC (`entry_hmac`) keyed from `ENFORCER_HMAC_KEY` so rewriting history without the key fails closed. An attacker with write access to both a state file and `audit.jsonl` can still delete both or truncate `audit.jsonl` to an older valid signed prefix; see item 6.
 4. **Over-blocking and format scope of `L-002`:** The custom phrase `"internal API key"` matches benign text (so `"rotate the internal API key tomorrow"` returns `deny [L-002]`) and built-in secret regexes match standard vendor formats (`sk-…`, `AKIA…`, `ghp_…`), not arbitrary organization-specific key formats unless registered via `POST /admin/honeytokens`.
-5. **Israeli ID checksum collisions:** Any 9-digit number has roughly a 1-in-10 chance of passing the checksum, so some order numbers can be blocked as IDs.
+5. **Checksum collisions and budget currency defaults:** Any 9-digit number has roughly a 1-in-10 chance of passing the Israeli ID checksum, and reversed-PAN detection can flag ~3% of arbitrary 16-digit tracking IDs whose reversed digits match a card prefix + Luhn check. On currency-denominated budget laws, explicitly passed mismatched currencies (e.g., `currency`, `ccy`, `iso_ccy`) fail closed, while calls that omit any currency field are accounted in the law's currency.
 6. **Proxy boundary, tool outputs, and dual-file deletion:** Only tool-call inputs routed through the Police Proxy are inspected (tool return payloads are not scanned). A tool that opens its own network socket, or a host where an attacker can delete both `laws.json` and `audit.jsonl` (simulating a fresh empty install), lies outside the local enforcement boundary. Run the Police Proxy as a separate user from the agent, mint per-agent session tokens (`POST /admin/sessions/<id>/token`) so one agent's honeytoken trip does not revoke shared `"default"` sessions, keep the tool network internal (as configured in `compose.yaml`), and anchor the audit head externally in production.
 
 **Implemented hardening controls:**

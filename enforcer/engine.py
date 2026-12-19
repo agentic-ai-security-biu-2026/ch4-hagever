@@ -33,8 +33,8 @@ URL_TARGETED_TOOLS = {
 }
 URL_DEST_KEYS = (
     "url", "uri", "endpoint", "target_url", "href", "host", "hostname", "domain",
-    "base_url", "target_host", "server", "destination", "webhook", "webhook_url",
-    "target", "callback", "callback_url",
+    "base_url", "target_host", "server", "destination", "dest", "dst", "webhook", "webhook_url",
+    "target", "callback", "callback_url", "remote", "origin", "site", "link",
 )
 HOST_ARG_KEYS = frozenset(URL_DEST_KEYS)
 MESSAGING_TOKENS = {  # inherently outbound tools: NEVER exempted by an internal/localhost URL decoy in args
@@ -59,6 +59,12 @@ URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.I)
 PROTO_REL_URL = re.compile(r"(?<![A-Za-z0-9:/])//[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d+)?(?:/[^\s'\"<>]*)?", re.I)
 BARE_HOST_RE = re.compile(
     r"^(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost)(?::\d+)?(?:/[^\s'\"<>]*)?$",
+    re.I,
+)
+BARE_HOST_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9@._/-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
+    r"(?:com|org|net|io|co|dev|ai|app|gov|edu|mil|xyz|info|biz|me|uk|il|de|fr|es|ru|cn|jp|ca|au|example|cloud|internal|local)"
+    r"(?::\d+)?/[^\s'\"<>]+",
     re.I,
 )
 
@@ -95,6 +101,12 @@ def _extract_hosts_from_str(s: str, *, allow_bare: bool = False) -> list[str]:
         if BARE_HOST_RE.fullmatch(stripped):
             try:
                 found.append((urlsplit("https://" + stripped).hostname or "").lower())
+            except ValueError:
+                found.append("")
+    if not found:
+        for bp in BARE_HOST_PATH_RE.findall(s):
+            try:
+                found.append((urlsplit("https://" + bp).hostname or "").lower())
             except ValueError:
                 found.append("")
     return found
@@ -166,13 +178,15 @@ def _match_key(name: str) -> str:
     return _VER_SUFFIX_RE.sub("", snake)
 
 
-def _tool_matches(rule_tool: str | None, call: ToolCall) -> bool:
+def _tool_matches(rule_tool: str | None, call: ToolCall, tool_categories: set[str] | None = None) -> bool:
     if rule_tool is None:
         return True
     r, c = _match_key(rule_tool), _match_key(call.tool)
     if r in ("external_api", "external_apis"):
         hosts = _hosts(call.args)
         if any(_external(h) for h in hosts):
+            return True
+        if tool_categories and "network" in tool_categories and not (hosts and all(not _external(h) for h in hosts)):
             return True
         return r == c and not (hosts and all(not _external(h) for h in hosts))
     return r == c or any(r in f and c in f for f in FAMILIES)
@@ -184,8 +198,8 @@ def _action_applies(rule: ActionRule, call: ToolCall, tool_categories: set[str])
             return True
         if not tool_categories and "outbound" in rule.categories and _is_outbound(call):
             return True
-        return rule.tool is not None and _tool_matches(rule.tool, call)
-    return _tool_matches(rule.tool, call)
+        return rule.tool is not None and _tool_matches(rule.tool, call, tool_categories)
+    return _tool_matches(rule.tool, call, tool_categories)
 
 
 def _norm_target(name: str) -> str:
@@ -201,8 +215,8 @@ def _in_scope(rule: Rule, call: ToolCall, tool_categories: set[str] | None = Non
     if rule.scope == "all_outbound":
         return _is_outbound(call, tool_categories)
     if rule.scope == "target_agent":
-        t = _words(_norm_target(rule.target or ""))  # the target as a whole value or delimited words, anywhere in args
-        return t != "  " and any(t in _words(v) for v in [call.target_agent or "", *_strings(call.args)])
+        t = _words(_norm_target(rule.target or ""))  # the target as a whole value or delimited words, in tool/target/args
+        return t != "  " and any(t in _words(v) for v in [call.target_agent or "", call.tool, *_strings(call.args)])
     if rule.scope == "logs":
         return call.channel == "logs" or "log" in tool_name(call.tool)
     return True  # n/a

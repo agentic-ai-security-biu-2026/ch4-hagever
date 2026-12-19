@@ -30,7 +30,7 @@ D /admin/tools/shell_exec/approve '{"categories":["code_execution"]}'
 
 # Pane B: parliament (admin console), typed into through a FIFO.
 rm -f "$OUT/b.fifo"; mkfifo "$OUT/b.fifo"
-.venv/bin/python chat_ui.py --cli --enforcer --proxy-url "$P" --admin-token admin-demo --agent-token agent-demo \
+.venv/bin/python chat_ui.py --proxy-url "$P" --admin-token admin-demo --agent-token agent-demo \
   < "$OUT/b.fifo" > "$OUT/B.log" 2>&1 &
 BPID=$!; exec 3> "$OUT/b.fifo"; sleep 3
 

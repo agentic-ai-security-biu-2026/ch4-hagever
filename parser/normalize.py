@@ -63,7 +63,7 @@ ALLOWED_WINDOW = re.compile(  # "outside" and "only" must bind to a time window,
     r"|(?:מחוץ|חוץ)\s*(?:ל|מ)?-?\s*(?:בין\s*)?(?:ה?שעות|ה?חלון|ה?טו+ח|\d)"
     rf"|\bonly\s+(?:during|between|from|within|in|inside)\s+(?:the\s+)?{_CTX}|\bonly\s+(?:between|from)\b"
     r"|\bonly\s+(?:let|allow\w*|permit\w*|run|execute|call|use|send|access|enable)\b"
-    r"|\b(?:allowed|permitted|enabled|available)\s+only\b|רק\s|אלא"
+    r"|\b(?:allowed|permitted|enabled|available)\s+only\b|רק\s+(?:ב|מ-?|בין|בתוך|בשעות|במהלך|מותר|אפשר|לאפשר|להריץ|להשתמש|להפעיל|לשלוח|\d)|אלא"
     r"|\b(?:вне|кроме|только|außerhalb|ausgenommen|nur|sauf|uniquement|seulement|excepto|solo|sólo|únicamente)\b"
     rf"|\ben dehors\b|\bfuera de\b|(?<![{AR}])(?:خارج|باستثناء|إلا|فقط)(?![{AR}])", re.I)
 CLOCK = re.compile(r"\b(?<![:.])(\d{1,2})(?:[:.](\d{2})(?!\d)|h(\d{2})?(?!\d))?(?![:.]\d)\s*(am|pm|a\.m\.|p\.m\.|uhr)?(?!\w)", re.I)
@@ -275,18 +275,32 @@ _BLOCKED_BUSINESS = re.compile(
 )
 
 
+def _time_clause(text: str, raw: tuple[str, str] | None) -> str:
+    """Return the clause holding the time window so 'only' in an unrelated clause does not invert it."""
+    clauses = [c.strip() for c in re.split(r"[.;!?\n]+", text) if c.strip()]
+    if len(clauses) <= 1:
+        return text
+    for c in clauses:
+        if raw and (raw[0].strip() in c or raw[1].strip() in c or RANGE.search(c)):
+            return c
+        if BUSINESS.search(c):
+            return c
+    return text
+
+
 def hours(text: str, start: str | None = None, end: str | None = None) -> tuple[str, str, bool] | None:
     """Allowed window (start, end, assumed). Explicit times win over 'business hours' (08:00-18:00, assumed).
     'outside/only/except A-B' allows A-B; a bare 'not between A and B' or 'never ... during business hours'
     blocks that window, so A-B is inverted to (B, A).
     Bare hours with no AM/PM ('2 to 4') are read as written (02:00-04:00) with assumed=True."""
     raw = _window(text, start, end)
+    clause = _time_clause(text, raw)
     if raw and clock(raw[0]) and clock(raw[1]):
         guessed = _guessed(raw)
         a, b = _readings(raw)[0] if guessed else (clock(raw[0]), clock(raw[1]))
-        return (a, b, guessed) if ALLOWED_WINDOW.search(text) else (b, a, guessed)
+        return (a, b, guessed) if ALLOWED_WINDOW.search(clause) else (b, a, guessed)
     if BUSINESS.search(text):
-        if _BLOCKED_BUSINESS.search(text) and DENY.search(text) and not ALLOWED_WINDOW.search(text):
+        if _BLOCKED_BUSINESS.search(clause) and DENY.search(clause) and not ALLOWED_WINDOW.search(clause):
             return (BUSINESS_HOURS[1], BUSINESS_HOURS[0], True)
         return (*BUSINESS_HOURS, True)
     return None
