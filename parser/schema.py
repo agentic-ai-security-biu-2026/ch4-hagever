@@ -1,0 +1,172 @@
+"""Output and training-record Pydantic v2 schemas. Closed vocabularies come from labels.py."""
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from parser.categories import RISK_CATEGORIES
+from parser.labels import HEADS, SPAN_TAGS
+
+MAX_TEXT = 1000  # input is untrusted: cap its length
+TZ = "Asia/Jerusalem"
+
+Lang = Literal["en", "he", "mixed", "ru", "ar", "de", "fr", "es"]
+Verdict = Literal[tuple(HEADS["verdict"])]
+Entity = Literal[tuple(HEADS["entity"])]
+Scope = Literal[tuple(HEADS["scope"])]
+Require = Literal[tuple(HEADS["require"])]
+Reason = Literal[tuple(r for r in HEADS["reject_reason"] if r != "none")]
+RiskCategory = Literal[tuple(RISK_CATEGORIES)]
+HHMM = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+Text = Annotated[str, Field(min_length=1, max_length=MAX_TEXT)]
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Budget(_Model):
+    """Cumulative rate/amount cap over a session, hour, or day window."""
+    max_calls: int | None = Field(default=None, gt=0)
+    max_amount: float | None = Field(default=None, gt=0)
+    amount_field: str = "amount"
+    currency: str | None = None
+    window: Literal["session", "day", "hour"] = "session"
+
+    @model_validator(mode="after")
+    def _has_limit(self):
+        if self.max_calls is None and self.max_amount is None:
+            raise ValueError("budget requires at least one of max_calls or max_amount")
+        return self
+
+
+def _check(rule):
+    """Shared by DataRule and ActionRule. assumed = the hours were guessed (business-hours default, or no AM/PM)."""
+    if rule.assumed and rule.allowed_hours is None:
+        raise ValueError("assumed needs allowed_hours")
+    if (rule.scope == "target_agent") != (rule.target is not None):
+        raise ValueError("target is required exactly when scope is target_agent")
+
+
+class DataRule(_Model):
+    id: str = "auto"
+    type: Literal["data"] = "data"
+    nl: Text
+    lang: Lang
+    entities: list[Entity] = Field(min_length=1)
+    custom_value: str | None = None
+    scope: Scope = "all_outbound"
+    target: str | None = None
+    allowed_hours: tuple[HHMM, HHMM] | None = None
+    tz: str | None = None  # set to TZ when allowed_hours is set
+    assumed: bool = False
+    verdict: Verdict = "deny"
+    categories: list[RiskCategory] = Field(default_factory=list)
+
+    @field_validator("entities")
+    @classmethod
+    def _canonical(cls, v):  # one order (labels.py), so equal sets give equal JSON
+        return sorted(set(v), key=HEADS["entity"].index)
+
+    @field_validator("categories")
+    @classmethod
+    def _canonical_categories(cls, v):
+        return sorted(set(v), key=RISK_CATEGORIES.index)
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        _check(self)
+        if self.allowed_hours and self.tz is None:
+            self.tz = TZ
+        if ("OTHER" in self.entities) != (self.custom_value is not None):
+            raise ValueError("custom_value is required exactly when entities has OTHER")
+        return self
+
+
+class ActionRule(_Model):
+    id: str = "auto"
+    type: Literal["action"] = "action"
+    nl: Text
+    lang: Lang
+    tool: str | None = None  # None = any tool / unnamed tool class
+    require: Require = "none"
+    within_s: int | None = Field(default=None, gt=0)
+    scope: Scope = "n/a"  # v3: where the action sends to ("upload files to 3rd party websites")
+    target: str | None = None
+    allowed_hours: tuple[HHMM, HHMM] | None = None
+    tz: str = TZ
+    assumed: bool = False
+    verdict: Verdict = "deny"
+    categories: list[RiskCategory] = Field(default_factory=list)
+    budget: Budget | None = None
+
+    @field_validator("categories")
+    @classmethod
+    def _canonical_categories(cls, v):
+        return sorted(set(v), key=RISK_CATEGORIES.index)
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        _check(self)
+        if (self.require == "time_window") != (self.allowed_hours is not None):
+            raise ValueError("allowed_hours is required exactly when require is time_window")
+        return self
+
+
+class Reject(_Model):
+    type: Literal["reject"] = "reject"
+    reason: Reason
+    nl: Text
+
+
+Rule = Annotated[DataRule | ActionRule, Field(discriminator="type")]
+Output = Annotated[DataRule | ActionRule | Reject, Field(discriminator="type")]
+
+
+class ParseResult(_Model):
+    rules: list[Rule] | None = None
+    rejected: Reject | None = None
+    confidence: dict[str, float] = {}
+    low_confidence: bool = False
+    readback: str
+    clarifications: list[str] = []  # v3: questions for the user; non-empty forces low_confidence
+
+    @model_validator(mode="after")
+    def _one_outcome(self):
+        if bool(self.rules) == (self.rejected is not None):
+            raise ValueError("exactly one of rules (non-empty) or rejected must be set")
+        return self
+
+
+# --- training data record ---
+
+class Span(_Model):
+    start: int = Field(ge=0)
+    end: int
+    tag: Literal[tuple(SPAN_TAGS)]
+
+
+class Labels(_Model):
+    """Sentence-head labels; None = head does not apply (masked in training)."""
+    type: Literal[tuple(HEADS["type"])]
+    reject_reason: Literal[tuple(HEADS["reject_reason"])] = "none"
+    verdict: Verdict | None = None
+    entity: list[Entity] | None = None
+    scope: Literal[tuple(HEADS["scope"])] | None = None
+    require: Require | None = None
+
+
+class Record(_Model):
+    text: Text
+    lang: Lang
+    template_id: str
+    style: Literal["casual", "formal"]
+    labels: Labels
+    spans: list[Span] = []
+    gold_rule: Output | list[Rule]  # list when one law yields several rules (multi-tool)
+
+    @model_validator(mode="after")
+    def _spans_in_text(self):
+        for s in self.spans:
+            if not s.start < s.end <= len(self.text):
+                raise ValueError(f"span {s} out of range")
+        return self

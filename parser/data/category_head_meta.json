@@ -1,0 +1,30 @@
+{
+  "categories": [
+    "outbound",
+    "reads_sensitive",
+    "destructive",
+    "financial",
+    "code_execution",
+    "identity_access",
+    "persistence",
+    "agent_delegation",
+    "network",
+    "bulk_export"
+  ],
+  "feature_dim": 2048,
+  "heldout_examples": 524,
+  "heldout_metrics": {
+    "macro_f1": 0.9882,
+    "subset_acc": 0.9714
+  },
+  "hidden_dim": 48,
+  "seed": 42,
+  "sha256": "90aac90ba843a989d9279c5c01ea42dd0210db2b2c1c2437b9c8a36c3bc7e89d",
+  "size_kb": 177.75,
+  "train_examples": 2640,
+  "train_metrics": {
+    "macro_f1": 1.0,
+    "subset_acc": 1.0
+  },
+  "version": 1
+}

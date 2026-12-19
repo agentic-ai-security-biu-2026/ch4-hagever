@@ -1,0 +1,181 @@
+"""Export compiled rules as an OpenShell-shaped declarative sandbox YAML (sample.md Policy H).
+
+Stdlib-only YAML emitter: deterministic, every string double-quoted, so the output loads the same in any
+YAML 1.1/1.2 parser. The file is a declarative view for review and for sandboxes; enforcer/engine.py
+remains the runtime authority. Each entry keeps its law_id and the original law text (nl).
+
+    python -m parser.export_openshell <laws.json | policy.md> [-o out.yaml]
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import sys
+from pathlib import Path
+
+from parser.schema import ActionRule, DataRule, Rule
+
+# Mirrors enforcer/engine.py (parser/ must not import enforcer/ at module level); a test keeps them equal.
+INTERNAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+INTERNAL_HOST_SUFFIXES = (".internal", ".internal.example", ".local")
+
+GATES = {"human_approval": "require_human", "step_up_auth": "require_step_up",
+         "approval_flag": "require_approval_flag", "review_before_enable": "require_review_before_enable"}
+OUTBOUND = ("all_outbound", "target_agent")
+ANY_TOOL = "*"
+
+
+def _q(s: str) -> str:
+    """YAML double-quoted scalar. Escape quotes, backslashes and anything YAML may not print."""
+    out = []
+    for ch in s:
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif ch.isprintable() and ch not in "  ﻿":
+            out.append(ch)
+        else:
+            out.append(f"\\u{ord(ch):04x}" if ord(ch) < 0x10000 else f"\\U{ord(ch):08x}")
+    return '"' + "".join(out) + '"'
+
+
+def _scalar(v) -> str:
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float) and math.isfinite(v):
+        return repr(v)
+    if isinstance(v, (list, tuple)) and all(isinstance(x, str) for x in v):
+        return "[" + ", ".join(_q(x) for x in v) + "]"  # short string lists stay on one line
+    return _q(str(v))
+
+
+def _dump(obj, indent: int = 0) -> list[str]:
+    pad, lines = "  " * indent, []
+    for k, v in obj.items():
+        if isinstance(v, dict):
+            lines += [f"{pad}{k}:"] + _dump(v, indent + 1)
+        elif isinstance(v, list) and v and isinstance(v[0], dict):
+            lines.append(f"{pad}{k}:")
+            for item in v:
+                sub = _dump(item, indent + 2)
+                lines += [f"{pad}  - {sub[0].lstrip()}"] + sub[1:]
+        else:
+            lines.append(f"{pad}{k}: {_scalar(v)}")
+    return lines
+
+
+def _budget_dict(b) -> dict:
+    out: dict = {}
+    if b.max_calls is not None:
+        out["max_calls"] = b.max_calls
+    if b.max_amount is not None:
+        out["max_amount"] = b.max_amount
+        out["amount_field"] = b.amount_field
+        if b.currency is not None:
+            out["currency"] = b.currency
+    out["window"] = b.window
+    return out
+
+
+def _entry(r: Rule) -> dict:
+    e = {"law_id": r.id}
+    if isinstance(r, ActionRule):
+        e["tool"] = r.tool or ANY_TOOL
+        if r.categories:
+            e["categories"] = list(r.categories)
+        if r.within_s is not None:
+            e["within_s"] = r.within_s
+        if r.budget is not None:
+            e["budget"] = _budget_dict(r.budget)
+    else:
+        e["entities"] = list(r.entities)
+        if r.custom_value is not None:
+            e["custom_value"] = r.custom_value
+        if r.categories:
+            e["categories"] = list(r.categories)
+    e["scope"] = r.scope
+    if r.target is not None:
+        e["target"] = r.target
+    if r.allowed_hours is not None:  # the window when the action IS allowed; blocked = the rest
+        e |= {"allowed_hours": list(r.allowed_hours), "tz": r.tz, "assumed": r.assumed}
+    return e | {"verdict": r.verdict, "nl": r.nl}
+
+
+def build(rules: list[Rule]) -> dict:
+    """Place each rule in exactly one section."""
+    approvals = {name: [] for name in GATES.values()} | {"escalate_tools": []}
+    deny, windows, budgets, egress, guards = [], [], [], [], []
+    for r in rules:
+        if isinstance(r, DataRule):
+            guards.append(_entry(r))
+        elif r.require in GATES:
+            approvals[GATES[r.require]].append(_entry(r))
+        elif r.budget is not None:
+            budgets.append(_entry(r))
+        elif r.scope in OUTBOUND or r.tool in ("external_api", "external_apis"):
+            egress.append(_entry(r))
+        elif r.verdict == "escalate":
+            approvals["escalate_tools"].append(_entry(r))
+        elif r.require == "time_window":
+            windows.append(_entry(r))
+        else:
+            deny.append(_entry(r))
+    blanket = any(e["tool"] in (ANY_TOOL, "external_api", "external_apis") and "allowed_hours" not in e
+                  and "categories" not in e and "budget" not in e
+                  and e["verdict"] == "deny" for e in egress)
+    return {"sandbox": {
+        "credentials": {"provider_keys_in_agent": False},
+        "approvals": approvals,
+        "tools": {"deny": deny, "time_windows": windows, "budgets": budgets},
+        "egress": {"default": "deny_external" if blanket else "allow",
+                   "internal_hosts": sorted(INTERNAL_HOSTS) + [f"*{s}" for s in INTERNAL_HOST_SUFFIXES],
+                   "rules": egress},
+        "data_guards": guards,
+    }}
+
+
+def to_openshell_yaml(rules: list[Rule]) -> str:
+    head = ["# OpenShell-shaped sandbox policy, compiled by policy-compiler (deterministic).",
+            "# allowed_hours = the window when the action IS allowed. The runtime enforcer is authoritative.",
+            f"# laws: {len(rules)}"]
+    return "\n".join(head + _dump(build(rules))) + "\n"
+
+
+def _load(path: Path) -> list[Rule]:
+    if path.suffix == ".json":  # signed store: verify before export, fail closed
+        from enforcer.store import LawStore
+        key = os.environ.get("ENFORCER_HMAC_KEY", "")
+        if not key:
+            sys.exit("ENFORCER_HMAC_KEY is not set: cannot verify the signed law file")
+        return LawStore(path, key.encode()).load()
+    from parser import rule_based
+    from parser.infer import parse_hybrid
+    rules = []
+    for law in rule_based.split_laws(path.read_text(encoding="utf-8")):
+        res, _ = parse_hybrid(law)
+        if res.rejected:
+            print(f"skipped ({res.rejected.reason}): {law[:80]!r}", file=sys.stderr)
+            continue
+        for r in res.rules:
+            rules.append(r.model_copy(update={"id": f"L-{len(rules) + 1:03d}"}) if r.id == "auto" else r)
+    return rules
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("source", type=Path, help="signed laws.json, or a text/Markdown policy file")
+    ap.add_argument("-o", "--out", type=Path, help="output file (default: stdout)")
+    a = ap.parse_args(argv)
+    text = to_openshell_yaml(_load(a.source))
+    if a.out:
+        a.out.write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+
+
+if __name__ == "__main__":
+    main()
