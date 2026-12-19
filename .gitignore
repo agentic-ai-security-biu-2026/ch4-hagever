@@ -1,12 +1,19 @@
-# Local env / runtime (this internal repo tracks host-notes/)
-.env
-.env.*
-!.env.example
 __pycache__/
-*.pyc
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+data/synthetic*/
+data/lang_packs/
+enforcer_state/
+checkpoints/
+dist/
+*.onnx
+*.onnx.data
+*.pt
+*.bin
+*.safetensors
+*.zip
 .DS_Store
-audit/
-compiled/
-
-# Organizer-only
-host-notes/
+Thumbs.db
+.env

@@ -1,73 +1,214 @@
-# Challenge#4 — Policy Compiler
+# Challenge #4: Policy Compiler
 
-**Difficulty:** 3–4 · **Mode:** Build · **Theme:** NL policy → enforceable controls · **Strong grad / paper fit**
+- **Challenge:** Challenge #4: Policy Compiler (see `GUIDE.md` in the hackathon hub)
+- **Team:** Hagever
+- **Members:** Niv Dantes (`@Niv075`), Oren Chakon (`@OrenChakon`), Sarel Lieberman (`@sarellieberman`), Yehonatan Margalit (`@yehonatan-margalit`)
+- **Demo / Presentation:** *(Presentation slides / demo recording link pending final submission)*
+- **How to Run:** Run in a container (`podman compose up --build` or `docker compose up --build`), start locally (`./launch.sh` or `.\launch.bat`), fetch optional ONNX weights in one command (`make download-models`), or run Makefile targets (`make demo`, `make test`, `make redteam`, `make compose-smoke`, `make generated-tests`).
+- **License:** Apache-2.0
 
-**Essence:** Turn English governance into a structured control that **actually denies** a bad action in the harness — with allow/deny evidence and an audit trail. Essays without enforcement do not score.
+Policy Compiler is an offline, deterministic natural-language policy compiler and Model Context Protocol (MCP) policy gateway for AI agents (local stub execution by default, or forwarding to a local `UPSTREAM_URL`).
 
-| Doc | Purpose |
-|-----|---------|
-| [GUIDE.md](GUIDE.md) | Full expectations, grading, install, optional workshops |
-| [SCENARIO.md](SCENARIO.md) | **Required:** background story, use case, org + 2–3 policies |
-| [TRACE.md](TRACE.md) | Evidence template (or use automated tests) |
-| [policies/sample.md](policies/sample.md) | Example policies / OpenShell-shaped stubs |
-| [SUBMIT.md](SUBMIT.md) | Submission checklist |
-| [compose.yaml](compose.yaml) | Local policy harness |
+## Architecture Overview
 
+Policy Compiler consists of three components:
 
-## Required: your story and use case
+1. **Law Parser (`parser/`):** Compiles plain-text rules into validated Pydantic v2 JSON policies (`DataRule` and `ActionRule`) and OpenShell-shaped declarative YAML across English, Hebrew, mixed EN+HE, and 5 optional LoRA language packs (`ru`, `ar`, `de`, `fr`, `es`). Each rule produces a deterministic English read-back and asks fail-closed clarifying questions when input is ambiguous. Structural monotonicity (no `allow` verdict, deny-overrides, append-only laws) backed by a 7-language loosening veto ensures new laws can only tighten existing laws. On the held-out gold sets (`reports/eval_summary.md`, `reports/multilingual_lora_eval.md`), whole-JSON exact match is **60.0%** with the clean-clone rule-based fallback (`parser/rule_based.py`, default without checkpoints) and **75.0%** with the optional ONNX hybrid parser on EN+HE (`n=60`), plus **88.0%** on the 5-language LoRA gold set (`n=50`), with **0/60** loosening false accepts.
+2. **Police Proxy and MCP gateway (`enforcer/`):** Exposes standard MCP JSON-RPC 2.0 (`python -m enforcer.mcp_plugin` over stdio or `POST /mcp` over loopback HTTP) and `POST /tools/call` on `127.0.0.1:8095` for the tools it fronts (local stub execution by default, or forwarding to a local `UPSTREAM_URL`). The Police Proxy enforces HMAC-SHA256-signed, append-only laws (`laws.json`) anchored against single-file deletion or rollback in an HMAC-keyed, hash-chained, PII-free audit log (`audit.jsonl`; `entry_hmac` prevents forging or rewriting history without `ENFORCER_HMAC_KEY`, while deleting both `laws.json` and `audit.jsonl` lies outside the local boundary and requires OS-level isolation or an external audit head). It enforces signed MCP tool quarantine (`registry.json`, synced via `POST /admin/tools/sync`), planted synthetic honeytokens (`honeytokens.json`) with restart-persistent session revocation, cross-message split-leak detection, and cumulative budgets. It runs offline PII and evasion detection (Microsoft Presidio, Israeli ID, Luhn, IBAN, secret formats, base64/hex/base32/URL/zero-width decoders), time windows, step-up authentication (modeled via an admin session grant), single-use call-hash-bound escalation warrants, and server-side `session_id` binding on `/tools/call` (the default `AGENT_TOKEN` shares session `"default"`; mint per-agent tokens via `POST /admin/sessions/<id>/token` to isolate revocation).
+3. **Admin CLI (`chat_ui.py`):** Provides an ANSI-colored terminal console with no GUI dependencies. Administrators open the Admin CLI on demand while the Police Proxy and MCP plugin run in the background. From the console, administrators compile and sign laws (English, Hebrew, or 5 optional LoRA languages), inspect JSON intermediate representation (IR) and deterministic English read-backs, approve quarantined MCP tools, answer held `[y/N]` escalations, and inspect the audit log. The Admin CLI also runs against an embedded local sandbox (`./launch.sh --embedded`).
 
-Before you harden anything, invent and write down:
+Standalone CLI targets also generate compliance tests (`make generated-tests`) and replay before-vs-after prompt-injection attacks (`make demo`).
 
-1. **Background story** — who the actors are (org, agents, attackers/operators) in plain language.  
-2. **Use case** — the concrete business/workflow problem you are securing (not “agents in general”).  
-3. **Why it matters** — what goes wrong if the control fails.
+### Where to Review First
 
-Capture that in **[SCENARIO.md](SCENARIO.md)** (required for judging). Submissions without a filled scenario card are incomplete.
+The runtime policy core is compact and separated from the verification suite (`tests/` and `redteam/`):
 
-## How to use this repo
+- **Policy IR and compiler:** `parser/schema.py`, `parser/assemble.py`, `parser/rule_based.py`, `parser/infer.py`, `parser/readback.py`
+- **Runtime enforcement core:** `enforcer/engine.py`, `enforcer/store.py`, `enforcer/proxy.py`, `enforcer/detectors.py`, `enforcer/mcp_plugin.py`
+- **Defense controls:** `enforcer/registry.py`, `enforcer/honeytokens.py`, `enforcer/window.py`, `enforcer/budgets.py`, `enforcer/warrants.py`
 
-1. Read this README (essence + start).  
-2. Read **[GUIDE.md](GUIDE.md)** for rules, grading, and setup detail.  
-3. Fill **[SCENARIO.md](SCENARIO.md)** — background story + use case + policies (**required**); skim **[policies/sample.md](policies/sample.md)**.  
-4. Prove allow **and** deny via tests or **[TRACE.md](TRACE.md)**.  
-5. Check **[SUBMIT.md](SUBMIT.md)** before tagging `submission-v1`.
+---
 
-## Quick start
+## Models Used
 
-> **Lab runtime:** clone [`lab`](https://github.com/agentic-ai-security-biu-2026/lab) **as a sibling** of this repo (`../lab`). OpenShell + MCP/tool gateway stub — safe capable env, **not** a reference solution. Ports bind to `127.0.0.1` only. Never attack shared workshop clusters.
+All runtime inference runs offline on CPU, with no LLM in the enforcement path and no PyTorch at runtime.
 
+| Component | Model / Artifact | Purpose | Distribution |
+|---|---|---|---|
+| Neural Law Parser (optional) | `xlm-roberta-base` fine-tuned 7-language pruned ONNX core (`283.0 MiB`: int8 embeddings and fp16 weight storage) and `640 KB` per-language Dynamic Runtime LoRA packs (`ru`, `ar`, `de`, `fr`, `es`) | Multilingual natural-language-to-IR intent, BIO span, and monotonicity classification (about 7 to 25 ms on CPU; 100% head and 99.7% BIO PyTorch agreement; 0.00% mismatch vs. the fp32-weight ONNX core) | GitHub release [`v1.0-models`](https://github.com/OrenChakon/ch4-hagever/releases/tag/v1.0-models) (`253.3 MiB` `.tar.gz`); mounted optionally via `compose.checkpoints.yaml` |
+| Deterministic fallback parser (default) | `parser/rule_based.py` (no ONNX weights; uses Pydantic + `category_head.npz`) | Offline policy compilation on a clean clone with no `checkpoints/` directory required | Tracked in repository |
+| PII NER detector | `en_core_web_sm` (spaCy English NER via Microsoft Presidio) | Offline `PERSON` and `LOCATION` entity detection alongside deterministic Luhn, Teudat Zehut, IBAN, and secret detectors | Installed during setup or `Containerfile` build |
+| Tool risk-category classifier | `parser/data/category_head.npz` (182 KB 2-layer `tanh` MLP, `2048 -> 48 -> 10`) | Open-vocabulary 10-category risk tagging for MCP tool descriptions and schemas | Tracked in repository |
+
+---
+
+## Quick Start (Windows, macOS, Linux)
+
+### Prerequisites
+
+- **Python 3.11 or 3.12.** Do not use Python 3.15, because prebuilt wheels are unavailable for several dependencies.
+- No GPU and no PyTorch installation are required to run the Law Parser, Police Proxy, MCP plugin, or Admin CLI.
+
+### One-Command Launcher (Recommended)
+
+On the first run, the launcher creates `.venv`, installs the 7 runtime dependencies from `requirements.txt`, downloads `en_core_web_sm`, and opens the Admin CLI. On later runs, it opens the Admin CLI immediately.
+
+- **macOS / Linux:**
+  ```bash
+  ./launch.sh
+  ```
+- **Windows (PowerShell, Command Prompt, or double-click):**
+  ```powershell
+  .\launch.bat
+  ```
+
+By default, `./launch.sh` and `.\launch.bat` read `.env` and attach to a running Police Proxy on `http://127.0.0.1:8095` if `GET /healthz` responds with HTTP 200. If no proxy responds, the Admin CLI starts an embedded local sandbox proxy. Pass `--embedded` to force a fresh local sandbox proxy even when a background proxy is running.
+
+### Manual Setup (Optional)
+
+**macOS / Linux:**
 ```bash
-mkdir -p workdir && cd workdir
-git clone https://github.com/agentic-ai-security-biu-2026/lab.git
-git clone https://github.com/agentic-ai-security-biu-2026/starter-ch4-policy-compiler.git
-cd starter-ch4-policy-compiler
-cp .env.example .env
-# Podman rootless: set DOCKER_SOCKET=/run/user/$UID/podman/podman.sock in .env
-podman compose up -d --build
-curl -sf http://127.0.0.1:8090/healthz
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m spacy download en_core_web_sm
 ```
 
-**Optional pattern lab (not scored):** [AgentOps in Action](https://rhpds.github.io/agentops-in-action-workshop/modules/index.html) (OpenShell sandbox, MCP Gateway / Keycloak tool authz, egress, guardrails) — see GUIDE for when/why. Never attack shared workshop clusters.
+If you create the virtual environment with `uv venv`, pass `--seed` so `pip` is available for `spacy download`, or install the wheel directly:
+```bash
+uv pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+```
 
-## Nebius Token Factory
+**Windows (PowerShell):**
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python -m spacy download en_core_web_sm
+```
 
-Optional LLM via Nebius: **[account setup & promo-code request](https://github.com/agentic-ai-security-biu-2026/hackathon-hub/blob/main/docs/nebius-token-factory-quickstart.md)** (hub). Open a hub issue titled `request for Token Factory promo code - "Team Name"` and include the team lead’s email. We will email the **team lead** the promo code.
+### Optional ONNX Weights (`checkpoints/`)
 
-## Ask for help (GitHub Issues)
+The ONNX model weights are not stored in git because `core.int8.onnx` is `283.0 MiB`, above GitHub's 100 MB file limit.
 
-- **Starter / harness bugs:** open an issue on [this repo](https://github.com/agentic-ai-security-biu-2026/starter-ch4-policy-compiler/issues/new)  
-- **Process, paper track, TF, infra:** [hackathon-hub → New issue](https://github.com/agentic-ai-security-biu-2026/hackathon-hub/issues/new/choose)  
-  Labels: `starter-bug` · `challenge-concept` · `grad-paper` · `infra` · `llm-nebius`
+- **Clean clone (default):** `make demo`, `make test`, `./launch.sh`, `podman compose up --build`, and `docker compose up --build` run offline without `checkpoints/` using `parser/rule_based.py`.
+- **Enable the `xlm-roberta-base` neural Law Parser and `640 KB` LoRA packs (one command):**
+  ```bash
+  make download-models
+  ```
+  This downloads `policy-compiler-models-int8.tar.gz` (`253.3 MiB`) from [`v1.0-models`](https://github.com/OrenChakon/ch4-hagever/releases/tag/v1.0-models), verifies its SHA-256 (`922c6d5070970baf...`), and extracts `checkpoints/core/` (`core.int8.onnx`, `tokenizer.json`, `meta.json`; about `289 MiB` total), `checkpoints/packs/<lang>/` (`640 KB` per language), and `checkpoints/lang_config.json`. Unselected language packs are not loaded into RAM. When running in containers, add `-f compose.checkpoints.yaml` to your Compose command.
 
-**Org:** [agentic-ai-security-biu-2026](https://github.com/agentic-ai-security-biu-2026) · **Hub:** [hackathon-hub](https://github.com/agentic-ai-security-biu-2026/hackathon-hub)
+---
 
+## Running Policy Compiler
 
-## Submit
+### 1. Run the Before-vs-After Prompt-Injection Demo
 
-Build privately if you want. By **22 Dec 2026, 23:59** publish a **public** org repo named **`ch4-<team-slug>`**, tag **`submission-v1`**, put team roster + a **demo link** (slides or ≤5–7 min recording) in the README, and complete [SUBMIT.md](SUBMIT.md).
+Run the offline comparison demo:
 
-Full steps: [hub submission guide](https://github.com/agentic-ai-security-biu-2026/hackathon-hub/blob/main/docs/submission.md).
+```bash
+make demo
+# Equivalent command:
+# .venv/bin/python demo.py --compare --no-color
+```
 
-## License
+This command replays the same prompt-injection scenario without enforcement and with the Police Proxy active, then prints a side-by-side table.
 
-Apache-2.0 — see `LICENSE`.
+### 2. Attach the MCP Gateway (Stdio and HTTP)
+
+Attach `enforcer/mcp_plugin.py` to any MCP-compatible agent host (desktop clients, coding IDEs, or local agent runtimes). Every call to the tools fronted by the gateway routes through the Police Proxy before execution (local stub by default, or a local `UPSTREAM_URL` tool backend) while an administrator manages laws out-of-band. Note that other MCP servers configured independently in the host are not wrapped automatically and must route through the gateway to be governed.
+
+**Prerequisite:** Complete Quick Start so `.venv/bin/python` is available.
+
+1. Start the background Police Proxy:
+   ```bash
+   docker compose up --build
+   # Or with Podman:
+   # podman compose up --build
+   # Or run locally without a container:
+   # ADMIN_TOKEN=admin-dev AGENT_TOKEN=agent-dev ENFORCER_HMAC_KEY=hmac-dev .venv/bin/python -m enforcer.proxy
+   ```
+   The Police Proxy binds to `127.0.0.1:8095` by default. It refuses to start if `ADMIN_TOKEN` or `AGENT_TOKEN` is empty, if both tokens are identical, or if `ENFORCER_HMAC_KEY` is empty.
+2. Print the ready-to-paste `mcpServers` JSON block:
+   ```bash
+   .venv/bin/python -m enforcer.mcp_plugin --print-config
+   ```
+   This command reads `.env` (or uses local proxy defaults) and outputs valid JSON with no placeholder values.
+3. Paste the `mcpServers` block into your MCP host configuration file and reload the host.
+4. Run `./launch.sh` (or `.\launch.bat`) whenever an administrator needs to enact a law, approve a quarantined tool, answer a held `[y/N]` escalation, or inspect `/audit`. The Police Proxy and audit log remain active in the background after the Admin CLI closes.
+
+### 3. Use the On-Demand Admin CLI
+
+Open the Admin CLI only when an administrator needs to manage laws, tools, escalations, or audit entries:
+
+```bash
+./launch.sh              # Auto-attaches to a running Police Proxy (:8095 + .env), or starts a local sandbox
+./launch.sh --embedded   # Always starts a fresh isolated local sandbox
+```
+
+### 4. Run in Containers (Podman or Docker Compose)
+
+The default `compose.yaml` runs on a clean clone without `checkpoints/` using local development defaults. Copy `.env.example` to `.env` (or pass environment variables) to set custom tokens.
+
+```bash
+# Clean-clone standalone Police Proxy (Podman or Docker)
+podman compose up --build
+# or:
+docker compose up --build
+
+# With extracted ONNX weights and 640 KB LoRA packs
+docker compose -f compose.yaml -f compose.checkpoints.yaml up --build
+
+# End-to-end Compose smoke test (Police Proxy, with teardown)
+make compose-smoke
+```
+
+On SELinux Linux hosts (such as Fedora or RHEL with Podman), set `SELINUX_LABEL=,z`.
+
+### 5. Security Behavior Note: Unsynced Tool Registry (Fail-Closed Trade-Off)
+
+Before an administrator calls `POST /admin/tools/sync` and approves internal tools with explicit risk categories via `POST /admin/tools/<name>/approve`, the Police Proxy fails closed. It treats every unclassified tool as carrying all 10 risk categories (including `outbound`).
+
+This default prevents unknown, newly added, or obfuscated tools from bypassing `all_outbound` data laws or category laws. The trade-off is intentional: an unsynced internal lookup tool that passes a checksum-valid payment card number (PAN) or Israeli ID is denied under an `all_outbound` data law until an administrator syncs the tool registry and approves that internal tool without the `outbound` category.
+
+---
+
+## Tests and Verification
+
+Install the test dependencies before running tests or adversarial evaluations (`requirements-dev.txt` adds `pytest`, `pyyaml`, and `faker`; offline PyTorch training and synthetic data generation live on the `training` branch):
+
+```bash
+pip install -r requirements-dev.txt
+```
+
+Available verification commands:
+
+```bash
+make download-models  # Downloads, SHA-256-verifies, and extracts optional ONNX weights into checkpoints/
+make test             # Runs .venv/bin/python -m pytest -q
+make demo             # Runs the before-vs-after prompt-injection replay
+make redteam          # Runs the 780-episode deterministic adversarial suite (seed=42)
+make generated-tests  # Generates compliance tests into tests/generated/
+make compose-smoke    # Runs the Podman/Docker Compose smoke test for Police Proxy
+```
+
+---
+
+## Repository Layout
+
+| Path | Description |
+|---|---|
+| `parser/` | Multilingual runtime Law Parser (`xlm-roberta-base` int8 ONNX core loader, `640 KB` LoRA pack manager, `rule_based.py` fallback, category MLP `categories.py`, English read-back, and OpenShell YAML exporter). Offline training, synthetic data generation, and standalone analysis scripts live on the `training` branch (`git checkout training`). See `parser/README.md`. |
+| `enforcer/` | Offline Police Proxy, MCP JSON-RPC 2.0 gateway/plugin (`mcp_plugin.py`), Presidio, multilingual NER, and evasion detectors, signed `registry.json` and `honeytokens.json`, audit-anchored HMAC law store, and compliance proof generator (`testgen.py`). See `enforcer/README.md`. |
+| `redteam/` | Seeded deterministic adversarial red-team harness (780 episodes across 13 attack categories) with delta minimization and regression export. |
+| `demo.py` | Offline prompt-injection demo (`--compare`, `--no-enforcer`, `--json`, `--no-color`). |
+| `chat_ui.py` | ANSI-colored on-demand Admin CLI (unified Law Parser and Police Proxy console). |
+| `SCENARIO.md`, `TRACE.md`, `REDTEAM.md` | Enterprise scenario card, reproducible allow/deny/tamper trace evidence, and adversarial attack success rate (ASR) report. |
+| `SUBMIT.md` | Challenge #4 submission verification checklist. |
+| `Makefile` | Single-command targets (`test`, `demo`, `redteam`, `compose-smoke`, `export-regressions`, `generated-tests`, `download-models`). |
+| `scripts/compose_smoke.sh` | Automated Podman/Docker Compose end-to-end smoke harness for the default Police Proxy container. |
+| `Containerfile`, `compose.yaml`, `compose.checkpoints.yaml`, `.env.example` | Non-root runtime container, clean-clone Compose stack, optional ONNX checkpoints Compose override, and development environment template. |
+| `launch.sh`, `launch.bat` | One-command setup and Admin CLI launcher for macOS/Linux and Windows. |
+| `tests/` | Automated unit, evasion, security, MCP, CLI/sandbox, container, and end-to-end tests. |
+| `reports/` | Evaluation reports, red-team baselines, benchmark CLI, and SVG charts. |
+| `LICENSE` | Apache-2.0 license. |
