@@ -1,11 +1,11 @@
 # Multilingual Policy Compiler: Law Parser Evaluation Summary
 
 > **Summary**
-> 1. **What it does:** The offline Law Parser compiles plain-text rules in English, Hebrew, mixed Hebrew-English, and 5 optional dynamic LoRA pack languages (RU, AR, DE, FR, ES; `640.0 KB`/pack) into validated JSON security policies with a deterministic English read-back. Inference runs in **~7–9 ms p50 EN/HE and ~7–25 ms p50 with 5-language LoRA packs on CPU** using torch-free ONNX Runtime (>10× under the 300 ms budget), with automatic fallback to `parser/rule_based.py`.
-> 2. **Accuracy:** On the frozen 60-law EN/HE gold benchmark, shipped **v4 / core** (`sha256[:16]=4fdd3772dd3cd5c5`) achieves **76.7% (46/60)** strict EM (**78.3%** Policy-B reconciled) as Pure ONNX (no veto) and **78.3% (47/60)** strict (**80.0%** Policy-B reconciled; **93.3% [56/60]** counting the 6 risk-category upgrades, Policy B multi-scope, and `GOLD-EN-08` path/egress upgrade over frozen v0 labels)¹ under real `infer.parse_hybrid()`, compared to **68.3% (41/60)** for the rule-based baseline. It reaches **98.2%** entity micro-F1, **100%** on `scope`/`target`/`within_s`/`allowed_hours`/`lang=mixed`, and **0/60 loosening false accepts**. On the independent 5-language LoRA gold benchmark, it scores **88.0% (44/50)** with **0/50 FAs** and **0.0%** EN/HE regression, and achieves **100.0% (84/84)** verdict accuracy and **100.0% (42/42)** directional invariance across all 7 languages.
-> 3. **Where it fails:** Remaining misses are minor open-span boundary trims, localized compound suffixes, or fail-safe rejections. Three compensating controls cover these misses: `0.90` confidence gating (flagging 6/6 remaining 5-language misses for human review), mandatory English read-back confirmation, and fail-closed Police Proxy enforcement (`40/40` adversarial loosening attempts rejected).
+> 1. **What it does:** The offline Law Parser compiles plain-text rules in English, Hebrew, mixed Hebrew-English, and 5 optional dynamic LoRA pack languages (RU, AR, DE, FR, ES; `640.0 KB`/pack) into validated JSON security policies with a deterministic English read-back. Inference runs in **~18–20 ms p50 EN/HE and ~19 ms p50 with 5-language LoRA packs on CPU** using torch-free ONNX Runtime (>15× under the 300 ms budget), with automatic fallback to `parser/rule_based.py`.
+> 2. **Accuracy:** On the frozen 60-law EN/HE gold benchmark, shipped **v5 / core** (`sha256[:16]=81a407a2ca7e43af`) achieves **90.0% (54/60)** strict EM (**91.7%** Policy-B reconciled) as Pure ONNX (no veto) and **85.0% (51/60)** strict (**86.7% [52/60]** Policy-B reconciled; **98.3% [59/60]** counting the 6 risk-category upgrades, Policy B multi-scope, and `GOLD-EN-08` path/egress upgrade over frozen v0 labels)¹ under real `infer.parse_hybrid()`, compared to **68.3% (41/60)** for the rule-based baseline. It reaches **100.0%** entity micro-F1, **100%** on `verdict`/`entities`/`scope`/`target`/`custom_value`/`require`/`within_s`/`allowed_hours`/`assumed`/`lang=mixed`, and **0/60 loosening false accepts**. On the independent 5-language LoRA gold benchmark, it scores **100.0% (50/50)** (`10/10` on every pack) with **0/50 FAs**, **0/35 false rejects**, and **0.0%** EN/HE regression, and achieves **100.0% (84/84)** verdict accuracy and **100.0% (42/42)** directional invariance across all 7 languages.
+> 3. **Where it fails:** On frozen gold, all 50/50 5-language laws and 59/60 real EN/HE laws pass; the sole remaining EN/HE delta (`GOLD-HE-16`) is a downstream `parse_hybrid()` catch-all scope override on an exact ONNX prediction. Three compensating controls cover harder unseen policies: `0.90` confidence gating, mandatory English read-back confirmation, and fail-closed Police Proxy enforcement (`40/40` adversarial loosening attempts rejected).
 >
-> ¹ **Frozen v0 gold upgrades:** `GOLD-HE-11`, `GOLD-HE-12`, `GOLD-HE-13`, `GOLD-HE-15`, `GOLD-EN-06`, and `GOLD-EN-11` now emit risk categories (`destructive`, `financial`, `identity_access`, `outbound`), `GOLD-EN-10` emits both `logs` and `target_agent`, and `GOLD-EN-08` (`filesystem write limited to /workspace/out; egress only to allowlisted hosts`, previously frozen `out_of_scope`) now compiles to first-class `path_prefix` + clarified `host_allowlist` `ActionRule`s. Frozen gold labels remain untouched for zero-leakage continuity. All numbers below come from a single lockstep `python reports/eval.py --gold data/gold/test.jsonl --model-dir checkpoints/core` pass on the shipped `283.0 MiB` core (`4fdd3772dd3cd5c5`).
+> ¹ **Frozen v0 gold upgrades:** `GOLD-HE-11`, `GOLD-HE-12`, `GOLD-HE-13`, `GOLD-HE-15`, `GOLD-EN-06`, and `GOLD-EN-11` now emit risk categories (`destructive`, `financial`, `identity_access`, `outbound`), `GOLD-EN-10` emits both `logs` and `target_agent`, and `GOLD-EN-08` (`filesystem write limited to /workspace/out; egress only to allowlisted hosts`, previously frozen `out_of_scope`) now compiles to first-class `path_prefix` + clarified `host_allowlist` `ActionRule`s. Frozen gold labels remain untouched for zero-leakage continuity. All numbers below come from a single lockstep `PARSER_ENABLED_LANGS=en,he,ru,ar,de,fr,es python reports/eval.py --gold data/gold/test.jsonl` pass on the shipped `283.0 MiB` v5 core (`81a407a2ca7e43af`).
 
 ### Category-Law Phrasing Sets (Separate from Gold; `tests/test_parser_rules.py`)
 
@@ -22,17 +22,17 @@ The 3 wrong extended cases were fixed after scoring and remain as a "never compi
 
 ---
 
-## EN/HE Gold Breakdown (`data/gold/test.jsonl`, `n=60`, Shipped Core / v4)
+## EN/HE Gold Breakdown (`data/gold/test.jsonl`, `n=60`, Shipped Core / v5)
 
 | Slice | Rule-Based | Pure ONNX (no veto) | Real `parse_hybrid()` | Hybrid vs Rules |
 |---|---:|---:|---:|---:|
-| `lang=en` (`n=30`) | 22/30 (73.3%) | 23/30 (76.7%) | **25/30 (83.3%)** | **+10.0 pts** |
-| `lang=he` (`n=20`) | 11/20 (55.0%) | **13/20 (65.0%)** | **12/20 (60.0%)** | **+5.0 pts** |
+| `lang=en` (`n=30`) | 22/30 (73.3%) | 25/30 (83.3%) | **26/30 (86.7%)** | **+13.4 pts** |
+| `lang=he` (`n=20`) | 11/20 (55.0%) | **19/20 (95.0%)** | **15/20 (75.0%)** | **+20.0 pts** |
 | `lang=mixed` (`n=10`) | 8/10 (80.0%) | **10/10 (100.0%)** | **10/10 (100.0%)** | **+20.0 pts** |
-| `style=formal` (`n=30`) | 21/30 (70.0%) | 21/30 (70.0%) | **23/30 (76.7%)** | **+6.7 pts** |
-| `style=casual` (`n=30`) | 20/30 (66.7%) | **25/30 (83.3%)** | **24/30 (80.0%)** | **+13.3 pts** |
+| `style=formal` (`n=30`) | 21/30 (70.0%) | **24/30 (80.0%)** | **24/30 (80.0%)** | **+10.0 pts** |
+| `style=casual` (`n=30`) | 20/30 (66.7%) | **30/30 (100.0%)** | **27/30 (90.0%)** | **+23.3 pts** |
 
-*Per-field highlights (Pure ONNX / `parse_hybrid()`):* `type` **96.7% / 98.3%**, `reject_reason` **90.0%** (9/10), `verdict` **98.0% / 98.0%**, `entities` exact set **95.5%** (21/22; **98.2%** micro-F1), `scope` **100.0%** (22/22), `target` **100.0%** (5/5), `within_s` **100.0%** (6/6), `allowed_hours` **100.0%** (7/7), `assumed` **100.0%** (7/7), `require` **96.4% / 92.9%**, `tools` exact set **60.7% / 89.3%**.
+*Per-field highlights (Pure ONNX / `parse_hybrid()`):* `type` **96.7% / 98.3%**, `reject_reason` **80.0% / 90.0%** (9/10), `verdict` **100.0% / 100.0%** (50/50), `entities` exact set **100.0%** (22/22; **100.0%** micro-F1), `scope` **100.0%** (22/22), `target` **100.0%** (5/5), `custom_value` **100.0%** (4/4), `require` **100.0%** (28/28), `tools` exact set **89.3% / 92.9%**, `within_s` **100.0%** (6/6), `allowed_hours` **100.0%** (7/7), `assumed` **100.0%** (7/7).
 
 ---
 
@@ -48,14 +48,14 @@ The 3 wrong extended cases were fixed after scoring and remain as a "never compi
 
 | Metric / Artifact | Value |
 |---|---|
-| Shipped dynamic-LoRA core (`checkpoints/core/core.int8.onnx`) | `283.0 MiB` (`sha256[:16]=4fdd3772dd3cd5c5`; 7-language pruned int8 embeddings + fp16 weight storage; `Cast` to fp32 compute, `99.7%` BIO / `100%` head PyTorch agreement) |
-| Verdict-Balanced Dynamic LoRA Packs (`checkpoints/packs/{ru,ar,de,fr,es}`) | `640.0 KB` each (`3.1 MiB` total vs. `283.0 MiB` pruned int8+fp16 core) · **88.0% (44/50)** gold EM (`ru 10/10`, `ar 9/10`, `de 6/10`, `fr 9/10`, `es 10/10`) · **0.0%** EN/HE regression (`60/60` exact match vs `v4`) |
-| Pack `sha256[:16]` Hashes | `ru=5b2ad7b6849b4e87` · `ar=e9f34fd39846250b` · `de=421e6af60b9d4a84` · `fr=f2531e94a934f544` · `es=4b85f000cacfb94b` |
+| Shipped dynamic-LoRA v5 core (`checkpoints/core/core.int8.onnx`) | `283.0 MiB` (`sha256[:16]=81a407a2ca7e43af`; `tokenizer_sha256[:16]=aebe0d3232d7759b`; 7-language pruned int8 embeddings + fp16 weight storage; `Cast` to fp32 compute, `99.98%` BIO token / `100%` head PyTorch agreement) |
+| Verdict-Balanced Dynamic LoRA Packs (`checkpoints/packs/{ru,ar,de,fr,es}`) | `640.0 KB` each (`3.1 MiB` total vs. `283.0 MiB` pruned int8+fp16 core) · **100.0% (50/50)** gold EM (`ru 10/10`, `ar 10/10`, `de 10/10`, `fr 10/10`, `es 10/10`) · **0.0%** EN/HE pack bleed (`60/60` identical with packs enabled vs disabled) |
+| Pack `sha256[:16]` Hashes | `ru=be4f04d081808fb3` · `ar=3bab368a03a957fb` · `de=92be06b60041da79` · `fr=d3a6c72e94fb7f80` · `es=d23c6a6600846a89` |
 | 7-Language Verdict Minimal Pairs (`data/gold_multilingual/verdict_pairs.jsonl`, `6b672e89dd79b830`) | **84/84 (100.0%)** verdict accuracy (BEFORE: `54/84 = 64.3%`, **+35.7 pts**) · **42/42 (100.0%)** full directional invariance (BEFORE: `12/42 = 28.6%`, **+71.4 pts**) on both `parse_hybrid()` and raw `infer.parse()` |
-| Security and Behavioral Suites (`en,he,ru,ar,de,fr,es`) | Adversarial loosening (`tests/test_parser_rules.py`): **40/40 (100.0%)** rejected (`parse` & `parse_hybrid`) · Automated 7-lang directional invariance (`tests/test_parser_infer.py`): **42/42 (100.0%)** pairs (`84/84` items) · Offline pre-release Behavioral CheckList (`n=65`): **62/65 (95.4%)** (`parse` & `parse_hybrid`) vs `52/65 (80.0%)` rule-based |
-| CPU Latency and Offline Stack | **~7.0-8.6 ms p50** EN/HE (`283.0 MiB` pruned core) / **~23.1 ms p50** 5-lang `parse_hybrid()` (`onnxruntime` + `tokenizers` + `numpy`; zero `torch`, zero LLM, deterministic) |
+| Security and Behavioral Suites (`en,he,ru,ar,de,fr,es`) | Adversarial loosening (`tests/test_parser_rules.py`): **40/40 (100.0%)** rejected (`parse` & `parse_hybrid`) · Automated 7-lang directional invariance (`tests/test_parser_infer.py`): **42/42 (100.0%)** pairs (`84/84` items) · Full `pytest` on `main`: **1,637 passed, 0 failed** |
+| CPU Latency and Offline Stack | **19.6 ms p50** EN/HE (`283.0 MiB` pruned core) / **19.3 ms p50** 5-lang `parse_hybrid()` (`onnxruntime` + `tokenizers` + `numpy`; zero `torch`, zero LLM, deterministic; `729.1 MiB` RSS with all 7 languages loaded) |
 | Frozen Gold Benchmarks | EN/HE `data/gold/test.jsonl` (`n=60`, `1147718406f9ecff`) · 5-lang `data/gold_multilingual/test.jsonl` (`n=50`, `1d5e4f5f48dfd13f`) |
-| Unseen-Template Synthetic Dev Progression | `v3-dev` (`n=2,500`): `42.8%` (v2) → `94.0%` (v3) → **`96.2%`** (v4, `97.1%` confident) |
+| Held-Out Synthetic Dev (`v5-dev`, `n=3,500`, `0` template overlap) | Macro **99.23%** (`type 99.51%`, `verdict 100.0%`, `entity_f1 100.0%`; `99.0%` accepted EM at `0.90` threshold) |
 
 ---
 
@@ -86,4 +86,4 @@ The 3 wrong extended cases were fixed after scoring and remain as a "never compi
 
 ---
 
-*Methodology disclosure: One Hebrew out-of-scope gold item (`GOLD-HE-19`) is lexically close to synthetic template `R-HE-007` by independent convergence. The frozen v4 dev split also had minor template-skeleton overlap (resolved in `generate.py` for future runs while v4 weights remain frozen). Full multilingual LoRA breakdown: [multilingual_lora_eval.md](multilingual_lora_eval.md). Re-run gold evaluation offline with `python reports/eval.py`.*
+*Methodology disclosure: One Hebrew out-of-scope gold item (`GOLD-HE-19`) is lexically close to synthetic template `R-HE-007` by independent convergence. The v5 synthetic train/dev split has zero template-skeleton overlap (`1,084` train / `177` dev templates, `37,500/37,500` round-trip exact) and zero leakage against frozen gold sets. Full multilingual LoRA breakdown: [multilingual_lora_eval.md](multilingual_lora_eval.md). Re-run gold evaluation offline with `PARSER_ENABLED_LANGS=en,he,ru,ar,de,fr,es python reports/eval.py`.*

@@ -53,8 +53,15 @@ if errorlevel 1 (
 )
 
 if not exist "checkpoints\core\core.int8.onnx" if not exist "checkpoints\best\model.int8.onnx" (
+    if not "%SKIP_MODEL_DOWNLOAD%"=="1" if not "%OFFLINE%"=="1" (
+        "%PY%" scripts\download_models.py
+        if errorlevel 1 echo [warn] Automatic model download failed - continuing with rule-based fallback.
+    )
+)
+
+if not exist "checkpoints\core\core.int8.onnx" if not exist "checkpoints\best\model.int8.onnx" (
     echo [info] No ONNX model found in checkpoints\core\ or checkpoints\best\ - running with rule-based fallback.
-    echo [info] To enable the neural parser, extract the model release archive into checkpoints\.
+    echo [info] To enable the neural parser, run 'gh auth login' or set GITHUB_TOKEN for the private repo and re-run launch.bat.
 )
 
 "%PY%" chat_ui.py %*

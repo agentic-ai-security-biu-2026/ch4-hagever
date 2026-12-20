@@ -33,8 +33,16 @@ if ! "$PY" -c "import numpy, pydantic, onnxruntime, tokenizers, presidio_analyze
 fi
 
 if [ ! -f "checkpoints/core/core.int8.onnx" ] && [ ! -f "checkpoints/best/model.int8.onnx" ]; then
+    if [ "${SKIP_MODEL_DOWNLOAD:-0}" != "1" ] && [ "${OFFLINE:-0}" != "1" ]; then
+        if ! "$PY" scripts/download_models.py; then
+            echo "[warn] Automatic model download failed — continuing with rule-based fallback." >&2
+        fi
+    fi
+fi
+
+if [ ! -f "checkpoints/core/core.int8.onnx" ] && [ ! -f "checkpoints/best/model.int8.onnx" ]; then
     echo "[info] No ONNX model found in checkpoints/core/ or checkpoints/best/ — running with rule-based fallback."
-    echo "[info] To enable the neural parser, extract the model release archive into checkpoints/."
+    echo "[info] To enable the neural parser, run 'make download-models' (or ensure 'gh auth login' / GITHUB_TOKEN is set for the private repo)."
 fi
 
 exec "$PY" chat_ui.py "$@"

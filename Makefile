@@ -3,7 +3,7 @@ COMPOSE ?= docker compose
 MODEL_REPO ?= OrenChakon/ch4-hagever
 MODEL_TAG ?= v1.0-models
 MODEL_ASSET := policy-compiler-models-int8.tar.gz
-MODEL_SHA256 := 922c6d5070970baf9cd2854c3dcff4a42bd5cfc7a764dd681ce43b8aaf921018
+MODEL_SHA256 := 6035f68297e2dde3a39edaba6a66dd3b9931bef8e42373773e64eb21dc91c798
 
 .PHONY: test demo export-regressions redteam compose-smoke generated-tests download-models
 

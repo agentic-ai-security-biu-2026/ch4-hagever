@@ -132,7 +132,7 @@ ENTITY_ML = {  # RU, DE, FR, ES, AR
 ENTITY = [(label, re.compile(p + (f"|{ENTITY_ML[label]}" if label in ENTITY_ML else ""), I)) for label, p in ENTITY]
 
 REQUIRE = [  # checked in order
-    ("human_approval", r"human (?:approv|review(?!er))|approved by a human|a human approv|אישור אנושי|אישור (?:של )?אדם"),
+    ("human_approval", r"human (?:approv|review(?!er))|approved by a human|a human approv|sign(?:ed)?[- ]off|manager approv|אישור אנושי|אישור (?:של )?אדם"),
     ("step_up_auth", r"step[- ]?up|re-?authenticat|\bMFA\b|\b2FA\b|אימות מוגבר|אימות דו|אימות נוסף"),
     ("review_before_enable", r"\breview(?:ed|s|ing)?\b(?!er)|provenance|\bvetted\b|סקירה|ביקורת"),
     ("approval_flag", r"approval flag|explicit approval|without approval|with(?:\s+(?:an?\s+)?(?:explicit\s+)?)?approval\b|דגל אישור|בלי אישור|ללא אישור"),
