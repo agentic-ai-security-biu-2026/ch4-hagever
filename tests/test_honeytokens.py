@@ -422,3 +422,28 @@ def test_confirm_law_with_secret_value_binds_arbitrary_secret_without_leaking(pl
     assert (s_r, out_r["error"]) == (403, "honeytoken_tripped")
     assert bank_secret not in (state / "audit.jsonl").read_text(encoding="utf-8")
     assert AuditLog(state / "audit.jsonl", hmac_key=_PERSIST_KEY).verify_chain()
+
+
+def test_registry_detects_gzip_zlib_padded_and_fails_closed_on_bombs():
+    import gzip
+    import zlib
+
+    reg = default_honeytoken_registry()
+    gz_b64 = base64.b64encode(gzip.compress(("q" * 4500 + f" {CANARY_CREDIT_CARD}").encode("utf-8"))).decode("ascii")
+    zl_b64 = base64.b64encode(zlib.compress(("q" * 4500 + f" {CANARY_CREDIT_CARD}").encode("utf-8"))).decode("ascii")
+    assert [h["token_id"] for h in reg.scan({"blob": gz_b64})] == ["HT-CARD-01"]
+    assert [h["token_id"] for h in reg.scan({"blob": zl_b64})] == ["HT-CARD-01"]
+    # Straddling byte 4000
+    gz_straddle = base64.b64encode(gzip.compress(("q" * 3995 + CANARY_CREDIT_CARD).encode("utf-8"))).decode("ascii")
+    assert [h["token_id"] for h in reg.scan({"blob": gz_straddle})] == ["HT-CARD-01"]
+    # Bombs and excessive nesting depth fail closed with HT-TRUNCATED
+    gz_bomb = base64.b64encode(gzip.compress(b"A" * 200_000)).decode("ascii")
+    zl_bomb = base64.b64encode(zlib.compress(b"A" * 200_000)).decode("ascii")
+    assert [h["token_id"] for h in reg.scan({"blob": gz_bomb})] == ["HT-TRUNCATED"]
+    assert [h["token_id"] for h in reg.scan({"blob": zl_bomb})] == ["HT-TRUNCATED"]
+    deep = CANARY_CREDIT_CARD
+    for _ in range(9):
+        deep = _b64(deep)
+    hits_deep = reg.scan({"blob": deep})
+    assert [h["token_id"] for h in hits_deep] == ["HT-TRUNCATED"]
+    assert hits_deep[0]["via"] == "decode_depth_exceeded"

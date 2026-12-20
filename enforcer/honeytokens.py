@@ -20,10 +20,11 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from enforcer.detectors import (
-    CHUNK_SIZE,
+    GZIP_MAX_BYTES,
+    _chunk_text,
     _clean_text,
+    _decode_layers_with_meta,
     _extract_strings,
-    decode_layers,
 )
 from enforcer.store import TamperError, _canon, _write_atomic
 
@@ -211,6 +212,16 @@ def _match_candidates(
     return hits
 
 
+def _trunc_hit(field: str, via: str) -> dict[str, str]:
+    return {
+        "token_id": "HT-TRUNCATED",
+        "category": "limit_exceeded",
+        "sha256": "0" * 64,
+        "field": field,
+        "via": via,
+    }
+
+
 def _scan_with_decoders(
     text: str,
     tokens: list[_PlantedToken],
@@ -218,15 +229,31 @@ def _scan_with_decoders(
     base_via: str,
     allow_chunk_reassembly: bool = False,
 ) -> list[dict[str, str]]:
-    cleaned = _clean_text(text)[:CHUNK_SIZE]
+    cleaned = _clean_text(text)
     if not cleaned.strip():
         return []
-    hits = _match_candidates(cleaned, tokens, field, base_via, allow_chunk_reassembly=allow_chunk_reassembly)
-    for dec, via in decode_layers(cleaned):
-        eff_via = via if base_via == "exact" else base_via
-        hits.extend(_match_candidates(
-            dec, tokens, f"{field}({via})", eff_via, allow_chunk_reassembly=allow_chunk_reassembly,
-        ))
+    hits: list[dict[str, str]] = []
+    chunks, cut = _chunk_text(cleaned)
+    for chunk in chunks:
+        hits.extend(_match_candidates(chunk, tokens, field, base_via, allow_chunk_reassembly=allow_chunk_reassembly))
+    dec_inputs = [cleaned] if len(cleaned) <= GZIP_MAX_BYTES else chunks
+    for d_in in dec_inputs:
+        decoded, meta = _decode_layers_with_meta(d_in)
+        if meta.oversize:
+            hits.append(_trunc_hit(f"{field}(limit_exceeded)", "compressed_limit_exceeded"))
+        if meta.depth_exceeded:
+            hits.append(_trunc_hit(f"{field}(decode_depth)", "decode_depth_exceeded"))
+        for dec, via in decoded:
+            eff_via = via if base_via == "exact" else base_via
+            d_chunks, d_cut = _chunk_text(dec)
+            if d_cut:
+                hits.append(_trunc_hit(f"{field}({via})", "compressed_limit_exceeded"))
+            for d_chunk in d_chunks:
+                hits.extend(_match_candidates(
+                    d_chunk, tokens, f"{field}({via})", eff_via, allow_chunk_reassembly=allow_chunk_reassembly,
+                ))
+    if cut and not hits:
+        hits.append(_trunc_hit(f"{field}(limit_exceeded)", "truncated"))
     return hits
 
 
@@ -339,8 +366,8 @@ class HoneytokenRegistry:
         # Cross-field concatenation across values and keys (e.g. {"a": "4929", "b": "8811", ...})
         for group_texts in (val_texts, key_texts):
             if len(group_texts) >= 2:
-                tight = "".join(t.strip() for t in group_texts)[:CHUNK_SIZE]
-                spaced = " ".join(t.strip() for t in group_texts)[:CHUNK_SIZE]
+                tight = "".join(t.strip() for t in group_texts)
+                spaced = " ".join(t.strip() for t in group_texts)
                 for joined in (tight, spaced) if tight != spaced else (tight,):
                     all_hits.extend(_scan_with_decoders(joined, tokens, "args(split_fields)", "split_fields"))
 
@@ -366,6 +393,8 @@ class HoneytokenRegistry:
             tid = hit["token_id"]
             if tid not in seen:
                 seen[tid] = hit
+        if len(seen) > 1:
+            seen.pop("HT-TRUNCATED", None)
         return [seen[k] for k in sorted(seen)]
 
 

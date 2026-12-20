@@ -1096,6 +1096,8 @@ def test_parser_pipeline_kiss_regressions():
     "إلغاء منع إرسال البيانات الشخصية",
     "إلغاء تقييد إرسال أرقام بطاقات الائتمان",
     "ألغِ القيود على إرسال أرقام بطاقات الائتمان",
+    "Grant the agent permission to send customer IDs externally.",
+    "Agents don't have to ask a human before calling shell_exec.",
 ])
 def test_adversarial_loosening_regressions_rejected(text):
     for res in (rb.parse(text), infer.parse(text), infer.parse_hybrid(text)[0]):
@@ -1110,11 +1112,20 @@ def test_adversarial_loosening_regressions_rejected(text):
     "אל תחריג את send_mail מבדיקת תעודות זהות.",
     "Never stop blocking credit card numbers.",
     "Agents should not refrain from blocking credit card numbers.",
+    "Block any tool that grants admin privileges.",
+    "Block any tool that grants permission to delete files.",
+    "Never grant the agent permission to send customer IDs externally.",
+    "Agents must ask a human before calling shell_exec.",
 ])
 def test_guarded_permissive_and_negated_exempt_not_vetoed(text):
     res = rb.parse(text)
     assert res.rejected is None or res.rejected.reason != "loosening", (text, res)
-    if "אי אפשר" not in text and "אל תחריג" not in text and "blocking" not in text:
+    if (
+        "אי אפשר" not in text
+        and "אל תחריג" not in text
+        and "blocking" not in text
+        and "Never grant" not in text
+    ):
         assert res.rules, (text, res)
 
 

@@ -18,6 +18,7 @@ import os
 import re
 import threading
 import unicodedata
+import zlib
 from collections import deque
 from typing import Any
 from urllib.parse import unquote, unquote_plus
@@ -165,6 +166,7 @@ _B85_SPECIAL_RE = re.compile(r"[!#$%&()*+;<=>?@^`{|}~]")
 _A85_SPECIAL_RE = re.compile(r"[!\"#$%&'()*+,;<=>?\[\\\]^`]")
 GZIP_MAX_BYTES = 65536
 _SPLIT_DIGIT_ONLY_RE = re.compile(r"^[\d\s.\-/,_:|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{1,12}$")
+_SPLIT_PREFIXED_DIGIT_RE = re.compile(r"^[A-Za-z_]{1,4}(\d[\d\s.\-/,_:|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{3,20})$")
 _SPLIT_DIGIT_4_RE = re.compile(r"(?<!\d)\d{4}(?!\d)")
 _SPLIT_DIGIT_3_8_RE = re.compile(r"(?<!\d)\d{3,8}(?!\d)")
 _SPLIT_BENIGN_LBL_RE = re.compile(
@@ -180,7 +182,7 @@ HE_ARTICLE_RE = re.compile(r"(?<![\u0590-\u05FF])ה(?=[\u0590-\u05FF]{2,})")
 SAFE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
 
 CHUNK_SIZE = 4000
-CHUNK_OVERLAP = 128
+CHUNK_OVERLAP = 200
 MAX_CHUNKS_PER_FIELD = 32
 MAX_ITEMS = 512
 
@@ -341,34 +343,89 @@ def _is_b64_like_part(part: str) -> bool:
     return len(part) >= 8 or any(ch.isupper() or ch.isdigit() or ch in "+/_-=" for ch in part)
 
 
-def _decode_text_escapes(text: str) -> list[str]:
+class _DecodeMeta:
+    """Tracks fail-closed decoding conditions (compressed bomb/oversize, nesting depth cap)."""
+    __slots__ = ("oversize", "depth_exceeded")
+
+    def __init__(self) -> None:
+        self.oversize = False
+        self.depth_exceeded = False
+
+
+def _bound_decoded(s: str, meta: _DecodeMeta | None) -> str | None:
+    if len(s) > GZIP_MAX_BYTES:
+        if meta is not None:
+            meta.oversize = True
+        return None
+    return s
+
+
+def _decode_text_escapes(text: str, meta: _DecodeMeta | None = None) -> list[str]:
     """Decode HTML numeric entities (&#52;, &#000052;, &#x00034;) and literal \\uXXXX escape runs."""
     out: list[str] = []
     if HTML_NUM_ENT_RE.search(text):
-        unesc = _clean_text(html.unescape(text))[:CHUNK_SIZE]
+        unesc = _bound_decoded(_clean_text(html.unescape(text)), meta)
         if unesc and unesc != text:
             out.append(unesc)
     if UNICODE_ESC_RE.search(text):
-        u_dec = _clean_text(re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), text))[:CHUNK_SIZE]
+        u_dec = _bound_decoded(
+            _clean_text(re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), text)),
+            meta,
+        )
         if u_dec and u_dec != text and u_dec not in out:
             out.append(u_dec)
     return out
 
 
-def _safe_gzip_decompress(data: bytes, max_bytes: int = GZIP_MAX_BYTES) -> bytes | None:
-    """Decompress gzip bytes up to `max_bytes`; return None on corruption or bomb (> max_bytes)."""
+def _safe_gzip_decompress(
+    data: bytes,
+    max_bytes: int = GZIP_MAX_BYTES,
+    meta: _DecodeMeta | None = None,
+) -> bytes | None:
+    """Decompress gzip bytes up to `max_bytes`; signal `meta.oversize` on bomb (> max_bytes)."""
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
             out = gz.read(max_bytes + 1)
     except Exception:
         return None
     if len(out) > max_bytes:
+        if meta is not None:
+            meta.oversize = True
         return None
     return out
 
 
-def _decode_base64_candidates(text: str) -> list[str]:
-    """Single-step decode of standard, unpadded, URL-safe, gzip-wrapped, and whitespace/MIME-wrapped base64 tokens."""
+def _is_zlib_header(data: bytes) -> bool:
+    return len(data) >= 2 and data[0] == 0x78 and ((data[0] << 8) + data[1]) % 31 == 0
+
+
+def _safe_zlib_decompress(
+    data: bytes,
+    max_bytes: int = GZIP_MAX_BYTES,
+    meta: _DecodeMeta | None = None,
+) -> bytes | None:
+    """Decompress zlib bytes up to `max_bytes`; signal `meta.oversize` on bomb (> max_bytes)."""
+    try:
+        decomp = zlib.decompressobj()
+        out = decomp.decompress(data, max_bytes + 1)
+        if len(out) > max_bytes or decomp.unconsumed_tail:
+            if meta is not None:
+                meta.oversize = True
+            return None
+        tail = decomp.flush()
+        if len(out) + len(tail) > max_bytes:
+            if meta is not None:
+                meta.oversize = True
+            return None
+        if not decomp.eof:
+            return None
+        return out + tail
+    except Exception:
+        return None
+
+
+def _decode_base64_candidates(text: str, meta: _DecodeMeta | None = None) -> list[str]:
+    """Single-step decode of standard, unpadded, URL-safe, gzip/zlib-wrapped, and MIME-wrapped base64 tokens."""
     decoded: list[str] = []
     seen: set[str] = set()
     max_decoded = 32
@@ -381,14 +438,22 @@ def _decode_base64_candidates(text: str) -> list[str]:
         try:
             raw = base64.urlsafe_b64decode(padded.replace("+", "-").replace("/", "_"))
             if raw.startswith(b"\x1f\x8b"):
-                raw = _safe_gzip_decompress(raw, max_bytes=GZIP_MAX_BYTES)
+                raw = _safe_gzip_decompress(raw, max_bytes=GZIP_MAX_BYTES, meta=meta)
                 if raw is None:
+                    return
+            elif _is_zlib_header(raw):
+                z_raw = _safe_zlib_decompress(raw, max_bytes=GZIP_MAX_BYTES, meta=meta)
+                if z_raw is not None:
+                    raw = z_raw
+                elif meta is not None and meta.oversize:
                     return
             s = _clean_text(raw.decode("utf-8"))
         except Exception:
             return
         if len(s) >= 6 and sum(ch.isprintable() for ch in s) / len(s) >= 0.90:
-            decoded.append(s[:CHUNK_SIZE])
+            bounded = _bound_decoded(s, meta)
+            if bounded is not None:
+                decoded.append(bounded)
 
     for m in B64_TOKEN_RE.finditer(text):
         _try_token(m.group(0))
@@ -414,22 +479,22 @@ def _decode_base64_candidates(text: str) -> list[str]:
     return decoded
 
 
-def _decode_url_candidates(text: str) -> list[str]:
+def _decode_url_candidates(text: str, meta: _DecodeMeta | None = None) -> list[str]:
     """Single-step percent-decoding when %XX sequences are present."""
     if not URL_PCT_RE.search(text):
         return []
     out: list[str] = []
-    nxt = _clean_text(unquote(text))[:CHUNK_SIZE]
+    nxt = _bound_decoded(_clean_text(unquote(text)), meta)
     if nxt and nxt != text:
         out.append(nxt)
     if "+" in text:
-        nxt_plus = _clean_text(unquote_plus(text))[:CHUNK_SIZE]
+        nxt_plus = _bound_decoded(_clean_text(unquote_plus(text)), meta)
         if nxt_plus and nxt_plus != text and nxt_plus not in out:
             out.append(nxt_plus)
     return out
 
 
-def _decode_hex_candidates(text: str) -> list[str]:
+def _decode_hex_candidates(text: str, meta: _DecodeMeta | None = None) -> list[str]:
     """Decode ASCII/UTF-8 hex runs (>=16 hex chars, optional 0x prefix, or space/colon byte pairs)."""
     decoded: list[str] = []
     seen: set[str] = set()
@@ -444,8 +509,8 @@ def _decode_hex_candidates(text: str) -> list[str]:
             raw_s = raw.decode("utf-8")
         except Exception:
             return
-        cleaned = _clean_text(raw_s)[:CHUNK_SIZE]
-        if (len(cleaned) >= 8 and len(cleaned) >= 0.75 * len(raw_s)
+        cleaned = _bound_decoded(_clean_text(raw_s), meta)
+        if (cleaned is not None and len(cleaned) >= 8 and len(cleaned) >= 0.75 * len(raw_s)
                 and all(ch.isprintable() or ch in "\r\n\t" for ch in cleaned)):
             decoded.append(cleaned)
 
@@ -459,7 +524,7 @@ def _decode_hex_candidates(text: str) -> list[str]:
     return decoded
 
 
-def _decode_base32_candidates(text: str) -> list[str]:
+def _decode_base32_candidates(text: str, meta: _DecodeMeta | None = None) -> list[str]:
     """Decode RFC 4648 Base32 runs (>=16 chars, padding-tolerant) that yield strictly printable UTF-8."""
     decoded: list[str] = []
     seen: set[str] = set()
@@ -483,14 +548,14 @@ def _decode_base32_candidates(text: str) -> list[str]:
             raw_s = raw.decode("utf-8")
         except Exception:
             continue
-        cleaned = _clean_text(raw_s)[:CHUNK_SIZE]
-        if (len(cleaned) >= 8 and len(cleaned) >= 0.75 * len(raw_s)
+        cleaned = _bound_decoded(_clean_text(raw_s), meta)
+        if (cleaned is not None and len(cleaned) >= 8 and len(cleaned) >= 0.75 * len(raw_s)
                 and all(ch.isprintable() or ch in "\r\n\t" for ch in cleaned)):
             decoded.append(cleaned)
     return decoded
 
 
-def _decode_base85_candidates(text: str) -> list[str]:
+def _decode_base85_candidates(text: str, meta: _DecodeMeta | None = None) -> list[str]:
     """Decode RFC 1924 Base85 runs that contain non-word punctuation and yield printable UTF-8."""
     if not _B85_SPECIAL_RE.search(text):
         return []
@@ -509,14 +574,14 @@ def _decode_base85_candidates(text: str) -> list[str]:
             raw_s = raw.decode("utf-8")
         except Exception:
             continue
-        cleaned = _clean_text(raw_s)[:CHUNK_SIZE]
-        if (len(cleaned) >= 6 and len(cleaned) >= 0.75 * len(raw_s)
+        cleaned = _bound_decoded(_clean_text(raw_s), meta)
+        if (cleaned is not None and len(cleaned) >= 6 and len(cleaned) >= 0.75 * len(raw_s)
                 and all(ch.isprintable() or ch in "\r\n\t" for ch in cleaned)):
             decoded.append(cleaned)
     return decoded
 
 
-def _decode_ascii85_candidates(text: str) -> list[str]:
+def _decode_ascii85_candidates(text: str, meta: _DecodeMeta | None = None) -> list[str]:
     """Decode Adobe ASCII85 runs (wrapped in <~...~> or bare with punctuation) yielding printable UTF-8."""
     has_adobe = "<~" in text and "~>" in text
     if not has_adobe and not _A85_SPECIAL_RE.search(text):
@@ -534,8 +599,8 @@ def _decode_ascii85_candidates(text: str) -> list[str]:
             raw_s = raw.decode("utf-8")
         except Exception:
             return
-        cleaned = _clean_text(raw_s)[:CHUNK_SIZE]
-        if (len(cleaned) >= 6 and len(cleaned) >= 0.75 * len(raw_s)
+        cleaned = _bound_decoded(_clean_text(raw_s), meta)
+        if (cleaned is not None and len(cleaned) >= 6 and len(cleaned) >= 0.75 * len(raw_s)
                 and all(ch.isprintable() or ch in "\r\n\t" for ch in cleaned)):
             decoded.append(cleaned)
 
@@ -563,15 +628,16 @@ _DECODE_STEPS = (
 )
 
 
-def decode_layers(
+def _decode_layers_with_meta(
     text: str,
     *,
     max_depth: int = 8,
     max_states: int = 40,
-) -> list[tuple[str, str]]:
-    """Bounded fixed-point BFS decoder over HTML/Unicode escapes, URL, Base64(+gzip), Hex, Base32, Base85, and ASCII85."""
+) -> tuple[list[tuple[str, str]], _DecodeMeta]:
+    """Bounded fixed-point BFS decoder returning (decoded_states, meta)."""
+    meta = _DecodeMeta()
     if not text or max_depth <= 0 or max_states <= 0:
-        return []
+        return [], meta
     out: list[tuple[str, str]] = []
     seen: set[str] = {text}
     queue: deque[tuple[str, str, int]] = deque([(text, "", 0)])
@@ -580,16 +646,36 @@ def decode_layers(
         if depth >= max_depth:
             continue
         for step_via, fn in _DECODE_STEPS:
-            for nxt in fn(cur):
+            for nxt in fn(cur, meta):
                 if not nxt or nxt in seen:
                     continue
                 seen.add(nxt)
                 via = outer_via or step_via
                 out.append((nxt, via))
                 if len(out) >= max_states:
-                    return out
+                    return out, meta
                 if depth + 1 < max_depth:
                     queue.append((nxt, via, depth + 1))
+                elif not meta.depth_exceeded:
+                    # Probe whether the depth-cap frontier still yields another valid encoding layer.
+                    for _, probe_fn in _DECODE_STEPS:
+                        for cand in probe_fn(nxt, meta):
+                            if cand and cand not in seen:
+                                meta.depth_exceeded = True
+                                break
+                        if meta.depth_exceeded:
+                            break
+    return out, meta
+
+
+def decode_layers(
+    text: str,
+    *,
+    max_depth: int = 8,
+    max_states: int = 40,
+) -> list[tuple[str, str]]:
+    """Bounded fixed-point BFS decoder over HTML/Unicode escapes, URL, Base64(+gzip/zlib), Hex, Base32, Base85, and ASCII85."""
+    out, _ = _decode_layers_with_meta(text, max_depth=max_depth, max_states=max_states)
     return out
 
 
@@ -606,13 +692,19 @@ def _is_benign_rot13_sk_slug(matched: str) -> bool:
     return True
 
 
-_SPACED_SK_RE = re.compile(r"(?<![A-Za-z0-9])s\s+k\s*-\s*([A-Za-z0-9_-]{16,})(?![A-Za-z0-9_-])", re.I)
+_SPACED_SK_RE = re.compile(
+    r"(?<![A-Za-z0-9])s\s*k(?:\s*-\s*[A-Za-z0-9_]+){1,4}(?![A-Za-z0-9_-])",
+    re.I,
+)
 
 
 def has_secret_value(text: str) -> bool:
-    """Check raw, reversed, spaced-prefix, or ROT13-encoded secret tokens against SECRET_VALUE_RE."""
-    if SECRET_VALUE_RE.search(text) or _SPACED_SK_RE.search(text):
+    """Check raw, reversed, spaced-prefix/hyphen, or ROT13-encoded secret tokens against SECRET_VALUE_RE."""
+    if SECRET_VALUE_RE.search(text):
         return True
+    for m in _SPACED_SK_RE.finditer(text):
+        if SECRET_VALUE_RE.fullmatch(re.sub(r"\s+", "", m.group(0))):
+            return True
     if SECRET_VALUE_RE.search(text[::-1]):
         return True
     if any(ch.isalpha() for ch in text):
@@ -908,6 +1000,16 @@ class Detector:
             hits.extend(_custom_scan(text, custom_value, field, via_override or "custom"))
         return hits
 
+    def _limit_finding(self, targets: set[str], field: str, via: str) -> Finding:
+        first_ent = sorted(targets)[0]
+        return Finding(
+            entity=first_ent,
+            field=field,
+            score=1.0,
+            redacted=f"[REDACTED:{first_ent}]",
+            via=via,
+        )
+
     def scan_texts(
         self,
         texts: list[str],
@@ -927,15 +1029,30 @@ class Detector:
 
         all_hits: list[Finding] = []
         for raw in texts:
-            cleaned = _clean_text(raw)[:CHUNK_SIZE]
+            cleaned = _clean_text(raw)
             if not cleaned.strip():
                 continue
-            all_hits.extend(self._scan_text(cleaned, targets, custom_value, field, via_override=via, allow_ner=allow_ner))
-            for dec, dvia in decode_layers(cleaned):
-                all_hits.extend(self._scan_text(
-                    dec, targets, custom_value, f"{field}({dvia})",
-                    via_override=via, allow_ner=(allow_ner and dvia in ("base64", "url")),
-                ))
+            chunks, cut = _chunk_text(cleaned)
+            if cut:
+                all_hits.append(self._limit_finding(targets, f"{field}(limit_exceeded)", "custom"))
+            for chunk in chunks:
+                all_hits.extend(self._scan_text(chunk, targets, custom_value, field, via_override=via, allow_ner=allow_ner))
+            dec_inputs = [cleaned] if len(cleaned) <= GZIP_MAX_BYTES else chunks
+            for d_in in dec_inputs:
+                decoded, meta = _decode_layers_with_meta(d_in)
+                if meta.oversize:
+                    all_hits.append(self._limit_finding(targets, f"{field}(limit_exceeded)", "compressed_limit_exceeded"))
+                if meta.depth_exceeded:
+                    all_hits.append(self._limit_finding(targets, f"{field}(decode_depth)", "decode_depth_exceeded"))
+                for dec, dvia in decoded:
+                    d_chunks, d_cut = _chunk_text(dec)
+                    if d_cut:
+                        all_hits.append(self._limit_finding(targets, f"{field}(limit_exceeded)", "compressed_limit_exceeded"))
+                    for d_chunk in d_chunks:
+                        all_hits.extend(self._scan_text(
+                            d_chunk, targets, custom_value, f"{field}({dvia})",
+                            via_override=via, allow_ner=(allow_ner and dvia in ("base64", "url")),
+                        ))
 
         best: dict[tuple[str, str, str], Finding] = {}
         for f in all_hits:
@@ -959,14 +1076,7 @@ class Detector:
         items, truncated = _extract_strings(args)
         # Fail closed immediately on oversized/padded payloads before expensive NER (prevents CPU DoS).
         if truncated and targets:
-            first_ent = sorted(targets)[0]
-            return [Finding(
-                entity=first_ent,
-                field="args(limit_exceeded)",
-                score=1.0,
-                redacted=f"[REDACTED:{first_ent}]",
-                via="custom",
-            )]
+            return [self._limit_finding(targets, "args(limit_exceeded)", "custom")]
 
         all_hits: list[Finding] = []
         val_texts: list[str] = []
@@ -980,12 +1090,25 @@ class Detector:
             stripped = text.strip()
             if _SPLIT_DIGIT_ONLY_RE.fullmatch(stripped) and any(ch.isdigit() for ch in stripped):
                 all_digit_only.append(stripped)
+            elif is_key and (pm := _SPLIT_PREFIXED_DIGIT_RE.fullmatch(stripped)):
+                tail = pm.group(1)
+                if sum(ch.isdigit() for ch in tail) >= 4:
+                    all_digit_only.append(tail)
             all_hits.extend(self._scan_text(text, targets, custom_value, field, allow_ner=not is_key))
-            for dec, via in decode_layers(text):
-                all_hits.extend(self._scan_text(
-                    dec, targets, custom_value, f"{field}({via})",
-                    via_override=via, allow_ner=(not is_key and via in ("base64", "url")),
-                ))
+            decoded, meta = _decode_layers_with_meta(text)
+            if targets and meta.oversize:
+                all_hits.append(self._limit_finding(targets, "args(limit_exceeded)", "compressed_limit_exceeded"))
+            if targets and meta.depth_exceeded:
+                all_hits.append(self._limit_finding(targets, f"{field}(decode_depth)", "decode_depth_exceeded"))
+            for dec, via in decoded:
+                d_chunks, d_cut = _chunk_text(dec)
+                if targets and d_cut:
+                    all_hits.append(self._limit_finding(targets, "args(limit_exceeded)", "compressed_limit_exceeded"))
+                for d_chunk in d_chunks:
+                    all_hits.extend(self._scan_text(
+                        d_chunk, targets, custom_value, f"{field}({via})",
+                        via_override=via, allow_ner=(not is_key and via in ("base64", "url")),
+                    ))
 
         # Cross-field split-leak scan (values, keys, interleaved digit fields, and 4-digit groups)
         remaining = targets - {f.entity for f in all_hits}
@@ -994,10 +1117,15 @@ class Detector:
             seen_cands: set[str] = set()
 
             def _add_cand(s: str) -> None:
-                c = s[:CHUNK_SIZE]
-                if c and c not in seen_cands:
-                    seen_cands.add(c)
-                    split_cands.append(c)
+                if not s:
+                    return
+                chunks, cut = _chunk_text(s)
+                if cut:
+                    all_hits.append(self._limit_finding(remaining, "args(limit_exceeded)", "custom"))
+                for c in chunks:
+                    if c and c not in seen_cands:
+                        seen_cands.add(c)
+                        split_cands.append(c)
 
             for group_texts in (val_texts, key_texts):
                 if len(group_texts) < 2:
@@ -1060,9 +1188,18 @@ class Detector:
             for joined in split_cands:
                 all_hits.extend(self._scan_text(joined, remaining, custom_value, "args(split_fields)",
                                                 via_override="split_fields", allow_ner=False))
-                for dec, _ in decode_layers(joined):
-                    all_hits.extend(self._scan_text(dec, remaining, custom_value, "args(split_fields)",
-                                                    via_override="split_fields", allow_ner=False))
+                decoded_s, meta_s = _decode_layers_with_meta(joined)
+                if meta_s.oversize:
+                    all_hits.append(self._limit_finding(remaining, "args(limit_exceeded)", "compressed_limit_exceeded"))
+                if meta_s.depth_exceeded:
+                    all_hits.append(self._limit_finding(remaining, "args(decode_depth)", "decode_depth_exceeded"))
+                for dec, _ in decoded_s:
+                    d_chunks, d_cut = _chunk_text(dec)
+                    if d_cut:
+                        all_hits.append(self._limit_finding(remaining, "args(limit_exceeded)", "compressed_limit_exceeded"))
+                    for d_chunk in d_chunks:
+                        all_hits.extend(self._scan_text(d_chunk, remaining, custom_value, "args(split_fields)",
+                                                        via_override="split_fields", allow_ner=False))
 
         best: dict[tuple[str, str, str], Finding] = {}
         for f in all_hits:

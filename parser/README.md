@@ -71,4 +71,5 @@ For full gold-set evaluation metrics (Pure ONNX, ONNX+veto, and Hybrid `0.90` ac
 
 - **Monotonic tightening:** Laws may only tighten existing rules, never loosen them (`Reject(loosening)`).
 - **Fail-closed clarifications:** Ambiguous bare hours (`2 to 4`), assumed business hours (`08:00-18:00`), unparseable duration units, catch-all `ActionRule(tool=None, scope="n/a")`, and non-ASCII or homoglyph tool IDs set `low_confidence=True` and block activation until explicitly resolved.
+- **Language-guard scope:** `detect_unsupported_lang()` rejects non-Latin scripts, Greek, and CJK characters; unsupported Latin-script languages (such as `pt`, `it`, `nl`, `pl`, and `tr`) are outside the current script-based guard.
 - **Deterministic canonical output:** Inference uses zero sampling, sorts `entities` in `labels.py` order, and produces byte-identical JSON across repeated calls.

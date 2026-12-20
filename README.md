@@ -27,11 +27,21 @@ The runtime policy core is compact and separated from the verification suite (`t
 - **Runtime enforcement core:** `enforcer/engine.py`, `enforcer/store.py`, `enforcer/proxy.py`, `enforcer/detectors.py`, `enforcer/mcp_plugin.py`
 - **Defense controls:** `enforcer/registry.py`, `enforcer/honeytokens.py`, `enforcer/window.py`, `enforcer/budgets.py`, `enforcer/warrants.py`
 
+#### 5-File Judge Audit Path
+
+| File | Core Security Invariant Proved |
+|---|---|
+| `parser/schema.py` | Closed Pydantic v2 IR with no `allow` verdict, strict field bounds, and deterministic canonical serialization (structural monotonicity). |
+| `parser/infer.py` | Offline CPU-only ONNX + SHA-256-verified LoRA pack execution, `0.90` confidence gating, `max_len` fail-closed handling, and loosening veto integration. |
+| `enforcer/engine.py` | Deny-beats-escalate-beats-allow evaluation, `os.path.realpath` `path_prefix` containment, `host_allowlist` checks, static tool `data_classes`, and post-call `evaluate_response()`. |
+| `enforcer/store.py` | HMAC-SHA256-signed append-only `laws.json`, monotonic tightening enforcement, and cross-file HMAC anchors inside hash-chained `audit.jsonl`. |
+| `enforcer/mcp_plugin.py` | Transparent MCP JSON-RPC 2.0 gateway routing `tools/list` auto-discovery/quarantine and `tools/call` pre/post checks through the Police Proxy. |
+
 #### Trusted Computing Base (TCB) Breakdown
 
 | Layer | Paths | Approx. LOC |
 |---|---|---:|
-| Runtime enforcement core | `parser/` + core `enforcer/` | ~7.7k |
+| Runtime enforcement core | `parser/` + core `enforcer/` | ~8.1k |
 | Admin CLI, demo, and test-export tooling | `chat_ui.py`, `demo.py`, `enforcer/{testgen,regressions,sandbox}.py` | ~2.6k |
 | Verification & red-team suites | `redteam/`, `tests/` | ~14.4k |
 

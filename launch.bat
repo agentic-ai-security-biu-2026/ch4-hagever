@@ -63,6 +63,9 @@ if not exist "checkpoints\core\core.int8.onnx" if not exist "checkpoints\best\mo
     echo [info] No ONNX model found in checkpoints\core\ or checkpoints\best\ - running with rule-based fallback.
     echo [info] To enable the neural parser, run 'gh auth login' or set GITHUB_TOKEN for the private repo and re-run launch.bat.
 )
+if exist "checkpoints\core\core.int8.onnx" if exist "checkpoints\packs" if not defined PARSER_ENABLED_LANGS (
+    echo [info] ONNX core active ^(en,he^); set PARSER_ENABLED_LANGS=en,he,ru,ar,de,fr,es to enable all 5 LoRA packs.
+)
 
 "%PY%" chat_ui.py %*
 if errorlevel 1 pause

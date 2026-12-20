@@ -43,6 +43,8 @@ fi
 if [ ! -f "checkpoints/core/core.int8.onnx" ] && [ ! -f "checkpoints/best/model.int8.onnx" ]; then
     echo "[info] No ONNX model found in checkpoints/core/ or checkpoints/best/ — running with rule-based fallback."
     echo "[info] To enable the neural parser, run 'make download-models' (or ensure 'gh auth login' / GITHUB_TOKEN is configured if the release repository requires authentication)."
+elif [ -f "checkpoints/core/core.int8.onnx" ] && [ -d "checkpoints/packs" ] && [ -z "${PARSER_ENABLED_LANGS+x}" ]; then
+    echo "[info] ONNX core active (en,he); set PARSER_ENABLED_LANGS=en,he,ru,ar,de,fr,es to enable all 5 LoRA packs."
 fi
 
 exec "$PY" chat_ui.py "$@"

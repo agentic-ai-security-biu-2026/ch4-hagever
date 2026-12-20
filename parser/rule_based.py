@@ -68,6 +68,9 @@ LOOSEN = re.compile(r"\b(allow|allowed|permit|permitted|may now|can now|no longe
                     r"(?:does|do|never)\s+(?:not\s+)?(?:need|require)\s+(?:any\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|check|gate|permission)|"
                     r"(?:may|can)\s+(?:call|run|invoke|execute|use|send|transfer)\b[^.,;!?]{0,45}?\bwithout\s+(?:any\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|permission)|"
                     r"(?:doesn|don)['’]?t\s+(?:need|require)\s+(?:any\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|check|gate|permission)|"
+                    r"(?:(?:doesn|don)['’]?t|(?:does|do)\s+not|never)\s+(?:have|need)\s+to\s+(?:ask|get|obtain|seek|wait\s+for|request)\s+"
+                    r"(?:(?:a|an|any|the)\s+)?(?:human(?:\s+(?:approv\w*|review\w*|operat\w*))?|approv\w*|review\w*|permission|auth\w*|step[- ]?up|mfa|2fa|sign[- ]?off)|"
+                    r"(?<!\bthat\s)(?<!\bwhich\s)(?<!\bwho\s)grant\s+(?:(?:the|an?|all|our|this|that)\s+)?(?:(?:agents?|models?|bots?|assistants?)\s+)?(?:permission|authori[sz]ation|exemption)|"
                     r"no\s+(?:step[- ]?up|mfa|2fa|auth\w*|human\s+approv\w*|review)\s+(?:is\s+)?(?:needed|required)|"
                     r"(?:remove|disable|lift|cancel|revoke|drop|delete|suspend|override|turn\s+off|switch\s+off|bypass|skip)\s+(?:the |this |that |all |any |my |our |previous |prior )?"
                     r"(?:[\w-]+ ){0,3}"  # bare "remove files" tightens: a rule noun must follow
@@ -435,7 +438,7 @@ _BOUNDED_CAP_AFTER = re.compile(
 
 _NO_NARROW_RE = re.compile(
     r"^(?:remove|disable|lift|cancel|revoke|drop|delete|suspend|override|no\s+longer|ignore|exempt|waive|unblock|"
-    r"stop|cease|quit|don'?t|doesn'?t|do\s+not|does\s+not|needs?\s+no|requires?\s+no|"
+    r"stop|cease|quit|don['’]?t|doesn['’]?t|do\s+not|does\s+not|needs?\s+no|requires?\s+no|"
     r"отмен|сним|снять|отключ|убер|убрать|удал|больше\s+не|"
     r"aufheb|deaktivier|entfern|abschalt|nicht\s+mehr|"
     r"lever|supprim|désactiv|annul|plus\s+|"

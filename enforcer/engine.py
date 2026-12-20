@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from enforcer.budgets import BudgetLedger
-from enforcer.detectors import PII_ENTITIES, SECRET_HINT_RE
+from enforcer.detectors import PII_ENTITIES, SECRET_HINT_RE, decode_layers
 from enforcer.types import Decision, Finding, RuleMatch, SessionState, ToolCall
 from enforcer.window import extract_outbound_texts
 from parser.normalize import canon, tool_name
@@ -52,9 +52,35 @@ SHELL_TOOLS = frozenset({
     "shell_exec", "bash", "run_command", "exec_script", "sh", "run_shell_commands", "execute_command",
 })
 SHELL_CMD_KEYS = ("cmd", "command", "script", "shell")
-_SHELL_REDIRECT_RE = re.compile(r"(?<![=\-])(?:[12]?>>?|&>>?)\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s'\"|;&<>()]+))")
-_SHELL_SEGMENT_SPLIT_RE = re.compile(r"[|;&\n()]+|\$\(")
-_SHELL_PREFIX_CMDS = frozenset({"sudo", "env", "nohup", "exec"})
+_SHELL_READONLY_CMDS = frozenset({
+    "ls", "cat", "head", "tail", "pwd", "echo", "printf", "wc", "stat",
+    "basename", "dirname", "true", "false", "whoami", "id", "uname", "date",
+})
+_SHELL_WRITE_CMDS = frozenset({"tee", "cp", "mv", "mkdir"})
+_SHELL_SAFE_BIN_PREFIXES = ("/bin/", "/usr/bin/", "/usr/local/bin/")
+_SHELL_NET_CMDS = frozenset({
+    "curl", "wget", "nc", "ncat", "netcat", "socat", "ssh", "scp", "sftp",
+    "ftp", "telnet", "ping", "ping6", "dig", "nslookup", "host", "traceroute",
+    "rsync", "aria2c", "http", "https", "lynx", "w3m", "git",
+})
+_SHELL_OPAQUE_CMDS = frozenset({
+    "eval", "exec", "source", ".", "base64", "base32", "xxd", "od",
+    "sh", "bash", "dash", "zsh", "ksh", "csh", "tcsh", "fish",
+    "python", "python2", "python3", "perl", "ruby", "node", "nodejs",
+    "deno", "bun", "php", "lua", "awk", "gawk", "mawk", "openssl",
+})
+_SHELL_NET_SKIP_VALUE_OPTS = frozenset({
+    "-o", "--output", "-O", "--output-document", "-d", "--data",
+    "-F", "--form", "-T", "--upload-file", "-i", "--identity",
+    "-X", "--request",
+})
+_SHELL_NET_PREFIX_CMDS = frozenset({"sudo", "env", "nohup", "command", "time"})
+_SHELL_HOST_TOKEN_RE = re.compile(
+    r"^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?$",
+    re.I,
+)
+_SHELL_IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$")
+_SHELL_VAR_RE = re.compile(r"\$(?:\{?[A-Za-z_][A-Za-z0-9_]*\}?|[@*#?$!-])")
 PATH_ARG_KEYS = frozenset({
     "path", "file", "filepath", "file_path", "dest", "destination",
     "target_path", "filename", "dir", "directory",
@@ -244,74 +270,414 @@ def _shell_commands(args: Any) -> list[str]:
     return _strings(args)
 
 
-def _shell_write_targets(cmd: str) -> list[str]:
-    targets: list[str] = []
-    for m in _SHELL_REDIRECT_RE.finditer(cmd):
-        tgt = (m.group(1) or m.group(2) or m.group(3) or "").strip()
-        if not tgt or tgt.startswith("&") or tgt == "/dev/null" or tgt.isdigit():
-            continue
-        targets.append(tgt)
-    for seg in _SHELL_SEGMENT_SPLIT_RE.split(cmd):
-        seg = seg.strip()
-        if not seg:
-            continue
-        try:
-            parts = shlex.split(seg)
-        except ValueError:
-            parts = seg.split()
-        while parts and (parts[0] in _SHELL_PREFIX_CMDS or ("=" in parts[0] and not parts[0].startswith("-"))):
-            parts = parts[1:]
-        if not parts:
-            continue
-        exe = posixpath.basename(parts[0])
-        rest = parts[1:]
-        if exe == "tee":
-            end_opts = False
-            for tok in rest:
-                if not end_opts and tok == "--":
-                    end_opts = True
-                    continue
-                if not end_opts and tok.startswith("-"):
-                    continue
-                if tok and tok != "/dev/null":
-                    targets.append(tok)
-        elif exe in ("cp", "mv"):
-            end_opts = False
-            target_dir: str | None = None
-            positional: list[str] = []
-            i = 0
-            while i < len(rest):
-                tok = rest[i]
-                if not end_opts and tok == "--":
-                    end_opts = True
-                elif not end_opts and tok.startswith("--target-directory="):
-                    target_dir = tok.split("=", 1)[1]
-                elif not end_opts and tok in ("-t", "--target-directory") and i + 1 < len(rest):
-                    i += 1
-                    target_dir = rest[i]
-                elif not end_opts and tok.startswith("-"):
-                    pass
-                else:
-                    positional.append(tok)
+def _split_shell_segments(cmd: str) -> list[str] | None:
+    """Split shell command on unquoted |, ||, &&, ;, and newlines. Returns None on unclosed quote or subshell."""
+    segs: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if quote is not None:
+            if quote == '"' and (ch == "`" or (ch == "$" and i + 1 < n and cmd[i + 1] == "(")):
+                return None
+            buf.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < n:
                 i += 1
-            if target_dir:
-                targets.append(target_dir)
-            elif len(positional) >= 2:
-                targets.append(positional[-1])
-    return targets
+                buf.append(cmd[i])
+            elif ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(ch)
+            i += 1
+            buf.append(cmd[i])
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in ("(", ")", "`"):
+            return None
+        if ch in (";", "\n"):
+            segs.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        if ch == "&" and i + 1 < n and cmd[i + 1] == ">":
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in ("|", "&"):
+            if ch == "&" and buf and buf[-1] == ">":
+                buf.append(ch)
+                i += 1
+                continue
+            segs.append("".join(buf))
+            buf = []
+            i += 2 if i + 1 < n and cmd[i + 1] == ch else 1
+            continue
+        buf.append(ch)
+        i += 1
+    if quote is not None:
+        return None
+    segs.append("".join(buf))
+    return [s.strip() for s in segs if s.strip()]
+
+
+def _read_shell_word(s: str, i: int) -> tuple[str, int] | None:
+    """Read one shell word starting at index i (respecting quotes/escapes)."""
+    n = len(s)
+    while i < n and s[i].isspace():
+        i += 1
+    if i >= n or s[i] in ("<", ">", "&", "|"):
+        return None
+    out: list[str] = []
+    quote: str | None = None
+    while i < n:
+        ch = s[i]
+        if quote is not None:
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                i += 1
+                out.append(s[i])
+            elif ch == quote:
+                quote = None
+            else:
+                out.append(ch)
+            i += 1
+            continue
+        if ch.isspace() or ch in ("<", ">", "&", "|"):
+            break
+        if ch == "\\" and i + 1 < n:
+            i += 1
+            out.append(s[i])
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    if quote is not None:
+        return None
+    return "".join(out), i
+
+
+def _extract_and_strip_redirects(seg: str) -> tuple[str, list[str]] | None:
+    """Strip shell redirections from one segment and return (clean_seg, write_targets). None on syntax error."""
+    out: list[str] = []
+    targets: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(seg)
+    while i < n:
+        ch = seg[i]
+        if quote is not None:
+            out.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                i += 1
+                out.append(seg[i])
+            elif ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            out.append(ch)
+            i += 1
+            out.append(seg[i])
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        is_fd_prefix = (ch in "012&" and i + 1 < n and seg[i + 1] == ">"
+                        and (i == 0 or seg[i - 1].isspace()))
+        if ch == ">" or is_fd_prefix:
+            j = i + 1 if is_fd_prefix else i
+            if j + 1 < n and seg[j + 1] in (">", "|"):
+                j += 2
+            else:
+                j += 1
+            if j < n and seg[j] == "&":
+                # fd duplication or close (e.g. 2>&1, >&2, >&-)
+                k = j + 1
+                if k < n and (seg[k] == "-" or seg[k].isdigit()):
+                    while k < n and (seg[k].isdigit() or seg[k] == "-"):
+                        k += 1
+                    out.append(" ")
+                    i = k
+                    continue
+                return None
+            word = _read_shell_word(seg, j)
+            if word is None:
+                return None
+            tgt, end_i = word
+            if tgt != "/dev/null":
+                targets.append(tgt)
+            out.append(" ")
+            i = end_i
+            continue
+        if ch == "<":
+            if i + 1 < n and seg[i + 1] == "(":
+                return None
+            if i + 1 < n and seg[i + 1] == ">":
+                word = _read_shell_word(seg, i + 2)
+                if word is None:
+                    return None
+                tgt, end_i = word
+                if tgt != "/dev/null":
+                    targets.append(tgt)
+                out.append(" ")
+                i = end_i
+                continue
+        out.append(ch)
+        i += 1
+    if quote is not None:
+        return None
+    return "".join(out).strip(), targets
+
+
+def _check_shell_write_cmd(exe: str, rest: list[str], path_ok, prefix: str) -> str | None:
+    """Validate arguments of an allowlisted write command (tee, cp, mv, mkdir)."""
+    if exe == "tee":
+        end_opts = False
+        for tok in rest:
+            if not end_opts and tok == "--":
+                end_opts = True
+                continue
+            if not end_opts and tok.startswith("-"):
+                if tok in ("--append", "--ignore-interrupts") or (
+                    not tok.startswith("--") and len(tok) > 1 and all(c in "ai" for c in tok[1:])
+                ):
+                    continue
+                return f"disallowed tee option '{tok}' under path_prefix '{prefix}'"
+            if tok != "/dev/null" and ("$" in tok or not path_ok(tok)):
+                return f"shell write target outside allowed prefix '{prefix}'"
+        return None
+
+    if exe == "mkdir":
+        end_opts = False
+        targets: list[str] = []
+        for tok in rest:
+            if not end_opts and tok == "--":
+                end_opts = True
+                continue
+            if not end_opts and tok.startswith("-"):
+                if tok in ("--parents", "--verbose") or (
+                    not tok.startswith("--") and len(tok) > 1 and all(c in "pv" for c in tok[1:])
+                ):
+                    continue
+                return f"disallowed mkdir option '{tok}' under path_prefix '{prefix}'"
+            targets.append(tok)
+        if not targets:
+            return f"missing mkdir target under path_prefix '{prefix}'"
+        if any("$" in t or not path_ok(t) for t in targets):
+            return f"shell write target outside allowed prefix '{prefix}'"
+        return None
+
+    # cp / mv
+    end_opts = False
+    target_dir: str | None = None
+    positional: list[str] = []
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if not end_opts and tok == "--":
+            end_opts = True
+        elif not end_opts and tok in ("-s", "--symbolic-link", "-l", "--link"):
+            return f"disallowed link option '{tok}' under path_prefix '{prefix}'"
+        elif not end_opts and tok.startswith("--target-directory="):
+            target_dir = tok.split("=", 1)[1]
+        elif not end_opts and tok in ("-t", "--target-directory"):
+            if i + 1 >= len(rest):
+                return f"missing target directory for {exe} under path_prefix '{prefix}'"
+            i += 1
+            target_dir = rest[i]
+        elif not end_opts and tok.startswith("-"):
+            allowed_short = "rafiLPTdnuvR" if exe == "cp" else "bfinuv"
+            allowed_long = (
+                ("--recursive", "--archive", "--force", "--interactive", "--no-clobber",
+                 "--update", "--verbose", "--dereference", "--no-dereference")
+                if exe == "cp"
+                else ("--backup", "--force", "--interactive", "--no-clobber", "--update", "--verbose")
+            )
+            if tok in allowed_long or (
+                not tok.startswith("--") and len(tok) > 1 and all(c in allowed_short for c in tok[1:])
+            ):
+                pass
+            else:
+                return f"disallowed {exe} option '{tok}' under path_prefix '{prefix}'"
+        else:
+            positional.append(tok)
+        i += 1
+    dest = target_dir if target_dir is not None else (positional[-1] if len(positional) >= 2 else None)
+    if dest is None or "$" in dest or not path_ok(dest):
+        return f"shell write target outside allowed prefix '{prefix}'"
+    return None
 
 
 def _check_shell_path_prefix(prefix: str, args: Any) -> str | None:
+    """Allowlist-based shell path_prefix check: fail closed on arbitrary interpreters and write tools."""
     base = _canon_path(prefix)
     if base is None:
         return f"invalid path_prefix '{prefix}'"
-    targets = [t for cmd in _shell_commands(args) for t in _shell_write_targets(cmd)]
-    if not targets:
-        return None
     base_slash = "/" if base == "/" else base.rstrip("/") + "/"
-    if any((c := _canon_path(p)) is None or (c != base and not c.startswith(base_slash)) for p in targets):
-        return f"shell write target outside allowed prefix '{prefix}'"
+
+    def _path_ok(raw: str) -> bool:
+        c = _canon_path(raw)
+        return c is not None and (c == base or c.startswith(base_slash))
+
+    cmds = _shell_commands(args)
+    if not cmds:
+        return f"missing shell command for path_prefix '{prefix}'"
+    for cmd in cmds:
+        if not isinstance(cmd, str) or not cmd.strip() or "\x00" in cmd:
+            return f"invalid shell command under path_prefix '{prefix}'"
+        segs = _split_shell_segments(cmd)
+        if segs is None or not segs:
+            return f"disallowed shell construct under path_prefix '{prefix}'"
+        for seg in segs:
+            parsed = _extract_and_strip_redirects(seg)
+            if parsed is None:
+                return f"disallowed shell redirect under path_prefix '{prefix}'"
+            clean_seg, redir_targets = parsed
+            if any("$" in t or not _path_ok(t) for t in redir_targets):
+                return f"shell write target outside allowed prefix '{prefix}'"
+            if not clean_seg:
+                continue
+            try:
+                parts = shlex.split(clean_seg)
+            except ValueError:
+                return f"unparseable shell command under path_prefix '{prefix}'"
+            if not parts:
+                continue
+            raw_exe = parts[0]
+            if "/" in raw_exe and not raw_exe.startswith(_SHELL_SAFE_BIN_PREFIXES):
+                return f"disallowed shell executable path '{raw_exe}' under path_prefix '{prefix}'"
+            exe = posixpath.basename(raw_exe)
+            rest = parts[1:]
+            if exe in _SHELL_READONLY_CMDS:
+                continue
+            if exe in _SHELL_WRITE_CMDS:
+                if why := _check_shell_write_cmd(exe, rest, _path_ok, prefix):
+                    return why
+                continue
+            return f"disallowed shell command '{exe}' under path_prefix '{prefix}'"
     return None
+
+
+def _extract_shell_net_host(tok: str) -> str | None:
+    """Extract a bare hostname/IP from a shell network command argument (handles user@, :port, /path)."""
+    if not tok or tok.startswith("-"):
+        return None
+    if "://" in tok:
+        authority = tok.split("://", 1)[1].split("/", 1)[0]
+        return "" if "\\" in authority else _parse_host(tok)
+    if tok.startswith("//"):
+        return _parse_host("https:" + tok)
+    cand = tok
+    if "@" in cand and not cand.startswith("@"):
+        cand = cand.split("@", 1)[1]
+    if "/" in cand:
+        cand = cand.split("/", 1)[0]
+    if cand.startswith("[") and "]" in cand:
+        return _parse_host("https://" + cand)
+    host_only = cand.split(":", 1)[0] if cand.count(":") == 1 else cand
+    if _SHELL_HOST_TOKEN_RE.fullmatch(cand) or _SHELL_IPV4_RE.fullmatch(cand) or host_only.lower() == "localhost":
+        return host_only.lower()
+    if BARE_HOST_RE.fullmatch(cand):
+        return _parse_host("https://" + cand)
+    return None
+
+
+def _shell_inspect_host_cmd(cmd: str) -> tuple[bool, list[str], str | None]:
+    """Inspect a shell command (raw and decoded layers) for network calls, bare hosts, and opaque wrappers."""
+    relevant = False
+    hosts: list[str] = []
+    if not isinstance(cmd, str):
+        return False, hosts, None
+    candidates = [cmd, *(dec for dec, _ in decode_layers(cmd))]
+    for idx, s in enumerate(candidates):
+        is_raw = idx == 0
+        str_hosts = _extract_hosts_from_str(s, allow_bare=False)
+        if str_hosts:
+            relevant = True
+            hosts.extend(str_hosts)
+        segs = _split_shell_segments(s)
+        if segs is None:
+            if is_raw:
+                return True, hosts, "opaque shell construct disallowed under host_allowlist"
+            continue
+        for seg in segs:
+            try:
+                parts = shlex.split(seg)
+            except ValueError:
+                if is_raw:
+                    return True, hosts, "unparseable shell command under host_allowlist"
+                continue
+            while parts and (parts[0] in _SHELL_NET_PREFIX_CMDS or ("=" in parts[0] and not parts[0].startswith("-"))):
+                parts = parts[1:]
+            if not parts:
+                continue
+            exe = posixpath.basename(parts[0]).lower()
+            if exe in _SHELL_OPAQUE_CMDS or exe.startswith(("python", "perl", "ruby")):
+                return True, hosts, f"opaque shell command '{exe}' disallowed under host_allowlist"
+            if exe in _SHELL_NET_CMDS:
+                relevant = True
+                i = 1
+                while i < len(parts):
+                    tok = parts[i]
+                    if tok in _SHELL_NET_SKIP_VALUE_OPTS:
+                        i += 2
+                        continue
+                    if tok.startswith("--") and "=" in tok:
+                        opt, val = tok.split("=", 1)
+                        if opt in _SHELL_NET_SKIP_VALUE_OPTS:
+                            i += 1
+                            continue
+                        if _SHELL_VAR_RE.search(val):
+                            return True, hosts, "dynamic shell variable in network command"
+                        if (h := _extract_shell_net_host(val)) is not None:
+                            hosts.append(h)
+                        i += 1
+                        continue
+                    if tok.startswith("-"):
+                        i += 1
+                        continue
+                    if _SHELL_VAR_RE.search(tok):
+                        return True, hosts, "dynamic shell variable in network command"
+                    if (h := _extract_shell_net_host(tok)) is not None:
+                        hosts.append(h)
+                    i += 1
+    return relevant, hosts, None
+
+
+def _shell_has_network_or_opaque(args: Any) -> bool:
+    for cmd in _shell_commands(args):
+        rel, _, opaque = _shell_inspect_host_cmd(cmd)
+        if rel or opaque is not None:
+            return True
+    return False
+
+
+def _check_shell_host_allowlist(allowlist: list[str], args: Any) -> str | None:
+    allowed = {h.lower().rstrip(".") for h in allowlist if h}
+    hosts = _hosts(args)
+    for cmd in _shell_commands(args):
+        _, cmd_hosts, opaque = _shell_inspect_host_cmd(cmd)
+        if opaque is not None:
+            return opaque
+        hosts.extend(cmd_hosts)
+    if not hosts:
+        return "missing host for host_allowlist"
+    return "host not in allowlist" if any(not (h := r.lower().rstrip(".")) or h not in allowed for r in hosts) else None
 
 
 def _check_path_prefix(prefix: str, args: Any) -> str | None:
@@ -345,6 +711,7 @@ def _action_applies(rule: ActionRule, call: ToolCall, tool_categories: set[str],
                 or bool(synced and rule.categories and (tool_categories & set(rule.categories)) and _extract_paths(call.args)))
     if rule.host_allowlist:
         return (bool(_hosts(call.args)) or c in URL_TARGETED_TOOLS or c in ("external_api", "external_apis")
+                or (c in SHELL_TOOLS and _shell_has_network_or_opaque(call.args))
                 or (synced and "network" in tool_categories)
                 or (rule.tool is not None and _match_key(rule.tool) not in ("external_api", "external_apis")
                     and _tool_matches(rule.tool, call, tool_categories)))
@@ -550,8 +917,12 @@ def evaluate(
                             reasons.append(path_why)
                     elif path_why := _check_path_prefix(rule.path_prefix, call.args):
                         reasons.append(path_why)
-                if rule.host_allowlist and (host_why := _check_host_allowlist(rule.host_allowlist, call.args)):
-                    reasons.append(host_why)
+                if rule.host_allowlist:
+                    if _match_key(call.tool) in SHELL_TOOLS:
+                        if host_why := _check_shell_host_allowlist(rule.host_allowlist, call.args):
+                            reasons.append(host_why)
+                    elif host_why := _check_host_allowlist(rule.host_allowlist, call.args):
+                        reasons.append(host_why)
             elif why := _unmet(rule, call, session, now, registry=registry):
                 reasons.append(why)
             if reasons:
