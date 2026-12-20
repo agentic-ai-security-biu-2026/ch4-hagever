@@ -244,10 +244,15 @@ def clock(text: str) -> str | None:
     return f"{h:02}:{mins:02}" if h < 24 and mins < 60 else None
 
 
+_END_PUNCT = re.compile(r"([ap]\.m\.)[.,;:!?]*$|[.,;:!?]+$", re.I)
+
+
 def _window(text: str, start: str | None, end: str | None) -> tuple[str, str] | None:
     """Raw time strings of the window: given spans, else a range phrase, else two explicit times."""
     if start and end:
-        return start, end
+        s, e = (_END_PUNCT.sub(lambda m: m.group(1) or "", x.strip()) for x in (start, end))
+        if s and e:
+            return s, e
     text = text.translate(DIGITS)
     if m := RANGE.search(text):
         return m[1], m[2]

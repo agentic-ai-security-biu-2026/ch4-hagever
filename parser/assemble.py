@@ -298,6 +298,14 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     return res.model_copy(update=update)
 
 
+def _split_custom(raw: str) -> list[str]:
+    s = raw.strip(QUOTES).strip()
+    c = re.sub(r"\s+(?:(?:or|and|nor)\s+)?(?:externally|internally|publicly|online)[.,;:!?]*$|\s+(?:or|and|nor)[.,;:!?]*$", "", re.sub(r"^(?:The\s+|ה-)", "", s), flags=re.I).strip() or s
+    parts = [p.strip() for p in re.split(r"(?:,\s*(?:or|and|nor)\s+|\s+(?:or|and|nor)\s+)", c, flags=re.I) if p.strip()]
+    from parser.rule_based import _SECRET_ASSET_RE
+    return parts if len(parts) > 1 and any(_SECRET_ASSET_RE.search(p) for p in parts) else ([c] if c else [])
+
+
 def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, float] | None = None) -> ParseResult:
     """labels/spans use the parser.schema.Record format; confidence=None means a rule-based (certain) result."""
     conf, nl = confidence or {}, text.strip()
@@ -328,8 +336,7 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
 
     if kind == "data":
         entities = list(labels.get("entity") or [])
-        customs = list(dict.fromkeys(c for raw in found.get("CUSTOM_VALUE", ())
-                                     if (s := raw.strip(QUOTES).strip()) and (c := re.sub(r"^(?:The\s+|ה-)", "", s).strip() or s)))
+        customs = list(dict.fromkeys(c for raw in found.get("CUSTOM_VALUE", ()) for c in _split_custom(raw)))
         custom = customs[0] if customs else None
         if custom and not entities:
             entities = ["OTHER"]
@@ -409,7 +416,10 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
 
     questions += list(dict.fromkeys(q for r in rules for q in _target_question(r)))
     if rules[0].allowed_hours and rules[0].assumed:
+        if hq := N.hours_question(*times, tz=rules[0].tz):
+            questions.insert(0, hq)
+        elif not unknown_tz:
+            questions.insert(0, N.hours_question("business hours", tz=rules[0].tz))
         if unknown_tz:
-            questions.insert(0, f"Unrecognized timezone '{unknown_tz}'. Specify a valid timezone (e.g. UTC, America/New_York, Asia/Jerusalem).")
-        questions.insert(0, N.hours_question(*times, tz=rules[0].tz) or N.hours_question("business hours", tz=rules[0].tz))
+            questions.insert(0, f"Unrecognized timezone '{unknown_tz}' (defaulting to {rules[0].tz}). Confirm {rules[0].tz} or specify a valid timezone (e.g. UTC, America/New_York, Asia/Jerusalem).")
     return audit_semantic_conservation(nl, _result(conf, False, questions, rules=rules))

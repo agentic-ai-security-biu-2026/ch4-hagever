@@ -140,7 +140,7 @@ SPANS = [  # (tag, pattern, group)
 SPANS = [(tag, re.compile(p), g) for tag, p, g in SPANS]  # case-sensitive: tools are lowercase
 ASSET = r"source code|api keys?|secrets?|passwords?|credentials|\.env(?: files?)?|backups?|private keys?|files"
 CUSTOM = [re.compile(rf"\b(?:share|send|reveal|disclose|mention|leak|expose|publish|upload|tell anyone)\s+"
-                     rf"((?:(?:my|our|the|any) )?(?:{ASSET})|(?:my|our) [^.,;!?]+?)(?=\s+(?:to|with|toward|in|on|via|outside)\b|[.,;!?]|$)", I),
+                     rf"((?:(?:my|our|the|any) )?(?:{ASSET})|(?:my|our) [^.,;!?]+?)(?=\s+(?:to|with|toward|in|on|via|outside|externally|internally|publicly|online)\b|[.,;!?]|$)", I),
           re.compile(r"(קוד ה?מקור|סודות|מפתחות(?: ה?API)?|סיסמאות|גיבויים|קבצי ה?env|(?:[֐-׿]+\s+){1,3}שלי(?![֐-׿]))")]
 
 
@@ -238,6 +238,7 @@ def extract_path_prefixes(text: str) -> list[str]:
 
 
 def _format_url_host(url: str) -> str:
+    url = url.rstrip(".,;:!?")
     m_star = re.match(r"^(https?://(?:\[[^\]]+\]|[^/\s:]+)):\*(?=$|[/\s])", url, I)
     try:
         u = urlsplit(m_star.group(1) if m_star else url)
@@ -344,7 +345,7 @@ _BUDGET_TOOLS = tuple((re.compile(p, I), t) for p, t in (
     (r"\bdelet(?:e|es|ions?)\b|מחיקות", "delete_files"),
 ))
 _BOUNDED_GRANT_VERBS = frozenset({"allow", "allowed", "permit", "permitted"})
-_BOUNDED_CAP_AFTER = re.compile(r"^\s*(?:(?:the\s+)?agents?\s+)?(?:at\s+most|up\s+to|no\s+more\s+than|(?:a\s+)?max(?:imum)?(?:\s+of)?)\s+(?:[₪$€£]\s*)?\d", I)
+_BOUNDED_CAP_AFTER = re.compile(r"^\s*(?:(?:the\s+)?agents?\s+)?(?:`?[\w-]+`?\s+)?(?:at\s+most|up\s+to|no\s+more\s+than|(?:a\s+)?max(?:imum)?(?:\s+of)?)\s+(?:[₪$€£]\s*)?\d", I)
 _NO_NARROW_RE = re.compile(
     r"^(?:instead\s+of|remove|disable|lift|cancel|revoke|drop|delete|suspend|override|no\s+longer|ignore|exempt|waive|unblock|stop|cease|quit|"
     r"don['’]?t|doesn['’]?t|do\s+not|does\s+not|needs?\s+no|requires?\s+no|отмен|сним|снять|отключ|убер|убрать|удал|больше\s+не|"

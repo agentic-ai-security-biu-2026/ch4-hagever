@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import secrets
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -462,6 +463,11 @@ class Enforcer:
         if vk == "tainted_warrant":
             return self._handle_warrant(call, d, rules, raw_warrant, now, "tainted session outbound approved by warrant {wid} {tag}", "tainted session warrant denied", call)
         exec_call = vdata
+        if exec_call is not call and d.outcome != "deny":
+            if not isinstance((r2 := self._evaluate_with_rules(exec_call, now, verified=True))[0], Decision):
+                return ("return", r2)
+            if r2[0].outcome == "deny" or d.outcome == "allow" or (r2[0].outcome == "escalate" and len(r2[0].matched) >= len(d.matched)):
+                d, rules = r2
         if d.outcome == "allow":
             try:
                 self._commit_allow(call, rules, now)
@@ -505,6 +511,11 @@ class Enforcer:
             vk, vdata = self._check_vault_egress(call, recheck, now, outcome="escalate_denied", call_hash_val=h, meta=meta)
             if vk in ("deny", "honeytoken_deny"):
                 return ("done", vdata) if vk == "deny" else ("ht", vdata[1])
+            if vdata is not call:
+                if not isinstance((r2 := self._evaluate_with_rules(vdata, now, verified=True))[0], Decision):
+                    return "done", (r2[0], {**r2[1], **meta})
+                if r2[0].outcome == "deny" or any(m.verdict == "deny" for m in r2[0].matched):
+                    return "done", self._policy_deny(call.model_copy(update={"tool": r2[0].tool}), now, "blocked_by_policy", f"escalation denied: {r2[0].reason}", matched=r2[0].matched, outcome="escalate_denied", call_hash_val=h, extra=meta)
             ok, val = self._consume_warrant_and_commit(call, d, rules, esc.get("warrant"), h, now, reason, "escalation denied", meta=meta)
             return ("exec", (rules, now, val[0], vdata)) if ok else ("done", val)
 
@@ -879,6 +890,8 @@ def main() -> None:
                         upstream_url=env.get("UPSTREAM_URL", ""), upstream_token=env.get("UPSTREAM_TOKEN", ""),
                         upstream_mcp_cmd=env.get("UPSTREAM_MCP_CMD", ""), upstream_mcp_url=env.get("UPSTREAM_MCP_URL", ""),
                         witness_path=env.get("ENFORCER_WITNESS_PATH") or None)
+    if srv.app.state.witness is None:
+        print("WARNING: ENFORCER_WITNESS_PATH is unset; standalone runs cannot detect full state-directory wipes.", file=sys.stderr, flush=True)
     print(f"enforcer on http://{host}:{srv.server_address[1]}", flush=True)
     try:
         srv.serve_forever()

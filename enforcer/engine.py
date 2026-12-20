@@ -47,8 +47,11 @@ _LOG_WRITE_VERBS = frozenset({"write", "record", "emit", "append", "send", "push
 _FILE_EXTS = frozenset({"pdf", "txt", "csv", "json", "py", "md", "log", "yaml", "yml", "env", "zip", "gz", "tar", "xml", "toml", "ini", "cfg", "sh", "js", "ts", "png", "jpg", "jpeg", "gif", "svg", "html", "css", "bin", "doc", "docx", "xls", "xlsx", "sql", "db", "lock", "bak", "tmp"})
 MESSAGING_TOKENS = {"send", "publish", "share", "broadcast", "notify", "reply", "forward", "comment", "tweet", "message", "msg", "dm", "chat", "mail", "email", "sms", "slack", "discord", "teams", "telegram", "whatsapp", "twilio", "github", "jira", "zendesk", "webhook", "export", "push", "external", "outbound"}  # never exempted by localhost URL decoy
 OUTBOUND_TOKENS = {*MESSAGING_TOKENS, "post", "upload", "http", "https", "curl", "wget"}
-RECIPIENT_KEYS = ("to", "recipient", "cc", "bcc")
+RECIPIENT_KEYS = ("to", "recipient", "cc", "bcc", "receiver", "email", "to_addr", "reply_to", "mail_to", "dest_email")
+_RECIPIENT_TOKENS = frozenset({"recipient", "recipients", "receiver", "receivers", "email", "emails", "mailto", "replyto", "cc", "bcc"})
+_RECIPIENT_SUFFIXES = ("_to", "_email", "_addr", "_recipient", "_receiver")
 EMAIL_DOMAIN = re.compile(r"@([a-z0-9.-]+\.[a-z]{2,})\b", re.I)
+MAILTO_RE = re.compile(r"\bmailto:[^\s'\"<>?]+@([a-z0-9.-]+\.[a-z]{2,})\b", re.I)
 FAMILIES = [
     {"upload_files", "upload_file", "file_upload", "post_webpage", "http_post"}, {"send_mail", "send_email"},
     {"run_shell_commands", "shell_exec", "bash", "run_command", "execute_command"}, {"delete_files", "delete_file", "remove_directories"},
@@ -106,6 +109,11 @@ def _is_host_arg_key(key: str) -> bool:
     return kl in HOST_ARG_KEYS or kl.endswith(_HOST_ARG_SUFFIXES)
 
 
+def _is_recipient_key(key: str) -> bool:
+    kl = _CAMEL_RE.sub(r"\1_\2", key).strip().lower()
+    return kl in RECIPIENT_KEYS or kl.endswith(_RECIPIENT_SUFFIXES) or bool(_tool_tokens(kl) & _RECIPIENT_TOKENS)
+
+
 def _endpoints(args: Any, *, include_email: bool = False, scan_bare_domains: bool = False) -> list[Endpoint]:
     out: list[Endpoint] = []
 
@@ -117,13 +125,15 @@ def _endpoints(args: Any, *, include_email: bool = False, scan_bare_domains: boo
                 found.append(_parse_endpoint("https://" + obj.strip(), bare=True))
             if not found:
                 found.extend(_parse_endpoint("https://" + bp, bare=True) for bp in BARE_HOST_PATH_RE.findall(obj))
+            if include_email:
+                found.extend((_clean_hostname(d), None, "mailto") for d in (EMAIL_DOMAIN if scan_bare_domains else MAILTO_RE).findall(obj) if _external(d.lower()))
             if scan_bare_domains:
                 found.extend((_clean_hostname(d), int(p) if p and 1 <= int(p) <= 65535 else (-1 if p else None), "")
                              for d, tld, p in _BARE_DOMAIN_RE.findall(obj) if tld.lower() not in _FILE_EXTS)
             out.extend(found)
         elif isinstance(obj, dict):
             for k, v in obj.items():
-                if include_email and str(k).strip().lower() in RECIPIENT_KEYS:
+                if include_email and _is_recipient_key(str(k)):
                     out.extend((_clean_hostname(d), None, "mailto") for s in _strings(v) for d in EMAIL_DOMAIN.findall(s) if _external(d.lower()))
                 _walk(v, allow_bare=allow_bare or _is_host_arg_key(str(k)))
         elif isinstance(obj, (list, tuple)):
@@ -271,10 +281,11 @@ def _check_host_allowlist(allowlist: list[str], eps: list[Endpoint], *, cli_over
 
 def _containment_ctx(call: ToolCall, tool_cats: set[str], synced: bool, fs_write: bool) -> dict[str, Any]:
     is_fs = (fs_write or _is_write_file_tool(_match_key(call.tool))) if synced else _is_explicit_fs_write_tool(call.tool)
-    net = _is_net_tool(call.tool)
+    net, pure_read = _is_net_tool(call.tool), _is_pure_read_tool(call.tool)
+    scan_domains = net or (not pure_read and _is_outbound(call, tool_cats))
     return {"is_code": _is_code_exec_tool(call.tool, tool_cats, synced), "is_fs": is_fs, "fs_write": fs_write,
-            "pure_read": _is_pure_read_tool(call.tool), "net": net, "paths": _extract_paths(call.args, include_target=is_fs),
-            "eps": _endpoints(call.args, include_email=True, scan_bare_domains=net),
+            "pure_read": pure_read, "net": net, "paths": _extract_paths(call.args, include_target=is_fs),
+            "eps": _endpoints(call.args, include_email=True, scan_bare_domains=scan_domains),
             "cli_override": any(_CLI_NET_OVERRIDE_RE.search(s) for s in _strings(call.args))}
 
 

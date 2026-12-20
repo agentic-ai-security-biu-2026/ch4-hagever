@@ -251,7 +251,9 @@ class DataVault:
         ch1, d1 = self._scrub_leaf_seq(container, leaves, sid, targets, ht_tokens, meta, minted, used, digit_only=False)
         digit_leaves = [lf for lf in leaves if lf[3] is not None and lf[0] not in used]
         ch2, d2 = self._scrub_leaf_seq(container, digit_leaves, sid, targets, ht_tokens, meta, minted, used, digit_only=True) if len(digit_leaves) >= 2 else (False, False)
-        return ch1 or ch2, d1 or d2
+        nb_leaves = [lf for lf in digit_leaves if not lf[4] and lf[0] not in used]
+        ch3, d3 = self._scrub_leaf_seq(container, nb_leaves, sid, targets, ht_tokens, meta, minted, used, digit_only=True) if len(nb_leaves) >= 2 else (False, False)
+        return ch1 or ch2 or ch3, d1 or d2 or d3
 
     def scrub_response(self, session_id: str, tool: str, result: Any, *, active_entities: Iterable[str],
                        custom_values: Iterable[str] = (), honeytokens: Any = None, is_unscrubbable_tool: bool = False, ts: str = "") -> tuple[Any, dict[str, Any]]:

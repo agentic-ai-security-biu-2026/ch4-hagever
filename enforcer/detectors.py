@@ -55,7 +55,7 @@ IL_ID_3X3_SEP_RE = re.compile(r"(?<![A-Za-z0-9])\d{3}([^\s\d])\d{3}\1\d{3}(?![A-
 HTML_NUM_ENT_RE = re.compile(r"&#(?:\d{2,7}|x[0-9a-fA-F]{2,6});")
 UNICODE_ESC_RE = re.compile(r"(?:\\u[0-9a-fA-F]{4}|\\x[0-9a-fA-F]{2}|\\[0-3][0-7]{2}){4,}")
 _ESC_UNIT_RE = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([0-3][0-7]{2})")
-IBAN_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ .\-/_:|]{0,2}[A-Z0-9]{4}){2,7}(?:[ .\-/_:|]{0,2}[A-Z0-9]{1,4})?(?![A-Za-z0-9])", re.I)
+IBAN_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}(?:[ .\-/_:|]{0,2}\d{2})(?:(?:[ .\-/_:|]{1,2}[A-Z0-9]{2,4}){2,15}|(?:[ .\-/_:|]{0,2}[A-Z0-9]{4}){2,7})(?:[ .\-/_:|]{0,2}[A-Z0-9]{1,4})?(?![A-Za-z0-9])", re.I)
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 IL_PHONE_RE = re.compile(r"(?<!\d)(?:\+972|0)[-\s]?(?:5\d|[23489])[-\s]?\d{3}[-\s]?\d{4}(?!\d)")
 US_PHONE_RE = re.compile(r"(?<!\d)(?:\+?1[-\s.]?)?\(?\d{3}\)?[-\s.]\d{3}[-\s.]\d{4}(?!\d)")
@@ -131,7 +131,7 @@ GZIP_MAX_BYTES, CHUNK_SIZE, CHUNK_OVERLAP, MAX_CHUNKS_PER_FIELD, MAX_ITEMS = 655
 
 def _card_ok(s: str) -> bool:
     d = re.sub(r"\D", "", s)
-    return valid_card_number(d) or valid_reversed_card_number(d)
+    return valid_card_number(d) or ("," not in s and valid_reversed_card_number(d))
 
 def _fold_secret_ok(s: str) -> bool:
     return bool(SECRET_VALUE_RE.fullmatch(re.sub(r"[\s._]+", "", s)))
@@ -314,7 +314,7 @@ def _is_opaque_binary_b64(tok: str, raw: bytes, *, compressed: bool) -> bool:
     if "/" in tok and "+" not in tok and not tok.endswith("=") and len(segs := [s for s in tok.split("/") if s]) >= 2 and all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", s) for s in segs):
         return False
     h_raw = _shannon_entropy(raw)
-    if raw.startswith(_BENIGN_MEDIA_MAGIC) and h_raw < 4.5: return False
+    if raw.startswith(_BENIGN_MEDIA_MAGIC): return False
     h_tok = _shannon_entropy(tok.encode("ascii", errors="ignore"))
     if len(tok) % 4 == 0 and any(c in "+/=" for c in tok):
         non_nul_ctrl = sum(1 for b in raw if (1 <= b < 0x20 and b not in (9, 10, 13)) or b == 0x7F) / len(raw)
