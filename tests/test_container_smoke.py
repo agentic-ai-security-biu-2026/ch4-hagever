@@ -214,6 +214,12 @@ def test_compose_yaml_security_and_clean_clone_invariants():
                 assert (ROOT / host_rel).exists(), f"{svc_name} mounts missing repo path {host_rel}"
                 assert "${SELINUX_LABEL:-}" in vol_s, f"{svc_name} bind mount {vol_s!r} missing SELINUX_LABEL"
 
+    # Healthcheck must enforce HTTP 200 AND JSON {"ok": true}
+    hc_cmd = services["police-proxy"]["healthcheck"]["test"]
+    assert hc_cmd[0] == "CMD" and hc_cmd[1] == "python" and hc_cmd[2] == "-c"
+    hc_code = hc_cmd[3]
+    assert "r.status == 200" in hc_code and "['ok'] is True" in hc_code
+
     # Optional checkpoints override mounts core, packs, lang_config.json (never dead best)
     ckpts = yaml.safe_load((ROOT / "compose.checkpoints.yaml").read_text(encoding="utf-8"))
     vols = [str(v) for v in ckpts["services"]["police-proxy"]["volumes"]]
@@ -221,6 +227,46 @@ def test_compose_yaml_security_and_clean_clone_invariants():
     assert any(v.startswith("./checkpoints/packs:") and "${SELINUX_LABEL:-}" in v for v in vols)
     assert any(v.startswith("./checkpoints/lang_config.json:") and "${SELINUX_LABEL:-}" in v for v in vols)
     assert not any("./checkpoints/best" in v for v in vols)
+
+
+def test_compose_healthcheck_rejects_unhealthy_and_503():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    hc_code = compose["services"]["police-proxy"]["healthcheck"]["test"][3]
+    responses = iter([
+        (200, {"ok": True}),
+        (200, {"ok": False}),
+        (503, {"ok": False}),
+    ])
+
+    class _H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            code, payload = next(responses)
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *args):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), _H)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        script = hc_code.replace("127.0.0.1:8095", f"127.0.0.1:{port}")
+        assert subprocess.run([sys.executable, "-c", script], check=False).returncode == 0
+        assert subprocess.run([sys.executable, "-c", script], check=False).returncode != 0
+        assert subprocess.run([sys.executable, "-c", script], check=False).returncode != 0
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
 
 
 def test_compose_smoke_script_syntax_and_makefile_target():
@@ -451,3 +497,16 @@ def test_clean_clone_compose_and_readme_metadata():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert re.search(r"Challenge\s*#?\s*4", readme, re.IGNORECASE), "README.md missing Challenge #4 header/metadata"
     assert "xlm-roberta-base" in readme, "README.md missing top-level xlm-roberta-base model disclosure"
+
+
+def test_containerfile_strips_helpers_and_demo_has_no_stale_v4_parser():
+    """Verify Containerfile strips regressions.py, sandbox.py, and testgen.py, and demo.py has no v4 parser banner."""
+    cf = (ROOT / "Containerfile").read_text(encoding="utf-8")
+    rm_match = re.search(r"^RUN\s+rm\s+-f\s+[^\n]*(?:\\\n[^\n]*)*", cf, re.M)
+    assert rm_match, "Containerfile missing RUN rm -f step for non-runtime helpers"
+    rm_block = rm_match.group(0)
+    for helper in ("regressions.py", "sandbox.py", "testgen.py"):
+        assert f"/app/enforcer/{helper}" in rm_block, f"Containerfile must strip /app/enforcer/{helper}"
+
+    demo_text = (ROOT / "demo.py").read_text(encoding="utf-8")
+    assert re.search(r"\bv4\s+parser\b", demo_text, re.IGNORECASE) is None, "demo.py contains stale 'v4 parser' banner"

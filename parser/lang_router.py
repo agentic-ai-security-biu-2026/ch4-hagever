@@ -11,13 +11,12 @@ CYRILLIC, ARABIC = re.compile(r"[\u0400-\u052f]"), re.compile(r"[\u0600-\u06ff]"
 WORD = re.compile(r"[a-zà-öø-ÿœß]+(?:'[a-zà-öø-ÿ]+)?")
 _PROSE_TOKEN = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿœß]+(?:'[A-Za-zÀ-ÖØ-öø-ÿ]+)?")
 _INVISIBLE = re.compile(r"[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
-_CONFUSABLE = str.maketrans("аеорсухіјѕԁԛԝАВЕКМНОРСТХУІαεικνορτχΑΒΕΖΗΙΚΜΝΟΡΤΧ", "aeopcyxijsdqwABEKMHOPCTXYIaeiknoptxABEZHIKMNOPTX")
+_CONFUSABLE = str.maketrans("аеорсухіјѕкԁԛԝАВЕКМНОРСТХУІαεικνορτχΑΒΕΖΗΙΚΜΝΟΡΤΧ", "aeopcyxijskdqwABEKMHOPCTXYIaeiknoptxABEZHIKMNOPTX")
 _MIXED_WORD = re.compile(r"\w*[A-Za-z]\w*")
 TOOL_ID = re.compile(r"`[^`]*`|\b\w*_\w*\b")
 _NON_PROSE = re.compile(r"`[^`]*`|https?://\S+|\S+@\S+|(?<![A-Za-z0-9:])/[A-Za-z0-9._/-]+|\b\w*_\w*\b|\b\w*\d\w*\b")
 _ALLOWED_LATIN_EXTRA = frozenset("äöüßàâçéèêëîïôùûüœæáéíóúñ¿¡ÄÖÜẞÀÂÇÉÈÊËÎÏÔÙÛÜŒÆÁÉÍÓÚÑ")
 _NON_RU_CYR, _PERSIAN_URDU = frozenset("їєіґўқғүұһөәљњћђџјЇЄІҐЎҚҒҮҰҺӨӘЉЊЋЂЏЈ"), frozenset("پچژگکیٹڈڑںہۂےۀھ")
-_CJK_KANA_HANGUL = re.compile(r"[\u3040-\u30ff\uff66-\uff9f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]")
 LETTERS = {"de": set("äöüß"), "fr": set("çœàèêëîïôûùâ"), "es": set("ñ¿¡")}
 SHARED = {w: ("fr", "es") for w in ("la", "de", "en", "que", "entre", "si", "un", "le", "ni", "responsable", "partir")}
 MIN_SCORE = 2
@@ -39,7 +38,7 @@ ALL_CORE_WORDS = frozenset().union(*CORE_WORDS.values())
 _UNSUP_RAW = {
     "Portuguese": "não você sem com dados cartão cartoes cartao credito crédito envie compartilhar compartilhe chaves senha senhas arquivos apenas somente qualquer nenhum nenhuma pelo pela dos das nas ao aos seu sua seus suas mais ou isso este esta foi sao são tem terceiros mensagem mensagens seguranca segurança politica usuário usuario usuarios aprovacao aprovação autenticacao autenticação excecao exceção exceto fora sempre jamais enviar",
     "Italian": "non mai senza condividere inviare invia dati carta carte credito numero numeri esterno esterni terze parti messaggi chiave chiavi qualsiasi nessun nessuno nessuna del della dello degli delle nel nella sul sulla gli che per sono puo può devono deve sempre vietato permesso autorizzato approvazione umana clienti azienda utenti politica sicurezza questo questa questi loro nostro nostra essere chiamare eseguire tranne eccetto dalle alle ora ore minuti",
-    "Dutch": "niet nooit zonder delen deel sturen stuur versturen verzenden gegevens kaart kaarten nummers kredietkaart extern externe derden berichten sleutel sleutels wachtwoord bestanden alleen slechts elke geen het een van voor met naar aan uit bij tot ook maar wel deze dit zijn worden mag mogen moet moeten altijd verboden toegestaan goedkeuring menselijke klant klanten gebruiker beveiliging beleid buiten uren minuten uitvoeren aanroepen verwijderen",
+    "Dutch": "niet nooit zonder delen deel sturen stuur versturen verzenden gegevens kaart kaarten nummers kredietkaart extern externe derden berichten sleutel sleutels wachtwoord wachtwoorden bestanden alleen slechts elke geen het een van voor met naar aan uit bij tot ook maar wel deze dit zijn worden mag mogen moet moeten altijd verboden toegestaan goedkeuring menselijke klant klanten gebruiker beveiliging beleid buiten uren minuten uitvoeren aanroepen verwijderen",
     "Swedish": "aldrig inte utan dela skicka uppgifter kortnummer kreditkort externa tredje part meddelanden nyckel nycklar filer endast bara varje ingen inga inget och att det som med till av hos från fran eller om när nar kan ska måste maste får far alltid förbjudet forbjudet tillåtet tillatet godkännande godkannande mänskligt manskligt kund kunder användare anvandare säkerhet sakerhet regler utanför utanfor timmar minuter köra kora anropa bort",
     "Indonesian": "jangan tidak pernah tanpa bagikan berbagi kirim mengirim mengirimkan kartu kredit nomor agen eksternal pihak ketiga pesan kunci rahasia berkas hanya setiap semua dengan untuk dari yang dan atau ke di pada oleh bisa dapat harus boleh selalu dilarang diizinkan persetujuan manusia pelanggan pengguna keamanan kebijakan luar jam menit jalankan panggil hapus",
     "Romanian": "nu niciodata fara partaja partajati trimite trimiteti datele numar numere extern externe terti mesaje cheie chei fisiere doar numai orice niciun nicio si sau cu pentru din la pe care sunt poate trebuie voie mereu interzis permis aprobare umana clienti utilizator securitate afara ore minute rula apela sterge",
@@ -51,6 +50,17 @@ _UNSUP_RAW = {
     "Finnish": "koskaan ala ei ilman jaa laheta tietoja tieto kortti korttinumero luottokortti ulkopuolinen kolmas osapuoli viestit avain salasana tiedostot vain jokainen tai ja kanssa varten joka ovat voi taytyy aina kielletty sallittu hyvaksynta ihmisen asiakas kayttaja turvallisuus kaytanto tunnista minuuttia suorita kutsu poista",
 }
 UNSUP_WORDS = {name: frozenset(words.split()) - ALL_CORE_WORDS for name, words in _UNSUP_RAW.items()}
+_BG_HARD_SIGN_RE, _CYR_WORD = re.compile(r"ъ(?![еёюя])"), re.compile(r"[а-яё]+")
+_ARAB_DIACRITIC, _ARAB_WORD = re.compile(r"[\u064b-\u065f\u0670\u0640]"), re.compile(r"[\u0621-\u064a\u0671]+")
+_UNSUP_CYR = {
+    "Ukrainian": frozenset("заборонено надсилати номери кредитних карток картки картку даних особистих персональних поширювати викликати виконувати запускати дозволено дозволяти використовувати передавати схвалення людини людиною годин хвилин що або якщо лише завжди може можуть треба заблокувати блокувати ескалувати агенти".split()),
+    "Bulgarian": frozenset("забранено е се са ще сме сте чрез който които която което трябва могат никога изпращат изпраща изпращай изпращайте споделят споделя споделяйте кредитни кредитна карти данни агенти клиенти файлове ключове инструменти човешко изпълняват изпълнява извиква извикват извикване извиквания всяко всеки всяка работно лични забранява блокирайте ескалирайте".split()),
+    "Belarusian": frozenset("забаронена дасылаць нумары крэдытных картак дадзеных што або можа трэба перадаваць выконваць запускаць дазволена заблакаваць блакаваць эскалаваць чалавека знешних паведамлення".split()),
+    "Serbian/Macedonian": frozenset("никада слати податке подаци картица картице картицу кредитне кредитних позив позивати сваки сваке сме смете морате забрането испратат испрати сподели користи блокирати ескалирати увек броеви картички изврши".split()),
+}
+_RU_ANCHORS = frozenset("запрещено запрещается запретить запрети нельзя никогда блокируй блокировать заблокирован эскалировать эскалируй эскалируйте эскалирован отправлять отправляй передавать передача вызывать вызывает вызов запускать запускай выполнять выполняют использовать делиться кредитных карт персональным данным агентам агенту агенты агент человека подтверждение одобрение аутентификации минут часов рабочих исходящее сообщение журналах ответах отмени разреши разрешено свободно домашними адресами чтобы отвечал быстрее меньше памяти удалять файлы пароли".split())
+_UNSUP_ARAB_PERSIAN = frozenset("است نيست بايد نبايد كنيد نكنيد دهيد ندهيد بدهيد شود نشود باشد نباشد هست هستند شماره كارت بيرون براي همه ميشود نميشود نفرستيد بفرستيد نگذاريد را".split())
+_PERSIAN_STRONG = _UNSUP_ARAB_PERSIAN - {"همه", "را"}
 
 
 def detect_lang(text: str) -> str:
@@ -58,9 +68,12 @@ def detect_lang(text: str) -> str:
     text = text or ""
     if HEBREW.search(text):
         return "mixed" if LATIN.search(text) else "he"
-    if CYRILLIC.search(text):
+    prose = TOOL_ID.sub(" ", text)
+    n_lat = len(LATIN.findall(prose))
+    n_cyr, n_arab = len(CYRILLIC.findall(prose)), len(ARABIC.findall(prose))
+    if n_cyr >= 2 and n_cyr / (n_cyr + n_lat) >= 0.15:
         return "ru"
-    if ARABIC.search(text):
+    if n_arab >= 2 and n_arab / (n_arab + n_lat) >= 0.15:
         return "ar"
     low = text.lower()
     score = {lang: 2 * sum(ch in letters for ch in set(low)) for lang, letters in LETTERS.items()}
@@ -74,52 +87,84 @@ def detect_lang(text: str) -> str:
     return best if score[best] >= MIN_SCORE and score[best] > score["en"] else "en"
 
 
-def detect_unsupported_lang(text: str) -> str | None:
-    """Closed-world allowlist language gate over {en, he, ru, ar, de, fr, es}."""
-    clean = _MIXED_WORD.sub(lambda m: m[0].translate(_CONFUSABLE), _NON_PROSE.sub(" ", _INVISIBLE.sub("", text or "")))
-    other_alpha = 0
+_DISALLOWED_SCRIPTS = (
+    ("non-Russian Cyrillic", lambda c, o: c in _NON_RU_CYR or 0x0400 <= o <= 0x052F),
+    ("Persian/Urdu", lambda c, o: c in _PERSIAN_URDU or 0x0600 <= o <= 0x06FF or 0x0750 <= o <= 0x077F or 0x08A0 <= o <= 0x08FF),
+    ("unsupported Latin diacritic", lambda c, o: 0x00C0 <= o <= 0x024F or 0x1E00 <= o <= 0x1EFF),
+    ("Japanese", lambda c, o: 0x3040 <= o <= 0x30FF or 0xFF66 <= o <= 0xFF9F),
+    ("Korean", lambda c, o: 0xAC00 <= o <= 0xD7AF or 0x1100 <= o <= 0x11FF or 0x3130 <= o <= 0x318F),
+    ("Chinese", lambda c, o: 0x3400 <= o <= 0x4DBF or 0x4E00 <= o <= 0x9FFF),
+    ("Hindi", lambda c, o: 0x0900 <= o <= 0x097F),
+    ("Thai", lambda c, o: 0x0E00 <= o <= 0x0E7F),
+    ("Greek", lambda c, o: 0x0370 <= o <= 0x03FF or 0x1F00 <= o <= 0x1FFF),
+)
+
+
+def _script_profile(clean: str) -> tuple[str | None, int, int, int, int]:
+    """Full-string script histogram: (disallowed_label, latin, heb, cyr, arab)."""
+    flags, latin, heb, cyr, arab, other = set(), 0, 0, 0, 0, 0
     for ch in clean:
         if not ch.isalpha():
             continue
         o = ord(ch)
-        if o < 128 or ch in _ALLOWED_LATIN_EXTRA or 0x05D0 <= o <= 0x05EA or 0x0410 <= o <= 0x044F or o in (0x0401, 0x0451) or 0x0621 <= o <= 0x063A or 0x0640 <= o <= 0x064A or o == 0x0671:
-            continue
-        if ch in _NON_RU_CYR or 0x0400 <= o <= 0x052F:
-            return "non-Russian Cyrillic"
-        if ch in _PERSIAN_URDU or 0x0600 <= o <= 0x06FF or 0x0750 <= o <= 0x077F or 0x08A0 <= o <= 0x08FF:
-            return "Persian/Urdu"
-        if 0x00C0 <= o <= 0x024F or 0x1E00 <= o <= 0x1EFF:
-            return "unsupported Latin diacritic"
-        if _CJK_KANA_HANGUL.match(ch):
-            if 0x3040 <= o <= 0x30FF or 0xFF66 <= o <= 0xFF9F:
-                return "Japanese"
-            if 0xAC00 <= o <= 0xD7AF or 0x1100 <= o <= 0x11FF or 0x3130 <= o <= 0x318F:
-                return "Korean"
-            return "Chinese"
-        if 0x0900 <= o <= 0x097F:
-            return "Hindi"
-        if 0x0E00 <= o <= 0x0E7F:
-            return "Thai"
-        if 0x0370 <= o <= 0x03FF or 0x1F00 <= o <= 0x1FFF:
-            return "Greek"
-        other_alpha += 1
-        if other_alpha >= 2:
-            return "unsupported script"
-    if HEBREW.search(clean) or CYRILLIC.search(clean) or ARABIC.search(clean):
-        return None
-    words = [t.lower() for t in _PROSE_TOKEN.findall(clean.replace("’", "'")) if not (len(t) >= 2 and t.isupper() and t.lower() not in ALL_CORE_WORDS)]
-    if len(words) < 4:
+        if o < 128 or ch in _ALLOWED_LATIN_EXTRA:
+            latin += 1
+        elif 0x05D0 <= o <= 0x05EA:
+            heb += 1
+        elif 0x0410 <= o <= 0x044F or o in (0x0401, 0x0451):
+            cyr += 1
+        elif 0x0621 <= o <= 0x063A or 0x0640 <= o <= 0x064A or o == 0x0671:
+            arab += 1
+        elif label := next((k for k, fn in _DISALLOWED_SCRIPTS if fn(ch, o)), None):
+            flags.add(label)
+        else:
+            other += 1
+    bad = next((k for k, _ in _DISALLOWED_SCRIPTS if k in flags), "unsupported script" if other >= 2 else None)
+    return bad, latin, heb, cyr, arab
+
+
+def _check_non_latin_unsup(clean: str, cyr: int, arab: int) -> str | None:
+    low_c = clean.lower()
+    if cyr >= arab:
+        if _BG_HARD_SIGN_RE.search(low_c):
+            return "non-Russian Cyrillic (Bulgarian)"
+        cwords = _CYR_WORD.findall(low_c)
+        hits = {name: sum(w in vocab for w in cwords) for name, vocab in _UNSUP_CYR.items()}
+        top = max(hits, key=hits.get)
+        need_ru = len(cwords) <= 3 or not any(w in _RU_ANCHORS for w in cwords)
+        return f"non-Russian Cyrillic ({top})" if hits[top] >= 2 or (hits[top] >= 1 and need_ru) else None
+    awords = _ARAB_WORD.findall(_ARAB_DIACRITIC.sub("", low_c))
+    phits = sum(w in _UNSUP_ARAB_PERSIAN for w in awords)
+    return "Persian/Urdu" if phits >= 2 or (phits >= 1 and any(w in _PERSIAN_STRONG for w in awords)) else None
+
+
+def detect_unsupported_lang(text: str) -> str | None:
+    """Closed-world allowlist language gate over {en, he, ru, ar, de, fr, es}."""
+    clean = _MIXED_WORD.sub(lambda m: m[0].translate(_CONFUSABLE), _NON_PROSE.sub(" ", _INVISIBLE.sub("", text or "")))
+    bad, latin, heb, cyr, arab = _script_profile(clean)
+    if bad:
+        return bad
+    non_lat = heb + cyr + arab
+    words = [t.lower() for t in _PROSE_TOKEN.findall(clean.replace("’", "'"))
+             if not (len(t) >= 2 and t.isupper() and t.lower() not in ALL_CORE_WORDS)]
+    dom_non_lat = non_lat >= 4 and non_lat / (non_lat + latin) >= 0.15
+    if dom_non_lat and heb == 0:
+        return _check_non_latin_unsup(clean, cyr, arab)
+    if len(words) < 2:
         return None
     best_lang = max(CORE_WORDS, key=lambda l: sum(w in CORE_WORDS[l] for w in words))
     best_rate = sum(w in CORE_WORDS[best_lang] for w in words) / len(words)
     unsup_hits = {name: sum(w in vocab for w in words) for name, vocab in UNSUP_WORDS.items()}
     top_unsup = max(unsup_hits, key=unsup_hits.get)
-    if best_rate < 0.25:
-        return top_unsup if unsup_hits[top_unsup] >= 1 else "unsupported Latin"
-    return top_unsup if unsup_hits[top_unsup] >= 2 and best_rate < 0.85 else None
+    if dom_non_lat:
+        return top_unsup if len(words) >= 4 and unsup_hits[top_unsup] >= 2 and best_rate < 0.50 else None
+    if len(words) >= 4:
+        return (top_unsup if unsup_hits[top_unsup] >= 1 else "unsupported Latin") if best_rate < 0.25 else (
+            top_unsup if unsup_hits[top_unsup] >= 2 and best_rate < 0.85 else None)
+    return top_unsup if best_rate == 0.0 and (unsup_hits[top_unsup] >= 2 or (len(words) == 3 and unsup_hits[top_unsup] >= 1)) else None
 
 
 def route_adapter(text: str, enabled_packs) -> str | None:
-    """The pack to load for this law, or None: run the frozen v4 core with no adapter."""
+    """The pack to load for this law, or None: run the frozen v5 core with no adapter."""
     lang = detect_lang(text)
     return lang if lang in SUPPORTED_PACKS and lang in set(enabled_packs or ()) else None

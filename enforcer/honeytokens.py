@@ -174,9 +174,7 @@ class HoneytokenRegistry:
         return [tok.metadata() for tok, _ in built]
 
     def list_metadata(self) -> list[dict[str, str]]:
-        with self._lock:
-            if self._doc is not None: self._sync()
-            return [self._tokens[k].metadata() for k in sorted(self._tokens)]
+        return [t.metadata() for t in self.snapshot_tokens()]
 
     def snapshot_tokens(self) -> list[_PlantedToken]:
         with self._lock:

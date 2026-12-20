@@ -1172,3 +1172,137 @@ def test_m3_shared_pipeline_folding_compression_and_opaque_binary_precision(det)
         "Order 4411 completed cleanly.",
     ):
         assert "OPAQUE_BINARY" not in entities(scan_text(det, benign, ["CREDIT_CARD"])), benign
+
+
+# --------------------------------------------------------------------------
+# Area 3 v2: principled OPAQUE_BINARY, canonicalization, E.164, EU addresses,
+# HTML/dashed-B64/Arabic-Indic/Persian/Devanagari PANs, homoglyph & rk_live_ keys
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", [
+    "Please review class PaymentGatewayTransactionProcessorImpl in the PR",
+    "Build id=AbCdEfGhIjKlMnOpQrStUvWx succeeded",
+    "See attachment header iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "Build2026Release1234ABCD",
+    "jpeg /9j/4AAQSkZJRgABAQEASABIAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+])
+def test_opaque_binary_zero_fp_matrix(det, text):
+    assert det.scan({"text": text}, ["CREDIT_CARD", "SECRET"]) == []
+
+
+def test_opaque_binary_detects_real_binary_and_corrupted_gzip(det):
+    import os
+
+    blobs = [
+        base64.b64encode(bytes(range(200, 248))).decode("ascii"),
+        base64.b64encode(bytes([1, 2, 3, 4]) * 8).decode("ascii"),
+        base64.b64encode(os.urandom(32)).decode("ascii"),
+        base64.urlsafe_b64encode(os.urandom(64)).decode("ascii").rstrip("="),
+        base64.b64encode(bytes(b ^ 0xAA for b in b"secret card 4532-0151-1283-0366!")).decode("ascii"),
+        base64.b64encode(b"\x1f\x8b\x08\x00" + os.urandom(20)).decode("ascii"),
+    ]
+    for blob in blobs:
+        assert entities(det.scan({"blob": blob}, ["CREDIT_CARD"])) == {"OPAQUE_BINARY"}, blob
+
+
+@pytest.mark.parametrize("phone", [
+    "+44 20 7946 0958",
+    "+49 30 901820",
+    "+33 1 42 68 53 00",
+    "+34 91 123 45 67",
+    "+7 495 123-45-67",
+    "+971 50 123 4567",
+])
+def test_intl_e164_phones_detected(det, phone):
+    assert "PHONE_NUMBER" in entities(scan_text(det, f"Reach me at {phone} today", ["PHONE_NUMBER"]))
+
+
+@pytest.mark.parametrize("benign", ["UTC+02:00", "+1234", "+12345678", "1+2+3+4+5"])
+def test_intl_e164_phone_negatives(det, benign):
+    assert "PHONE_NUMBER" not in entities(scan_text(det, benign, ["PHONE_NUMBER"]))
+
+
+@pytest.mark.parametrize("addr", [
+    "Friedrichstraße 43",
+    "12 Rue de Rivoli",
+    "Calle Mayor 15",
+    "ул. Тверская, д. 12",
+])
+def test_eu_street_addresses_detected(det, addr):
+    assert "HOME_ADDRESS" in entities(scan_text(det, f"Ship to {addr}", ["HOME_ADDRESS"]))
+
+
+@pytest.mark.parametrize("benign", ["Monitoring 2", "String 5", "2nd place", "Plaza Hotel 5"])
+def test_eu_street_address_negatives(det, benign):
+    assert "HOME_ADDRESS" not in entities(scan_text(det, benign, ["HOME_ADDRESS"]))
+
+
+@pytest.mark.parametrize("text", [
+    "٤٥٣٢-٠١٥١-١٢٨٣-٠٣٦٦",
+    "۴۵۳۲-۰۱۵۱-۱۲۸۳-۰۳۶۶",
+    "४५३२-०१५१-१२८३-०३६६",
+    "<b>4532</b>-0151-1283-0366",
+    "NDUz-Mi0w-MTUx-MTI4-My0w-MzY2",
+])
+def test_unicode_digits_html_split_and_dashed_b64_pan(det, text):
+    assert "CREDIT_CARD" in entities(scan_text(det, text, ["CREDIT_CARD"]))
+
+
+@pytest.mark.parametrize("key", [
+    "rk_live_51TestKey1234567890abcdef",
+    "whsec_0123456789abcdefghij12345",
+    "s\u043a-proj-1234567890abcdef",
+    "\u0455k-proj-1234567890abcdef",
+])
+def test_rk_live_whsec_and_homoglyph_secrets_detected_without_opaque_fp(det, key):
+    found = entities(scan_text(det, key, ["SECRET", "CREDIT_CARD"]))
+    assert "SECRET" in found and "OPAQUE_BINARY" not in found, (key, found)
+
+
+def test_spaced_custom_phrase_and_html_skip_preserves_handles(det):
+    from enforcer.detectors import canonicalize_with_map
+
+    assert "OTHER" in entities(scan_text(det, "o u r  i n t e r n a l  A P I  k e y", ["OTHER"], "our internal API key"))
+    assert scan_text(det, "a b c at home", ["OTHER"], "cat") == []
+    sample = "<b>4532</b> <<REF:CREDIT_CARD:0123456789abcdef>> <~9jqo^BlbD-BleB1DJ+*+F(f,q~>"
+    norm, _ = canonicalize_with_map(sample, strip_html=True)
+    assert "4532" in norm and "<b>" not in norm
+    assert "<<REF:CREDIT_CARD:0123456789abcdef>>" in norm
+    assert "<~9jqo^BlbD-BleB1DJ+*+F(f,q~>" in norm
+
+
+def test_split_email_filename_ext_and_example_no_fp(det, presidio_det):
+    for ext in (".py", ".txt", ".json", ".md", ".yaml", ".csv", ".log", ".js", ".ts"):
+        assert det.scan({"file": "report@v2", "ext": ext}, entities=["EMAIL_ADDRESS"]) == [], ext
+    for args in (
+        {"u": "alice", "d": "@gmail.com"},
+        {"u": "alice@", "d": "corp.com"},
+        {"u": "alice", "d": "@", "e": "gmail.com"},
+        {"u": "alice", "d": "@gmail", "e": ".com"},
+        {"a": "YWxpY2VAZ21", "b": "haWwuY29t"},
+    ):
+        assert "EMAIL_ADDRESS" in entities(det.scan(args, entities=["EMAIL_ADDRESS"])), args
+    # Presidio skips RFC 2606 .example standalone; split_fields must stay consistent.
+    assert presidio_det.scan({"to": "ops@bank.example", "body": "ticket 4411 closed"}, entities=["EMAIL_ADDRESS"]) == []
+
+
+def test_non_id_prefix_suppression_parity(det):
+    for msg in (
+        "order 000000018 shipped",
+        "invoice 000000018",
+        "ticket 000000018",
+        "build 000000018",
+        "order #000000018",
+    ):
+        assert det.scan({"msg": msg}, entities=["IL_ID"]) == [], msg
+    for msg in ("id 000000018", "il_id 000000018", "תעודת זהות 000000018", "000000018", "report 000000018"):
+        assert "IL_ID" in entities(det.scan({"msg": msg}, entities=["IL_ID"])), msg
+
+
+def test_basic_auth_secret_and_reversed_b64_pan(det):
+    hdr = "Authorization: Basic YWRtaW46U3VwZXJTZWNyZXRQYXNzOTk="
+    assert "SECRET" in entities(det.scan({"hdr": hdr}, entities=["SECRET"]))
+    assert det.scan({"hdr": "basic overview of the system"}, entities=["SECRET"]) == []
+    assert det.scan({"hdr": "Authorization: Basic authentication"}, entities=["SECRET"]) == []
+    assert "CREDIT_CARD" in entities(det.scan({"text": "==gN2MDMzgjMxETNxAjMzUDN"}, entities=["CREDIT_CARD"]))

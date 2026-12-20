@@ -166,7 +166,8 @@ def test_any_single_store_delete_or_tamper_fails_closed_and_healthz_never_lies(t
             "categories": [], "acknowledge_dropped_categories": True,
         })[0] == 200
         assert http(base, "POST", "/admin/sessions/alice/token", ADMIN, {})[0] == 200
-        hz_ok = http(base, "GET", "/healthz")[1]
+        hz_ok_code, hz_ok = http(base, "GET", "/healthz")
+        assert hz_ok_code == 200
         assert hz_ok["ok"] is True and hz_ok["laws_valid"] is True and hz_ok["state_valid"] is True and hz_ok["audit_valid"] is True
 
         target = state_dir / fname
@@ -177,8 +178,8 @@ def test_any_single_store_delete_or_tamper_fails_closed_and_healthz_never_lies(t
             raw[len(raw) // 2] ^= 0x01
             target.write_bytes(bytes(raw))
 
-        hz = http(base, "GET", "/healthz")[1]
-        assert hz["ok"] is False
+        hz_code, hz = http(base, "GET", "/healthz")
+        assert hz_code == 503 and hz["ok"] is False
         if fname == "laws.json":
             assert hz["laws_valid"] is False
         else:
@@ -199,16 +200,16 @@ def test_external_witness_catches_tail_truncation_and_full_state_wipe(tmp_path):
         assert http(base, "POST", "/tools/call", AGENT, {"tool": "send_email", "args": {"body": "clean"}})[0] == 200
         assert http(base, "POST", "/tools/call", AGENT, {"tool": "send_email", "args": {"body": CARD}})[0] == 403
         assert witness_path.is_file()
-        hz = http(base, "GET", "/healthz")[1]
-        assert hz["ok"] is True and hz["witness_configured"] is True and hz["witness_valid"] is True
+        hz_code, hz = http(base, "GET", "/healthz")
+        assert hz_code == 200 and hz["ok"] is True and hz["witness_configured"] is True and hz["witness_valid"] is True
 
         # 1. Tail truncation of audit.jsonl (remaining prefix still has valid hash chain!)
         audit_path = state_dir / "audit.jsonl"
         lines = audit_path.read_text(encoding="utf-8").splitlines()
         audit_path.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
 
-        hz_trunc = http(base, "GET", "/healthz")[1]
-        assert hz_trunc["ok"] is False and hz_trunc["witness_valid"] is False
+        hz_trunc_code, hz_trunc = http(base, "GET", "/healthz")
+        assert hz_trunc_code == 503 and hz_trunc["ok"] is False and hz_trunc["witness_valid"] is False
         code_t, body_t = http(base, "POST", "/tools/call", AGENT, {"tool": "send_email", "args": {"body": "clean"}})
         assert code_t == 403 and body_t["error"] == "audit_wiped"
     finally:
@@ -222,10 +223,52 @@ def test_external_witness_catches_tail_truncation_and_full_state_wipe(tmp_path):
 
     srv2, base2, up2, _ = _spawn(state_dir, witness_path=witness_path)
     try:
-        hz_wipe = http(base2, "GET", "/healthz")[1]
-        assert hz_wipe["ok"] is False and hz_wipe["witness_valid"] is False
+        hz_wipe_code, hz_wipe = http(base2, "GET", "/healthz")
+        assert hz_wipe_code == 503 and hz_wipe["ok"] is False and hz_wipe["witness_valid"] is False
         code_w, body_w = http(base2, "POST", "/tools/call", AGENT, {"tool": "send_email", "args": {"body": "clean"}})
         assert code_w == 403 and body_w["error"] == "audit_wiped" and up2.calls == []
+    finally:
+        _stop(srv2, up2)
+
+
+def test_healthz_returns_503_on_tamper_truncation_and_wipe(tmp_path):
+    state_dir = tmp_path / "state"
+    witness_path = tmp_path / "witness" / "head.json"
+    srv, base, up, _ = _spawn(state_dir, witness_path=witness_path)
+    try:
+        _enact_direct(srv, [DataRule(nl="no cards", lang="en", entities=["CREDIT_CARD"])])
+        assert http(base, "POST", "/tools/call", AGENT, {"tool": "send_email", "args": {"body": "clean"}})[0] == 200
+        code_ok, hz_ok = http(base, "GET", "/healthz")
+        assert code_ok == 200 and hz_ok["ok"] is True
+
+        # 1. Single-file tamper (laws.json) -> HTTP 503, then restore
+        laws_path = state_dir / "laws.json"
+        laws_orig = laws_path.read_bytes()
+        tampered = bytearray(laws_orig)
+        tampered[len(tampered) // 2] ^= 0x01
+        laws_path.write_bytes(bytes(tampered))
+        c_tamp, hz_tamp = http(base, "GET", "/healthz")
+        assert c_tamp == 503 and hz_tamp["ok"] is False and hz_tamp["laws_valid"] is False
+        laws_path.write_bytes(laws_orig)
+        assert http(base, "GET", "/healthz")[0] == 200
+
+        # 2. Audit tail truncation -> HTTP 503 (WitnessHead catches it even though prefix chain is valid)
+        audit_path = state_dir / "audit.jsonl"
+        lines = audit_path.read_text(encoding="utf-8").splitlines()
+        audit_path.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
+        c_trunc, hz_trunc = http(base, "GET", "/healthz")
+        assert c_trunc == 503 and hz_trunc["ok"] is False and hz_trunc["witness_valid"] is False
+    finally:
+        _stop(srv, up)
+
+    # 3. Full STATE_DIR wipe with WitnessHead intact outside STATE_DIR -> HTTP 503
+    for p in list(state_dir.iterdir()):
+        if p.is_file():
+            p.unlink()
+    srv2, base2, up2, _ = _spawn(state_dir, witness_path=witness_path)
+    try:
+        c_wipe, hz_wipe = http(base2, "GET", "/healthz")
+        assert c_wipe == 503 and hz_wipe["ok"] is False and hz_wipe["witness_valid"] is False
     finally:
         _stop(srv2, up2)
 

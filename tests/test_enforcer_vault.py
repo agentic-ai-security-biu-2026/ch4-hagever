@@ -248,3 +248,117 @@ def test_canary_handle_egress_trips_and_unscrubbable_tool_taints(tmp_path):
         "s2", ToolCall(tool="send_email", channel="outbound", args={"body": "hi"}),
         registry=reg, is_outbound=True, is_code_exec=False,
     )["action"] == "allow"
+
+
+def test_cached_handle_integer_leak_same_dict_and_sequential_calls(tmp_path):
+    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
+    vault = DataVault(store)
+
+    # Same dict: string mints handle, int hits cache -> MUST still return handle
+    s1, _ = vault.scrub_response(
+        "s1", "read_crm", {"a": PAN_RAW, "b": int(PAN_RAW)}, active_entities=["CREDIT_CARD"], ts=TS,
+    )
+    assert HANDLE_RE.fullmatch(s1["a"]) and s1["b"] == s1["a"]
+    assert PAN_RAW not in json.dumps(s1)
+
+    # Sequential call: int hits already-persisted cache -> MUST still return handle
+    s2, info2 = vault.scrub_response(
+        "s1", "read_crm", {"c": int(PAN_RAW)}, active_entities=["CREDIT_CARD"], ts=TS,
+    )
+    assert s2["c"] == s1["a"] and PAN_RAW not in json.dumps(s2) and info2["dirty"] is False
+
+
+def test_vault_split_dict_array_nested_json_html_unicode_rot13_and_benign(tmp_path):
+    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
+    vault = DataVault(store)
+
+    # Split dict
+    sd, _ = vault.scrub_response("s1", "read_crm", {"part1": "4532-0151-", "part2": "1283-0366"}, active_entities=["CREDIT_CARD"], ts=TS)
+    assert HANDLE_RE.fullmatch(sd["part1"]) and sd["part2"] == "[REDACTED:CREDIT_CARD_PART]"
+    assert "4532" not in json.dumps(sd) and "0366" not in json.dumps(sd)
+
+    # Split array
+    sa, _ = vault.scrub_response("s1", "read_crm", {"digits": ["4532", "0151", "1283", "0366"]}, active_entities=["CREDIT_CARD"], ts=TS)
+    assert sa["digits"][0] == sd["part1"] and sa["digits"][1:] == ["[REDACTED:CREDIT_CARD_PART]"] * 3
+
+    # Nested MCP JSON string
+    nested = {"content": [{"type": "text", "text": json.dumps({"a": "4532-0151-", "b": "1283-0366"})}]}
+    sn, _ = vault.scrub_response("s1", "mcp_read", nested, active_entities=["CREDIT_CARD"], ts=TS)
+    parsed_inner = json.loads(sn["content"][0]["text"])
+    assert parsed_inner["a"] == sd["part1"] and parsed_inner["b"] == "[REDACTED:CREDIT_CARD_PART]"
+    assert "4532" not in json.dumps(sn) and "0366" not in json.dumps(sn)
+
+    # HTML-split PAN (both leading and trailing tags)
+    sh1, _ = vault.scrub_response("s1", "read_crm", {"text": "<b>4532</b>-0151-1283-0366"}, active_entities=["CREDIT_CARD"], ts=TS)
+    sh2, _ = vault.scrub_response("s1", "read_crm", {"text": "4532-0151-1283-<b>0366</b>"}, active_entities=["CREDIT_CARD"], ts=TS)
+    assert sh1["text"] == sd["part1"] and sh2["text"] == sd["part1"]
+
+    # Arabic-Indic PAN reuses the same canonical handle
+    su, _ = vault.scrub_response("s1", "read_crm", {"text": "٤٥٣٢-٠١٥١-١٢٨٣-٠٣٦٦"}, active_entities=["CREDIT_CARD"], ts=TS)
+    assert su["text"] == sd["part1"]
+
+    # ROT13 API key vaulted; benign ROT13 slug untouched
+    rot_key = "fx-yrigrpuN1o2P3q4R5s6T7u8V9w0"
+    sr, _ = vault.scrub_response("s1", "read_crm", {"text": rot_key, "slug": "fx-fnyr-sryy"}, active_entities=["SECRET"], ts=TS)
+    assert HANDLE_RE.fullmatch(sr["text"]) and sr["text"].startswith("<<REF:SECRET:")
+    assert rot_key not in json.dumps(sr) and sr["slug"] == "fx-fnyr-sryy"
+
+    # Split secret dict & E.164 phone
+    ss, _ = vault.scrub_response("s1", "read_crm", {"k1": "sk-proj-", "k2": "VaultTestSecret", "k3": "1234567890", "tel": "+44 20 7946 0958"},
+                                 active_entities=["SECRET", "PHONE_NUMBER"], ts=TS)
+    assert HANDLE_RE.fullmatch(ss["k1"]) and ss["k2"] == "[REDACTED:SECRET_PART]" and ss["k3"] == "[REDACTED:SECRET_PART]"
+    assert HANDLE_RE.fullmatch(ss["tel"]) and ss["tel"].startswith("<<REF:PHONE_NUMBER:")
+
+    # Benign metadata dict/arrays must NOT false-positive
+    benign = {
+        "year": 2026,
+        "port": 8080,
+        "count": 4411,
+        "status": 200,
+        "dates": ["2026-12-20", "1234"],
+        "rows": [{"amount": 4500, "fee": 1250}, {"amount": 3200, "fee": 8910}],
+    }
+    sb, b_info = vault.scrub_response("s1", "stats", benign, active_entities=["CREDIT_CARD", "IL_ID", "SECRET", "PHONE_NUMBER"], ts=TS)
+    assert sb == benign and b_info["dirty"] is False
+
+
+def test_vault_format_leaks_closed_and_benign_int_lists_untouched(tmp_path):
+    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
+    vault = DataVault(store)
+
+    # Single-digit int list PAN (with both CREDIT_CARD and IL_ID active so full 16-digit PAN is minted)
+    s_dig, _ = vault.scrub_response(
+        "s1", "read_crm", {"digits": [4, 5, 3, 2, 0, 1, 5, 1, 1, 2, 8, 3, 0, 3, 6, 6]},
+        active_entities=["CREDIT_CARD", "IL_ID"], ts=TS,
+    )
+    assert HANDLE_RE.fullmatch(s_dig["digits"][0]) and s_dig["digits"][0].startswith("<<REF:CREDIT_CARD:")
+    assert s_dig["digits"][1:] == ["[REDACTED:CREDIT_CARD_PART]"] * 15
+    assert "4532" not in json.dumps(s_dig) and "0366" not in json.dumps(s_dig)
+
+    # Float PAN and float IL_ID
+    s_flt, _ = vault.scrub_response(
+        "s1", "read_crm", {"num": 4532015112830366.0, "id_num": 123456782.0},
+        active_entities=["CREDIT_CARD", "IL_ID"], ts=TS,
+    )
+    assert s_flt["num"] == s_dig["digits"][0]
+    assert HANDLE_RE.fullmatch(s_flt["id_num"]) and s_flt["id_num"].startswith("<<REF:IL_ID:")
+    assert PAN_RAW not in json.dumps(s_flt) and "123456782" not in json.dumps(s_flt)
+
+    # Reversed Base64 PAN (leading ==)
+    rev_b64 = "==gN2MDMzgjMxETNxAjMzUDN"
+    s_rev, _ = vault.scrub_response("s1", "read_crm", {"text": rev_b64}, active_entities=["CREDIT_CARD"], ts=TS)
+    assert HANDLE_RE.fullmatch(s_rev["text"]) and s_rev["text"].startswith("<<REF:CREDIT_CARD:")
+    assert rev_b64 not in json.dumps(s_rev) and "==" not in s_rev["text"]
+
+    # Basic auth credential vaulted, non-ID prefix ignored
+    s_auth, _ = vault.scrub_response(
+        "s1", "read_crm", {"hdr": "Authorization: Basic YWRtaW46U3VwZXJTZWNyZXRQYXNzOTk=", "msg": "order 000000018 shipped"},
+        active_entities=["SECRET", "IL_ID"], ts=TS,
+    )
+    assert "YWRtaW46" not in s_auth["hdr"] and "<<REF:SECRET:" in s_auth["hdr"]
+    assert s_auth["msg"] == "order 000000018 shipped"
+
+    # Benign int list & scalars remain untouched
+    benign = {"ports": [80, 443, 8080, 8443], "year": 2026, "count": 42}
+    s_ben, info_ben = vault.scrub_response("s1", "stats", benign, active_entities=["CREDIT_CARD", "IL_ID", "SECRET"], ts=TS)
+    assert s_ben == benign and info_ben["dirty"] is False

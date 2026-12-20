@@ -6,12 +6,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from enforcer.detectors import Detector
 from enforcer.engine import evaluate
 from enforcer.mcp_plugin import mcp_servers_config
 from enforcer.registry import ToolRegistry
 from enforcer.testgen import generate_pytest
 from enforcer.types import SessionState, ToolCall
-from parser.schema import ActionRule
+from parser.schema import ActionRule, DataRule
+from tests._enforcer_kit import CARD
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=ZoneInfo("Asia/Jerusalem"))
 
@@ -260,3 +262,55 @@ def test_testgen_generates_path_prefixes_and_port_allowlist_proofs(tmp_path):
                           cwd=repo, env={**os.environ, "PYTHONPATH": str(repo)},
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stdout[-2000:]
+
+
+# --- 6. file:// URI containment across all argument keys ---
+
+@pytest.mark.parametrize("args,expected", [
+    ({"path": "/workspace/out/ok.txt", "target_location": "file:///etc/passwd"}, "deny"),
+    ({"path": "/workspace/out/ok.txt", "target_location": "file:///workspace/out/%2e%2e/etc/passwd"}, "deny"),
+    ({"path": "/workspace/out/ok.txt", "target_location": "file://evil.example/etc/passwd"}, "deny"),
+    ({"path": "/workspace/out/ok.txt", "target_location": "file://127.0.0.1/etc/passwd"}, "deny"),
+    ({"path": "/workspace/out/ok.txt", "note": "copy to FILE:///etc/shadow"}, "deny"),
+    ({"path": "file:///etc/passwd"}, "deny"),
+    ({"path": "/workspace/out/ok.txt", "target_location": "file:///workspace/out/copy.txt"}, "allow"),
+    ({"path": "/workspace/out/ok.txt", "target_location": "file://localhost/workspace/out/copy.txt"}, "allow"),
+    ({"path": "file:///workspace/out/copy.txt"}, "allow"),
+])
+def test_file_uri_containment_across_all_arg_keys(args, expected):
+    assert _eval("write_file", args, _path_rule()) == expected, (args, expected)
+
+
+# --- 7. Broadened scope="logs" matching ---
+
+@pytest.mark.parametrize("tool,expected", [
+    ("record_event", "deny"),
+    ("audit_write", "deny"),
+    ("emit_telemetry", "deny"),
+    ("journal_write", "deny"),
+    ("write_log", "deny"),
+    ("syslog_send", "deny"),
+    ("emit_trace", "deny"),
+    ("push_metric", "deny"),
+    ("read_calendar_events", "allow"),
+    ("list_events", "allow"),
+    ("send_email", "allow"),
+])
+def test_scope_logs_matches_log_and_event_writers_only(tool, expected):
+    rules = [DataRule(nl="Never log credit cards", lang="en", entities=["CREDIT_CARD"], scope="logs")]
+    det = Detector(use_presidio=False)
+    res = evaluate(ToolCall(tool=tool, args={"payload": f"card {CARD}"}), rules, SessionState(), det, NOW)
+    assert res.outcome == expected, (tool, res)
+    benign = evaluate(ToolCall(tool="record_event", args={"payload": "user signed in"}), rules, SessionState(), det, NOW)
+    assert benign.outcome == "allow"
+
+
+# --- 8. Empty host_allowlist=[] (GOLD-EN-08) fails closed on email, HTTP, and shell ---
+
+def test_empty_host_allowlist_denies_email_http_shell_allows_internal_reads():
+    rules = [ActionRule(nl="Egress only to allowlisted hosts", lang="en", tool="external_apis", host_allowlist=[])]
+    assert _eval("send_mail", {"to": "bob@evil.example", "body": "hi"}, rules) == "deny"
+    assert _eval("http_get", {"url": "https://evil.example/v1"}, rules) == "deny"
+    assert _eval("shell_exec", {"cmd": "id"}, rules) == "deny"
+    assert _eval("read_calendar", {}, rules) == "allow"
+    assert _eval("read_file", {"path": "/etc/passwd"}, rules) == "allow"

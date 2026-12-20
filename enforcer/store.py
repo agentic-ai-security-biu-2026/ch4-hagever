@@ -56,6 +56,14 @@ def _is_hex64(val: object) -> bool:
     return isinstance(val, str) and len(val) == 64 and all(c in "0123456789abcdef" for c in val)
 
 
+def _ok(fn: Callable[[], Any]) -> bool:
+    try:
+        fn()
+        return True
+    except TamperError:
+        return False
+
+
 class SignedDocument:
     """Canonical JSON + domain-separated HMAC-SHA256 store with stat-cache & post-load deletion detection."""
 
@@ -90,8 +98,7 @@ class SignedDocument:
             return None
         except OSError as e:
             raise TamperError(f"unreadable {self._label} file: {type(e).__name__}") from None
-        sig = _stat_sig(st)
-        if sig == self._cache_sig and self._cache_payload is not None:
+        if (sig := _stat_sig(st)) == self._cache_sig and self._cache_payload is not None:
             return self._cache_payload
         try:
             raw = self.path.read_text(encoding="utf-8")
@@ -102,11 +109,9 @@ class SignedDocument:
             self._fail(f"invalid {self._label} envelope")
         payload = {k: v for k, v in doc.items() if k not in ("version", "hmac_sha256")}
         mac, expected = doc["hmac_sha256"], self._sign(self._version, payload)
-        if hmac.compare_digest(mac, expected):
-            matched = expected
-        elif self._legacy_domain is not None and hmac.compare_digest(mac, (legacy := self._sign(self._version, payload, self._legacy_domain))):
-            matched = legacy
-        else:
+        legacy = self._sign(self._version, payload, self._legacy_domain) if self._legacy_domain is not None else ""
+        matched = expected if hmac.compare_digest(mac, expected) else (legacy if legacy and hmac.compare_digest(mac, legacy) else None)
+        if matched is None:
             self._fail(f"bad {self._label} signature")
         if raw != self._render(payload, sig=matched):
             self._fail(f"non-canonical {self._label} file")
@@ -127,11 +132,7 @@ class SignedDocument:
         return "" if self.load() is None else self._cache_hmac
 
     def verify(self) -> bool:
-        try:
-            self.load()
-            return True
-        except TamperError:
-            return False
+        return _ok(self.load)
 
 
 class LawStore:
@@ -160,41 +161,24 @@ class LawStore:
 
     def append(self, new_rules: list[Rule]) -> list[Rule]:
         with self._lock:
-            rules = self.load()
-            used, added = {r.id for r in rules}, []
+            rules, used, added = (existing := self.load()), {r.id for r in existing}, []
             for r in new_rules:
                 if r.id == "auto":
-                    n = len(used) + 1
-                    while f"L-{n:03d}" in used:
-                        n += 1
+                    n = next(i for i in range(len(used) + 1, len(used) + len(new_rules) + 2) if f"L-{i:03d}" not in used)
                     r = r.model_copy(update={"id": f"L-{n:03d}"})
                 if r.id in used:
                     raise ValueError(f"duplicate law id {r.id}")
                 used.add(r.id)
                 added.append(r)
-            merged = rules + added
-            mac = self._doc.save({"rules": _RULES.dump_python(merged, mode="json")})
+            mac = self._doc.save({"rules": _RULES.dump_python(merged := rules + added, mode="json")})
             self._rules_cache = (mac, merged)
             return added
 
-    def _sign(self, version: int, rules: list[dict]) -> str:
-        return self._doc._sign(version, {"rules": rules})
-
-    def _sign_legacy(self, version: int, rules: list[dict]) -> str:
-        return self._doc._sign(version, {"rules": rules}, b"")
-
-    def _render(self, rules: list, *, sig: str | None = None) -> str:
-        return self._doc._render({"rules": _RULES.dump_python(rules, mode="json")}, sig=sig)
-
-    def current_hmac(self) -> str:
-        return self._doc.current_hmac()
-
-    def verify(self) -> bool:
-        try:
-            self.load()
-            return True
-        except TamperError:
-            return False
+    def _sign(self, version: int, rules: list[dict]) -> str: return self._doc._sign(version, {"rules": rules})
+    def _sign_legacy(self, version: int, rules: list[dict]) -> str: return self._doc._sign(version, {"rules": rules}, b"")
+    def _render(self, rules: list, *, sig: str | None = None) -> str: return self._doc._render({"rules": _RULES.dump_python(rules, mode="json")}, sig=sig)
+    def current_hmac(self) -> str: return self._doc.current_hmac()
+    def verify(self) -> bool: return _ok(self.load)
 
 
 class RuntimeStateStore:
@@ -223,11 +207,7 @@ class RuntimeStateStore:
         return self._doc.current_hmac()
 
     def verify(self) -> bool:
-        try:
-            self.read()
-            return True
-        except TamperError:
-            return False
+        return _ok(self.read)
 
 
 class WitnessHead:
@@ -272,6 +252,13 @@ class AuditLog:
         self._cache_hashes, self._cache_compromised = [], set()
         self._cache_law_anchor = self._cache_registry_anchor = self._cache_state_root = None
 
+    def _bad(self, sig=None) -> bool:
+        self._cache_sig, self._cache_valid = sig, False
+        return False
+
+    def _read_lines(self) -> list[AuditEntry]:
+        return [AuditEntry.model_validate_json(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+
     def _refresh_unlocked(self) -> bool:
         try:
             st = os.stat(self.path)
@@ -279,26 +266,20 @@ class AuditLog:
             self._reset_empty()
             return True
         except OSError:
-            self._cache_sig, self._cache_valid = None, False
-            return False
-        sig = _stat_sig(st)
-        if sig == self._cache_sig:
+            return self._bad()
+        if (sig := _stat_sig(st)) == self._cache_sig:
             return self._cache_valid
         try:
-            entries = [AuditEntry.model_validate_json(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+            entries = self._read_lines()
         except (OSError, UnicodeDecodeError, ValidationError):
-            self._cache_sig, self._cache_valid = sig, False
-            return False
+            return self._bad(sig)
         self._reset_empty()
         prev = GENESIS
         for seq, e in enumerate(entries, 1):
             body = e.model_dump(mode="json", exclude={"entry_hash", "entry_hmac"}, exclude_none=True)
-            if e.seq != seq or e.prev_hash != prev or e.entry_hash != _entry_hash(prev, body):
-                self._cache_sig, self._cache_valid = sig, False
-                return False
-            if self._key and (not e.entry_hmac or not hmac.compare_digest(e.entry_hmac, _entry_hmac(self._key, e.entry_hash))):
-                self._cache_sig, self._cache_valid = sig, False
-                return False
+            if (e.seq != seq or e.prev_hash != prev or e.entry_hash != _entry_hash(prev, body)
+                    or (self._key and (not e.entry_hmac or not hmac.compare_digest(e.entry_hmac, _entry_hmac(self._key, e.entry_hash))))):
+                return self._bad(sig)
             prev = e.entry_hash
             self._apply_entry_unlocked(e)
         self._cache_sig, self._cache_valid, self._cache_seq, self._cache_tail_hash = sig, True, len(entries), prev
@@ -328,7 +309,7 @@ class AuditLog:
         if not self.path.exists():
             return []
         try:
-            return [AuditEntry.model_validate_json(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+            return self._read_lines()
         except (OSError, UnicodeDecodeError, ValidationError) as e:
             raise TamperError(f"unreadable audit log: {type(e).__name__}") from None
 
@@ -336,11 +317,12 @@ class AuditLog:
         with self._lock:
             return self._refresh_unlocked()
 
-    def seq(self) -> int:
-        return int(self._verified("_cache_seq"))
-
-    def tail_hash(self) -> str:
-        return str(self._verified("_cache_tail_hash"))
+    def seq(self) -> int: return int(self._verified("_cache_seq"))
+    def tail_hash(self) -> str: return str(self._verified("_cache_tail_hash"))
+    def latest_law_anchor(self) -> tuple[int, str] | None: return self._verified("_cache_law_anchor")
+    def latest_registry_anchor(self) -> tuple[int, str] | None: return self._verified("_cache_registry_anchor")
+    def latest_state_root(self) -> str | None: return self._verified("_cache_state_root")
+    def compromised_sessions(self) -> frozenset[str]: return self._verified("_cache_compromised")
 
     def entry_hash_at(self, seq: int) -> str | None:
         if seq <= 0:
@@ -348,43 +330,26 @@ class AuditLog:
         hashes = self._verified("_cache_hashes")
         return hashes[seq - 1] if seq <= len(hashes) else None
 
-    def latest_law_anchor(self) -> tuple[int, str] | None:
-        return self._verified("_cache_law_anchor")
-
-    def latest_registry_anchor(self) -> tuple[int, str] | None:
-        return self._verified("_cache_registry_anchor")
-
-    def latest_state_root(self) -> str | None:
-        return self._verified("_cache_state_root")
-
-    def compromised_sessions(self) -> frozenset[str]:
-        return self._verified("_cache_compromised")
+    def _event(self, outcome: str, tool: str, session_id: str, reason: str, ts: str, state_root: str | None = None, **extra: Any) -> AuditEntry:
+        return self._write({"ts": ts, "tool": tool, "session_id": session_id, "outcome": outcome, "reason": reason, "state_root": state_root, **extra})
 
     def append_law_anchor(self, laws_count: int, laws_hmac: str, reason: str, ts: str, *, state_root: str | None = None) -> AuditEntry:
-        return self._write({"ts": ts, "tool": "__admin__", "session_id": "__admin__", "outcome": "law_change",
-                            "reason": reason, "laws_count": laws_count, "laws_hmac": laws_hmac, "state_root": state_root})
+        return self._event("law_change", "__admin__", "__admin__", reason, ts, state_root, laws_count=laws_count, laws_hmac=laws_hmac)
 
     def append_tool_event(self, outcome: str, tool: str, reason: str, ts: str, registry_count: int | None = None,
                           registry_hmac: str | None = None, *, state_root: str | None = None) -> AuditEntry:
-        return self._write({"ts": ts, "tool": tool, "session_id": "__admin__", "outcome": outcome, "reason": reason,
-                            "registry_count": registry_count, "registry_hmac": registry_hmac, "state_root": state_root})
+        return self._event(outcome, tool, "__admin__", reason, ts, state_root, registry_count=registry_count, registry_hmac=registry_hmac)
 
     def append_admin_event(self, outcome: str, session_id: str, reason: str, ts: str, *, tool: str = "__admin__",
                            warrant_id: str | None = None, call_hash: str | None = None, state_root: str | None = None) -> AuditEntry:
-        return self._write({"ts": ts, "tool": tool, "session_id": session_id, "outcome": outcome, "reason": reason,
-                            "warrant_id": warrant_id, "call_hash": call_hash, "state_root": state_root})
+        return self._event(outcome, tool, session_id, reason, ts, state_root, warrant_id=warrant_id, call_hash=call_hash)
 
     def append(self, decision: Decision, outcome_override: str | None = None, call_hash: str | None = None,
                warrant_id: str | None = None, *, state_root: str | None = None) -> AuditEntry:
-        return self._write({
-            "call_hash": call_hash, "warrant_id": warrant_id, "state_root": state_root,
-            "ts": decision.evaluated_at, "tool": decision.tool, "session_id": decision.session_id,
-            "outcome": outcome_override or decision.outcome,
-            "matched_law_ids": [m.law_id for m in decision.matched],
-            "matched_nl": [m.nl for m in decision.matched],
-            "detected_entities": sorted({f.entity for m in decision.matched for f in m.findings}),
-            "reason": decision.reason,
-        })
+        return self._event(outcome_override or decision.outcome, decision.tool, decision.session_id, decision.reason, decision.evaluated_at,
+                           state_root, call_hash=call_hash, warrant_id=warrant_id,
+                           matched_law_ids=[m.law_id for m in decision.matched], matched_nl=[m.nl for m in decision.matched],
+                           detected_entities=sorted({f.entity for m in decision.matched for f in m.findings}))
 
     def _write(self, fields: dict) -> AuditEntry:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -420,16 +385,14 @@ class _TxLock:
 
     def __enter__(self) -> None:
         self._rlock.acquire()
-        depth = getattr(self._local, "depth", 0)
-        if depth == 0:
+        if (depth := getattr(self._local, "depth", 0)) == 0:
             fh = None
             if fcntl is not None and self._path.parent.exists():
                 try:
                     fh = open(self._path, "a+", encoding="utf-8")
                     fcntl.flock(fh, fcntl.LOCK_EX)
                 except OSError:
-                    if fh is not None:
-                        fh.close()
+                    fh and fh.close()
                     fh = None
             self._local.fh = fh
         self._local.depth = depth + 1
@@ -474,13 +437,12 @@ class StateManager:
 
         if not hmac_key:
             raise ValueError("empty HMAC key")
-        self.state_dir, self.hmac_key = Path(state_dir), hmac_key
-        self.tx_lock = _TxLock(self.state_dir / ".state.lock")
+        self.state_dir, self.hmac_key, self.tx_lock = Path(state_dir), hmac_key, _TxLock(Path(state_dir) / ".state.lock")
         self.laws = LawStore(self.state_dir / "laws.json", hmac_key)
         self.registry = ToolRegistry(self.state_dir / "registry.json", hmac_key)
         self.runtime = RuntimeStateStore(self.state_dir / "runtime_state.json", hmac_key)
         self.audit = AuditLog(self.state_dir / "audit.jsonl", hmac_key=hmac_key)
-        wp = str(witness_path).strip() if witness_path is not None else ""
+        wp = str(witness_path or "").strip()
         self.witness = WitnessHead(Path(wp), hmac_key) if wp else None
         ht_path = self.state_dir / "honeytokens.json"
         if honeytokens is not None:
@@ -515,70 +477,58 @@ class StateManager:
                 self.witness.advance(entry.seq, entry.entry_hash, root)
             return entry
 
+    def _check_anchored(self, store, anchor: tuple[int, str] | None, label: str) -> tuple[int, str | None, str | None]:
+        try:
+            count, mac = len(store.load()), store.current_hmac()
+            if anchor is not None and anchor != (count, mac):
+                return count, None, f"{label} rollback or deletion detected"
+            return count, mac, None
+        except TamperError as e:
+            return 0, None, str(e)
+
+    def _verify_witness(self, audit_valid: bool, root_anchor: str | None, live_root: str | None) -> tuple[bool, bool, str | None]:
+        try:
+            w = self.witness.load()
+            if w is None:
+                return (False, True, "audit_wiped: witness head missing") if (audit_valid and root_anchor is not None) else (True, True, None)
+            if not audit_valid:
+                return False, True, None
+            aseq = self.audit.seq()
+            if aseq < w["seq"]:
+                return False, True, "audit_wiped: audit log behind witness head"
+            if w["seq"] > 0 and self.audit.entry_hash_at(w["seq"]) != w["tail_hash"]:
+                return False, True, "audit_wiped: witness tail hash mismatch"
+            if aseq == w["seq"] and live_root is not None and live_root != w["state_root"]:
+                return False, False, "witness state root mismatch"
+            return True, True, None
+        except TamperError as e:
+            return False, True, str(e)
+
     def verify_all(self, *, raise_on_error: bool = False) -> StateReport:
         with self.tx_lock:
-            laws_count, laws_valid, audit_valid, state_valid, witness_valid = 0, True, True, True, True
-            err: str | None = None
-            macs: dict[str, str | None] = {"laws": None, "registry": None, "honeytokens": None, "runtime": None}
-
-            if not self.audit.verify_chain():
-                audit_valid, err = False, "audit chain broken"
+            audit_valid = self.audit.verify_chain()
+            err: str | None = None if audit_valid else "audit chain broken"
             law_anchor = self.audit.latest_law_anchor() if audit_valid else None
             reg_anchor = self.audit.latest_registry_anchor() if audit_valid else None
             root_anchor = self.audit.latest_state_root() if audit_valid else None
-
-            def _check(key: str, fn: Callable[[], str], *, is_laws: bool = False) -> None:
-                nonlocal laws_valid, state_valid, err
+            laws_count, laws_mac, l_err = self._check_anchored(self.laws, law_anchor, "laws")
+            laws_valid, err = l_err is None, err or l_err
+            _, reg_mac, r_err = self._check_anchored(self.registry, reg_anchor, "registry")
+            state_valid, err = r_err is None, err or r_err
+            macs: dict[str, str | None] = {"laws": laws_mac, "registry": reg_mac, "honeytokens": None, "runtime": None}
+            for key, fn in (("honeytokens", self._ht_hmac), ("runtime", lambda: (self.runtime.read(), self.runtime.current_hmac())[1])):
                 try:
                     macs[key] = fn()
                 except TamperError as e:
-                    if is_laws:
-                        laws_valid = False
-                    else:
-                        state_valid = False
-                    err = err or str(e)
-
-            def _v_laws() -> str:
-                nonlocal laws_count
-                rules = self.laws.load()
-                laws_count, mac = len(rules), self.laws.current_hmac()
-                if law_anchor is not None and law_anchor != (laws_count, mac):
-                    raise TamperError("laws rollback or deletion detected")
-                return mac
-
-            def _v_reg() -> str:
-                tools, mac = self.registry.load(), self.registry.current_hmac()
-                if reg_anchor is not None and reg_anchor != (len(tools), mac):
-                    raise TamperError("registry rollback or deletion detected")
-                return mac
-
-            _check("laws", _v_laws, is_laws=True)
-            _check("registry", _v_reg)
-            _check("honeytokens", self._ht_hmac)
-            _check("runtime", lambda: (self.runtime.read(), self.runtime.current_hmac())[1])
-
-            live_root = (_compute_root(self.hmac_key, **macs) if all(v is not None for v in macs.values()) else None)
+                    state_valid, err = False, err or str(e)
+            live_root = _compute_root(self.hmac_key, **macs) if all(v is not None for v in macs.values()) else None
             if live_root is not None and root_anchor is not None and live_root != root_anchor:
                 state_valid, err = False, err or "runtime state root mismatch"
-
+            witness_valid = True
             if self.witness is not None:
-                try:
-                    w = self.witness.load()
-                    if w is None and audit_valid and root_anchor is not None:
-                        witness_valid, err = False, "audit_wiped: witness head missing"
-                    elif w is not None and not audit_valid:
-                        witness_valid = False
-                    elif w is not None:
-                        aseq = self.audit.seq()
-                        if aseq < w["seq"]:
-                            witness_valid, err = False, "audit_wiped: audit log behind witness head"
-                        elif w["seq"] > 0 and self.audit.entry_hash_at(w["seq"]) != w["tail_hash"]:
-                            witness_valid, err = False, "audit_wiped: witness tail hash mismatch"
-                        elif aseq == w["seq"] and live_root is not None and live_root != w["state_root"]:
-                            witness_valid, state_valid, err = False, False, err or "witness state root mismatch"
-                except TamperError as e:
-                    witness_valid, err = False, err or str(e)
-
+                witness_valid, w_state_ok, w_err = self._verify_witness(audit_valid, root_anchor, live_root)
+                state_valid = state_valid and w_state_ok
+                err = w_err if (w_err and w_err.startswith("audit_wiped:")) else (err or w_err)
         report = StateReport(laws_count, laws_valid, audit_valid, state_valid, self.witness is not None, witness_valid, err)
         if raise_on_error and not report.all_valid:
             raise TamperError(report.error or "state verification failed")

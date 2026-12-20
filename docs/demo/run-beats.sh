@@ -18,8 +18,15 @@ mark() { echo "=== $1" | tee -a "$OUT/C.log" >> "$OUT/D.log"; }
 held() { C "$1" & local pid=$!; sleep 2.5; B "$2" 2; wait $pid; }   # agent call that waits for the admin
 
 # Pane A: the police (proxy).
+WITNESS_DIR=""
+if [ -z "${ENFORCER_WITNESS_PATH:-}" ]; then
+  WITNESS_DIR=$(mktemp -d)
+  ENFORCER_WITNESS_PATH="$WITNESS_DIR/head.json"
+  trap 'rm -rf "$WITNESS_DIR"' EXIT
+fi
 ADMIN_TOKEN=admin-demo AGENT_TOKEN=agent-demo ENFORCER_HMAC_KEY=hmac-demo ENFORCER_PORT=${PORT:-8095} \
-  ENFORCER_DEMO_CANARIES=1 ENFORCER_STATE_DIR="$OUT/state" .venv/bin/python -m enforcer.proxy > "$OUT/A.log" 2>&1 &
+  ENFORCER_DEMO_CANARIES=1 ENFORCER_STATE_DIR="$OUT/state" ENFORCER_WITNESS_PATH="$ENFORCER_WITNESS_PATH" \
+  .venv/bin/python -m enforcer.proxy > "$OUT/A.log" 2>&1 &
 APID=$!
 for _ in $(seq 50); do curl -s "$P/healthz" > /dev/null && break; sleep 0.2; done
 

@@ -50,10 +50,7 @@ class WarrantAuthority:
     def __init__(self, hmac_key: bytes, runtime_store: RuntimeStateStore | None = None):
         if not hmac_key:
             raise ValueError("empty HMAC key")
-        self._key = hmac_key
-        self._store = runtime_store
-        self._lock = threading.Lock()
-        self._spent: dict[str, float] = {}
+        self._key, self._store, self._lock, self._spent = hmac_key, runtime_store, threading.Lock(), {}
 
     def _sign(self, payload: dict) -> str:
         msg = _DOMAIN + json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -61,59 +58,43 @@ class WarrantAuthority:
 
     def issue(self, call: ToolCall, call_hash: str, law_ids: list[str], escalation_id: str,
               now_ts: float, ttl_s: float = MAX_WARRANT_TTL_S) -> Warrant:
-        if not isinstance(ttl_s, (int, float)) or isinstance(ttl_s, bool) or not math.isfinite(ttl_s):
+        if isinstance(ttl_s, bool) or not isinstance(ttl_s, (int, float)) or not math.isfinite(ttl_s):
             raise ValueError("warrant ttl_s must be a finite number")
-        if ttl_s <= 0 or ttl_s > MAX_WARRANT_TTL_S:
+        if not (0 < ttl_s <= MAX_WARRANT_TTL_S):
             raise ValueError(f"warrant ttl_s must be in (0, {MAX_WARRANT_TTL_S}], got {ttl_s}")
         issued_at = float(now_ts)
-        payload = {
-            "warrant_id": f"W-{secrets.token_hex(12)}",
-            "escalation_id": escalation_id,
-            "call_hash": call_hash,
-            "tool": call.tool,
-            "session_id": call.session_id,
-            "law_ids": list(law_ids),
-            "issued_at": issued_at,
-            "expires_at": issued_at + float(ttl_s),
-        }
+        payload = {"warrant_id": f"W-{secrets.token_hex(12)}", "escalation_id": escalation_id, "call_hash": call_hash,
+                   "tool": call.tool, "session_id": call.session_id, "law_ids": list(law_ids),
+                   "issued_at": issued_at, "expires_at": issued_at + float(ttl_s)}
         return Warrant(**payload, hmac_sha256=self._sign(payload))
 
     def verify_and_consume(self, warrant: Warrant | dict | None, expected_call_hash: str, now_ts: float) -> Warrant:
         """Verify HMAC, TTL/expiry, call_hash binding, and single-use replay protection atomically."""
-        if isinstance(warrant, Warrant):
-            w = warrant
-        elif isinstance(warrant, dict):
-            try:
-                w = Warrant.model_validate(warrant)
-            except ValidationError:
-                raise WarrantError("warrant_invalid", "malformed warrant") from None
-        else:
+        try:
+            w = warrant if isinstance(warrant, Warrant) else Warrant.model_validate(warrant) if isinstance(warrant, dict) else None
+        except ValidationError:
+            raise WarrantError("warrant_invalid", "malformed warrant") from None
+        if w is None:
             raise WarrantError("warrant_invalid", "missing warrant")
-
         if not hmac.compare_digest(w.hmac_sha256, self._sign(w.model_dump(mode="json", exclude={"hmac_sha256"}))):
             raise WarrantError("warrant_invalid", "warrant signature mismatch")
-        ttl = w.expires_at - w.issued_at
-        if not (math.isfinite(w.issued_at) and math.isfinite(w.expires_at)) or ttl <= 0 or ttl > MAX_WARRANT_TTL_S + 1e-6:
+        ttl, now_f = w.expires_at - w.issued_at, float(now_ts)
+        if not (math.isfinite(w.issued_at) and math.isfinite(w.expires_at)) or not (0 < ttl <= MAX_WARRANT_TTL_S + 1e-6):
             raise WarrantError("warrant_invalid", "warrant TTL out of bounds")
-        now_f = float(now_ts)
         if now_f > w.expires_at or now_f < w.issued_at - _CLOCK_SKEW_S:
             raise WarrantError("warrant_expired", "warrant expired or not yet valid")
         if not hmac.compare_digest(w.call_hash, expected_call_hash):
             raise WarrantError("warrant_call_mismatch", "warrant call_hash does not match call")
-
         cutoff = now_f - _CLOCK_SKEW_S
         with self._lock:
-            if self._store is not None:
-                state = self._store.load()
-                spent = {wid: float(exp) for wid, exp in state["spent_warrants"].items()}
-                if w.warrant_id in spent:
-                    raise WarrantError("warrant_replayed", "warrant already used")
-                state["spent_warrants"] = {**{wid: exp for wid, exp in spent.items() if exp >= cutoff},
-                                           w.warrant_id: w.expires_at}
+            state = self._store.load() if self._store is not None else None
+            spent = {wid: float(exp) for wid, exp in (state["spent_warrants"] if state is not None else self._spent).items()}
+            if w.warrant_id in spent:
+                raise WarrantError("warrant_replayed", "warrant already used")
+            pruned = {**{wid: exp for wid, exp in spent.items() if exp >= cutoff}, w.warrant_id: w.expires_at}
+            if state is not None:
+                state["spent_warrants"] = pruned
                 self._store.save(state)
             else:
-                if w.warrant_id in self._spent:
-                    raise WarrantError("warrant_replayed", "warrant already used")
-                self._spent = {**{wid: exp for wid, exp in self._spent.items() if exp >= cutoff},
-                               w.warrant_id: w.expires_at}
+                self._spent = pruned
         return w

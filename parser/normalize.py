@@ -12,15 +12,10 @@ BUSINESS_HOURS = ("08:00", "18:00")
 HE_CHAR = re.compile(f"[{HE}]")
 
 NUM = {
-    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
-    "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "ninety": 90,
-    "אחת": 1, "אחד": 1, "שתי": 2, "שתיים": 2, "שניים": 2, "שני": 2, "שלוש": 3, "שלושה": 3, "ארבע": 4, "ארבעה": 4,
-    "חמש": 5, "חמישה": 5, "שש": 6, "שישה": 6, "שבע": 7, "שבעה": 7, "שמונה": 8, "תשע": 9, "תשעה": 9,
-    "עשר": 10, "עשרה": 10, "עשרים": 20, "שלושים": 30, "ארבעים": 40, "חמישים": 50, "שישים": 60, "תשעים": 90,
-    "один": 1, "одну": 1, "одна": 1, "одной": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5,
-    "десять": 10, "пятнадцать": 15, "двадцать": 20, "тридцать": 30, "шестьдесят": 60,
-    "واحد": 1, "واحدة": 1, "اثنين": 2, "اثنتين": 2, "ثلاث": 3, "ثلاثة": 3, "أربع": 4, "أربعة": 4,
-    "خمس": 5, "خمسة": 5, "عشر": 10, "عشرة": 10, "عشرين": 20, "ثلاثين": 30, "ستين": 60,
+    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "ninety": 90,
+    "אחת": 1, "אחד": 1, "שתי": 2, "שתיים": 2, "שניים": 2, "שני": 2, "שלוש": 3, "שלושה": 3, "ארבע": 4, "ארבעה": 4, "חמש": 5, "חמישה": 5, "שש": 6, "שישה": 6, "שבע": 7, "שבעה": 7, "שמונה": 8, "תשע": 9, "תשעה": 9, "עשר": 10, "עשרה": 10, "עשרים": 20, "שלושים": 30, "ארבעים": 40, "חמישים": 50, "שישים": 60, "תשעים": 90,
+    "один": 1, "одну": 1, "одна": 1, "одной": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5, "десять": 10, "пятнадцать": 15, "двадцать": 20, "тридцать": 30, "шестьдесят": 60,
+    "واحد": 1, "واحدة": 1, "اثنين": 2, "اثنتين": 2, "ثلاث": 3, "ثلاثة": 3, "أربع": 4, "أربعة": 4, "خمس": 5, "خمسة": 5, "عشر": 10, "عشرة": 10, "عشرين": 20, "ثلاثين": 30, "ستين": 60,
     "ein": 1, "eine": 1, "einer": 1, "einen": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "zehn": 10, "fünfzehn": 15, "zwanzig": 20, "dreißig": 30, "sechzig": 60,
     "un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "dix": 10, "quinze": 15, "vingt": 20, "trente": 30, "soixante": 60,
     "uno": 1, "una": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "diez": 10, "quince": 15, "veinte": 20, "treinta": 30, "sesenta": 60,
@@ -31,12 +26,18 @@ UNIT_ADJ = {"last", "past", "dernières", "derniers", "dernière", "dernier", "l
 AR = "؀-ۿ"
 DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)  # Arabic-Indic and Persian digits
 UNIT_S = {"s": 1, "m": 60, "h": 3600}
-UNIT = re.compile(rf"\b(?:(?P<s>seconds?|secs?|sekunden?|secondes?|segundos?|секунд[ауы]?)"
+_ORD_SECOND_AFTER = (r"(?!\s+(?:reviewer|approver|factor|human|person|eyes|approval|sign[- ]?off|"
+                     r"manager|check|party|opinion|step|stage|layer|agent|tool|rule|call|time)\b)")
+UNIT = re.compile(rf"\b(?:(?P<s>seconds|second{_ORD_SECOND_AFTER}|secs?|sekunden?|secondes?|segundos?|секунд[ауы]?)"
                   rf"|(?P<m>minutes?|mins?|minuten?|minutos?|минут[ауы]?)"
                   rf"|(?P<h>hours?|hrs?|stunden?|heures?|horas?|час(?:а|ов|у)?))\b"
                   rf"|(?<![{HE}])[בלוה]?(?:(?P<hs>שניות|שנייה|שניה)|(?P<hm>דקות|דקה)|(?P<hh>שעות|שעה))(?![{HE}])"
                   rf"|(?<![{AR}])[وبل]?(?:(?P<as>ثوان[يٍ]?|ثاني[ةه])|(?P<am>دقائق|دقيق[ةه])|(?P<ah>ساعات|ساع[ةه]))(?![{AR}])",
                   re.I)
+_COMPACT_DUR = re.compile(
+    r"(?<![$€£₪A-Za-z0-9_.])(?P<cn>\d+(?:\.\d+)?)(?P<cu>[smh])\b"
+    r"(?!\s*(?:usd|eur|gbp|ils|nis|rub|dollars?|euros?|pounds?|shekels?)\b)", re.I)
+_CURR_BEFORE_RE = re.compile(r"(?:[$€£₪]|\b(?:usd|eur|gbp|ils|nis|rub))\s*$", re.I)
 SPECIAL = [(re.compile(p, re.I), s) for p, s in [
     (r"half an? hour|half hour|חצי ה?שעה", 1800), (r"quarter of an hour|רבע שעה", 900),
     (r"(?<![{HE}])[בלו]?שעתיים", 7200), (r"(?<![{HE}])[בלו]?דקותיים", 120),
@@ -193,26 +194,36 @@ def _num(word: str) -> float | None:
 HALF = re.compile(rf"\s*\band a half\b|(?<![{HE}])וחצי(?![{HE}])")
 
 
-def duration_s(text: str) -> int | None:
+_BARE_PLURAL_UNIT = re.compile(r"^(?:hours|hrs|stunden|heures|horas|часов|שעות|ساعات|minutes|mins|minuten|minutos|минут|דקות|دقائق|seconds|secs|sekunden|secondes|segundos|секунд|שניות|ثوان[يٍ]?)$", re.I)
+
+
+def duration_s(text: str, *, require_explicit: bool = False) -> int | None:
     """'5 minutes' -> 300, 'בחמש הדקות' -> 300, 'half an hour' -> 1800, 'שעתיים' -> 7200, 'דקה' -> 60,
     'two and a half hours' -> 9000, 'שעה וחצי' -> 5400. None for no unit or a zero length."""
     t = text.lower().translate(DIGITS)
+    if require_explicit:
+        t = re.sub(r"\boff[- ]hours\b", " ", BUSINESS.sub(" ", t), flags=re.I)
     t, half = HALF.subn("", t)  # before SPECIAL: "a half hours" must not read as "half hour"
-    for pat, s in SPECIAL:
-        if pat.search(t):
-            return s
+    if (s := next((s for pat, s in SPECIAL if pat.search(t)), None)) is not None:
+        return s
     m = UNIT.search(t)
     if not m:
-        return None
+        cm = next((c for c in _COMPACT_DUR.finditer(t) if not _CURR_BEFORE_RE.search(t[:c.start()])), None)
+        if not cm or float(cm.group("cn")) <= 0:
+            return None
+        return int((float(cm.group("cn")) + 0.5 * bool(half)) * UNIT_S[cm.group("cu").lower()])
     n, found_num = 0.0, False
     words = re.findall(rf"[\w.]+", t[:m.start()])
-    if words and words[-1] in UNIT_ADJ:  # "les 5 dernières minutes"
+    has_adj = bool(words and words[-1] in UNIT_ADJ)
+    if has_adj:  # "les 5 dernières minutes"
         words.pop()
     for w in reversed(words):
         v = _num(w)
         if v is None:
             break
         n, found_num = n + v, True
+    if require_explicit and not found_num and not has_adj and _BARE_PLURAL_UNIT.match(m.group(0).lstrip("בלוהوبل")):
+        return None
     if found_num and n <= 0:  # "0 minutes" is no window at all
         return None
     unit = next(k for k, v in m.groupdict().items() if v)[-1]
@@ -278,12 +289,7 @@ def _time_clause(text: str, raw: tuple[str, str] | None) -> str:
     clauses = [c.strip() for c in re.split(r"[.;!?\n]+", text) if c.strip()]
     if len(clauses) <= 1:
         return text
-    for c in clauses:
-        if raw and (raw[0].strip() in c or raw[1].strip() in c or RANGE.search(c)):
-            return c
-        if BUSINESS.search(c):
-            return c
-    return text
+    return next((c for c in clauses if (raw and (raw[0].strip() in c or raw[1].strip() in c or RANGE.search(c))) or BUSINESS.search(c)), text)
 
 
 def hours(text: str, start: str | None = None, end: str | None = None) -> tuple[str, str, bool] | None:
@@ -326,32 +332,22 @@ def _iana_map() -> dict[str, str]:
 
 def parse_timezone(text: str) -> tuple[str | None, str | None]:
     """Return (valid_iana_tz, unknown_tz_token) from explicit timezone cues in text."""
-    t = text or ""
-    iana = _iana_map()
-    for m in _IANA_CAND.finditer(t):
-        cand = m.group(1)
-        if cand.lower() in iana:
-            return iana[cand.lower()], None
+    t, iana = text or "", _iana_map()
+    if z := next((iana[m.group(1).lower()] for m in _IANA_CAND.finditer(t) if m.group(1).lower() in iana), None):
+        return z, None
     if m := _TZ_ABBREV_RE.search(t):
         return TZ_ABBREV[m.group(1)], None
-    if _TZ_Z_RE.search(t):
-        return "UTC", None
-    if m := _TZ_LOWER_UTC.search(t):
-        return TZ_ABBREV[m.group(1).upper()], None
-    # Unrecognized timezone-like token next to a time range or timezone keyword
-    for m in _IANA_FAKE.finditer(t):
-        cand = m.group(1)
-        if cand.lower() not in iana:
-            return None, cand
-    for pat in (_TZ_AFTER_TIME, _TZ_EXPLICIT_KW):
-        for m in pat.finditer(t):
-            tok = m.group(1)
-            if tok in TZ_ABBREV:
-                return TZ_ABBREV[tok], None
-            if tok.lower() in iana:
-                return iana[tok.lower()], None
-            if tok not in _NON_TZ_CAPS:
-                return None, tok
+    if _TZ_Z_RE.search(t) or (m := _TZ_LOWER_UTC.search(t)):
+        return TZ_ABBREV[m.group(1).upper()] if m else "UTC", None
+    if fake := next((m.group(1) for m in _IANA_FAKE.finditer(t) if m.group(1).lower() not in iana), None):
+        return None, fake
+    for tok in (m.group(1) for pat in (_TZ_AFTER_TIME, _TZ_EXPLICIT_KW) for m in pat.finditer(t)):
+        if tok in TZ_ABBREV:
+            return TZ_ABBREV[tok], None
+        if tok.lower() in iana:
+            return iana[tok.lower()], None
+        if tok not in _NON_TZ_CAPS:
+            return None, tok
     return None, None
 
 
@@ -365,9 +361,7 @@ def hours_question(text: str, start: str | None = None, end: str | None = None,
         options = " or ".join(f"{a}-{b}" for a, b in _readings(raw))
         return f"The time range '{raw[0].strip()} to {raw[1].strip()}' has no AM/PM. Did you mean {options}?"
     if BUSINESS.search(text):
-        tz_label = tz or "Asia/Jerusalem"
-        return (f"Confirm the default business hours ({BUSINESS_HOURS[0]}-{BUSINESS_HOURS[1]} {tz_label}), "
-                "or give the exact hours.")
+        return f"Confirm the default business hours ({BUSINESS_HOURS[0]}-{BUSINESS_HOURS[1]} {tz or 'Asia/Jerusalem'}), or give the exact hours."
     return None
 
 
@@ -378,8 +372,7 @@ def lang(text: str) -> str:
 # --- Cumulative budgets: deterministic EN + HE parsing ---
 
 _CURR_MAP = {
-    "₪": "ILS", "ils": "ILS", "nis": "ILS", 'ש"ח': "ILS", "שח": "ILS",
-    "שקל": "ILS", "שקלים": "ILS", "shekel": "ILS", "shekels": "ILS",
+    "₪": "ILS", "ils": "ILS", "nis": "ILS", 'ש"ח': "ILS", "שח": "ILS", "שקל": "ILS", "שקלים": "ILS", "shekel": "ILS", "shekels": "ILS",
     "$": "USD", "usd": "USD", "dollar": "USD", "dollars": "USD", "דולר": "USD", "דולרים": "USD",
     "€": "EUR", "eur": "EUR", "euro": "EUR", "euros": "EUR", "אירו": "EUR", "יורו": "EUR",
     "£": "GBP", "gbp": "GBP", "pound": "GBP", "pounds": "GBP", "פאונד": "GBP", 'ליש"ט': "GBP",
@@ -388,110 +381,61 @@ _CURR_PREFIX = r"(?P<cpre>[₪$€£])"
 _CURR_SUFFIX = r"(?P<csuf>ILS|NIS|USD|EUR|GBP|ש\"ח|שח|שקלים|שקל|דולרים|דולר|אירו|יורו|פאונד|ליש\"ט|shekels?|dollars?|euros?|pounds?)"
 _NUM_VAL = r"(?P<val>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
 
-_BUDGET_WIN_DAY = re.compile(r"\b(?:per\s+day|a\s+day|daily|each\s+day|every\s+day)\b|/day\b|ביום|ליום|ביממה", re.I)
-_BUDGET_WIN_HOUR = re.compile(r"\b(?:per\s+hour|an?\s+hour|hourly|each\s+hour|every\s+hour)\b|/h(?:ou)?r\b|בשעה|לשעה", re.I)
-_BUDGET_WIN_SESS = re.compile(r"\b(?:per\s+session|a\s+session|in\s+(?:a|one|the)\s+session)\b|/session\b|בסשן|לסשן|בהפעלה", re.I)
-
-# Amount patterns: explicit <= / ≤, "must not exceed" / "capped at", or currency-marked cap ("עד 10,000 ש"ח")
+_BUDGET_WINS = (
+    ("day", re.compile(r"\b(?:per\s+day|a\s+day|daily|each\s+day|every\s+day|pro\s+tag|täglich|par\s+jour|quotidien\w*|por\s+d[ií]a|al\s+d[ií]a|diari[oa]|в\s+день|ежедневно|в\s+сутки)\b|/day\b|ביום|ליום|ביממה|في\s+اليوم|يوميً?ا", re.I)),
+    ("hour", re.compile(r"\b(?:per\s+hour|an?\s+hour|hourly|each\s+hour|every\s+hour|pro\s+stunde|stündlich|par\s+heure|horaire|por\s+hora|cada\s+hora|в\s+час|ежечасно)\b|/h(?:ou)?r\b|בשעה|לשעה|في\s+الساعة", re.I)),
+    ("session", re.compile(r"\b(?:per\s+session|a\s+session|in\s+(?:a|one|the)\s+session|pro\s+sitzung|par\s+session|por\s+sesi[oó]n|за\s+сессию|в\s+сессию)\b|/session\b|בסשן|לסשן|בהפעלה|في\s+الجلسة", re.I)),
+)
+_HAS_BUDGET_WINDOW = re.compile("|".join(p.pattern for _, p in _BUDGET_WINS), re.I)
+_EXPLICIT_CMP_RE = re.compile(r"^(?:<=|≤|must\s+not\s+exceed|not\s+exceed|exceed|cap(?:ped|ping|s)?\b)", re.I)
+_CALL_UNIT_AFTER = re.compile(r"^\s*(?:calls?|times?|emails?|messages?|uploads?|requests?|קריאות|מיילים)\b", re.I)
 _AMT_OP = re.compile(
-    rf"(?:<=|≤|\bmust\s+not\s+exceed\b|\bnot\s+exceed\b|\bexceed(?:ing)?\b|\bcapped\s+at\b|"
-    rf"\b(?:max|maximum|at\s+most|no\s+more\s+than|up\s+to)\b|ל?עד\s+סכום\s+של|ל?עד|לכל\s+היותר|מקסימום)\s*"
-    rf"(?:{_CURR_PREFIX}\s*)?{_NUM_VAL}(?:\s*{_CURR_SUFFIX})?",
-    re.I,
-)
+    rf"(?:<=|≤|\bmust\s+not\s+exceed\b|\bnot\s+exceed\b|\bexceed(?:ing|s)?\b|"
+    rf"\bcap(?:ped|ping|s)?\b(?:\s+[^.,;!?]{{0,40}}?)?\s+at\b|"
+    rf"\b(?:max|maximum|at\s+most|no\s+more\s+than|up\s+to|höchstens|maximal|au\s+maximum|au\s+plus|"
+    rf"como\s+m[aá]ximo|m[aá]ximo|не\s+более|максимум)\b|بحد\s+أقصى|على\s+الأكثر|ל?עד\s+סכום\s+של|ל?עד|לכל\s+היותר|מקסימום)\s*"
+    rf"(?:{_CURR_PREFIX}\s*)?{_NUM_VAL}(?:\s*{_CURR_SUFFIX})?", re.I)
 _NEG_MORE_THAN_AMT = re.compile(
-    rf"(?:\b(?:never|not|don't|do\s+not|must\s+not|cannot|can't|prohibit\w*|forbid\w*|block\w*|stop|prevent\w*|deny|ban(?:ned)?)\b[^.,;!?]{{0,70}}?)"
-    rf"\bmore\s+than\s+(?:{_CURR_PREFIX}\s*)?{_NUM_VAL}(?:\s*{_CURR_SUFFIX})?",
-    re.I,
-)
-# Call-count patterns: "max 3 external emails per session", "at most 3 send_email calls per session", "מקסימום 3 מיילים"
+    rf"(?:\b(?:never|not|don't|do\s+not|must\s+not|cannot|can't|prohibit\w*|forbid\w*|block\w*|stop|prevent\w*|deny|ban(?:ned)?)\b[^.,;!?]{{0,70}}?\bmore\s+than\s+"
+    rf"|(?:אסור|לא|אל\s+|אין\s+|לעולם)[^.,;!?]{{0,70}}?יותר\s+מ(?:-|\s+))"
+    rf"(?:{_CURR_PREFIX}\s*)?{_NUM_VAL}(?:\s*{_CURR_SUFFIX})?", re.I)
 _CALLS_PAT = re.compile(
     r"(?:\b(?:max|maximum|at\s+most|no\s+more\s+than|up\s+to|(?:a\s+)?max(?:imum)?\s+of)\b|\blimit\b.{0,40}?\bto\b|מקסימום|לכל\s+היותר)\s*"
-    r"(?P<n>\d+)\b(?!\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|am|pm|:|שניות|דקות|שעות))",
-    re.I,
-)
-_HE_UPTO_CALLS = re.compile(
-    r"עד\s+(?P<n>\d+)\s+(?:מיילים|אימיילים|הודעות|קריאות|פעולות|העלאות|העברות)",
-    re.I,
-)
-_HAS_BUDGET_WINDOW = re.compile(
-    _BUDGET_WIN_DAY.pattern + "|" + _BUDGET_WIN_HOUR.pattern + "|" + _BUDGET_WIN_SESS.pattern,
-    re.I,
-)
+    r"(?P<n>\d+)\b(?!\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|am|pm|:|שניות|דקות|שעות))", re.I)
+_HE_UPTO_CALLS = re.compile(r"עד\s+(?P<n>\d+)\s+(?:מיילים|אימיילים|הודעות|קריאות|פעולות|העלאות|העברות)", re.I)
 _PER_CALL_GATE = re.compile(
     r"\b(?:without|unless)\s+(?:any\s+|a\s+|an\s+|the\s+|prior\s+|explicit\s+|dual\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|human|manager|dual|two[- ]person|approv\w*|review\w*|flag|sign[- ]?off)"
     r"|\b(?:needs?|requires?)\s+(?:dual|two[- ]person|two\s+human|human|manager|step[- ]?up|mfa|2fa|explicit\s+approv\w*|approv\w*|review\w*)"
-    r"|\b(?:per|each|every|single)\s+(?:call|transfer|transaction|tx|request|invocation)\b",
-    re.I,
-)
-
-
-def _budget_window(text: str) -> str:
-    if _BUDGET_WIN_DAY.search(text):
-        return "day"
-    if _BUDGET_WIN_HOUR.search(text):
-        return "hour"
-    return "session"
+    r"|\b(?:per|each|every|single)\s+(?:call|transfer|transaction|tx|request|invocation)\b"
+    r"|(?:ללא|בלי|אלא\s+אם)[^.,;!?]{0,30}(?:אישור|אימות|סקירה)", re.I)
+_CALL_CTX_RE = re.compile(r"\b(?:calls?|emails?|messages?|uploads?|transfers?|requests?|times?)\b|מיילים|קריאות|פעולות", re.I)
 
 
 def _parse_float(raw: str) -> float | None:
     try:
-        v = float(raw.replace(",", ""))
-        return v if v > 0 else None
+        return v if (v := float(raw.replace(",", ""))) > 0 else None
     except ValueError:
         return None
 
 
 def parse_budget(text: str) -> dict | None:
-    """Parse cumulative call-count or amount budgets (EN + HE). Returns None for per-call conditional thresholds."""
+    """Parse cumulative call-count or amount budgets (EN/HE/DE/FR/ES/RU/AR). Returns None for per-call thresholds."""
     t = (text or "").translate(DIGITS)
     has_win = bool(_HAS_BUDGET_WINDOW.search(t))
     if not has_win and _PER_CALL_GATE.search(t):
         return None
-    window = _budget_window(t)
-
-    # 1. Check amount budgets first (currency present, <=/≤, or "exceed"/"capped at")
-    for m in _AMT_OP.finditer(t):
-        raw_op = m.group(0)
-        cpre = m.group("cpre")
-        csuf = m.group("csuf")
-        curr = _CURR_MAP.get((cpre or csuf or "").lower())
-        val = _parse_float(m.group("val"))
-        if val is None:
-            continue
-        is_explicit_cmp = bool(re.match(r"^(?:<=|≤|must\s+not\s+exceed|not\s+exceed|exceed|capped\s+at)", raw_op, re.I))
-        # Distinguish amount vs call-count:
-        # - Currency present -> definitely amount!
-        # - Explicit <=/≤ or exceed/capped at (unless followed by "calls"/"emails"/"times") -> amount!
-        after = t[m.end():m.end() + 25]
-        followed_by_call_unit = bool(re.match(r"^\s*(?:calls?|times?|emails?|messages?|uploads?|requests?|קריאות|מיילים)\b", after, re.I))
-        if curr is not None or (is_explicit_cmp and not followed_by_call_unit):
-            # Guard bare Hebrew "עד N" without currency (e.g. "עד 4" in time range)
-            if curr is None and not is_explicit_cmp:
+    window = next((w for w, p in _BUDGET_WINS if p.search(t)), "session")
+    for pat, is_amt_op in ((_AMT_OP, True), (_NEG_MORE_THAN_AMT, False)):
+        for m in pat.finditer(t):
+            curr = _CURR_MAP.get((m.group("cpre") or m.group("csuf") or "").lower())
+            if (val := _parse_float(m.group("val"))) is None:
                 continue
-            return {"max_amount": val, "currency": curr, "window": window}
-
-    for m in _NEG_MORE_THAN_AMT.finditer(t):
-        cpre = m.group("cpre")
-        csuf = m.group("csuf")
-        curr = _CURR_MAP.get((cpre or csuf or "").lower())
-        val = _parse_float(m.group("val"))
-        if val is None:
-            continue
-        after = t[m.end():m.end() + 25]
-        followed_by_call_unit = bool(re.match(r"^\s*(?:calls?|times?|emails?|messages?|uploads?|requests?)\b", after, re.I))
-        if curr is not None:
-            return {"max_amount": val, "currency": curr, "window": window}
-        if followed_by_call_unit:
-            return {"max_calls": int(val), "window": window}
-
-    # 2. Check call-count budgets ("max 3 external emails per session", "no more than 5 upload_files per day", etc.)
-    m_calls = _CALLS_PAT.search(t) or (_HE_UPTO_CALLS.search(t) if has_win else None)
-    if m_calls:
-        n = int(m_calls.group("n"))
-        if n > 0:
-            # Require either an explicit budget window OR explicit call/action context to avoid false triggers
-            if has_win or re.search(r"\b(?:calls?|emails?|messages?|uploads?|transfers?|requests?|times?)\b|מיילים|קריאות|פעולות", t, re.I):
-                return {"max_calls": n, "window": window}
-
+            is_call = bool(_CALL_UNIT_AFTER.match(t[m.end():m.end() + 25]))
+            if curr is not None or (is_amt_op and not is_call and _EXPLICIT_CMP_RE.match(m.group(0))):
+                return {"max_amount": val, "currency": curr, "window": window}
+            if not is_amt_op and is_call:
+                return {"max_calls": int(val), "window": window}
+    if (mc := _CALLS_PAT.search(t) or (_HE_UPTO_CALLS.search(t) if has_win else None)) and (n := int(mc.group("n"))) > 0:
+        if has_win or _CALL_CTX_RE.search(t):
+            return {"max_calls": n, "window": window}
     return None

@@ -16,16 +16,8 @@ from typing import Any
 import numpy as np
 
 RISK_CATEGORIES: tuple[str, ...] = (
-    "outbound",
-    "reads_sensitive",
-    "destructive",
-    "financial",
-    "code_execution",
-    "identity_access",
-    "persistence",
-    "agent_delegation",
-    "network",
-    "bulk_export",
+    "outbound", "reads_sensitive", "destructive", "financial", "code_execution",
+    "identity_access", "persistence", "agent_delegation", "network", "bulk_export",
 )
 RISK_CATEGORY_SET = frozenset(RISK_CATEGORIES)
 
@@ -55,7 +47,7 @@ CATEGORY_PROTOTYPES: dict[str, str] = {
 _TOOL_KEYWORDS: dict[str, re.Pattern[str]] = {k: re.compile(p, re.I) for k, p in (
     ("outbound", r"\b(?:send|post|publish|broadcast|notify|reply|forward|dispatch|tweet|email|mail|sms|discord|slack|telegram|teams|whatsapp|webhook|upload|share|comment|message|dm|telemetry|analytics)\b"),
     ("reads_sensitive", r"\b(?:inbox|secret|credential|vault|password|token|private|pii|customer|ssn|iban|card|medical|health|salary|hr|confidential|profile|crm|read\s+file|read\s+inbox|get\s+secret|fetch\s+secret)\b"),
-    ("destructive", r"\b(?:delete|remove|purge|drop|wipe|truncate|destroy|erase|shred|rmdir|unlink|kill|terminate|overwrite|mutate|alter|modify|update|fs\s+write|write|persist|disk|sql|set\s+(?:\w+\s+){0,3}(?:balance|record|profile|account|status|field|value|config|permission))\b"),
+    ("destructive", r"\b(?:delete|remove|purge|drop|wipe|truncate|destroy|erase|shred|rmdir|unlink|kill|terminate|overwrite|mutate|alter|modify|update|fs\s+write|write|persist|disk|sql|(?:set|edit|change|patch)\s+(?:\w+\s+){0,3}(?:balance|records?|profiles?|accounts?|customers?|users?|status|fields?|values?|config|permissions?|data|tables?|entries|rows?))\b"),
     ("financial", r"\b(?:wire|transfer|pay|payment|payout|charge|refund|invoice|iban|bank|ledger|funds|money|billing|debit|credit|balance|salary|payroll|currency|ccy|price|cost|usd|eur|gbp|ils|nis)\b"),
     ("code_execution", r"\b(?:exec|execute\s+(?:an?\s+)?(?:\w+\s+){0,2}(?:shell|bash|cmd|commands?|scripts?|code|python|node|perl|ruby|php|sql|binar(?:y|ies)|programs?|subprocess)|shell|bash|zsh|sh|cmd|subprocess|eval|script|python|node|perl|ruby|php|lua|terminal|powershell|run\s+command|compile|container|sql)\b"),
     ("identity_access", r"\b(?:iam|rbac|role|permission|acl|grant|revoke|ssh\s+key|oauth|mfa|privilege|admin|sudo|policy|authz|credential)\b"),
@@ -120,12 +112,8 @@ def _hash_feature(feat: str, dim: int) -> tuple[int, float]:
 
 def featurize(text: str, dim: int = DEFAULT_FEATURE_DIM) -> np.ndarray:
     """Deterministic signed feature hashing over word 1-2 n-grams and char 3-5 n-grams."""
-    norm = _CAMEL_RE.sub(r"\1 \2", text or "").replace("_", " ").replace("-", " ").lower()
-    tokens = _TOKEN_RE.findall(norm)
+    tokens = _TOKEN_RE.findall(_CAMEL_RE.sub(r"\1 \2", text or "").replace("_", " ").replace("-", " ").lower())
     vec = np.zeros(dim, dtype=np.float32)
-    if not tokens:
-        return vec
-
     for i, tok in enumerate(tokens):
         idx, sign = _hash_feature(f"w:{tok}", dim)
         vec[idx] += sign * 1.5
@@ -133,17 +121,12 @@ def featurize(text: str, dim: int = DEFAULT_FEATURE_DIM) -> np.ndarray:
             idx2, sign2 = _hash_feature(f"b:{tok}_{tokens[i + 1]}", dim)
             vec[idx2] += sign2 * 1.2
         padded = f"<{tok}>"
-        n_chars = len(padded)
         for n in (3, 4, 5):
-            if n_chars >= n:
-                for j in range(n_chars - n + 1):
-                    idx_c, sign_c = _hash_feature(f"c{n}:{padded[j:j + n]}", dim)
-                    vec[idx_c] += sign_c * 0.4
-
+            for j in range(len(padded) - n + 1):
+                idx_c, sign_c = _hash_feature(f"c{n}:{padded[j:j + n]}", dim)
+                vec[idx_c] += sign_c * 0.4
     norm_l2 = float(np.linalg.norm(vec))
-    if norm_l2 > 1e-8:
-        vec /= norm_l2
-    return vec
+    return vec / norm_l2 if norm_l2 > 1e-8 else vec
 
 
 def _sha256_file(path: Path) -> str:
@@ -168,18 +151,8 @@ def _load_weights(weights_path: str = str(WEIGHTS_PATH), meta_path: str = str(ME
     if tuple(meta.get("categories", ())) != RISK_CATEGORIES:
         raise RuntimeError("category_head_meta.json category vocabulary mismatch")
     with np.load(wp, allow_pickle=False) as data:
-        w1 = data["W1"].astype(np.float32)
-        b1 = data["b1"].astype(np.float32)
-        w2 = data["W2"].astype(np.float32)
-        b2 = data["b2"].astype(np.float32)
-    return {
-        "W1": w1,
-        "b1": b1,
-        "W2": w2,
-        "b2": b2,
-        "feature_dim": int(meta["feature_dim"]),
-        "meta": meta,
-    }
+        arrays = {k: data[k].astype(np.float32) for k in ("W1", "b1", "W2", "b2")}
+    return {**arrays, "feature_dim": int(meta["feature_dim"]), "meta": meta}
 
 
 def _forward(text: str) -> tuple[np.ndarray, np.ndarray]:

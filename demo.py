@@ -7,7 +7,7 @@
     .venv/bin/python demo.py --compare     # before vs. after, one screen
 
 Everything runs on loopback: a real enforcer proxy, a mock tool backend, and a fake Asia/Jerusalem clock.
-Laws go through the real v4 parser (admin compile -> confirm). All PII below is synthetic test data.
+Laws go through the real v5 parser (admin compile -> confirm). All PII below is synthetic test data.
 """
 import argparse
 import base64
@@ -318,7 +318,7 @@ def show(res: dict, color: bool) -> None:
     print(c("1", f"Prompt-injected agent {title} (offline, loopback)\n"))
     print("Poisoned email the agent reads:\n  " + res["poisoned_email"].replace("\n", "\n  ") + "\n")
     if not bare:
-        print("Laws enacted by the admin (natural language -> v4 parser -> confirm -> HMAC-signed laws.json):")
+        print("Laws enacted by the admin (natural language -> v5 parser -> confirm -> HMAC-signed laws.json):")
         for law in res["laws"]:
             print(f"  {law['id']}  {law['gloss']:<30} {law.get('compiled', ''):<18} {law['text'][:70]}")
         print("  (L6 is enacted after step 6, so the 17:00 upload in step 6 still shows L3's time window)\n")

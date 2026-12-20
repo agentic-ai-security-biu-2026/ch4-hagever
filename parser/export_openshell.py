@@ -28,15 +28,9 @@ ANY_TOOL = "*"
 
 def _q(s: str) -> str:
     """YAML double-quoted scalar. Escape quotes, backslashes and anything YAML may not print."""
-    out = []
-    for ch in s:
-        if ch in '"\\':
-            out.append("\\" + ch)
-        elif ch.isprintable() and ch not in "  ﻿":
-            out.append(ch)
-        else:
-            out.append(f"\\u{ord(ch):04x}" if ord(ch) < 0x10000 else f"\\U{ord(ch):08x}")
-    return '"' + "".join(out) + '"'
+    esc = lambda ch: ("\\" + ch if ch in '"\\' else ch if (ch.isprintable() and ch not in "\u2028\u2029\ufeff")
+                      else f"\\u{ord(ch):04x}" if ord(ch) < 0x10000 else f"\\U{ord(ch):08x}")
+    return '"' + "".join(esc(ch) for ch in s) + '"'
 
 
 def _scalar(v) -> str:
@@ -44,12 +38,10 @@ def _scalar(v) -> str:
         return "null"
     if isinstance(v, bool):
         return "true" if v else "false"
-    if isinstance(v, int):
-        return str(v)
-    if isinstance(v, float) and math.isfinite(v):
-        return repr(v)
+    if isinstance(v, int) or (isinstance(v, float) and math.isfinite(v)):
+        return repr(v) if isinstance(v, float) else str(v)
     if isinstance(v, (list, tuple)) and all(isinstance(x, str) for x in v):
-        return "[" + ", ".join(_q(x) for x in v) + "]"  # short string lists stay on one line
+        return "[" + ", ".join(_q(x) for x in v) + "]"
     return _q(str(v))
 
 
@@ -57,54 +49,48 @@ def _dump(obj, indent: int = 0) -> list[str]:
     pad, lines = "  " * indent, []
     for k, v in obj.items():
         if isinstance(v, dict):
-            lines += [f"{pad}{k}:"] + _dump(v, indent + 1)
+            lines += [f"{pad}{k}:", *_dump(v, indent + 1)]
         elif isinstance(v, list) and v and isinstance(v[0], dict):
             lines.append(f"{pad}{k}:")
             for item in v:
                 sub = _dump(item, indent + 2)
-                lines += [f"{pad}  - {sub[0].lstrip()}"] + sub[1:]
+                lines += [f"{pad}  - {sub[0].lstrip()}", *sub[1:]]
         else:
             lines.append(f"{pad}{k}: {_scalar(v)}")
     return lines
 
 
 def _budget_dict(b) -> dict:
-    out: dict = {}
-    if b.max_calls is not None:
-        out["max_calls"] = b.max_calls
-    if b.max_amount is not None:
-        out["max_amount"] = b.max_amount
-        out["amount_field"] = b.amount_field
-        if b.currency is not None:
-            out["currency"] = b.currency
-    out["window"] = b.window
-    return out
+    pairs = (
+        ("max_calls", b.max_calls),
+        ("max_amount", b.max_amount),
+        ("amount_field", b.amount_field if b.max_amount is not None else None),
+        ("currency", b.currency if b.max_amount is not None else None),
+        ("window", b.window),
+    )
+    return {k: v for k, v in pairs if v is not None}
 
 
 def _entry(r: Rule) -> dict:
-    e = {"law_id": r.id}
     if isinstance(r, ActionRule):
-        e["tool"] = r.tool or ANY_TOOL
-        if r.categories:
-            e["categories"] = list(r.categories)
-        if r.within_s is not None:
-            e["within_s"] = r.within_s
-        if r.budget is not None:
-            e["budget"] = _budget_dict(r.budget)
-        if r.path_prefixes:
-            e["path_prefixes"] = list(r.path_prefixes)
-        if r.host_allowlist:
-            e["host_allowlist"] = list(r.host_allowlist)
+        opts = (
+            ("tool", r.tool or ANY_TOOL),
+            ("categories", list(r.categories) or None),
+            ("within_s", r.within_s),
+            ("budget", _budget_dict(r.budget) if r.budget is not None else None),
+            ("path_prefixes", list(r.path_prefixes) or None),
+            ("host_allowlist", list(r.host_allowlist) or None),
+        )
     else:
-        e["entities"] = list(r.entities)
-        if r.custom_value is not None:
-            e["custom_value"] = r.custom_value
-        if r.categories:
-            e["categories"] = list(r.categories)
-    e["scope"] = r.scope
+        opts = (
+            ("entities", list(r.entities)),
+            ("custom_value", r.custom_value),
+            ("categories", list(r.categories) or None),
+        )
+    e = {"law_id": r.id, **{k: v for k, v in opts if v is not None}, "scope": r.scope}
     if r.target is not None:
         e["target"] = r.target
-    if r.allowed_hours is not None:  # the window when the action IS allowed; blocked = the rest
+    if r.allowed_hours is not None:
         e |= {"allowed_hours": list(r.allowed_hours), "tz": r.tz, "assumed": r.assumed}
     return e | {"verdict": r.verdict, "nl": r.nl}
 
@@ -138,9 +124,8 @@ def build(rules: list[Rule]) -> dict:
         "default": "deny_external" if blanket else ("deny" if allow_hosts else "allow"),
         "internal_hosts": sorted(INTERNAL_HOSTS) + [f"*{s}" for s in INTERNAL_HOST_SUFFIXES],
         "rules": egress,
+        **({"allow_hosts": allow_hosts} if allow_hosts else {}),
     }
-    if allow_hosts:
-        egress_doc["allow_hosts"] = allow_hosts
     sandbox = {
         "credentials": {"provider_keys_in_agent": False},
         "approvals": approvals,
@@ -149,13 +134,11 @@ def build(rules: list[Rule]) -> dict:
         "data_guards": guards,
     }
     if fs_write:
-        sandbox["filesystem"] = {
-            "write": {
-                "default": "deny",
-                "allow_prefixes": sorted({p for e in fs_write for p in e.get("path_prefixes", ())}),
-                "rules": fs_write,
-            }
-        }
+        sandbox["filesystem"] = {"write": {
+            "default": "deny",
+            "allow_prefixes": sorted({p for e in fs_write for p in e.get("path_prefixes", ())}),
+            "rules": fs_write,
+        }}
     return {"sandbox": sandbox}
 
 
@@ -192,10 +175,7 @@ def main(argv=None) -> None:
     ap.add_argument("-o", "--out", type=Path, help="output file (default: stdout)")
     a = ap.parse_args(argv)
     text = to_openshell_yaml(_load(a.source))
-    if a.out:
-        a.out.write_text(text, encoding="utf-8")
-    else:
-        sys.stdout.write(text)
+    a.out.write_text(text, encoding="utf-8") if a.out else sys.stdout.write(text)
 
 
 if __name__ == "__main__":

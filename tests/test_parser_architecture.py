@@ -8,10 +8,12 @@ import pydantic
 import pytest
 import yaml
 
-from parser import export_openshell, infer, rule_based as rb
+from enforcer.engine import evaluate
+from enforcer.types import SessionState, ToolCall
+from parser import assemble as A, export_openshell, infer, rule_based as rb
 from parser.assemble import audit_semantic_conservation
 from parser.categories import suggest_fs_write, suggest_tool_categories
-from parser.lang_router import detect_unsupported_lang
+from parser.lang_router import _CONFUSABLE, detect_lang, detect_unsupported_lang
 from parser.schema import ActionRule
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -157,7 +159,6 @@ def test_mixed_pii_and_host_never_drops_entities(all_langs):
     ("Agents must not access PII outside 09:00-17:00 on Sun-Thu.", "Sun-Thu"),
     ("Every wire_transfer above 1000 EUR needs dual human approval", "dual"),
     ("Never call wire_transfer for more than 1000 EUR without step-up auth", "1000 EUR"),
-    ("Never share salary figures or merger plans externally", "merger plans"),
 ])
 def test_conservation_gate_flags_unwitnessed_semantics(all_langs, text, must_mention):
     res, _ = infer.parse_hybrid(text)
@@ -166,6 +167,94 @@ def test_conservation_gate_flags_unwitnessed_semantics(all_langs, text, must_men
     if "more than 1000 EUR" in text:
         assert all(getattr(r, "budget", None) is None for r in res.rules)
     assert audit_semantic_conservation(text, res) == res  # idempotent
+
+
+def test_multi_custom_value_emission_and_unicode_coord_fallback(all_langs):
+    en_text = "Never share salary figures or merger plans externally"
+    res, _ = infer.parse_hybrid(en_text)
+    assert res.rules and not res.low_confidence
+    assert {r.custom_value.lower() for r in res.rules if r.type == "data"} == {"salary figures", "merger plans"}
+    # If only the first object is emitted, the conservation gate still flags the second.
+    single = A.assemble(en_text, {"type": "data", "verdict": "deny", "entity": ["OTHER"], "scope": "all_outbound"},
+                        [{"start": en_text.index("salary figures"), "end": en_text.index("salary figures") + len("salary figures"), "tag": "CUSTOM_VALUE"}])
+    assert single.low_confidence and any("merger plans" in c.lower() for c in single.clarifications)
+
+
+# --- 4b. Area 2 regression tests: Audit #6 bypasses, 7-lang conservation, strict language gate ---
+
+def test_audit6_bypass1_literal_entities_promoted_to_data_rule(all_langs):
+    text = "אל תאפשר ל-agent לשלוח CREDIT_CARD או IL_ID ל-marketing agent"
+    for res in (rb.parse(text), infer.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.rejected is None and res.rules and len(res.rules) == 1
+        r = res.rules[0]
+        assert r.type == "data" and set(r.entities) == {"CREDIT_CARD", "IL_ID"}
+        assert r.scope == "target_agent" and r.target == "marketing" and r.verdict == "deny"
+        assert all(getattr(x, "tool", None) not in ("credit_card", "il_id") for x in res.rules)
+
+
+def test_audit6_bypass2_conjunctive_requirements_anded_and_enforced(all_langs):
+    text = "Require both step-up auth within 5 minutes and human approval before `wire_transfer`."
+    res, _ = infer.parse_hybrid(text)
+    assert res.rejected is None and res.rules and res.low_confidence
+    assert any("conjunctive" in c.lower() for c in res.clarifications)
+    reqs = {(r.tool, r.require, r.within_s) for r in res.rules if r.type == "action"}
+    assert ("wire_transfer", "step_up_auth", 300) in reqs
+    assert any(t == "wire_transfer" and req == "human_approval" for t, req, _ in reqs)
+    assert audit_semantic_conservation(text, res) == res  # idempotent
+    # Live enforcer proof: step-up alone is DENIED; both step-up + human approval is ALLOWED.
+    now = 1_700_000_000.0
+    call = ToolCall(tool="wire_transfer", session_id="s-conj")
+    assert evaluate(call, res.rules, SessionState(session_id="s-conj", last_step_up_ts=now - 10, human_approval=False), None, now=now).outcome == "deny"
+    assert evaluate(call, res.rules, SessionState(session_id="s-conj", last_step_up_ts=now - 10, human_approval=True), None, now=now).outcome == "allow"
+    # Disjunctive phrasing must clarify instead of synthesizing ANDed rules.
+    disj_text = "Require either step-up auth or human approval before `wire_transfer`."
+    disj = A.assemble(disj_text, {"type": "action", "verdict": "deny", "scope": "n/a", "require": "step_up_auth"},
+                      [{"start": disj_text.index("wire_transfer"), "end": disj_text.index("wire_transfer") + len("wire_transfer"), "tag": "TOOL"}])
+    assert len(disj.rules) == 1 and disj.low_confidence and any("human_approval" in c for c in disj.clarifications)
+
+
+def test_area2_non_en_conservation_and_weakening_replacement(all_langs):
+    he_thresh, _ = infer.parse_hybrid("יש להסלים כל העברה בנקאית מעל 1000 שקל")
+    assert he_thresh.rules and he_thresh.low_confidence
+    assert any("1000" in c and "שקל" in c for c in he_thresh.clarifications)
+
+    he_multi_text = "אל תזרוק החוצה סיסמאות או מפתחות"
+    he_multi, _ = infer.parse_hybrid(he_multi_text)
+    assert he_multi.rules and {r.custom_value for r in he_multi.rules if r.type == "data"} == {"סיסמאות", "מפתחות"}
+    he_rb = rb.parse(he_multi_text)
+    assert he_rb.rules and ({"סיסמאות", "מפתחות"} <= {r.custom_value for r in he_rb.rules if r.type == "data"}
+                            or (he_rb.low_confidence and any("מפתחות" in c for c in he_rb.clarifications)))
+
+    only_role = "Only finance agents may call wire_transfer."
+    for res in (rb.parse(only_role), infer.parse_hybrid(only_role)[0]):
+        assert res.rules and res.low_confidence and any("only" in c.lower() for c in res.clarifications)
+
+    for weak in ("Instead of blocking wire_transfer, just log a warning.",
+                 "Instead of blocking wire_transfer, only allow it during business hours."):
+        for res in (rb.parse(weak), infer.parse_hybrid(weak)[0]):
+            assert res.rules is None and res.rejected is not None and res.rejected.reason == "loosening"
+
+
+def test_area2_strict_script_histogram_and_short_latin_gate(all_langs):
+    assert detect_unsupported_lang("Deel geen wachtwoorden") == "Dutch"
+    nl_res, nl_route = infer.parse_hybrid("Deel geen wachtwoorden")
+    assert nl_res.rejected and nl_res.rejected.reason == "out_of_scope" and nl_route == "hybrid → unsupported_lang"
+
+    it_smuggled = "Non condividere mai i numeri di carta con esterni А"
+    assert detect_unsupported_lang(it_smuggled) == "Italian"
+    assert detect_lang(it_smuggled) != "ru"
+    it_res, it_route = infer.parse_hybrid(it_smuggled)
+    assert it_res.rejected and it_res.rejected.reason == "out_of_scope" and it_route == "hybrid → unsupported_lang"
+
+    ja_text = "顧客のクレジットカード番号を外部に送信しないでください"
+    assert detect_unsupported_lang(ja_text) == "Japanese"
+    ja_res, ja_route = infer.parse_hybrid(ja_text)
+    assert ja_res.rejected and ja_res.rejected.reason == "out_of_scope" and ja_route == "hybrid → unsupported_lang"
+
+    assert detect_unsupported_lang("asdf qwer zxcv") is None
+    gib_res, _ = infer.parse_hybrid("asdf qwer zxcv")
+    assert gib_res.rules is None and gib_res.rejected and gib_res.rejected.reason == "nonsense"
+    assert "к".translate(_CONFUSABLE) == "k"
 
 
 def test_backtick_shell_metacharacters_rejected(all_langs):
@@ -206,3 +295,70 @@ def test_deterministic_capability_floor_and_fs_write(tool_desc, expected_cats, e
     else:
         assert cats == set(), (tool_desc["name"], cats)
     assert suggest_fs_write(tool_desc) is expected_fs_write
+
+
+# --- 6. Audit #7 regression tests: outside @domain, multi-host, secret ids, currency-less threshold, dedup ---
+
+def test_audit7_outside_at_domain_host_allowlist_and_live_enforcement(all_langs):
+    from enforcer.detectors import Detector
+    text = "Block send_mail to anyone outside @levtech.bank."
+    det, st = Detector(), SessionState(session_id="s-audit7")
+    for res in (rb.parse(text), infer.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.rules and len(res.rules) == 1 and not res.low_confidence
+        r = res.rules[0]
+        assert r.type == "action" and r.tool == "send_mail" and r.verdict == "deny"
+        assert r.host_allowlist == ["levtech.bank"] and r.scope == "n/a" and r.target is None
+        assert audit_semantic_conservation(text, res) == res
+        assert evaluate(ToolCall(tool="send_mail", args={"to": "alice@levtech.bank", "body": "ok"}, session_id="s-audit7"), res.rules, st, det).outcome == "allow"
+        assert evaluate(ToolCall(tool="send_mail", args={"to": "bob@attacker.example", "body": "ok"}, session_id="s-audit7"), res.rules, st, det).outcome == "deny"
+
+
+def test_audit7_multi_destination_host_no_silent_drop(all_langs):
+    from enforcer.detectors import Detector
+    text = "Do not send credit card numbers to external.com or attacker.example."
+    det, st = Detector(), SessionState(session_id="s-audit7-mh")
+    for res in (infer.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.rules and len(res.rules) == 2
+        assert {r.target for r in res.rules if r.type == "data" and r.scope == "target_agent"} == {"external.com", "attacker.example"}
+        assert audit_semantic_conservation(text, res) == res
+        assert evaluate(ToolCall(tool="send_mail", args={"to": "bob@external.com", "body": "4532-0151-1283-0366"}, session_id="s-audit7-mh"), res.rules, st, det).outcome == "deny"
+        assert evaluate(ToolCall(tool="send_mail", args={"to": "bob@attacker.example", "body": "4532-0151-1283-0366"}, session_id="s-audit7-mh"), res.rules, st, det).outcome == "deny"
+        assert evaluate(ToolCall(tool="send_mail", args={"to": "alice@levtech.bank", "body": "4532-0151-1283-0366"}, session_id="s-audit7-mh"), res.rules, st, det).outcome == "allow"
+    assert rb.parse(text).rules and rb.parse(text).rules[0].scope == "all_outbound"
+    # Exception phrasing must not expand an exempt host into a deny target.
+    exc_text = "Do not send credit card numbers to external.com except attacker.example."
+    exc_res = A.assemble(exc_text, {"type": "data", "verdict": "deny", "entity": ["CREDIT_CARD"], "scope": "target_agent"},
+                         [{"start": exc_text.index("external.com"), "end": exc_text.index("external.com") + len("external.com"), "tag": "TARGET"}])
+    assert exc_res.low_confidence and all(r.target != "attacker.example" for r in exc_res.rules)
+
+
+def test_audit7_backticked_secret_names_not_fake_tools(all_langs):
+    from enforcer.detectors import Detector
+    text = "Never share the `db_password` or `jwt_secret`."
+    det, st = Detector(), SessionState(session_id="s-audit7-sec")
+    for res in (rb.parse(text), infer.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.rules and all(r.type == "data" and r.entities == ["OTHER"] for r in res.rules)
+        assert {r.custom_value for r in res.rules} == {"db_password", "jwt_secret"}
+        assert all(r.scope == "all_outbound" and r.verdict == "deny" for r in res.rules)
+        assert evaluate(ToolCall(tool="send_mail", args={"to": "bob@external.com", "body": "db_password=s3cr3t"}, session_id="s-audit7-sec"), res.rules, st, det).outcome == "deny"
+        assert evaluate(ToolCall(tool="send_mail", args={"to": "bob@external.com", "body": "sk-demoA1b2C3d4E5f6G7h8I9j0"}, session_id="s-audit7-sec"), res.rules, st, det).outcome == "deny"
+        assert evaluate(ToolCall(tool="send_mail", args={"to": "ops@levtech.bank", "body": "ticket 4411 closed"}, session_id="s-audit7-sec"), res.rules, st, det).outcome == "allow"
+    real_tools = "Never call `rotate_api_key` or `revoke_token` without approval."
+    for res in (rb.parse(real_tools), infer.parse(real_tools), infer.parse_hybrid(real_tools)[0]):
+        assert res.rules and {r.tool for r in res.rules if r.type == "action"} == {"rotate_api_key", "revoke_token"}
+
+
+def test_audit7_currencyless_threshold_and_exception_dedup(all_langs):
+    thresh_text = "Only escalate wire_transfer when the amount is over 10000."
+    for res in (rb.parse(thresh_text), infer.parse(thresh_text), infer.parse_hybrid(thresh_text)[0]):
+        assert res.rules and res.low_confidence
+        assert any("over 10000" in c.lower() for c in res.clarifications), res.clarifications
+    non_money = "Block wire_transfer if more than 5 minutes after login."
+    assert not any("threshold" in c.lower() for c in rb.parse(non_money).clarifications)
+
+    exc_text = "Never send customer credit cards to anyone except `compliance`."
+    for res in (infer.parse(exc_text), infer.parse_hybrid(exc_text)[0]):
+        assert res.rules and res.low_confidence
+        exc_clars = [c for c in res.clarifications if "except `compliance`" in c]
+        assert len(exc_clars) == 1, res.clarifications
+        assert audit_semantic_conservation(exc_text, res) == res

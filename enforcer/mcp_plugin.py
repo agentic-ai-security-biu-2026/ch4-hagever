@@ -135,10 +135,10 @@ class UpstreamMCPClient:
                     return _unwrap_rpc(json.loads(r.read() or b"{}"))
             except urllib.error.HTTPError as e:
                 raise UpstreamMCPError("upstream_error", f"HTTP {e.code}") from None
-            except (urllib.error.URLError, OSError) as e:
-                raise UpstreamMCPError("upstream_unreachable", type(e).__name__) from None
-            except ValueError:
-                raise UpstreamMCPError("upstream_error", "malformed JSON from upstream MCP") from None
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                err_code = "upstream_error" if isinstance(e, ValueError) else "upstream_unreachable"
+                msg = "malformed JSON from upstream MCP" if isinstance(e, ValueError) else type(e).__name__
+                raise UpstreamMCPError(err_code, msg) from None
         with self._lock:
             starting = self._proc is None or self._proc.poll() is not None
             try:
@@ -157,12 +157,11 @@ class UpstreamMCPClient:
                 if starting or e.code == "upstream_unreachable":
                     self._close_locked()
                 raise
-            except OSError as e:
+            except (OSError, ValueError) as e:
                 self._close_locked()
-                raise UpstreamMCPError("upstream_unreachable", type(e).__name__) from None
-            except ValueError:
-                self._close_locked()
-                raise UpstreamMCPError("upstream_error", "malformed JSON from upstream MCP") from None
+                err_code = "upstream_error" if isinstance(e, ValueError) else "upstream_unreachable"
+                msg = "malformed JSON from upstream MCP" if isinstance(e, ValueError) else type(e).__name__
+                raise UpstreamMCPError(err_code, msg) from None
 
     def tools_list(self) -> list[dict]:
         tools = self._rpc("tools/list", {}).get("tools")
@@ -226,29 +225,25 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
         except Exception:
             return _err(req_id, -32000, "registry_tampered")
         return _ok(req_id, {"tools": DEFAULT_TOOLS})
-    if method != "tools/call":
-        return _err(req_id, -32601, f"Method not found: {method}")
-    meta = params.get("_meta") if isinstance(params, dict) else None
-    if not isinstance(params, dict) or not isinstance(params.get("name"), str) or not isinstance(meta or {}, dict):
-        return _err(req_id, -32602, "Invalid params: need a string 'name'")
-    body = {"tool": params["name"], "args": params.get("arguments") or {}, **{k: v for k, v in (meta or {}).items() if k in META_FIELDS}}
-    try:
-        code, out = enforcer.tools_call(body, bound_session=bound_session)
-    except ValidationError:
-        return _err(req_id, -32602, "Invalid params")
-    if code == 200:
-        res = out.get("result") if out.get("executed") == "upstream_mcp" else None
-        if isinstance(res, dict) and isinstance(res.get("content"), list):
-            return _ok(req_id, {"isError": False, **res})
-        payload = res if isinstance(res, dict) else out
-        return _ok(req_id, {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}], "isError": False})
-    why = out.get("reason") or out.get("error", "denied")  # reasons and findings are redacted by the engine
-    if (code >= 500 or out.get("error") in ("upstream_error", "upstream_unreachable")) and out.get("decision") != "deny":
-        label = f"UPSTREAM ERROR ({out.get('error', 'upstream_error')}): {why}"
-    else:
-        label = f"BLOCKED ({out.get('decision', 'deny')}): {why}"
-    return _ok(req_id, {"content": [{"type": "text", "text": label}],
-                        "isError": True, "_policy": out})
+    if method == "tools/call":
+        meta = params.get("_meta") if isinstance(params, dict) else None
+        if not isinstance(params, dict) or not isinstance(params.get("name"), str) or not isinstance(meta or {}, dict):
+            return _err(req_id, -32602, "Invalid params: need a string 'name'")
+        body = {"tool": params["name"], "args": params.get("arguments") or {}, **{k: v for k, v in (meta or {}).items() if k in META_FIELDS}}
+        try:
+            code, out = enforcer.tools_call(body, bound_session=bound_session)
+        except ValidationError:
+            return _err(req_id, -32602, "Invalid params")
+        if code == 200:
+            res = out.get("result") if out.get("executed") == "upstream_mcp" else None
+            if isinstance(res, dict) and isinstance(res.get("content"), list):
+                return _ok(req_id, {"isError": False, **res})
+            return _ok(req_id, {"content": [{"type": "text", "text": json.dumps(res if isinstance(res, dict) else out, ensure_ascii=False)}], "isError": False})
+        why = out.get("reason") or out.get("error", "denied")  # reasons and findings are redacted by the engine
+        upstream_err = (code >= 500 or out.get("error") in ("upstream_error", "upstream_unreachable")) and out.get("decision") != "deny"
+        label = f"UPSTREAM ERROR ({out.get('error', 'upstream_error')}): {why}" if upstream_err else f"BLOCKED ({out.get('decision', 'deny')}): {why}"
+        return _ok(req_id, {"content": [{"type": "text", "text": label}], "isError": True, "_policy": out})
+    return _err(req_id, -32601, f"Method not found: {method}")
 
 
 class _Bridge:
@@ -271,42 +266,25 @@ class _Bridge:
 
 
 def _read_dotenv(root: Path, filename: str = ".env") -> dict[str, str]:
-    vals: dict[str, str] = {}
     env_file = root / filename
-    if not env_file.is_file():
-        return vals
-    try:
-        for raw in env_file.read_text(encoding="utf-8").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            k, v = k.strip(), v.strip().strip("'\"")
-            if k and v:
-                vals[k] = v
-    except OSError:
-        pass
-    return vals
+    with suppress(OSError):
+        pairs = ((k.strip(), v.strip().strip("'\"")) for raw in env_file.read_text(encoding="utf-8").splitlines()
+                 if (line := raw.strip()) and not line.startswith("#") and "=" in line
+                 for k, _, v in (line.partition("="),))
+        return {k: v for k, v in pairs if k and v}
+    return {}
 
 
 def mcp_servers_config() -> dict:
     """A ready-to-paste "mcpServers" block for any MCP-compatible agent host (auto-reads .env)."""
     root = Path(__file__).resolve().parent.parent
     dotenv = _read_dotenv(root)
-    port = os.environ.get("ENFORCER_PORT") or dotenv.get("ENFORCER_PORT") or "8095"
-    url = os.environ.get("ENFORCER_URL") or dotenv.get("ENFORCER_URL") or f"http://127.0.0.1:{port}"
-    token = os.environ.get("AGENT_TOKEN") or dotenv.get("AGENT_TOKEN") or "agent-dev"
-    env_cfg = {"PYTHONPATH": str(root), "ENFORCER_URL": url, "AGENT_TOKEN": token}
-    if not (os.environ.get("ENFORCER_URL") or dotenv.get("ENFORCER_URL")):
-        for key in ("UPSTREAM_MCP_CMD", "UPSTREAM_MCP_URL"):
-            val = os.environ.get(key) or dotenv.get(key)
-            if val:
-                env_cfg[key] = val
-    return {"mcpServers": {"policy-compiler": {
-        "command": sys.executable,
-        "args": ["-m", "enforcer.mcp_plugin"],
-        "env": env_cfg,
-    }}}
+    get = lambda k, d="": os.environ.get(k) or dotenv.get(k) or d  # noqa: E731
+    env_cfg = {"PYTHONPATH": str(root), "ENFORCER_URL": get("ENFORCER_URL", f"http://127.0.0.1:{get('ENFORCER_PORT', '8095')}"),
+               "AGENT_TOKEN": get("AGENT_TOKEN", "agent-dev")}
+    if not get("ENFORCER_URL"):
+        env_cfg.update({k: v for k in ("UPSTREAM_MCP_CMD", "UPSTREAM_MCP_URL") if (v := get(k))})
+    return {"mcpServers": {"policy-compiler": {"command": sys.executable, "args": ["-m", "enforcer.mcp_plugin"], "env": env_cfg}}}
 
 
 def _local():

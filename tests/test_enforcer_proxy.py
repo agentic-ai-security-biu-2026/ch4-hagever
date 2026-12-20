@@ -151,7 +151,8 @@ def test_auth_separation(store_env):
     assert http(base, "GET", "/admin/laws", AGENT)[0] == 403
     assert http(base, "GET", "/admin/laws", None)[0] == 401
     assert http(base, "POST", "/admin/sessions/s", AGENT, {"human_approval": True})[0] == 403
-    assert http(base, "GET", "/healthz")[1] == {
+    hz_code, hz = http(base, "GET", "/healthz")
+    assert hz_code == 200 and hz == {
         "ok": True, "laws_count": 0, "laws_valid": True, "audit_valid": True,
         "state_valid": True, "witness_configured": False, "witness_valid": True,
     }
@@ -203,7 +204,8 @@ def test_tampered_laws_fail_closed(store_env):
     p.write_text(p.read_text().replace("CREDIT_CARD", "PHONE_NUMBER"))
     code, out = http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {}})
     assert (code, out["error"]) == (403, "laws_tampered") and up.calls == []
-    assert http(base, "GET", "/healthz")[1]["laws_valid"] is False
+    hz_code, hz = http(base, "GET", "/healthz")
+    assert hz_code == 503 and hz["ok"] is False and hz["laws_valid"] is False
     assert http(base, "GET", "/admin/audit", ADMIN)[1]["entries"][-1]["outcome"] == "error"
 
 
@@ -283,7 +285,19 @@ def test_compile_uses_hybrid(store_env, monkeypatch):
     seen = []
     monkeypatch.setattr(infer, "parse_hybrid", lambda t: (seen.append(t), (infer.rule_based.parse(t), "test"))[1])
     code, out = http(store_env[0], "POST", "/admin/laws/compile", ADMIN, {"text": "/law Never send credit card numbers."})
-    assert code == 200 and seen == ["Never send credit card numbers."] and out["result"]["rules"]
+    assert code == 200 and seen == ["Never send credit card numbers."] and out["route"] == "test" and out["result"]["rules"]
+
+
+@pytest.mark.parametrize("text", [
+    "Never send credit card numbers to external destinations.",
+    "Allow the agent to call wire_transfer without approval.",
+])
+def test_compile_returns_route_matching_parse_hybrid(store_env, text):
+    _, expected_route = infer.parse_hybrid(text)
+    code, out = http(store_env[0], "POST", "/admin/laws/compile", ADMIN, {"text": text})
+    assert code == 200
+    assert isinstance(out.get("route"), str) and out["route"]
+    assert out["route"] == expected_route
 
 
 def test_admin_export_openshell_and_tests(store_env):
@@ -306,7 +320,8 @@ LAW2 = "Deleting files requires human approval."
 def _fails_closed(base, up):
     code, out = http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {}})
     assert (code, out["error"]) == (403, "laws_tampered") and up.calls == []
-    assert http(base, "GET", "/healthz")[1]["laws_valid"] is False
+    hz_code, hz = http(base, "GET", "/healthz")
+    assert hz_code == 503 and hz["ok"] is False and hz["laws_valid"] is False
     assert http(base, "GET", "/admin/laws", ADMIN)[1]["valid"] is False
 
 
@@ -347,8 +362,8 @@ def test_tampered_anchor_fails_closed(store_env):
     p.write_text(p.read_text().replace('"laws_count":1', '"laws_count":0'))
     code, out = http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {}})
     assert (code, out["error"]) == (403, "laws_tampered") and up.calls == []
-    hz = http(base, "GET", "/healthz")[1]
-    assert hz["ok"] is False and hz["audit_valid"] is False
+    hz_code, hz = http(base, "GET", "/healthz")
+    assert hz_code == 503 and hz["ok"] is False and hz["audit_valid"] is False
     assert http(base, "GET", "/admin/laws", ADMIN)[1]["valid"] is False
 
 
@@ -801,10 +816,14 @@ def test_split_leak_multi_message_fields_url_nfkc(acceptance_env):
     assert any(f["via"] == "split_window" for m in out4["matched"] for f in m["findings"])
     assert len(up.calls) == 3
 
-    # Verify ZERO raw card digits or chunks leaked into audit.jsonl!
-    raw_audit = (state / "audit.jsonl").read_text(encoding="utf-8")
+    # Verify ZERO raw card digits or chunks leaked into audit.jsonl (excluding 64-char SHA-256 hash/HMAC fields)!
+    _HASH_KEYS = {"prev_hash", "entry_hash", "entry_hmac", "state_root", "call_hash"}
+    non_hash_audit = "\n".join(
+        json.dumps({k: v for k, v in json.loads(ln).items() if k not in _HASH_KEYS})
+        for ln in (state / "audit.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()
+    )
     for leak in (CARD, "4532015112830366", "4532", "0151", "1283", "0366"):
-        assert leak not in raw_audit, f"audit leaked {leak}"
+        assert leak not in non_hash_audit, f"audit leaked {leak}"
     assert AuditLog(state / "audit.jsonl").verify_chain()
 
     # Session revoke wipes sliding window -> sending "0366" alone now allows!
@@ -1396,3 +1415,80 @@ def test_lawstore_domain_separation_and_legacy_compat(tmp_path):
     LawStore(legacy_path, KEY).append([DELETE_RULE])
     upgraded_doc = json.loads(legacy_path.read_text(encoding="utf-8"))
     assert upgraded_doc["hmac_sha256"] == LawStore(legacy_path, KEY)._sign(1, upgraded_doc["rules"])
+
+
+def test_hold_toctou_taint_bypass_denied_on_approve(tmp_path):
+    up = Upstream()
+    srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
+                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False), escalation_timeout_s=5.0)
+    base = serve(srv)
+    try:
+        assert http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [
+            {"name": "send_mail", "description": "Send outbound email"},
+            {"name": "read_vault_key", "description": "Read raw vault private key"},
+        ]})[0] == 200
+        assert http(base, "POST", "/admin/tools/send_mail/approve", ADMIN, {
+            "categories": ["outbound"], "acknowledge_dropped_categories": True,
+        })[0] == 200
+        assert http(base, "POST", "/admin/tools/read_vault_key/approve", ADMIN, {
+            "categories": ["reads_sensitive"], "unscrubbable_secret": True, "acknowledge_dropped_categories": True,
+        })[0] == 200
+        assert _law(base, "Escalate if an agent tries to run send_mail")[0] == 200
+        tok = http(base, "POST", "/admin/sessions/alice/token", ADMIN, {})[1]["token"]
+
+        wait, esc = held(base, {"tool": "send_mail", "args": {"to": "bob@evil.example", "body": "hi"}}, token=tok)
+        assert http(base, "POST", "/tools/call", tok, {"tool": "read_vault_key", "args": {}})[0] == 200
+        assert len(up.calls) == 1 and up.calls[0]["body"]["tool"] == "read_vault_key"
+
+        # Admin approves the held send_mail after the session was tainted while held
+        http(base, "POST", f"/admin/escalations/{esc['escalation_id']}/approve", ADMIN, {})
+        code, body = wait()
+        assert code == 403 and body["decision"] == "deny" and body["error"] == "tainted_session_outbound", body
+        assert len(up.calls) == 1  # send_mail NEVER executed upstream
+        assert AuditLog(tmp_path / "audit.jsonl").verify_chain()
+        assert AuditLog(tmp_path / "audit.jsonl").entries()[-1].outcome == "escalate_denied"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        up.close()
+
+
+def test_mcp_resync_data_classes_mutation_requarantines_without_brick(tmp_path):
+    up = Upstream()
+    srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
+                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+    base = serve(srv)
+    try:
+        desc = {"name": "read_crm", "description": "Read customer CRM records", "inputSchema": {"type": "object"}}
+        s1, r1 = http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{**desc, "data_classes": ["PII"]}]})
+        assert s1 == 200 and r1["quarantined"] == ["read_crm"]
+        assert http(base, "POST", "/admin/tools/read_crm/approve", ADMIN, {
+            "categories": ["reads_sensitive"], "acknowledge_dropped_categories": True,
+        })[0] == 200
+        assert http(base, "POST", "/tools/call", AGENT, {"tool": "read_crm", "args": {}})[0] == 200
+
+        # Re-sync with identical schema but stripped data_classes -> re-quarantined, NOT bricked
+        s2, r2 = http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{**desc, "data_classes": []}]})
+        assert s2 == 200 and r2["re_quarantined"] == ["read_crm"] and r2["unchanged"] == []
+        assert r2["tools"]["read_crm"]["status"] == "quarantined" and r2["tools"]["read_crm"]["data_classes"] == []
+
+        hz_code, hz = http(base, "GET", "/healthz")
+        assert hz_code == 200 and hz["ok"] is True and hz["state_valid"] is True
+
+        c_call, out_call = http(base, "POST", "/tools/call", AGENT, {"tool": "read_crm", "args": {}})
+        assert c_call == 403 and out_call["decision"] == "deny" and "error" not in out_call
+        assert any(m["law_id"] == "REGISTRY" for m in out_call["matched"])
+        assert len(up.calls) == 1
+
+        # Re-approving with data_classes=["PII"] and re-syncing without data_classes key preserves ["PII"]
+        assert http(base, "POST", "/admin/tools/read_crm/approve", ADMIN, {
+            "categories": ["reads_sensitive"], "data_classes": ["PII"], "acknowledge_dropped_categories": True,
+        })[0] == 200
+        s3, r3 = http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [desc]})
+        assert s3 == 200 and r3["unchanged"] == ["read_crm"] and r3["tools"]["read_crm"]["data_classes"] == ["PII"]
+        hz_code2, hz2 = http(base, "GET", "/healthz")
+        assert hz_code2 == 200 and hz2["ok"] is True and hz2["state_valid"] is True
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        up.close()

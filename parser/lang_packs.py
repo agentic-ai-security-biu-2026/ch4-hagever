@@ -74,7 +74,7 @@ class PackManager:
     def get_adapter(self, lang: str) -> dict[str, np.ndarray] | None:
         """fp32 adapter arrays, or None for core, disabled or missing packs. Raises PackTamperError on a bad hash."""
         if lang not in OPTIONAL_LANGS or lang not in self.enabled:
-            return None  # disabled: never touch the disk
+            return None
         if lang in self._cache:
             return self._cache[lang]
         npz = self.packs_dir / lang / "adapter.npz"
@@ -87,11 +87,10 @@ class PackManager:
             raise PackTamperError(f"{lang}: pack was trained for another core")
         try:
             with np.load(npz, allow_pickle=False) as z:
-                arrays = {k: z[k].astype(np.float32) for k in z.files}
+                self._cache[lang] = {k: z[k].astype(np.float32) for k in z.files}
         except (OSError, ValueError) as e:
             raise PackTamperError(f"{lang}: bad adapter.npz ({type(e).__name__})") from None
-        self._cache[lang] = arrays
-        return arrays
+        return self._cache[lang]
 
     def list_installed(self) -> list[dict]:
         """One row per pack on disk, with verification metadata. Hashes each file; loads none."""
@@ -101,7 +100,7 @@ class PackManager:
             if not npz.exists():
                 continue
             try:
-                meta, verified = self._meta(lang), None
+                meta = self._meta(lang)
                 verified = _sha256(npz) == meta["sha256"]
             except PackTamperError:
                 meta, verified = {}, False

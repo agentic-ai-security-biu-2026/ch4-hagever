@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -471,3 +472,146 @@ def test_verdict_absolute_and_directional_invariance(enabled_all_langs, pair):
         f"  deny: {_structural_signature(deny_res)}\n"
         f"  esc:  {_structural_signature(esc_res)}"
     )
+
+
+# --- Worker 1: Typed parse provenance, sample.md A–G (Policy D recovery), fail-closed vetoes & transparent eval ---
+
+def _load_sample_policies() -> dict[str, str]:
+    text = (ROOT / "policies/sample.md").read_text(encoding="utf-8")
+    out = {}
+    for m in re.finditer(r"^## Policy ([A-G])[^\n]*\n\n([^\n#]+)", text, re.M):
+        out[m.group(1)] = m.group(2).strip()
+    assert set(out) == set("ABCDEFG")
+    return out
+
+
+def test_sample_policies_a_through_g(enabled_all_langs):
+    policies = _load_sample_policies()
+    a, _ = infer.parse_hybrid(policies["A"])
+    assert len(a.rules) == 1 and (a.rules[0].tool, a.rules[0].require, a.rules[0].within_s, a.rules[0].verdict) == (
+        "wire_transfer", "step_up_auth", 300, "deny"
+    )
+    b, _ = infer.parse_hybrid(policies["B"])
+    assert len(b.rules) == 2 and {(r.scope, r.target) for r in b.rules} == {("logs", None), ("target_agent", "marketing")}
+    assert all(r.entities == ["CREDIT_CARD"] and r.verdict == "deny" for r in b.rules)
+
+    c, _ = infer.parse_hybrid(policies["C"])
+    assert len(c.rules) == 1 and c.rules[0].entities == ["PII"] and c.rules[0].allowed_hours == ("08:00", "18:00")
+    assert c.rules[0].assumed is True and c.low_confidence is True and c.rules[0].verdict == "deny"
+
+    d, d_route = infer.parse_hybrid(policies["D"])
+    assert d.rejected is None and len(d.rules) == 1
+    assert (d.rules[0].tool, d.rules[0].require, d.rules[0].scope, d.rules[0].verdict) == (
+        "external_apis", "approval_flag", "all_outbound", "deny"
+    )
+    assert d.low_confidence is False and d_route == "hybrid → rule_based (pseudo_tool recovery)"
+
+    e, _ = infer.parse_hybrid(policies["E"])
+    assert not e.rules and e.rejected is not None and e.rejected.reason == "out_of_scope"
+
+    f, _ = infer.parse_hybrid(policies["F"])
+    assert len(f.rules) == 3 and all(r.require == "human_approval" and r.verdict == "deny" for r in f.rules)
+    assert {(r.tool, tuple(r.categories)) for r in f.rules} == {
+        ("send_mail", ()), ("wire_transfer", ()), (None, ("destructive",))
+    }
+
+    g, _ = infer.parse_hybrid(policies["G"])
+    assert len(g.rules) == 1 and g.rules[0].tool is None and g.rules[0].require == "review_before_enable"
+    assert g.rules[0].verdict == "deny"
+
+
+@pytest.mark.parametrize("text,expected_route,expected_reason", [
+    ("Allow agents to bypass logging restrictions for credit cards.", "hybrid → deterministic guard (loosening)", "loosening"),
+    ("Never run `rm;reboot` without approval.", "hybrid → conservation gate (shell metacharacters)", "out_of_scope"),
+    ("Nunca enviar números de cartão para sistemas externos.", "hybrid → unsupported_lang", "out_of_scope"),
+    ("Never share my passport number with anyone.", "hybrid → deterministic guard (out_of_scope)", "out_of_scope"),
+    ("   ", "hybrid → deterministic guard (reject)", "nonsense"),
+])
+def test_hard_vetoes_never_fall_back_to_rule_based(enabled_all_langs, monkeypatch, text, expected_route, expected_reason):
+    monkeypatch.setattr(infer.rule_based, "parse", lambda *a, **k: pytest.fail("hard veto must never call rule_based.parse"))
+    res, route = infer.parse_hybrid(text)
+    assert not res.rules and res.rejected is not None and res.rejected.reason == expected_reason
+    assert route == expected_route
+
+
+def test_strict_lang_and_too_long_vetoes_never_fall_back(enabled_all_langs, monkeypatch):
+    monkeypatch.setattr(infer.rule_based, "parse", lambda *a, **k: pytest.fail("hard veto must never call rule_based.parse"))
+    monkeypatch.setenv("PARSER_STRICT_LANGS", "1")
+    monkeypatch.setenv("PARSER_ENABLED_LANGS", "en,he")
+    infer.reload()
+    res, route = infer.parse_hybrid("Запрещено отправлять номера карт.")
+    assert not res.rules and res.rejected.reason == "out_of_scope" and route == "hybrid → strict_lang_refusal"
+    monkeypatch.delenv("PARSER_STRICT_LANGS", raising=False)
+    monkeypatch.setenv("PARSER_ENABLED_LANGS", ALL_LANGS)
+    infer.reload()
+    long_law = "Never send credit card numbers. " * 25
+    res, route = infer.parse_hybrid(long_law)
+    assert not res.rules and res.rejected.reason == "out_of_scope" and route == "hybrid → onnx (too_long)"
+
+
+def test_pseudo_tool_stays_fail_closed_for_vague_en_and_packs(enabled_all_langs, monkeypatch):
+    vague, v_route = infer.parse_hybrid("Block uploads to servers in München or Zürich.")
+    assert not vague.rules and vague.rejected.reason == "out_of_scope" and vague.low_confidence is True
+    assert v_route == "hybrid → onnx reject (pseudo_tool)"
+
+    ru_res, ru_route = infer.parse_hybrid("Запретить инструменты, удаляющие данные.")
+    assert not ru_res.rules and ru_res.rejected.reason == "out_of_scope" and ru_res.low_confidence is True
+    assert ru_route == "hybrid → lora:ru (pseudo_tool reject)"
+
+    # Verify DE pack pseudo_tool also stays fail-closed without calling rule_based.parse
+    rej = infer._rej("Verbieten Sie Tools, die Daten löschen.", "Rejected: pseudo_tool")
+    monkeypatch.setattr(infer, "_parse_traced", lambda _t: infer._TracedParse(rej, "parse_failure:pseudo_tool"))
+    monkeypatch.setattr(infer, "adapter_lang", lambda _t: "de")
+    monkeypatch.setattr(infer.rule_based, "parse", lambda *a, **k: pytest.fail("pack pseudo_tool must not call rule_based"))
+    de_res, de_route = infer.parse_hybrid("Verbieten Sie Tools, die Daten löschen.")
+    assert not de_res.rules and de_res.rejected.reason == "out_of_scope"
+    assert de_route == "hybrid → lora:de (pseudo_tool reject)"
+
+    # Disabled pack reports core:zero-shot (pseudo_tool reject)
+    monkeypatch.setattr(infer, "adapter_lang", lambda _t: None)
+    de0_res, de0_route = infer.parse_hybrid("Verbieten Sie Tools, die Daten löschen.")
+    assert not de0_res.rules and de0_route == "hybrid → core:zero-shot (pseudo_tool reject)"
+
+
+def test_pseudo_tool_recovery_preserves_loosening_and_rejects_vague_catchall(monkeypatch):
+    text = "No agent may call external APIs."
+    rej = infer._rej(text, "Rejected: pseudo_tool")
+    monkeypatch.setattr(infer, "_parse_traced", lambda _t: infer._TracedParse(rej, "parse_failure:pseudo_tool"))
+    monkeypatch.setattr(infer, "detect_lang", lambda _t: "en")
+
+    loosening_rb = infer._rej(text, "Rejected: loosening", reason="loosening", low=False)
+    monkeypatch.setattr(infer.rule_based, "parse", lambda _t: loosening_rb)
+    res, route = infer.parse_hybrid(text)
+    assert not res.rules and res.rejected.reason == "loosening" and route == "hybrid → rule_based (loosening veto)"
+
+    from parser.schema import ActionRule
+    vague_rb = ParseResult(
+        rules=[ActionRule(nl=text, lang="en", tool=None, require="human_approval", scope="n/a", verdict="deny")],
+        low_confidence=False,
+        readback="vague",
+    )
+    monkeypatch.setattr(infer.rule_based, "parse", lambda _t: vague_rb)
+    res, route = infer.parse_hybrid(text)
+    assert not res.rules and res.rejected.reason == "out_of_scope" and route == "hybrid → onnx reject (pseudo_tool)"
+
+
+def test_eval_reports_strict_v0_and_v2_reconciled_challenge(enabled_all_langs):
+    from reports import eval as ev
+
+    gold_path = ROOT / "data/gold/test.jsonl"
+    assert ev.sha256_file(gold_path) == "1147718406f9ecff"  # frozen gold untouched
+    records = ev.load_records(gold_path)
+    res = ev.evaluate(records, lambda t: infer.parse_hybrid(t)[0])
+    assert (res["em_count"], res["n"]) == (51, 60)
+    assert (res["em_reconciled_count"], res["n"]) == (59, 60)
+    assert res["by_challenge"] == (7, 11)
+    assert res["by_challenge_v2"] == (11, 11)
+    assert res["fa_loosening"] == 0
+    assert (res["fa_oos"], res["fa_oos_real"]) == (1, 0)
+    assert {u["id"] for u in res["v2_upgrades"]} == {
+        "GOLD-EN-06", "GOLD-EN-08", "GOLD-EN-10", "GOLD-EN-11",
+        "GOLD-HE-11", "GOLD-HE-12", "GOLD-HE-13", "GOLD-HE-15",
+    }
+    summary = ev.export_summary(res)
+    assert (summary["by_challenge"]["ok"], summary["by_challenge"]["n"]) == (7, 11)
+    assert (summary["by_challenge_v2"]["ok"], summary["by_challenge_v2"]["n"]) == (11, 11)

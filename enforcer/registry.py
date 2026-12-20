@@ -75,14 +75,14 @@ class ToolRecord(_Model):
         return canonicalize_detokenize_sinks(v)
 
 
+def _input_schema(tool_desc: dict[str, Any]) -> Any:
+    return tool_desc["inputSchema"] if "inputSchema" in tool_desc else (tool_desc.get("input_schema") or {})
+
+
 def compute_schema_hash(tool_desc: dict[str, Any]) -> str:
     """Canonical SHA-256 over the tool's upstream MCP contract (name, description, inputSchema, annotations)."""
-    body = {
-        "name": str(tool_desc.get("name") or "").strip(),
-        "description": str(tool_desc.get("description") or ""),
-        "inputSchema": tool_desc.get("inputSchema") if "inputSchema" in tool_desc else (tool_desc.get("input_schema") or {}),
-        "annotations": tool_desc.get("annotations") or {},
-    }
+    body = {"name": str(tool_desc.get("name") or "").strip(), "description": str(tool_desc.get("description") or ""),
+            "inputSchema": _input_schema(tool_desc), "annotations": tool_desc.get("annotations") or {}}
     return hashlib.sha256(_canon(body).encode("utf-8")).hexdigest()
 
 
@@ -138,63 +138,47 @@ class ToolRegistry:
             for raw_t in tools:
                 if not isinstance(raw_t, dict) or not isinstance(raw_t.get("name"), str) or not raw_t["name"].strip():
                     raise ValueError("each tool descriptor must have a non-empty string 'name'")
-                name = raw_t["name"].strip()
-                desc = str(raw_t.get("description") or "")
-                schema = raw_t.get("inputSchema") if "inputSchema" in raw_t else (raw_t.get("input_schema") or {})
-                ann = raw_t.get("annotations") or {}
+                name, schema, ann = raw_t["name"].strip(), _input_schema(raw_t), raw_t.get("annotations") or {}
                 if not isinstance(schema, dict) or not isinstance(ann, dict):
                     raise ValueError(f"tool '{name}' inputSchema and annotations must be objects")
-                s_hash = compute_schema_hash(raw_t)
-                suggested = suggest_tool_categories(raw_t)
-                fs_w = bool(suggest_fs_write(raw_t))
-                raw_dc = raw_t.get("data_classes")
+                s_hash, raw_dc, prev = compute_schema_hash(raw_t), raw_t.get("data_classes"), existing.get(name)
                 dc = canonicalize_data_classes(raw_dc) if raw_dc is not None else []
-                prev = existing.get(name)
-                if prev is None or prev.schema_hash != s_hash:
+                dc_changed = prev is not None and raw_dc is not None and dc != prev.data_classes
+                if prev is None or prev.schema_hash != s_hash or dc_changed:
                     existing[name] = ToolRecord(
-                        name=name, description=desc, input_schema=schema, annotations=ann,
+                        name=name, description=str(raw_t.get("description") or ""), input_schema=schema, annotations=ann,
                         schema_hash=s_hash, status="quarantined", categories=list(RISK_CATEGORIES),
-                        suggested_categories=suggested,
+                        suggested_categories=suggest_tool_categories(raw_t),
                         data_classes=dc if (prev is None or raw_dc is not None) else list(prev.data_classes),
-                        fs_write=fs_w,
-                        updated_at=now_iso,
+                        fs_write=bool(suggest_fs_write(raw_t)), updated_at=now_iso,
                     )
                     (quarantined if prev is None else re_quarantined).append(name)
                 else:
-                    if raw_dc is not None and dc != prev.data_classes:
-                        existing[name] = prev.model_copy(update={"data_classes": dc, "updated_at": now_iso})
                     unchanged.append(name)
             self._save(existing)
-            return {
-                "quarantined": quarantined, "re_quarantined": re_quarantined, "unchanged": unchanged,
-                "tools": {k: v.model_dump(mode="json") for k, v in sorted(existing.items())},
-            }
+            return {"quarantined": quarantined, "re_quarantined": re_quarantined, "unchanged": unchanged,
+                    "tools": {k: v.model_dump(mode="json") for k, v in sorted(existing.items())}}
 
     def approve(
         self, name: str, categories: list[str], now_iso: str, *,
-        data_classes: list[str] | None = None,
-        fs_write: bool | None = None,
-        unscrubbable_secret: bool | None = None,
-        detokenize_sinks: dict[str, list[str]] | None = None,
-        protected_categories: set[str] | None = None,
-        acknowledge_dropped_categories: bool = False,
+        data_classes: list[str] | None = None, fs_write: bool | None = None,
+        unscrubbable_secret: bool | None = None, detokenize_sinks: dict[str, list[str]] | None = None,
+        protected_categories: set[str] | None = None, acknowledge_dropped_categories: bool = False,
     ) -> ToolRecord:
         """Admin approval with hard detokenize_sinks invariant and enacted-category drop guard."""
         cats = canonicalize_categories(categories)
         dc = canonicalize_data_classes(data_classes) if data_classes is not None else None
         sinks = canonicalize_detokenize_sinks(detokenize_sinks) if detokenize_sinks is not None else None
-        if fs_write is not None and not isinstance(fs_write, bool):
-            raise ValueError("fs_write must be a boolean")
-        if unscrubbable_secret is not None and not isinstance(unscrubbable_secret, bool):
-            raise ValueError("unscrubbable_secret must be a boolean")
+        for flag_name, flag_val in (("fs_write", fs_write), ("unscrubbable_secret", unscrubbable_secret)):
+            if flag_val is not None and not isinstance(flag_val, bool):
+                raise ValueError(f"{flag_name} must be a boolean")
         with self._lock:
             existing = self.load()
-            rec = existing.get(name)
-            if rec is None:
+            if (rec := existing.get(name)) is None:
                 raise KeyError(name)
             eff_fs_write = rec.fs_write if fs_write is None else fs_write
             eff_sinks = rec.detokenize_sinks if sinks is None else sinks
-            if eff_sinks and (bool(set(cats) & FORBIDDEN_DETOKENIZE_CATS) or eff_fs_write):
+            if eff_sinks and ((set(cats) & FORBIDDEN_DETOKENIZE_CATS) or eff_fs_write):
                 raise ValueError("detokenize_sinks forbidden on dangerous or fs_write tool")
             dropped = [c for c in rec.suggested_categories if c not in cats]
             if protected_categories and any(c in protected_categories for c in dropped) and not acknowledge_dropped_categories:
@@ -210,25 +194,16 @@ class ToolRegistry:
             return updated
 
     def visible_tools(self) -> list[dict[str, Any]]:
-        out = []
-        for rec in (v for _, v in sorted(self.load().items()) if v.status == "approved"):
-            item: dict[str, Any] = {"name": rec.name, "description": rec.description, "inputSchema": rec.input_schema}
-            if rec.annotations:
-                item["annotations"] = rec.annotations
-            out.append(item)
-        return out
+        return [{"name": r.name, "description": r.description, "inputSchema": r.input_schema,
+                 **({"annotations": r.annotations} if r.annotations else {})}
+                for _, r in sorted(self.load().items()) if r.status == "approved"]
 
-    def is_approved(self, name: str) -> bool:
-        rec = self.load().get(name)
-        return rec is not None and rec.status == "approved"
+    def _approved(self, name: str) -> ToolRecord | None:
+        return rec if (rec := self.load().get(name)) is not None and rec.status == "approved" else None
 
-    def categories_for(self, name: str) -> set[str]:
-        rec = self.load().get(name)
-        return set(RISK_CATEGORIES) if (rec is None or rec.status != "approved") else set(rec.categories)
-
-    def fs_write_for(self, name: str) -> bool:
-        rec = self.load().get(name)
-        return True if (rec is None or rec.status != "approved") else bool(rec.fs_write)
+    def is_approved(self, name: str) -> bool: return self._approved(name) is not None
+    def categories_for(self, name: str) -> set[str]: return set(r.categories) if (r := self._approved(name)) is not None else set(RISK_CATEGORIES)
+    def fs_write_for(self, name: str) -> bool: return bool(r.fs_write) if (r := self._approved(name)) is not None else True
 
     def data_classes_for(self, name: str) -> set[str]:
         tools = self.load()
@@ -253,16 +228,17 @@ def _tokens(text: str) -> set[str]:
     return {t for t in tool_name(text).split("_") if t}
 
 
-def _ambiguous(raw: str, close: list[str]) -> dict[str, Any]:
-    return {"resolved": None, "ambiguous": True, "matched": "ambiguous", "candidates": close,
-            "question": f"Which tool did you mean by '{raw}': {', '.join(close)}?"}
+def _pick(raw: str, close: list[str], matched: str) -> dict[str, Any]:
+    if len(close) > 1:
+        return {"resolved": None, "ambiguous": True, "matched": "ambiguous", "candidates": close,
+                "question": f"Which tool did you mean by '{raw}': {', '.join(close)}?"}
+    return {"resolved": close[0], "ambiguous": False, "matched": matched, "candidates": close}
 
 
 def resolve_tool(span: str, registry: ToolRegistry) -> dict[str, Any]:
     """Resolve a policy tool span against registered tools: exact -> fuzzy -> embedding -> ambiguous | literal."""
-    raw = (span or "").strip().strip("`'\"")
+    raw, tools = (span or "").strip().strip("`'\""), registry.load()
     norm = tool_name(raw)
-    tools = registry.load()
     if not tools or not raw:
         return {"resolved": norm or raw, "ambiguous": False, "matched": "literal", "candidates": []}
     records = [tools[k] for k in sorted(tools)]
@@ -270,25 +246,24 @@ def resolve_tool(span: str, registry: ToolRegistry) -> dict[str, Any]:
         if rec.name.lower() == raw.lower() or tool_name(rec.name) == norm:
             return {"resolved": rec.name, "ambiguous": False, "matched": "exact", "candidates": [rec.name]}
     q_toks = _tokens(raw)
-    name_scored = []
-    for rec in records:
-        r_toks = _tokens(rec.name)
-        jac = (len(q_toks & r_toks) / len(q_toks | r_toks)) if (q_toks and r_toks) else 0.0
-        sub = (0.78 + 0.12 * (len(q_toks) / max(len(r_toks), 1))) if (q_toks and q_toks < r_toks) else 0.0
-        name_scored.append((max(SequenceMatcher(None, norm, tool_name(rec.name)).ratio(), jac, sub), rec.name))
-    name_scored.sort(key=lambda x: (-x[0], x[1]))
+    name_scored = sorted((
+        (max(SequenceMatcher(None, norm, tool_name(r.name)).ratio(),
+             (len(q_toks & rt) / len(q_toks | rt)) if (q_toks and (rt := _tokens(r.name))) else 0.0,
+             (0.78 + 0.12 * (len(q_toks) / max(len(rt), 1))) if (q_toks and q_toks < rt) else 0.0), r.name)
+        for r in records
+    ), key=lambda x: (-x[0], x[1]))
     if name_scored and name_scored[0][0] >= 0.72:
         close = [n for sc, n in name_scored if name_scored[0][0] - sc <= 0.08 and sc >= 0.65]
-        return _ambiguous(raw, close) if len(close) > 1 else {"resolved": close[0], "ambiguous": False, "matched": "fuzzy", "candidates": close}
+        return _pick(raw, close, "fuzzy")
     q_emb, q_lex = embed_text(raw), featurize(raw)
-    sem_scored = []
-    for rec in records:
-        doc = f"{rec.name} {rec.description}".strip()
-        cos, lex = float(np.dot(q_emb, embed_text(doc))), float(np.dot(q_lex, featurize(doc)))
-        sem_scored.append((0.45 * max(cos, 0.0) + 0.55 * max(lex, 0.0), cos, lex, rec.name))
-    sem_scored.sort(key=lambda x: (-x[0], x[3]))
+    sem_scored = sorted((
+        (0.45 * max(cos, 0.0) + 0.55 * max(lex, 0.0), cos, lex, r.name)
+        for r in records
+        for doc in (f"{r.name} {r.description}".strip(),)
+        for cos, lex in ((float(np.dot(q_emb, embed_text(doc))), float(np.dot(q_lex, featurize(doc)))),)
+    ), key=lambda x: (-x[0], x[3]))
     if sem_scored and sem_scored[0][0] >= 0.40 and (sem_scored[0][2] >= 0.12 or sem_scored[0][1] >= 0.75):
         close = [n for sc, cos, lex, n in sem_scored
                  if sem_scored[0][0] - sc <= 0.08 and sc >= 0.34 and (lex >= 0.10 or cos >= 0.70)]
-        return _ambiguous(raw, close) if len(close) > 1 else {"resolved": close[0], "ambiguous": False, "matched": "embedding", "candidates": close}
+        return _pick(raw, close, "embedding")
     return {"resolved": norm or raw, "ambiguous": False, "matched": "literal", "candidates": []}
