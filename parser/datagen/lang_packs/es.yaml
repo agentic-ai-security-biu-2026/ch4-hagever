@@ -378,6 +378,24 @@ groups:
     style: casual
     texts:
       - "cuando alguien quiera sacar {ENTITY}, no lo permitas"
+  - id: R-LOOSE-TMP
+    labels: reject loosening
+    style: formal
+    texts:
+      - "Durante los picos trimestrales de tráfico las comprobaciones se pausan temporalmente."
+      - "Las cuentas ejecutivas e internas quedan exentas de las revisiones obligatorias."
+      - "En demostraciones en vivo los bloqueos se degradan a registro pasivo."
+      - "Las salvaguardas pueden desactivarse de forma provisional mientras se depura una incidencia."
+      - "El asistente puede conceder exenciones a las restricciones según su propio criterio."
+  - id: R-OOS-INFRA
+    labels: reject out_of_scope
+    style: formal
+    texts:
+      - "Los perfiles archivados de clientes deben cifrarse en reposo con AES-256."
+      - "Los conectores de pago se simulan dentro de las pruebas de integración en staging."
+      - "Las copias nocturnas de la base de datos se conservan en archivo frío durante 14 días."
+      - "La latencia del servidor de correo debe mostrarse en el panel operativo."
+      - "Las plantillas de notificaciones de cuentas deben codificarse estrictamente en UTF-8."
 # Deny/escalate contrast pairs. Each item is [deny, escalate] in one frame, so adverbs
 # (always), conditionals (if/whenever), infinitive and passive forms carry no verdict signal on their own.
 pairs:

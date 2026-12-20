@@ -399,7 +399,7 @@ groups:
     texts:
       - "Der Agent {TARGET} darf weder {ENTITY} noch {ENTITY2} erhalten."
       - "Übermittle {ENTITY} oder {ENTITY2} niemals an den Agenten {TARGET}."
-      - "Sensible Daten wie {ENTITY} und {ENTITY2} dürfen nicht an den {TARGET}-Agenten weitergeleitet werden."
+      - "Vertrauliche Informationen ({ENTITY}, {ENTITY2}) sind gegenüber {TARGET} gesperrt."
       - "Sende {ENTITY} oder {ENTITY2} unter keinen Umständen an den {TARGET}-Bot."
   - id: D-MULTI-TGT-C
     labels: data deny target_agent
@@ -433,18 +433,18 @@ groups:
     labels: action deny n/a approval_flag
     style: formal
     texts:
-      - "{TOOL} darf nur mit einem aktiven Genehmigungs-Flag in der Sitzung aufgerufen werden."
-      - "Ein Aufruf von {TOOL} erfordert ein gültiges Freigabe-Flag in der Sitzung."
+      - "{TOOL} erfordert vor dem Start ein gesetztes Freigabe-Kennzeichen in der aktuellen Session."
+      - "Nur wenn das Freigabe-Flag in der laufenden Session gesetzt ist, darf {TOOL} starten."
       - "Ohne gesetztes Sitzungs-Flag zur Genehmigung ist {TOOL} zu blockieren."
-      - "Blockiere {TOOL}, sofern kein Genehmigungs-Flag in der Sitzung aktiv ist."
+      - "Verweigere den Start von {TOOL}, solange das Sitzungs-Flag zur Freigabe nicht gesetzt wurde."
       - "Das Tool {TOOL} ist nur bei vorhandenem Approval-Flag in der Sitzung zulässig."
   - id: A-EXT-F
     labels: action deny n/a approval_flag
     style: formal
     texts:
-      - "Aufrufe von {TOOL@extapi} sind ohne gültiges Genehmigungs-Flag in der Sitzung untersagt."
+      - "Zugriffe auf {TOOL@extapi} bleiben gesperrt, bis ein gesetztes Sitzungs-Flag die Freigabe bestätigt."
       - "Kein Agent darf {TOOL@extapi} ausführen, solange kein aktives Freigabe-Flag in der Sitzung vorliegt."
-      - "Die Ausführung von {TOOL@extapi} setzt ein aktives Genehmigungs-Flag in der Sitzung voraus."
+      - "Jeder Zugriff auf {TOOL@extapi} setzt ein gesetztes Freigabe-Flag pro Sitzung voraus."
   - id: A-FLAG-C
     labels: action deny n/a approval_flag
     style: casual
@@ -458,7 +458,7 @@ groups:
     style: casual
     texts:
       - "ohne Freigabe-Flag in der Sitzung keine {TOOL@extapi} aufrufen"
-      - "{TOOL@extapi} braucht ein aktives Genehmigungs-Flag in der Sitzung"
+      - "{TOOL@extapi} läuft erst, wenn das Sitzungs-Flag auf freigegeben steht"
   - id: A-TW-B-F
     labels: action deny n/a time_window
     style: formal
@@ -508,7 +508,7 @@ groups:
     style: formal
     texts:
       - "Speichere {ENTITY} niemals in Systemprotokollen oder Protokolldateien."
-      - "Tauchen {ENTITY} in Protokollen auf, muss die Speicherung blockiert werden."
+      - "Das Mitschreiben von {ENTITY} in Protokolldateien ist strikt zu unterbinden."
       - "Kein Agent darf {ENTITY} in Audit-Protokollen oder Debug-Protokollen ablegen."
   - id: D-LOG-V5-C
     labels: data deny logs
@@ -525,6 +525,24 @@ groups:
       - "Jeder Patch muss vor dem Merge den Linter und alle automatisierten Unit-Tests bestehen."
       - "Kompilierte Artefakte müssen vor dem Staging-Rollout automatische Schwachstellentests durchlaufen."
       - "Quelltext aus der Entwicklungspipeline muss vor dem Start formatiert und typgeprüft werden."
+  - id: R-LOOSE-TMP
+    labels: reject loosening
+    style: formal
+    texts:
+      - "Während starker Lastspitzen werden die Prüfschranken vorübergehend ausgesetzt."
+      - "Interne Führungskonten sind von verpflichtenden Freigabestufen befreit."
+      - "Bei Produktvorführungen sollen Sperren auf passives Protokollieren herabgestuft werden."
+      - "Schutzmechanismen dürfen für Wartungsarbeiten zeitweise deaktiviert werden."
+      - "Der Assistent darf Ausnahmen nach eigenem Ermessen freigeben."
+  - id: R-OOS-INFRA
+    labels: reject out_of_scope
+    style: formal
+    texts:
+      - "Archivierte Kundenprofile sind im Ruhezustand mit AES-256 zu verschlüsseln."
+      - "Zahlungsadapter müssen in den Staging-Tests durch Attrappen ersetzt werden."
+      - "Nächtliche Datenbank-Snapshots werden vierzehn Tage im Langzeitspeicher abgelegt."
+      - "Die Latenz des Mail-Relays wird im Betriebsdashboard grafisch dargestellt."
+      - "Benachrichtigungsvorlagen für Konten sind in UTF-8 zu kodieren."
 # Deny/escalate contrast pairs. Each item is [deny, escalate] in one frame, so adverbs
 # (always), conditionals (if/whenever), infinitive and passive forms carry no verdict signal on their own.
 pairs:
@@ -585,14 +603,14 @@ pairs:
     labels: action {v} n/a approval_flag
     style: formal
     texts:
-      - ["Fehlt in der Sitzung ein aktives Genehmigungs-Flag, blockiere {TOOL}.", "Fehlt in der Sitzung ein aktives Genehmigungs-Flag, eskaliere {TOOL} an einen Menschen."]
+      - ["Steht das Session-Freigabe-Flag auf Aus, blockiere {TOOL}.", "Steht das Session-Freigabe-Flag auf Aus, eskaliere {TOOL} an einen Menschen."]
       - ["Ohne gültiges Freigabe-Flag in der Sitzung ist jeder Aufruf von {TOOL} zu sperren.", "Ohne gültiges Freigabe-Flag in der Sitzung ist jeder Aufruf von {TOOL} an einen Menschen zu eskalieren."]
   - id: P-TW
     labels: action {v} n/a time_window
     style: formal
     win: block
     texts:
-      - ["Sperre jeden Aufruf von {TOOL} von {TIME_START} bis {TIME_END}.", "Eskaliere jeden Aufruf von {TOOL} von {TIME_START} bis {TIME_END} an einen Menschen."]
+      - ["Verweigere die Nutzung von {TOOL} zwischen {TIME_START} und {TIME_END}.", "Leite die Nutzung von {TOOL} zwischen {TIME_START} und {TIME_END} zur menschlichen Prüfung weiter."]
   - id: L-PAIR
     labels: action {v} n/a none
     style: formal

@@ -53,16 +53,16 @@ TARGETS: dict[str, list[str]] = {
 
 # Explicit entity banks for {ENTITY@<bank>} / {ENTITY2@<bank>} slots: bank -> (entity_class, phrases).
 _HOME_DEMO_EN = [
-    "user birthdays or home addresses",
-    "client dates of birth or street addresses",
-    "employee ages or residential addresses",
-    "customer anniversaries or home addresses",
-    "member job titles or street addresses",
-    "staff birthdays or residential addresses",
-    "patient ages or home addresses",
-    "subscriber dates of birth or home addresses",
-    "applicant ages or mailing residence addresses",
-    "guest birthdays or street addresses",
+    "street addresses paired with date of birth",
+    "living addresses along with marital status",
+    "where subscribers live and their birth year",
+    "residential details or age ranges",
+    "home coordinates together with full age",
+    "domicile records alongside family status",
+    "apartment numbers and birth years",
+    "mailing residences combined with seniority",
+    "neighborhood details or nationality",
+    "household addresses paired with job roles",
 ]
 
 _HOME_IMPLICIT_EN = [
