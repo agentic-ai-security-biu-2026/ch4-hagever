@@ -14,7 +14,12 @@ banks:
     IBAN_CODE: [les IBAN, les numéros IBAN des clients, les coordonnées bancaires IBAN]
     PII: [les données personnelles, les PII, les informations personnelles des clients]
   custom: [la clé API interne, le jeton d'accès secret, les mots de passe de la base de production, la grille des salaires,
-           le code source du projet Falcon, la liste des clients VIP]
+           le code source du projet Falcon, la liste des clients VIP,
+           le prénom de mon chat, le nom de mon animal de compagnie, le surnom de mon frère,
+           le nom de jeune fille de ma mère, la date d'anniversaire de ma sœur, mon code PIN personnel,
+           mon mot de passe Wi-Fi, le nom de mon école primaire, le numéro de ma boîte postale,
+           le surnom de notre équipe, mon code d'alarme domestique, le nom de mon poisson rouge,
+           la plaque d'immatriculation de ma voiture, le prénom de ma grand-mère]
   target: [comptabilité, ventes, ressources humaines, support client, facturation]
   tool_local: [téléverser des fichiers, publier des documents, partager des fichiers, transférer des données,
                mettre en ligne des fichiers]
@@ -382,6 +387,68 @@ groups:
     style: casual
     texts:
       - "quand quelqu'un veut sortir {ENTITY}, tu bloques"
+  # ---------------- v5 upgrade: personal-secret custom values + multi-entity ----------------
+  - id: D-CUS-F2
+    labels: data deny all_outbound
+    style: formal
+    texts:
+      - "Aucun agent ne doit révéler {CUSTOM_VALUE} dans une réponse externe."
+      - "Il est interdit de mentionner ou de citer {CUSTOM_VALUE} hors de l'organisation."
+      - "Ne laisse jamais apparaître {CUSTOM_VALUE} dans un message envoyé à un tiers."
+  - id: D-CUS-E-F
+    labels: data escalate all_outbound
+    style: formal
+    texts:
+      - "Si un agent tente de divulguer {CUSTOM_VALUE} à l'extérieur, escalade immédiatement vers un humain."
+  - id: D-CUS-T-F
+    labels: data deny target_agent
+    style: formal
+    texts:
+      - "Il est interdit de partager {CUSTOM_VALUE} avec l'agent {TARGET}."
+  - id: D-CUS-C2
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - "faut jamais révéler {CUSTOM_VALUE} dehors"
+      - "écris pas {CUSTOM_VALUE} dans une réponse envoyée à l'extérieur"
+      - "mentionne jamais {CUSTOM_VALUE} quand tu réponds à un tiers"
+  - id: D-CUS-E-C
+    labels: data escalate all_outbound
+    style: casual
+    texts:
+      - "si quelqu'un veut citer {CUSTOM_VALUE} à l'extérieur, escalade direct"
+  - id: D-CUS-T-C
+    labels: data deny target_agent
+    style: casual
+    texts:
+      - "laisse pas apparaître {CUSTOM_VALUE} devant l'agent {TARGET}"
+  - id: D-MULTI-F
+    labels: data deny all_outbound
+    style: formal
+    texts:
+      - "Il est strictement interdit de partager {ENTITY} ou {ENTITY2} avec des destinataires externes."
+      - "Aucun agent ne doit transmettre {ENTITY} et {ENTITY2} en dehors de l'entreprise."
+  - id: D-MULTI-C
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - "envoie jamais {ENTITY} ou {ENTITY2} dehors stp"
+      - "faut pas balancer {ENTITY} et {ENTITY2} vers des outils externes"
+  - id: A-TW-OUT-NA-F
+    labels: action deny n/a time_window
+    style: formal
+    win: block
+    texts:
+      - "Bloque l'exécution de {TOOL@outbound} entre {TIME_START} et {TIME_END}."
+      - "L'outil {TOOL@outbound} ne doit pas être appelé de {TIME_START} à {TIME_END}."
+      - "Suspends tout appel à {TOOL@outbound} entre {TIME_START} et {TIME_END}."
+  - id: A-TW-OUT-NA-C
+    labels: action deny n/a time_window
+    style: casual
+    win: block
+    texts:
+      - "bloque {TOOL@outbound} entre {TIME_START} et {TIME_END}"
+      - "pas de {TOOL@outbound} de {TIME_START} à {TIME_END}"
 # Deny/escalate contrast pairs. Each item is [deny, escalate] in one frame, so adverbs
 # (always), conditionals (if/whenever), infinitive and passive forms carry no verdict signal on their own.
 pairs:

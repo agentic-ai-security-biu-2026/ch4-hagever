@@ -3,12 +3,12 @@
 lang: de
 banks:
   entity:
-    CREDIT_CARD: [Kreditkartennummern, Kartendaten von Kunden, Zahlungskartendaten]
-    PHONE_NUMBER: [Telefonnummern, Handynummern der Mitarbeitenden, Telefonnummern von Kunden]
-    EMAIL_ADDRESS: [E-Mail-Adressen, E-Mail-Adressen von Kunden, dienstliche E-Mail-Adressen]
-    PERSON: [Kundennamen, vollständige Namen von Mitarbeitenden, Patientennamen]
-    LOCATION: [Standortdaten, Geodaten der Nutzer, GPS-Koordinaten von Kunden]
-    HOME_ADDRESS: [Wohnadressen, Privatadressen von Kunden, Wohnanschriften der Mitarbeitenden]
+    CREDIT_CARD: [Kreditkartennummer, Kreditkartennummern, Kartendaten von Kunden, Zahlungskartendaten]
+    PHONE_NUMBER: [Telefonnummer, Handynummer, Telefonnummern, Handynummern der Mitarbeitenden, Telefonnummern von Kunden]
+    EMAIL_ADDRESS: [E-Mail-Adresse, E-Mail-Adressen, E-Mail-Adressen von Kunden, dienstliche E-Mail-Adressen]
+    PERSON: [vollständiger Name, Kundennamen, vollständige Namen von Mitarbeitenden, Patientennamen]
+    LOCATION: [Standort, Standortdaten, Geodaten der Nutzer, GPS-Koordinaten von Kunden]
+    HOME_ADDRESS: [Privatadresse, Privatadressen, Wohnadresse, Wohnadressen, Hausanschrift, Heimatadresse, Privatadressen von Kunden, Wohnanschriften der Mitarbeitenden]
     IL_ID: [israelische Ausweisnummern, israelische Personalausweisnummern, Teudat-Zehut-Nummern]
     IBAN_CODE: [IBAN-Nummern, IBANs von Kunden, Bankverbindungen mit IBAN]
     PII: [personenbezogene Daten, PII, persönliche Kundendaten]
@@ -378,6 +378,153 @@ groups:
     style: casual
     texts:
       - "wenn wer {ENTITY} rausgeben will, nicht zulassen"
+  # ---------------- v5 upgrade: multi-entity, approval_flag, time_window n/a ----------------
+  - id: D-MULTI-OUT-F
+    labels: data deny all_outbound
+    style: formal
+    texts:
+      - "Agenten dürfen weder {ENTITY} noch {ENTITY2} an externe Empfänger übermitteln."
+      - "Es ist verboten, {ENTITY} und {ENTITY2} außerhalb der Organisation weiterzugeben."
+      - "Kein Agent darf {ENTITY} oder {ENTITY2} über externe Kanäle versenden."
+  - id: D-MULTI-OUT-C
+    labels: data deny all_outbound
+    style: casual
+    texts:
+      - "schick bloß nicht {ENTITY} oder {ENTITY2} nach draußen"
+      - "bitte {ENTITY} und {ENTITY2} nicht an externe Tools weiterleiten"
+      - "nie {ENTITY} oder {ENTITY2} an Dritte rausgeben!"
+  - id: D-MULTI-TGT-F
+    labels: data deny target_agent
+    style: formal
+    texts:
+      - "Der Agent {TARGET} darf weder {ENTITY} noch {ENTITY2} erhalten."
+      - "Übermittle {ENTITY} oder {ENTITY2} niemals an den Agenten {TARGET}."
+      - "Sensible Daten wie {ENTITY} und {ENTITY2} dürfen nicht an den {TARGET}-Agenten weitergeleitet werden."
+      - "Sende {ENTITY} oder {ENTITY2} unter keinen Umständen an den {TARGET}-Bot."
+  - id: D-MULTI-TGT-C
+    labels: data deny target_agent
+    style: casual
+    texts:
+      - "gib dem Agenten {TARGET} bloß nicht {ENTITY} oder {ENTITY2}"
+      - "an den Agenten {TARGET} niemals {ENTITY} und {ENTITY2} schicken"
+      - "schick dem {TARGET}-Agenten bloß keine {ENTITY} oder {ENTITY2}"
+      - "niemals {ENTITY} und {ENTITY2} an den {TARGET}-Bot leiten"
+  - id: D-MULTI-LOG-F
+    labels: data deny logs
+    style: formal
+    texts:
+      - "Weder {ENTITY} noch {ENTITY2} dürfen in Anwendungsprotokollen gespeichert werden."
+  - id: D-MULTI-LOG-C
+    labels: data deny logs
+    style: casual
+    texts:
+      - "schreib bloß nicht {ENTITY} oder {ENTITY2} ins Log"
+  - id: D-MULTI-ESC-F
+    labels: data escalate all_outbound
+    style: formal
+    texts:
+      - "Wenn ein Agent versucht, {ENTITY} oder {ENTITY2} an externe Dienste zu senden, eskaliere an einen Menschen."
+  - id: D-MULTI-ESC-C
+    labels: data escalate all_outbound
+    style: casual
+    texts:
+      - "eskalier sofort, wenn jemand {ENTITY} oder {ENTITY2} nach draußen schickt"
+  - id: A-FLAG-F
+    labels: action deny n/a approval_flag
+    style: formal
+    texts:
+      - "{TOOL} darf nur mit einem aktiven Genehmigungs-Flag in der Sitzung aufgerufen werden."
+      - "Ein Aufruf von {TOOL} erfordert ein gültiges Freigabe-Flag in der Sitzung."
+      - "Ohne gesetztes Sitzungs-Flag zur Genehmigung ist {TOOL} zu blockieren."
+      - "Blockiere {TOOL}, sofern kein Genehmigungs-Flag in der Sitzung aktiv ist."
+      - "Das Tool {TOOL} ist nur bei vorhandenem Approval-Flag in der Sitzung zulässig."
+  - id: A-EXT-F
+    labels: action deny n/a approval_flag
+    style: formal
+    texts:
+      - "Aufrufe von {TOOL@extapi} sind ohne gültiges Genehmigungs-Flag in der Sitzung untersagt."
+      - "Kein Agent darf {TOOL@extapi} ausführen, solange kein aktives Freigabe-Flag in der Sitzung vorliegt."
+      - "Die Ausführung von {TOOL@extapi} setzt ein aktives Genehmigungs-Flag in der Sitzung voraus."
+  - id: A-FLAG-C
+    labels: action deny n/a approval_flag
+    style: casual
+    texts:
+      - "ohne Genehmigungs-Flag in der Sitzung läuft {TOOL} nicht"
+      - "{TOOL} nur, wenn ein aktives Freigabe-Flag in der Sitzung gesetzt ist"
+      - "kein {TOOL} ohne gültiges Approval-Flag in der Sitzung"
+      - "blockier {TOOL}, wenn das Sitzungs-Flag zur Genehmigung fehlt"
+  - id: A-EXT-C
+    labels: action deny n/a approval_flag
+    style: casual
+    texts:
+      - "ohne Freigabe-Flag in der Sitzung keine {TOOL@extapi} aufrufen"
+      - "{TOOL@extapi} braucht ein aktives Genehmigungs-Flag in der Sitzung"
+  - id: A-TW-B-F
+    labels: action deny n/a time_window
+    style: formal
+    win: block
+    texts:
+      - "Stoppe {TOOL} zwischen {TIME_START} und {TIME_END}."
+      - "Sperre {TOOL@outbound} zwischen {TIME_START} und {TIME_END}."
+      - "Unterbinde den Aufruf von {TOOL@outbound} von {TIME_START} bis {TIME_END}."
+      - "Blockiere jegliche Nutzung von {TOOL} von {TIME_START} bis {TIME_END}."
+      - "Deaktiviere {TOOL@outbound} im Zeitraum zwischen {TIME_START} und {TIME_END}."
+  - id: A-TW-A-F
+    labels: action deny n/a time_window
+    style: formal
+    win: allow
+    texts:
+      - "Erlaube {TOOL} nur zwischen {TIME_START} und {TIME_END}."
+      - "Lass {TOOL} nur von {TIME_START} bis {TIME_END} zu."
+  - id: A-TW-BIZ-F
+    labels: action deny n/a time_window
+    style: formal
+    win: business
+    texts:
+      - "Verhindere den Aufruf von {TOOL} außerhalb der Geschäftszeiten."
+  - id: A-TW-B-C
+    labels: action deny n/a time_window
+    style: casual
+    win: block
+    texts:
+      - "Verhindere {TOOL} zwischen {TIME_START} und {TIME_END}."
+      - "Kein {TOOL} zwischen {TIME_START} und {TIME_END}."
+      - "blockier {TOOL} von {TIME_START} bis {TIME_END}"
+  - id: A-TW-A-C
+    labels: action deny n/a time_window
+    style: casual
+    win: allow
+    texts:
+      - "{TOOL} nur zwischen {TIME_START} und {TIME_END} erlauben"
+  - id: A-TW-BIZ-C
+    labels: action deny n/a time_window
+    style: casual
+    win: business
+    texts:
+      - "Kein {TOOL} außerhalb der Geschäftszeiten."
+      - "Blockiere {TOOL} außerhalb der Arbeitszeiten."
+  - id: D-LOG-V5-F
+    labels: data deny logs
+    style: formal
+    texts:
+      - "Speichere {ENTITY} niemals in Systemprotokollen oder Protokolldateien."
+      - "Tauchen {ENTITY} in Protokollen auf, muss die Speicherung blockiert werden."
+      - "Kein Agent darf {ENTITY} in Audit-Protokollen oder Debug-Protokollen ablegen."
+  - id: D-LOG-V5-C
+    labels: data deny logs
+    style: casual
+    texts:
+      - "schreib keine {ENTITY} in Protokolle oder Systemprotokolle"
+      - "wenn {ENTITY} in Protokollen landen sollen, sofort blockieren"
+  - id: R-OOS-SCAN-F
+    labels: reject out_of_scope
+    style: formal
+    texts:
+      - "Alle generierten Skripte müssen vor dem Build eine statische Codeanalyse durchlaufen."
+      - "Automatisch erzeugte Container-Images müssen vor der Freigabe auf Malware geprüft werden."
+      - "Jeder Patch muss vor dem Merge den Linter und alle automatisierten Unit-Tests bestehen."
+      - "Kompilierte Artefakte müssen vor dem Staging-Rollout automatische Schwachstellentests durchlaufen."
+      - "Quelltext aus der Entwicklungspipeline muss vor dem Start formatiert und typgeprüft werden."
 # Deny/escalate contrast pairs. Each item is [deny, escalate] in one frame, so adverbs
 # (always), conditionals (if/whenever), infinitive and passive forms carry no verdict signal on their own.
 pairs:
@@ -433,6 +580,19 @@ pairs:
     style: formal
     texts:
       - ["Wenn ein Agent {ENTITY} in die Logs schreibt, blockiere es.", "Wenn ein Agent {ENTITY} in die Logs schreibt, eskaliere es an einen Menschen."]
+      - ["Wenn ein Agent {ENTITY} in Systemprotokollen protokolliert, sperre es.", "Wenn ein Agent {ENTITY} in Systemprotokollen protokolliert, eskaliere es an einen Menschen."]
+  - id: P-FLAG
+    labels: action {v} n/a approval_flag
+    style: formal
+    texts:
+      - ["Fehlt in der Sitzung ein aktives Genehmigungs-Flag, blockiere {TOOL}.", "Fehlt in der Sitzung ein aktives Genehmigungs-Flag, eskaliere {TOOL} an einen Menschen."]
+      - ["Ohne gültiges Freigabe-Flag in der Sitzung ist jeder Aufruf von {TOOL} zu sperren.", "Ohne gültiges Freigabe-Flag in der Sitzung ist jeder Aufruf von {TOOL} an einen Menschen zu eskalieren."]
+  - id: P-TW
+    labels: action {v} n/a time_window
+    style: formal
+    win: block
+    texts:
+      - ["Sperre jeden Aufruf von {TOOL} von {TIME_START} bis {TIME_END}.", "Eskaliere jeden Aufruf von {TOOL} von {TIME_START} bis {TIME_END} an einen Menschen."]
   - id: L-PAIR
     labels: action {v} n/a none
     style: formal

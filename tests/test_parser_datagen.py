@@ -21,7 +21,7 @@ PACK_DATA = DATA_ROOT / "lang_packs"
 
 # --- EN/HE synthetic dataset generator ---
 
-MIN_SIZES = {"synthetic": (4000, 800), "synthetic_v3": (20000, 2500), "synthetic_v3_1": (20000, 2500), "synthetic_v4": (27000, 2900)}
+MIN_SIZES = {"synthetic": (4000, 800), "synthetic_v3": (20000, 2500), "synthetic_v3_1": (20000, 2500), "synthetic_v4": (27000, 2900), "synthetic_v5": (33000, 3400)}
 DIRS = [d for d in MIN_SIZES if (DATA_ROOT / d / "train.jsonl").exists()]
 _cache: dict[Path, list[Record]] = {}
 
@@ -38,6 +38,9 @@ def test_templates_count_and_unique_ids():
     tpls = load_templates("v3")
     assert len(tpls) >= 400
     assert len({t["id"] for t in tpls}) == len(tpls)
+    tpls_v5 = load_templates("v5")
+    assert len(tpls_v5) >= 1150
+    assert len({t["id"] for t in tpls_v5}) == len(tpls_v5)
 
 
 def test_split_is_disjoint_and_stratified():
@@ -143,7 +146,24 @@ def test_skeleton_masks_slots_case_apostrophes_and_punctuation():
     assert skeleton("Never {TOOL}") != skeleton("Never log {TOOL}")
 
 
-@pytest.mark.parametrize("version", ["v3", "v3.1", "v4"])
+def test_v5_keeps_older_splits_and_drops_replaced_templates():
+    """Every non-dropped v4 template stays on its side in v5; dropped ids are absent."""
+    from parser.datagen.generate import MINED_DEV_DOCS, layered_split
+
+    dropped = {"A-EN-021", "V4-EN-DATA-C-02", "V4-HE-DATA-C-02",
+               "V3-EN-PII-TW-02", "V3-EN-RSK-TWA-01", "V3-EN-UPL-TWA-01"}
+    old_train, old_dev = layered_split("v4", 0.15, random.Random(42), 42)
+    train, dev = layered_split("v5", 0.15, random.Random(42), 42)
+    tr, dv = {t["id"] for t in train}, {t["id"] for t in dev}
+    assert tr.isdisjoint(dv)
+    assert not ((tr | dv) & dropped)
+    assert ({t["id"] for t in old_train} - dropped) <= tr
+    assert ({t["id"] for t in old_dev} - dropped) <= dv
+    assert {t["doc"] for t in dev if "doc" in t} == MINED_DEV_DOCS
+    assert not {t["doc"] for t in train if "doc" in t} & MINED_DEV_DOCS
+
+
+@pytest.mark.parametrize("version", ["v3", "v3.1", "v4", "v5"])
 def test_no_skeleton_shared_by_train_and_dev(version):
     """A skeleton group sits wholly on one side, in every layer."""
     from parser.datagen.generate import layered_split, skeleton
@@ -153,9 +173,12 @@ def test_no_skeleton_shared_by_train_and_dev(version):
     assert len(dev) >= 0.1 * (len(train) + len(dev))
 
 
-@pytest.mark.skipif(not (DATA_ROOT / "synthetic_v4" / "dev.jsonl").is_file(), reason="synthetic_v4 not generated")
-def test_v4_records_have_no_span_masked_dev_train_twin():
+@pytest.mark.parametrize("dir_name", ["synthetic_v4", "synthetic_v5"])
+def test_records_have_no_span_masked_dev_train_twin(dir_name):
     """Record-level check: no dev record shares a span-masked skeleton with any train record."""
+    if not (DATA_ROOT / dir_name / "dev.jsonl").is_file():
+        pytest.skip(f"{dir_name} not generated")
+
     def mask(r):
         t, cur, out = r["text"], 0, []
         for sp in sorted(r.get("spans", []), key=lambda s: s["start"]):
@@ -165,7 +188,7 @@ def test_v4_records_have_no_span_masked_dev_train_twin():
         out.append(t[cur:])
         return re.sub(r"\s+", " ", re.sub(r"[^\w\s<>א-ת]", " ", "".join(out).lower())).strip()
 
-    read = lambda f: [json.loads(x) for x in (DATA_ROOT / "synthetic_v4" / f).read_text(encoding="utf-8").splitlines() if x.strip()]  # noqa: E731
+    read = lambda f: [json.loads(x) for x in (DATA_ROOT / dir_name / f).read_text(encoding="utf-8").splitlines() if x.strip()]  # noqa: E731
     train = {mask(r) for r in read("train.jsonl")}
     assert not sorted({r["template_id"] for r in read("dev.jsonl") if mask(r) in train})
 

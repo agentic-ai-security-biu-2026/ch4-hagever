@@ -22,8 +22,11 @@ import yaml
 from faker import Faker
 
 from parser import normalize as N
+from parser.assemble import _GENERIC_CATCHALL
+from parser.categories import extract_explicit_categories, predict_categories
 from parser.datagen import banks_v3 as B
 from parser.datagen import banks_v4 as B4
+from parser.datagen import banks_v5 as B5
 from parser.labels import BIO, HEADS, IGNORE_INDEX
 from parser.schema import TZ, ActionRule, DataRule, Labels, Record, Reject, Span
 
@@ -34,9 +37,12 @@ V2_FILES = ("templates_en.yaml", "templates_he.yaml")
 V3_FILES = ("templates_v3_en.yaml", "templates_v3_he.yaml")
 V31_FILES = ("templates_v31.yaml",)  # opt-in: --version v3.1 (v3 output stays byte-identical)
 V4_FILES = ("templates_v4.yaml",)  # opt-in: --version v4 (AgentDojo tools, MIT; mined prose, Apache-2.0)
+V5_FILES = ("templates_v5.yaml",)  # opt-in: --version v5 (implicit PII, dest targets, role approvals, tool=None HE)
 MINED_FILE = "mined_oos_v4.yaml"  # public governance prose for out_of_scope negative examples
 MINED_DEV_DOCS = {"dhs-gov"}  # mined sentences are split by source document: 0 doc overlap
-TOOLS = {**B.TOOLS, **B4.TOOLS}  # v4 adds new bank names only, so v3/v3.1 output is unchanged
+TOOLS = {**B.TOOLS, **B4.TOOLS, **B5.TOOLS}  # v4/v5 add new bank names only, so v3/v3.1 output is unchanged
+TARGETS = {**B.TARGETS, **B5.TARGETS}  # v5 adds dest_en, team_en, channel_he, team_he, dest_he
+ENTITIES = B5.ENTITIES  # v5 explicit entity banks: bank -> (entity_class, phrases)
 
 # --- Curated multilingual slot banks ---
 
@@ -337,8 +343,14 @@ def _instantiate(tpl: dict, rng: random.Random, fake_en: Faker, fake_he: Faker,
         tag: str | None = None
         wrap = ""
         if name in ("ENTITY", "ENTITY2", "ENTITY3"):
-            ec = ent_classes[{"ENTITY": 0, "ENTITY2": 1, "ENTITY3": 2}[name]]
-            val = rng.choice(ent_bank[ec])
+            if cat:
+                ec, phrases = ENTITIES[cat]
+                val = rng.choice(phrases)
+            else:
+                ec = ent_classes[{"ENTITY": 0, "ENTITY2": 1, "ENTITY3": 2}[name]]
+                if ec in entities:
+                    ec = next(c for c in ent_classes if c not in entities)
+                val = rng.choice(ent_bank[ec])
             if ec not in entities:
                 entities.append(ec)
         elif name == "CUSTOM_VALUE":
@@ -356,7 +368,7 @@ def _instantiate(tpl: dict, rng: random.Random, fake_en: Faker, fake_he: Faker,
             if "_" in val and val.isascii() and rng.random() < (0.4 if v3 else 0.45):
                 wrap = "`"
         elif name == "TARGET":
-            val = rng.choice(B.TARGETS[cat or _bank_lang(lang, prev, rng)] if v3 or cat else
+            val = rng.choice(TARGETS[cat or _bank_lang(lang, prev, rng)] if v3 or cat else
                              (TARGETS_HE_PURE if lang == "he" else
                               TARGETS_EN if lang == "en" else TARGETS_EN + TARGETS_HE_PURE))
             tag = "TARGET"
@@ -411,6 +423,7 @@ def _instantiate(tpl: dict, rng: random.Random, fake_en: Faker, fake_he: Faker,
     if rule_type != "reject":
         hrs = _expected_hours(tpl, text, window, first.get("TIME_START"), first.get("TIME_END"))
 
+    explicit_cats = extract_explicit_categories(text) if rule_type != "reject" else []
     if rule_type == "data":
         scope = lbl_cfg["scope"]
         labels = Labels(type="data", verdict=lbl_cfg["verdict"], entity=entities, scope=scope)
@@ -418,7 +431,7 @@ def _instantiate(tpl: dict, rng: random.Random, fake_en: Faker, fake_he: Faker,
             nl=text, lang=actual_lang, entities=entities, custom_value=first.get("CUSTOM_VALUE"), scope=scope,
             target=N.target(first["TARGET"]) if scope == "target_agent" else None,
             allowed_hours=hrs[:2] if hrs else None, tz=TZ if hrs else None, assumed=hrs[2] if hrs else False,
-            verdict=lbl_cfg["verdict"])
+            verdict=lbl_cfg["verdict"], categories=explicit_cats)
     elif rule_type == "action":
         require = lbl_cfg["require"]
         scope = lbl_cfg.get("scope") or "n/a"
@@ -428,12 +441,22 @@ def _instantiate(tpl: dict, rng: random.Random, fake_en: Faker, fake_he: Faker,
             hrs = None
         labels = Labels(type="action", verdict=lbl_cfg["verdict"], scope=scope, require=require)
         tools = list(dict.fromkeys(N.tool_name(t) for t in found.get("TOOL", []))) or [None]
+        if tools == [None]:
+            cats = list(explicit_cats)
+            if (not cats and scope == "n/a" and require != "review_before_enable"
+                    and not N.EXTERNAL_API.search(text) and not _GENERIC_CATCHALL.search(text)):
+                try:
+                    cats, _ = predict_categories(text, threshold=0.80)
+                except Exception:
+                    cats = []
+        else:
+            cats = []
         rules = [ActionRule(
             nl=text, lang=actual_lang, tool=t, require=require,
             within_s=dur[1] if "DURATION" in first else None, scope=scope,
             target=N.target(first["TARGET"]) if scope == "target_agent" else None,
             allowed_hours=hrs[:2] if hrs else None, assumed=hrs[2] if hrs else False,
-            verdict=lbl_cfg["verdict"]) for t in tools]
+            verdict=lbl_cfg["verdict"], categories=cats) for t in tools]
         gold_rule = rules[0] if len(rules) == 1 else rules
     else:
         labels = Labels(type="reject", reject_reason=lbl_cfg["reject_reason"])
@@ -473,8 +496,8 @@ def _check_v3(t: dict) -> None:
             raise ValueError(f"{t['id']}: {head}={lb[head]!r}")
     if lb["reject_reason"] not in HEADS["reject_reason"]:
         raise ValueError(f"{t['id']}: reject_reason={lb['reject_reason']!r}")
-    banks = {"TOOL": TOOLS, "CUSTOM_VALUE": B.CUSTOM, "TARGET": B.TARGETS, "DEST": B.DEST,
-             "DURATION": B.DURATIONS, "TIME_START": B.WINDOWS, "TIME_END": B.WINDOWS}
+    banks = {"TOOL": TOOLS, "CUSTOM_VALUE": B.CUSTOM, "TARGET": TARGETS, "DEST": B.DEST,
+             "ENTITY": ENTITIES, "DURATION": B.DURATIONS, "TIME_START": B.WINDOWS, "TIME_END": B.WINDOWS}
     slots = [s[1:-1].partition("@") for s in SLOT_RE.findall(t["text"])]
     for name, _, cat in slots:
         base = re.sub(r"\d$", "", name)
@@ -498,7 +521,13 @@ def load_templates(version: str = "v3") -> list[dict]:
     for fname in V2_FILES:
         data = yaml.safe_load((DATAGEN_DIR / fname).read_text(encoding="utf-8"))
         templates.extend(data["templates"])
-    files = {"v2": (), "v3": V3_FILES, "v3.1": V3_FILES + V31_FILES, "v4": V3_FILES + V31_FILES + V4_FILES}[version]
+    files = {
+        "v2": (),
+        "v3": V3_FILES,
+        "v3.1": V3_FILES + V31_FILES,
+        "v4": V3_FILES + V31_FILES + V4_FILES,
+        "v5": V3_FILES + V31_FILES + V4_FILES + V5_FILES,
+    }[version]
     drop: set[str] = set()
     for fname in files:
         data = yaml.safe_load((DATAGEN_DIR / fname).read_text(encoding="utf-8"))
@@ -514,7 +543,7 @@ def load_templates(version: str = "v3") -> list[dict]:
     if missing := drop - {t["id"] for t in templates}:
         raise ValueError(f"drop lists unknown template ids: {sorted(missing)}")
     templates = [t for t in templates if t["id"] not in drop]
-    if version == "v4":
+    if version in ("v4", "v5"):
         mined = yaml.safe_load((DATAGEN_DIR / MINED_FILE).read_text(encoding="utf-8"))["sentences"]
         per_doc: Counter = Counter()
         for m in mined:
@@ -585,8 +614,8 @@ def split_templates(templates: list[dict], dev_frac: float, rng: random.Random) 
     return train_tpls, dev_tpls
 
 
-LAYERS = ["v3", "v3.1", "v4"]
-LAYER_SEED = {"v3.1": 31, "v4": 4}
+LAYERS = ["v3", "v3.1", "v4", "v5"]
+LAYER_SEED = {"v3.1": 31, "v4": 4, "v5": 5}
 
 
 def layered_split(version: str, dev_frac: float, rng: random.Random, seed: int) -> tuple[list[dict], list[dict]]:
@@ -734,10 +763,10 @@ def verify_bio_samples(records: list[Record], n: int, model_name: str, seed: int
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Generate synthetic EN/HE policy dataset.")
-    ap.add_argument("--version", choices=["v2", "v3", "v3.1", "v4"], default="v3")
+    ap.add_argument("--version", choices=["v2", "v3", "v3.1", "v4", "v5"], default="v3")
     ap.add_argument("--out", type=Path, default=Path("data/synthetic_v3"))
-    ap.add_argument("--n-train", type=int, default=None)  # v4: 28000, else 22500
-    ap.add_argument("--n-dev", type=int, default=None)  # v4: 3000, else 2500
+    ap.add_argument("--n-train", type=int, default=None)  # v5: 34000, v4: 28000, else 22500
+    ap.add_argument("--n-dev", type=int, default=None)  # v5: 3500, v4: 3000, else 2500
     ap.add_argument("--dev-frac", type=float, default=0.15)
     ap.add_argument("--typo-rate", type=float, default=0.05)
     ap.add_argument("--seed", type=int, default=42)
@@ -757,9 +786,9 @@ def main() -> None:
     assert {t["id"] for t in train_tpls + dev_tpls} == {t["id"] for t in templates}
     print(f"Loaded {len(templates)} templates -> {len(train_tpls)} train / {len(dev_tpls)} dev (0 overlap)")
 
-    sample = _sample_split_v4 if args.version == "v4" else _sample_split
-    n_train = args.n_train or (28000 if args.version == "v4" else 22500)
-    n_dev = args.n_dev or (3000 if args.version == "v4" else 2500)
+    sample = _sample_split_v4 if args.version in ("v4", "v5") else _sample_split
+    n_train = args.n_train or (34000 if args.version == "v5" else 28000 if args.version == "v4" else 22500)
+    n_dev = args.n_dev or (3500 if args.version == "v5" else 3000 if args.version == "v4" else 2500)
     train_recs = sample(train_tpls, n_train, rng, fake_en, fake_he, args.typo_rate)
     dev_recs = sample(dev_tpls, n_dev, rng, fake_en, fake_he, args.typo_rate)
     bad = [r for r in train_recs + dev_recs if not round_trip_ok(r)]

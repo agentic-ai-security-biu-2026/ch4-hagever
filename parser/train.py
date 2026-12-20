@@ -8,12 +8,14 @@ import hashlib
 import json
 import random
 import time
+from pathlib import Path
 
 import torch
+import torch.nn.functional as F
 from transformers import get_linear_schedule_with_warmup
 
 from parser.labels import HEADS, IGNORE_INDEX, MULTI_LABEL, bio_spans
-from parser.model import ENCODER, MAX_LEN, encode, loss_fn, pretrained, save
+from parser.model import ENCODER, MAX_LEN, encode, load, loss_fn, pretrained, save
 from parser.schema import Record
 
 
@@ -86,6 +88,64 @@ def evaluate(model, items, pad_id, device, bs=64) -> dict:
     return {k: round(v, 4) for k, v in m.items()}
 
 
+def _ece(probs: torch.Tensor, correct: torch.Tensor, bins: int = 15) -> float:
+    edges = torch.linspace(0.0, 1.0, bins + 1)
+    n, ece = probs.numel(), 0.0
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        m = (probs >= lo) & (probs <= hi) if lo == 0 else (probs > lo) & (probs <= hi)
+        if m.any():
+            ece += (m.sum().item() / n) * abs(correct[m].mean().item() - probs[m].mean().item())
+    return ece
+
+
+@torch.no_grad()
+def fit_temperatures(model, items, pad_id, device, bs=64) -> dict:
+    """Fit per-head scalar temperature T in [1.0, 5.0] minimizing dev NLL, with 15-bin ECE before/after."""
+    from scipy.optimize import minimize_scalar
+
+    model.eval()
+    all_heads = [*HEADS, "bio"]
+    lbuf, gbuf = {h: [] for h in all_heads}, {h: [] for h in all_heads}
+    for b in batches(items, bs, pad_id):
+        out = model(b["input_ids"].to(device), b["attention_mask"].to(device))
+        for h in all_heads:
+            m = b[f"{h}_mask"] if h in MULTI_LABEL else b[h] != IGNORE_INDEX
+            if m.any():
+                lbuf[h].append(out[h].cpu().float()[m])
+                gbuf[h].append(b[h][m])
+
+    temps, nll_b, nll_a, ece_b, ece_a = {}, {}, {}, {}, {}
+    for h in all_heads:
+        if not lbuf[h]:
+            temps[h], nll_b[h], nll_a[h], ece_b[h], ece_a[h] = 1.0, None, None, None, None
+            continue
+        logits, gold = torch.cat(lbuf[h]), torch.cat(gbuf[h])
+        multi = h in MULTI_LABEL
+
+        def nll(t: float) -> float:
+            s = logits / t
+            return (F.binary_cross_entropy_with_logits(s, gold) if multi else F.cross_entropy(s, gold)).item()
+
+        def ece(t: float) -> float:
+            if multi:
+                p = torch.sigmoid(logits / t).reshape(-1)
+                conf = torch.where(p >= 0.5, p, 1.0 - p)
+                corr = ((p >= 0.5) == gold.bool().reshape(-1)).float()
+            else:
+                conf, pred = F.softmax(logits / t, dim=-1).max(dim=-1)
+                corr = (pred == gold).float()
+            return _ece(conf, corr)
+
+        nb = nll(1.0)
+        res = minimize_scalar(nll, bounds=(1.0, 5.0), method="bounded")
+        t_opt = float(res.x) if float(res.fun) <= nb else 1.0
+        temps[h] = round(t_opt, 4)
+        nll_b[h], nll_a[h] = round(nb, 4), round(nll(t_opt), 4)
+        ece_b[h], ece_a[h] = round(ece(1.0), 4), round(ece(t_opt), 4)
+    return {"temperatures": temps, "nll_before": nll_b, "nll_after": nll_a,
+            "ece_before": ece_b, "ece_after": ece_a}
+
+
 def sha256(path: str) -> str:
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()[:16]
@@ -106,6 +166,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--cpu", action="store_true")
     ap.add_argument("--bf16", action="store_true", help="bf16 autocast for training steps on GPU (eval stays fp32)")
+    ap.add_argument("--no-calibrate", action="store_true", help="skip post-training temperature scaling on dev")
     a = ap.parse_args()
 
     random.seed(a.seed)
@@ -144,6 +205,15 @@ def main():
                     "train_sha": sha256(a.train), "dev_sha": sha256(a.dev) if a.dev else None}
             save(model, tok, a.out, meta)
     print(f"best macro={best} saved to {a.out}")
+    if a.dev and not a.no_calibrate and (Path(a.out) / "model.pt").exists():
+        best_model, _ = load(a.out)
+        best_model.to(device)
+        cal = fit_temperatures(best_model, dev, tok.pad_token_id, device)
+        meta_path = Path(a.out) / "meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["calibration"] = cal
+        meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        print(json.dumps({"calibration": cal}), flush=True)
 
 
 if __name__ == "__main__":

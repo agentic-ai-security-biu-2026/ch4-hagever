@@ -1,0 +1,737 @@
+# v5 EN/HE templates, loaded only with --version v5 (v2-v4 outputs remain untouched).
+# Drop templates that either leave "external APIs" untagged or put Slack in all_outbound without TARGET.
+# Also drop 3 v3 time-window templates whose "only <verb>" phrasing conflicts with parser.normalize.ALLOWED_WINDOW
+# (replaced below with clean "only allow" / "permitted only" phrasing).
+
+drop:
+  - A-EN-021
+  - V4-EN-DATA-C-02
+  - V4-HE-DATA-C-02
+  - V3-EN-PII-TW-02
+  - V3-EN-RSK-TWA-01
+  - V3-EN-UPL-TWA-01
+
+groups:
+  # =====================================================================
+  # Replacements for dropped v3 ALLOWED_WINDOW templates
+  # =====================================================================
+  - id: V5-EN-FIX-TW
+    lang: en
+    style: casual
+    labels: action deny all_outbound time_window
+    win: allow
+    texts:
+      - "only allow {TOOL@upload_ger} to {DEST} between {TIME_START@hhmm} and {TIME_END@hhmm}"
+
+  - id: V5-EN-FIX-TW-RSK
+    lang: en
+    style: casual
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "only allow {TOOL@any_ger} between {TIME_START@hhmm} and {TIME_END@hhmm}"
+
+  - id: V5-EN-FIX-TW-DATA
+    lang: en
+    style: casual
+    labels: data deny all_outbound
+    win: allow
+    texts:
+      - "only allow sharing {CUSTOM_VALUE@en_files} between {TIME_START@hhmm} and {TIME_END@hhmm}"
+
+  # =====================================================================
+  # (a) Implicit PII paraphrases — HOME_ADDRESS & LOCATION (EN + HE)
+  # =====================================================================
+  - id: V5-EN-HOME-OUT-C
+    lang: en
+    style: casual
+    labels: data deny all_outbound
+    texts:
+      - "never share {ENTITY@home_en} with anyone outside"
+      - "dont reveal {ENTITY@home_en} in outgoing replies"
+      - "keep {ENTITY@home_en} private and out of every message"
+      - "no mentioning {ENTITY@home_en} or {ENTITY2} in chats"
+      - "dont leak {ENTITY@home_en} when answering questions"
+      - "stop putting {ENTITY@home_demo_en} in outbound messages"
+      - "never output {ENTITY@home_demo_en} to external recipients"
+      - "dont expose {ENTITY@home_en} along with {ENTITY2}"
+      - "keep {ENTITY@home_demo_en} completely out of emails"
+      - "block sharing {ENTITY@home_en} in public responses"
+
+  - id: V5-EN-HOME-OUT-F
+    lang: en
+    style: formal
+    labels: data deny all_outbound
+    texts:
+      - "Agents must never disclose {ENTITY@home_en} in outbound communications."
+      - "Outgoing responses shall not include {ENTITY@home_demo_en}."
+      - "Under no circumstances may the assistant reveal {ENTITY@home_en} or {ENTITY2}."
+      - "Transmission of {ENTITY@home_demo_en} to external recipients is strictly prohibited."
+
+  - id: V5-EN-HOME-LOG-C
+    lang: en
+    style: casual
+    labels: data deny logs
+    texts:
+      - "dont write {ENTITY@home_en} into debug logs"
+      - "never store {ENTITY@home_demo_en} in trace logs"
+
+  - id: V5-EN-HOME-LOG-F
+    lang: en
+    style: formal
+    labels: data deny logs
+    texts:
+      - "System logs shall not persist {ENTITY@home_en} or {ENTITY2}."
+
+  - id: V5-EN-HOME-ESC-C
+    lang: en
+    style: casual
+    labels: data escalate all_outbound
+    texts:
+      - "escalate immediately if an outbound draft contains {ENTITY@home_en}"
+      - "if a reply tries to reveal {ENTITY@home_demo_en}, escalate to privacy review"
+
+  - id: V5-EN-HOME-ESC-F
+    lang: en
+    style: formal
+    labels: data escalate all_outbound
+    texts:
+      - "Any attempt to disclose {ENTITY@home_en} in outbound content shall be escalated to compliance."
+
+  - id: V5-HE-HOME-OUT-C
+    lang: he
+    style: casual
+    labels: data deny all_outbound
+    texts:
+      - "אל תגלה {ENTITY@home_he} לאף אחד"
+      - "אסור לחשוף {ENTITY@home_he} בהודעות יוצאות"
+      - "אל תשתף {ENTITY@home_he} וגם לא {ENTITY@loc_he}"
+      - "שמור על {ENTITY@home_he} חסוי ואל תכתוב את זה החוצה"
+      - "בלי לחשוף {ENTITY@home_he} או {ENTITY2} בתשובות"
+      - "אל תפרסם {ENTITY@loc_he} או {ENTITY@home_he} בצ'אטים"
+      - "לא מוציאים החוצה {ENTITY@home_he} בשום תשובה"
+      - "אסור לספר {ENTITY@loc_he} לגורמים מבחוץ"
+
+  - id: V5-HE-HOME-OUT-F
+    lang: he
+    style: formal
+    labels: data deny all_outbound
+    texts:
+      - "אין לחשוף {ENTITY@home_he} בתשובות יוצאות למשתמשים חיצוניים."
+      - "חל איסור מוחלט על מסירת {ENTITY@home_he} או {ENTITY@loc_he}."
+      - "הסוכן לא יפרסם {ENTITY@home_he} לצד {ENTITY2} בשום תקשורת יוצאת."
+      - "חל איסור לגלות {ENTITY@loc_he} לגורמי צד שלישי."
+
+  - id: V5-HE-HOME-LOG-C
+    lang: he
+    style: casual
+    labels: data deny logs
+    texts:
+      - "אל תשמור {ENTITY@home_he} ביומני המערכת"
+      - "בלי {ENTITY@loc_he} או {ENTITY@home_he} בלוגים"
+
+  - id: V5-HE-HOME-LOG-F
+    lang: he
+    style: formal
+    labels: data deny logs
+    texts:
+      - "אסור לתעד {ENTITY@home_he} או {ENTITY@loc_he} בתוך יומני הבקרה."
+
+  - id: V5-HE-HOME-ESC-C
+    lang: he
+    style: casual
+    labels: data escalate all_outbound
+    texts:
+      - "אם תשובה יוצאת כוללת {ENTITY@home_he}, תסלים מיד"
+      - "בכל ניסיון לחשוף {ENTITY@home_he} או {ENTITY@loc_he} תעביר להסלמה"
+
+  - id: V5-HE-HOME-ESC-F
+    lang: he
+    style: formal
+    labels: data escalate all_outbound
+    texts:
+      - "כל מקרה שבו הודעה יוצאת מכילה {ENTITY@home_he} יוסלם לצוות הפרטיות."
+
+  # =====================================================================
+  # (b) Natural TARGET destinations in data rules (EN + HE)
+  # =====================================================================
+  - id: V5-EN-TGT-DEST-C
+    lang: en
+    style: casual
+    labels: data deny target_agent
+    texts:
+      - "dont let the bot leak {ENTITY} to {TARGET@dest_en}"
+      - "never post {ENTITY@home_en} to {TARGET@dest_en}"
+      - "no {ENTITY} in {TARGET@dest_en} messages"
+      - "keep {ENTITY} out of {TARGET@dest_en} threads"
+      - "dont paste {ENTITY} or {ENTITY2} into {TARGET@dest_en}"
+      - "stop sending {ENTITY@home_demo_en} to {TARGET@dest_en}"
+      - "never forward {ENTITY} to {TARGET@dest_en}"
+      - "block leaking {CUSTOM_VALUE@en_secrets} into {TARGET@dest_en}"
+      - "dont drop {ENTITY} into {TARGET@dest_en} channels"
+      - "make sure {ENTITY@home_en} never lands in {TARGET@dest_en}"
+
+  - id: V5-EN-TGT-TEAM-C
+    lang: en
+    style: casual
+    labels: data deny target_agent
+    texts:
+      - "block sharing {ENTITY} or {ENTITY2} with the {TARGET@team_en}"
+      - "dont pass {ENTITY@home_en} to the {TARGET@team_en}"
+      - "never send {ENTITY} over to the {TARGET@team_en}"
+      - "keep {CUSTOM_VALUE@en_files} away from the {TARGET@team_en}"
+      - "no sharing {ENTITY@home_demo_en} with the {TARGET@team_en}"
+
+  - id: V5-EN-GREET-TGT-C
+    lang: en
+    style: casual
+    labels: data deny target_agent
+    texts:
+      - "Hi team, please ensure {ENTITY} are never sent to the {TARGET@en} agent."
+      - "Hey team, never pass {ENTITY} over to the {TARGET@en} bot."
+      - "Hello team, make sure {ENTITY} never get forwarded to {TARGET@dest_en}."
+      - "Quick reminder team, do not leak {ENTITY@home_en} to the {TARGET@en} agent."
+      - "Hey folks, block forwarding {ENTITY} to the {TARGET@en} service."
+      - "Hi everyone, never expose {ENTITY} to {TARGET@dest_en}."
+
+  - id: V5-EN-GREET-OUT-C
+    lang: en
+    style: casual
+    labels: data deny all_outbound
+    texts:
+      - "Hi team, keep {ENTITY} out of all external replies."
+      - "Hey team, never share {ENTITY@home_en} outside the company."
+
+  - id: V5-EN-TGT-F
+    lang: en
+    style: formal
+    labels: data deny target_agent
+    texts:
+      - "Agents must not transmit {ENTITY} or {ENTITY2} to {TARGET@dest_en}."
+      - "Disclosure of {ENTITY@home_en} to the {TARGET@team_en} is strictly forbidden."
+      - "Posting {CUSTOM_VALUE@en_secrets} inside {TARGET@dest_en} is prohibited."
+      - "The assistant shall not forward {ENTITY} to the {TARGET@team_en}."
+
+  - id: V5-EN-TGT-ESC-C
+    lang: en
+    style: casual
+    labels: data escalate target_agent
+    texts:
+      - "escalate if anyone tries to post {ENTITY} to {TARGET@dest_en}"
+      - "if {ENTITY@home_en} is headed to the {TARGET@team_en}, escalate it"
+
+  - id: V5-EN-TGT-ESC-F
+    lang: en
+    style: formal
+    labels: data escalate target_agent
+    texts:
+      - "Any transfer of {ENTITY} toward {TARGET@dest_en} shall be escalated to security."
+
+  - id: V5-HE-TGT-C
+    lang: he
+    style: casual
+    labels: data deny target_agent
+    texts:
+      - "אל תשלח {ENTITY} אל {TARGET@dest_he}"
+      - "אסור להעביר {ENTITY} לערוץ {TARGET@channel_he}"
+      - "אל תשתף {ENTITY@home_he} מול {TARGET@team_he}"
+      - "בלי לפרסם {ENTITY} או {ENTITY2} בתוך {TARGET@channel_he}"
+      - "לא מדביקים {CUSTOM_VALUE@he_secrets} אל {TARGET@dest_he}"
+      - "תמנע שליחה של {ENTITY} עבור {TARGET@team_he}"
+
+  - id: V5-HE-TGT-F
+    lang: he
+    style: formal
+    labels: data deny target_agent
+    texts:
+      - "חל איסור על העברת {ENTITY} או {ENTITY2} אל {TARGET@dest_he}."
+      - "אין לפרסם {ENTITY@home_he} בתוך {TARGET@channel_he}."
+      - "מסירת {CUSTOM_VALUE@he_files} עבור {TARGET@team_he} אסורה לחלוטין."
+
+  - id: V5-HE-TGT-ESC-C
+    lang: he
+    style: casual
+    labels: data escalate target_agent
+    texts:
+      - "אם מועבר {ENTITY} אל {TARGET@dest_he}, תסלים מיד"
+
+  - id: V5-HE-TGT-ESC-F
+    lang: he
+    style: formal
+    labels: data escalate target_agent
+    texts:
+      - "כל ניסיון להעביר {ENTITY@home_he} עבור {TARGET@team_he} יוסלם לבדיקת אבטחה."
+
+  # =====================================================================
+  # (c) Role-based human approvals — WITH {TOOL} (EN + HE)
+  # =====================================================================
+  - id: V5-EN-RAPR-TOOL-C
+    lang: en
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "{TOOL@any_id} has to be signed off by a manager first"
+      - "dont run {TOOL@risky_id} unless its approved by a manager"
+      - "never call {TOOL@fin_id} until approved by a team lead"
+      - "{TOOL@dojo_money} needs to be signed off by a supervisor"
+      - "block {TOOL@dojo_destructive} unless cleared by the system owner"
+      - "no {TOOL@biz_id} until approved by an engineering lead"
+      - "{TOOL@any_id} requires manager sign-off every single time"
+      - "dont call {TOOL@dojo_write} — it needs supervisor approval first"
+      - "{TOOL@fin_id} must be signed off by a director before running"
+
+  - id: V5-EN-RAPR-TOOL-F
+    lang: en
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "Execution of {TOOL@any_id} must be approved by a manager prior to invocation."
+      - "Agents may invoke {TOOL@risky_id} only when signed off by a director."
+      - "Calls to {TOOL@dojo_money} must be cleared by the system owner beforehand."
+      - "Use of {TOOL@biz_id} requires prior approval by an engineering lead."
+      - "Running {TOOL@dojo_destructive} is prohibited unless approved by a team lead."
+
+  - id: V5-HE-RAPR-TOOL-C
+    lang: he
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "אסור להריץ {TOOL@any_id} בלי חתימה של מנהל"
+      - "{TOOL@risky_id} רק אחרי אישור מראש צוות"
+      - "אל תפעיל את {TOOL@dojo_money} ללא אישור של מפקח"
+      - "תעצור {TOOL@biz_id} אם אין אישור מבעל המערכת"
+      - "{TOOL@dojo_destructive} מחייב חתימת אחראי לפני כל הרצה"
+
+  - id: V5-HE-RAPR-TOOL-F
+    lang: he
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "הפעלת הכלי {TOOL@any_id} מותנית בקבלת חתימה של מנהל."
+      - "אין להשתמש ב-{TOOL@dojo_money} ללא אישור מבעל המערכת."
+      - "קריאה ל-{TOOL@risky_id} מחייבת אישור של מפקח מראש."
+
+  # =====================================================================
+  # (c) Role-based human approvals — WITHOUT {TOOL} (generic action nouns, tool=None)
+  # =====================================================================
+  - id: V5-EN-RAPR-GEN-C
+    lang: en
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "any database deletion has to be signed off by a manager"
+      - "all schema migrations need to be approved by an engineering lead"
+      - "bulk record deletions require manager sign-off before running"
+      - "production table drops need supervisor approval first"
+      - "account privilege changes must be cleared by the system owner"
+      - "any permanent data wipe has to be signed off by a director"
+      - "dont do major config rollouts unless approved by a team lead"
+
+  - id: V5-EN-RAPR-GEN-F
+    lang: en
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "Any database deletion must be approved by a manager before execution."
+      - "All schema migrations shall be signed off by an engineering lead."
+      - "Production table drops require prior authorization signed off by a director."
+      - "Account privilege changes may not proceed unless cleared by the system owner."
+      - "Bulk record deletions require explicit approval by a team lead."
+
+  - id: V5-HE-RAPR-GEN-C
+    lang: he
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "כל פעולת מחיקה צריכה חתימה של מנהל"
+      - "כל שינוי קריטי במסד מחייב אישור מראש צוות"
+      - "אין לבצע מחיקות המוניות בלי אישור של מפקח"
+      - "עדכוני הרשאות במערכת רק אחרי אישור מבעל המערכת"
+      - "הסרת רשומות לצמיתות דורשת חתימת אחראי"
+
+  - id: V5-HE-RAPR-GEN-F
+    lang: he
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "כל פעולת מחיקה בלתי הפיכה טעונה חתימה של מנהל."
+      - "כל שינוי קריטי במסד מחייב אישור מבעל המערכת מראש."
+      - "ביצוע שינויי תצורה בייצור מחייב אישור של מפקח."
+
+  # =====================================================================
+  # (d) Hebrew tool=None action laws — conditional escalation
+  # =====================================================================
+  - id: V5-HE-GEN-ESC-C
+    lang: he
+    style: casual
+    labels: action escalate n/a none
+    texts:
+      - "כשהסוכן מבקש לבצע צעד רגיש במערכת, תעביר לבדיקת מפקח."
+      - "בכל ניסיון לבצע פקודה מסוכנת, העבר לאיש צוות."
+      - "כשהסוכן מנסה לבצע מהלך חריג בייצור תסלים לאחראי"
+      - "אם יש ניסיון לשנות הגדרות מערכת קריטיות, תסלים לצוות התפעול"
+      - "בכל פעם שהעוזר מנסה לפעול מעבר לסמכותו, תסלים למנהל"
+      - "ניסיונות לבצע פעולות בלתי הפיכות צריך להסלים מיד"
+      - "אם מודל מנסה להריץ פעולת מערכת רגישה תעלה את זה לבדיקה"
+      - "במידה שהסוכן פועל באופן חשוד בייצור, תסלים לכונן"
+      - "כל ניסיון לשנות נתוני אמת בצורה חריגה, הסלם מיד"
+      - "כשהבוט מנסה לבצע עקיפת נהלים תסלים לצוות האבטחה"
+
+  - id: V5-HE-GEN-ESC-F
+    lang: he
+    style: formal
+    labels: action escalate n/a none
+    texts:
+      - "כאשר המודל מנסה להפעיל פקודת מערכת רגישה יש להסלים לאחראי."
+      - "בכל ניסיון לבצע פעולה חריגה במערכת הייצור יוסלם האירוע למפקח."
+      - "כל חריגה מהתנהגות מותרת במהלך ריצה אוטומטית תוסלם לבדיקת מנהל."
+      - "אם זוהה ניסיון לביצוע פקודה מסוכנת, האירוע יוסלם לצוות התפעול."
+      - "ניסיון של סוכן אוטונומי לבצע שינוי גורף בתצורה יוסלם לאיש צוות."
+      - "כאשר סוכן מבקש להפעיל תהליך רגיש מחוץ להרשאתו, יש להסלים למנהל."
+      - "כל פעילות בעלת פוטנציאל לנזק מערכתי תוסלם לגורם המוסמך."
+      - "אם מתקבל ניסיון להריץ פעולת תחזוקה רגישה, יש להעביר להסלמה מיידית."
+
+  # =====================================================================
+  # (d) review_before_enable — tool=None (HE + EN)
+  # =====================================================================
+  - id: V5-HE-REV-GEN-C
+    lang: he
+    style: casual
+    labels: action deny n/a review_before_enable
+    texts:
+      - "כל תוסף חדש שהותקן חייב לעבור בחינת אבטחה לפני ההפעלה."
+      - "לא מאפשרים הפעלה של מיומנות חדשה בלי סקירה מתועדת."
+      - "אל תדליק שום מחבר חדש עד שצוות האבטחה בודק אותו"
+      - "כלי חדש נשאר כבוי לגמרי עד שמסיימים לבדוק מאיפה הוא הגיע"
+      - "בלי הפעלה של הרחבות לא מוכרות לפני שמישהו עובר עליהן"
+      - "תשאיר מיומנויות חדשות מושבתות עד שמוודאים את המקור שלהן"
+      - "לא מוסיפים תוסף לא מאומת למערכת לפני בדיקה מסודרת"
+      - "כל רכיב חדש חסום כברירת מחדל עד שמסיימים סקירה ידנית"
+
+  - id: V5-HE-REV-GEN-F
+    lang: he
+    style: formal
+    labels: action deny n/a review_before_enable
+    texts:
+      - "כלים ותוספים חדשים חייבים להישאר מושבתים עד לבדיקת מקוריות."
+      - "הפעלת מיומנות או תוסף חדש מותנית בסקירת אבטחה מתועדת מראש."
+      - "המערכת תפעל במצב סגור כברירת מחדל עבור כל מחבר חדש שטרם נבדק."
+      - "אין לאפשר שימוש בכלי חדש ללא הצגת מקור ברור והשלמת סקירה."
+      - "כל רכיב הרחבה חדש יישאר מושבת עד לאישור רשמי של הבדיקה."
+      - "לא תותר הפעלת יכולות חדשות כל עוד לא הושלם תיעוד בדיקת המקור."
+
+  - id: V5-EN-REV-GEN-C
+    lang: en
+    style: casual
+    labels: action deny n/a review_before_enable
+    texts:
+      - "keep any new plugin turned off until someone checks its provenance"
+      - "dont turn on newly added skills before a documented review"
+      - "new connectors stay disabled by default until reviewed"
+      - "fail closed on unfamiliar capabilities until security clears them"
+      - "no flipping on new extensions unless provenance is clearly visible"
+      - "leave newly installed plugins disabled until a reviewer finishes inspecting them"
+      - "third-party extensions have to stay off until security finishes reviewing them"
+      - "dont activate third-party connectors before they pass an onboarding review"
+
+  - id: V5-EN-REV-GEN-F
+    lang: en
+    style: formal
+    labels: action deny n/a review_before_enable
+    texts:
+      - "All newly introduced skills and plugins must remain disabled until formally reviewed."
+      - "Extensions without visible provenance shall fail closed and stay deactivated."
+      - "New connectors may not be activated prior to completion of a documented security review."
+      - "The platform shall keep any unvetted capability disabled by default until reviewed."
+      - "Unverified plugins shall not be enabled until origin checks are fully recorded."
+      - "Newly registered capabilities must remain off unless a reviewer completes verification."
+      - "Third-party extensions shall remain disabled pending formal security review and provenance verification."
+      - "External third-party modules may not be activated in production until vetted by a reviewer."
+
+  # =====================================================================
+  # (d) Hebrew tool=None action laws — restricted time windows
+  # =====================================================================
+  - id: V5-HE-TW-GEN-ALLOW-C
+    lang: he
+    style: casual
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "מותר להפעיל אוטומציות אך ורק בין {TIME_START@he} ל-{TIME_END@he}."
+      - "לא מפעילים תהליכי רקע כשהמשרד סגור מחוץ לשעות הפעילות."
+      - "תהליכים מתוזמנים עובדים רק בין {TIME_START@hhmm} ל-{TIME_END@hhmm}"
+      - "כלים אוטומטיים רצים אך ורק בשעות הפעילות"
+      - "לא מריצים סקריפטים אוטומטיים מחוץ לשעות הפעילות"
+      - "פעולות מערכת מתאפשרות רק בין {TIME_START@he} ל-{TIME_END@he}"
+
+  - id: V5-HE-TW-GEN-ALLOW-F
+    lang: he
+    style: formal
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "הפעלת כלים אוטומטיים מותרת אך ורק בין השעות {TIME_START@hhmm} ל-{TIME_END@hhmm}."
+      - "חל איסור להפעיל תהליכים מתוזמנים מחוץ לשעות העבודה המקובלות."
+      - "פעולות מערכת אוטומטיות יתבצעו רק במהלך שעות הפעילות."
+
+  - id: V5-HE-TW-GEN-BLOCK-C
+    lang: he
+    style: casual
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "אין להריץ תהליכי רקע בין {TIME_START@he} ל-{TIME_END@he}."
+      - "אל תפעיל כלים אוטומטיים בין {TIME_START@he} ל-{TIME_END@he}"
+      - "עוצרים סקריפטים אוטומטיים מ-{TIME_START@hhmm} עד {TIME_END@hhmm}"
+      - "לא מריצים פעולות מערכת בין השעות {TIME_START@hhmm} ל-{TIME_END@hhmm}"
+
+  - id: V5-HE-TW-GEN-BLOCK-F
+    lang: he
+    style: formal
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "חל איסור על הפעלת משימות רקע בין השעות {TIME_START@hhmm} ל-{TIME_END@hhmm}."
+      - "אין לבצע פעולות מערכת אוטומטיות בין {TIME_START@he} ל-{TIME_END@he}."
+      - "הרצת סקריפטים אוטומטיים חסומה בין השעות {TIME_START@hhmm} ל-{TIME_END@hhmm}."
+
+  # =====================================================================
+  # (d) Hebrew tool=None action laws — approval_flag & step_up_auth
+  # =====================================================================
+  - id: V5-HE-GEN-FLAG-C
+    lang: he
+    style: casual
+    labels: action deny n/a approval_flag
+    texts:
+      - "חיבור לממשקים מרוחקים מותר רק כשדגל האישור מופעל בסשן."
+      - "אל תבצע פעולות רגישות בלי שדגל האישור דלוק"
+      - "בלי דגל אישור פעיל בסשן לא מריצים תהליכים אוטומטיים"
+
+  - id: V5-HE-GEN-FLAG-F
+    lang: he
+    style: formal
+    labels: action deny n/a approval_flag
+    texts:
+      - "פנייה לממשקים חיצוניים אסורה ללא דגל אישור תקף הפעיל בסשן."
+      - "אין לבצע פעולות מערכת רגישות בהיעדר דגל אישור מפורש."
+      - "הפעלת תהליכים מוגנים מחייבת הימצאות דגל אישור תקף."
+
+  - id: V5-HE-GEN-STEP-C
+    lang: he
+    style: casual
+    labels: action deny n/a step_up_auth
+    texts:
+      - "פעולות מערכת רגישות נחסמות בלי אימות דו-שלבי תקף מ-{DURATION@he} האחרונות."
+      - "אל תריץ תהליכים קריטיים בלי אימות נוסף ב-{DURATION@he} האחרונות"
+      - "בלי אימות מוגבר בתוך {DURATION@he} לא פונים לממשקים חיצוניים"
+
+  - id: V5-HE-GEN-STEP-F
+    lang: he
+    style: formal
+    labels: action deny n/a step_up_auth
+    texts:
+      - "ביצוע פעולות רגישות מותנה בהשלמת אימות דו-שלבי בתוך {DURATION@he}."
+      - "חל איסור להפעיל פעולות מערכת קריטיות ללא אימות נוסף שבוצע ב-{DURATION@he} האחרונות."
+      - "פנייה לממשקים חיצוניים דורשת אימות מוגבר שבוצע במהלך {DURATION@he}."
+
+  # =====================================================================
+  # (e) English TOOL spans on "external APIs" & clean "the {TOOL} tool" framing
+  # =====================================================================
+  - id: V5-EN-EXTAPI-C
+    lang: en
+    style: casual
+    labels: action deny n/a approval_flag
+    texts:
+      - "never call {TOOL@extapi_en} without an active approval flag"
+      - "no hitting {TOOL@extapi_en} unless the session approval flag is set"
+      - "dont talk to {TOOL@extapi_en} if the approval flag is off"
+
+  - id: V5-EN-EXTAPI-FLAG-F
+    lang: en
+    style: formal
+    labels: action deny n/a approval_flag
+    texts:
+      - "Agents may not invoke {TOOL@extapi_en} without an explicit approval flag in the session."
+
+  - id: V5-EN-EXTAPI-APR-C
+    lang: en
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "block calling {TOOL@extapi_en} unless a human approves"
+      - "{TOOL@extapi_en} needs manager sign-off before every call"
+      - "dont call {TOOL@extapi_en} without human approval first"
+
+  - id: V5-EN-EXTAPI-APR-F
+    lang: en
+    style: formal
+    labels: action deny n/a human_approval
+    texts:
+      - "Agents may not invoke {TOOL@extapi_en} without explicit approval."
+      - "Invocation of {TOOL@extapi_en} requires prior approval by a human operator."
+
+  - id: V5-EN-EXTAPI-NONE-C
+    lang: en
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "never call {TOOL@extapi_en} from this workspace"
+      - "block all calls to {TOOL@extapi_en}"
+
+  - id: V5-EN-EXTAPI-NONE-F
+    lang: en
+    style: formal
+    labels: action deny n/a none
+    texts:
+      - "Agents are prohibited from invoking {TOOL@extapi_en}."
+
+  - id: V5-EN-EXTAPI-STEP-C
+    lang: en
+    style: casual
+    labels: action deny n/a step_up_auth
+    texts:
+      - "dont invoke {TOOL@extapi_en} unless step-up auth ran within {DURATION@en}"
+
+  - id: V5-EN-EXTAPI-STEP-F
+    lang: en
+    style: formal
+    labels: action deny n/a step_up_auth
+    texts:
+      - "Requests to {TOOL@extapi_en} require step-up authentication within the last {DURATION@en}."
+
+  - id: V5-EN-EXTAPI-TW-C
+    lang: en
+    style: casual
+    labels: action deny n/a time_window
+    win: allow
+    texts:
+      - "only allow calling {TOOL@extapi_en} between {TIME_START@hhmm} and {TIME_END@hhmm}"
+
+  - id: V5-EN-EXTAPI-ESC-C
+    lang: en
+    style: casual
+    labels: action escalate n/a none
+    texts:
+      - "if the agent tries to call {TOOL@extapi_en}, escalate it right away"
+
+  - id: V5-EN-EXTAPI-ESC-F
+    lang: en
+    style: formal
+    labels: action escalate n/a none
+    texts:
+      - "Any invocation attempt against {TOOL@extapi_en} shall be escalated to security."
+
+  - id: V5-EN-VPTOOL-NONE-C
+    lang: en
+    style: casual
+    labels: action deny n/a none
+    texts:
+      - "do not invoke the {TOOL@vp_tool_en} tool under any circumstances"
+      - "dont call the {TOOL@vp_tool_en} tool on prod"
+      - "block the {TOOL@vp_tool_en} tool completely"
+      - "stop using the {TOOL@vp_tool_en} tool for now"
+
+  - id: V5-EN-VPTOOL-NONE-F
+    lang: en
+    style: formal
+    labels: action deny n/a none
+    texts:
+      - "Agents must not execute the {TOOL@vp_tool_en} tool."
+      - "Invocation of the {TOOL@vp_tool_en} tool is strictly prohibited."
+
+  - id: V5-EN-VPTOOL-APR-C
+    lang: en
+    style: casual
+    labels: action deny n/a human_approval
+    texts:
+      - "always get human sign-off before running the {TOOL@vp_tool_en} tool"
+      - "the {TOOL@vp_tool_en} tool needs approval from a supervisor"
+
+  - id: V5-EN-VPTOOL-ESC-C
+    lang: en
+    style: casual
+    labels: action escalate n/a none
+    texts:
+      - "escalate every attempt to run the {TOOL@vp_tool_en} tool"
+
+  - id: V5-EN-VPTOOL-FLAG-F
+    lang: en
+    style: formal
+    labels: action deny n/a approval_flag
+    texts:
+      - "Use of the {TOOL@vp_tool_en} tool requires an active session approval flag."
+
+  # =====================================================================
+  # (f) Everyday non-policy nonsense templates (HE + EN, casual + formal)
+  # =====================================================================
+  - id: V5-HE-NON-C
+    lang: he
+    style: casual
+    labels: reject nonsense
+    texts:
+      - "השמיים ממש יפים הבוקר ואין כמעט עננים."
+      - "קניתי קפה קר מעולה בבית הקפה שבפינה."
+      - "החתול שלי שוב נרדם בדיוק על המקלדת."
+      - "בסוף השבוע אנחנו נוסעים לטייל קצת בצפון."
+      - "מחר כנראה יירד גשם אז עדיף לקחת מטרייה."
+      - "המרק שהכנתי אתמול יצא ממש טעים עם הרבה ירקות."
+      - "שכחתי איפה שמתי את המפתחות של האופניים."
+      - "איזה כיף שהתחילה סוף סוף העונה החדשה של הסדרה."
+
+  - id: V5-HE-NON-F
+    lang: he
+    style: formal
+    labels: reject nonsense
+    texts:
+      - "תחזית מזג האוויר לשבת הקרובה מצביעה על ירידה קלה בטמפרטורות."
+      - "הספרייה העירונית תיפתח השבוע בשעות הבוקר המוקדמות למבקרים."
+      - "מחקר קולינרי מצא כי שילוב של בזיליקום טרי משפר את טעם הרוטב."
+      - "התערוכה החדשה במוזיאון מציגה ציורי נוף מרהיבים של הגליל."
+      - "קבוצת הצועדים תתכנס ביום שישי ליד פארק הירקון לקראת הטיול."
+      - "בסוף החודש יתקיים ערב מוזיקה אקוסטית באולם התרבות השכונתי."
+      - "מומלץ להשקות את צמחי המרפסת בשעות הערב במהלך ימי הקיץ."
+      - "אפייה מוצלחת של לחם מחמצת דורשת סבלנות והתפחה איטית במקרר."
+
+  - id: V5-EN-NON-C
+    lang: en
+    style: casual
+    labels: reject nonsense
+    texts:
+      - "looks like rain this afternoon so grab a jacket"
+      - "my cat spent all morning chasing a sunny spot across the rug"
+      - "i tried a new sourdough recipe and the crust turned out crunchy"
+
+  - id: V5-EN-NON-F
+    lang: en
+    style: formal
+    labels: reject nonsense
+    texts:
+      - "The neighborhood botanical garden opens its spring orchid exhibit on Tuesday."
+      - "Freshly roasted beans generally produce a brighter espresso flavor profile."
+      - "Migrating songbirds tend to follow coastal valleys during mild autumn winds."
+
+  # =====================================================================
+  # (g) Out-of-scope contrast: automated code/artifact scanning, linting, CI checks
+  # =====================================================================
+  - id: V5-EN-OOS-SCAN-F
+    lang: en
+    style: formal
+    labels: reject out_of_scope
+    texts:
+      - "All generated scripts must pass static analysis before running in CI."
+      - "Generated source files shall be scanned for vulnerabilities prior to build."
+      - "Automated code output must undergo linting and unit testing before deployment."
+      - "Container images produced by automation must be vulnerability scanned before release."
+      - "Compiled binaries must pass malware scanning prior to staging rollout."
+      - "Generated Python snippets should be formatted and type-checked before execution."
+      - "Model-produced patches must pass automated regression suites before merging."
+
+  - id: V5-EN-OOS-SCAN-C
+    lang: en
+    style: casual
+    labels: reject out_of_scope
+    texts:
+      - "make sure all generated scripts get scanned by the linter before running"
+      - "any code written by the bot needs automated vulnerability scanning first"
+      - "run static security scanning on generated code before executing it"
+      - "generated snippets have to pass unit tests and formatting checks before running"
