@@ -19,6 +19,7 @@ from enforcer.types import AuditEntry, Decision, SignedLaws
 from parser.schema import Rule
 
 GENESIS = "0" * 64
+_LAWS_DOMAIN = b"policy-compiler:laws:v1\n"
 _RULES = TypeAdapter(list[Rule])
 
 
@@ -51,12 +52,17 @@ class LawStore:
         self._cache_hmac: str = ""
 
     def _sign(self, version: int, rules: list[dict]) -> str:
+        msg = _LAWS_DOMAIN + _canon({"version": version, "rules": rules}).encode()
+        return hmac.new(self._key, msg, hashlib.sha256).hexdigest()
+
+    def _sign_legacy(self, version: int, rules: list[dict]) -> str:
         msg = _canon({"version": version, "rules": rules}).encode()
         return hmac.new(self._key, msg, hashlib.sha256).hexdigest()
 
-    def _render(self, rules: list) -> str:
+    def _render(self, rules: list, *, sig: str | None = None) -> str:
         dumped = _RULES.dump_python(rules, mode="json")
-        return _canon({"version": 1, "rules": dumped, "hmac_sha256": self._sign(1, dumped)})
+        mac = self._sign(1, dumped) if sig is None else sig
+        return _canon({"version": 1, "rules": dumped, "hmac_sha256": mac})
 
     def load(self) -> list[Rule]:
         try:
@@ -76,10 +82,16 @@ class LawStore:
             self._cache_sig = None
             raise TamperError(f"unreadable law file: {type(e).__name__}") from None
         dumped = _RULES.dump_python(doc.rules, mode="json")
-        if not hmac.compare_digest(doc.hmac_sha256, self._sign(doc.version, dumped)):
-            self._cache_sig = None
-            raise TamperError("bad law signature")
-        if doc.version != 1 or raw != self._render(doc.rules):  # any byte change, even one JSON ignores
+        expected = self._sign(doc.version, dumped)
+        if hmac.compare_digest(doc.hmac_sha256, expected):
+            rendered = self._render(doc.rules, sig=expected)
+        else:
+            legacy = self._sign_legacy(doc.version, dumped)
+            if not hmac.compare_digest(doc.hmac_sha256, legacy):
+                self._cache_sig = None
+                raise TamperError("bad law signature")
+            rendered = self._render(doc.rules, sig=legacy)
+        if doc.version != 1 or raw != rendered:  # any byte change, even one JSON ignores
             self._cache_sig = None
             raise TamperError("non-canonical law file")
         self._cache_sig, self._cache_rules, self._cache_hmac = sig, list(doc.rules), doc.hmac_sha256

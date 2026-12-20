@@ -53,6 +53,29 @@ MAX_PENDING_PER_SESSION = 16
 MAX_DRAFTS = 256
 SESSION_FIELDS = {"human_approval", "approved_tools", "approval_flag", "reviewed_tools", "step_up_auth"}
 ESCALATION_TIMEOUT_S = 120.0
+HIGH_RISK_CATEGORIES = frozenset({
+    "financial", "outbound", "destructive", "code_execution",
+    "identity_access", "agent_delegation", "bulk_export",
+})
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_DEV_DEFAULT_SECRETS = {
+    "ADMIN_TOKEN": "admin-dev",
+    "AGENT_TOKEN": "agent-dev",
+    "ENFORCER_HMAC_KEY": "hmac-dev",
+}
+
+
+def _check_non_loopback_dev_tokens(host: str, env: dict[str, str] | os._Environ[str]) -> None:
+    if host.strip().strip("[]").lower() in _LOOPBACK_HOSTS:
+        return
+    if env.get("ENFORCER_ALLOW_DEV_TOKENS") == "1":
+        return
+    weak = [name for name, default in _DEV_DEFAULT_SECRETS.items() if env.get(name, "") == default]
+    if weak:
+        raise SystemExit(
+            f"Refusing to bind non-loopback host {host!r} with default dev secret(s): {', '.join(weak)}. "
+            "Set strong values or ENFORCER_ALLOW_DEV_TOKENS=1 for local development."
+        )
 
 
 def _tamper_error_code(e: Exception) -> str:
@@ -290,7 +313,10 @@ class Enforcer:
         idx = self._law_index(rules)
         tool_cats = self.registry.categories_for(call.tool)
         if _is_outbound(call, tool_cats):
-            self.window.record(call.session_id, extract_outbound_texts(call.args), now.timestamp())
+            out_texts = extract_outbound_texts(call.args)
+            if call.target_agent:
+                out_texts = [*out_texts, call.target_agent]
+            self.window.record(call.session_id, out_texts, now.timestamp())
         budget_rules = matching_budget_rules(call, rules, registry=self.registry, index=idx)
         if budget_rules:
             self.budgets.commit(call.session_id, budget_rules, call, now)
@@ -334,14 +360,22 @@ class Enforcer:
         return res[0] if isinstance(res[0], Decision) else res
 
     def _check_honeytokens(self, call: ToolCall, now: datetime) -> tuple[Decision, list[str]] | None:
-        """Scan outbound calls (raw, decoded, split-fields, split-window) for planted canaries."""
+        """Scan outbound calls (raw, decoded, split-fields, split-window, target_agent) for planted canaries."""
         if not self.honeytokens.has_tokens():
             return None
         tool_cats = self.registry.categories_for(call.tool)
         if not (_is_outbound(call, tool_cats) or call.channel == "outbound" or bool(call.target_agent)):
             return None
-        win_cands = self.window.candidates(call.session_id, extract_outbound_texts(call.args), now.timestamp())
+        out_texts = extract_outbound_texts(call.args)
+        if call.target_agent:
+            out_texts = [*out_texts, call.target_agent]
+        win_cands = self.window.candidates(call.session_id, out_texts, now.timestamp())
         hits = self.honeytokens.scan(call.args, session_window_candidates=win_cands)
+        if call.target_agent:
+            target_hits = self.honeytokens.scan({"target_agent": call.target_agent})
+            if target_hits:
+                seen_ids = {h["token_id"] for h in hits}
+                hits.extend(h for h in target_hits if h["token_id"] not in seen_ids)
         if not hits:
             return None
         token_ids = [h["token_id"] for h in hits]
@@ -731,6 +765,10 @@ class Enforcer:
                     raise HttpError(400, {"error": "rejected", "rejected": res.rejected.model_dump(mode="json")})
                 if (res.low_confidence or res.clarifications) and body.get("override_low_confidence") is not True:
                     raise HttpError(409, {"error": "clarifications_required", "clarifications": res.clarifications})
+                overrode_low_conf = bool(
+                    (res.low_confidence or res.clarifications) and body.get("override_low_confidence") is True
+                )
+                skipped_clars = len(res.clarifications) if overrode_low_conf else 0
                 del self.drafts[str(body["draft_id"])]
             bound_meta: dict[str, str] | None = None
             with (self.eval_lock if raw_secret is not None else contextlib.nullcontext()), self.law_lock:
@@ -743,8 +781,10 @@ class Enforcer:
                     raise HttpError(403, {"ok": False, "error": _tamper_error_code(e)}) from None
                 added = self.laws.append(res.rules)
                 total, ts = len(self.laws.load()), self.now().isoformat()
-                self.audit.append_law_anchor(total, self.laws.current_hmac(),
-                                             "enacted " + ",".join(r.id for r in added), ts)
+                anchor_reason = "enacted " + ",".join(r.id for r in added)
+                if overrode_low_conf:
+                    anchor_reason += f" override_low_confidence=true skipped_clarifications={skipped_clars}"
+                self.audit.append_law_anchor(total, self.laws.current_hmac(), anchor_reason, ts)
                 if raw_secret is not None:
                     bound_meta = self.honeytokens.register(f"HT-SECRET-{added[0].id}", "bound_secret", raw_secret)
                     self.audit.append_admin_event("honeytoken_planted", "__admin__",
@@ -865,6 +905,7 @@ class Enforcer:
             except TamperError:
                 raise HttpError(403, {"ok": False, "error": "laws_tampered"}) from None
             enacted_categories = {c for r in enacted_rules for c in getattr(r, "categories", ())}
+            protected_categories = enacted_categories | HIGH_RISK_CATEGORIES
             with self.registry_lock:
                 try:
                     self._anchored_registry()
@@ -873,7 +914,7 @@ class Enforcer:
                         [str(c) for c in cats],
                         ts,
                         data_classes=raw_dc,
-                        protected_categories=enacted_categories,
+                        protected_categories=protected_categories,
                         acknowledge_dropped_categories=ack_dropped,
                     )
                 except KeyError:
@@ -1077,6 +1118,7 @@ def create_server(state_dir, admin_token, agent_token, hmac_key, host="127.0.0.1
 def main() -> None:
     env = os.environ
     host = env.get("ENFORCER_HOST", "127.0.0.1")
+    _check_non_loopback_dev_tokens(host, env)
     srv = create_server(
         env.get("ENFORCER_STATE_DIR", "enforcer_state"), env.get("ADMIN_TOKEN", ""), env.get("AGENT_TOKEN", ""),
         env.get("ENFORCER_HMAC_KEY", ""), host=host, port=int(env.get("ENFORCER_PORT", "8095")),

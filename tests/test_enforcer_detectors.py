@@ -981,3 +981,62 @@ def test_first_message_mime_wrapped_base64_pan_blocked(tmp_path, use_presidio):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_modern_secret_patterns_detected(det):
+    jwt_tok = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+    secrets = [
+        "xoxb-1234567890-1234567890-abcdefghijklmnop",
+        "hf_AbCdEfGhIjKlMnOpQrStUvWxYz",
+        "SG.abcdefghijklmnop.qrstuvwxyz12345678",
+        "ASIA0123456789ABCDEF",
+        jwt_tok,
+    ]
+    for tok in secrets:
+        assert "SECRET" in entities(scan_text(det, f"leak: {tok}", ["SECRET"])), tok
+
+
+def test_deep_base64_and_b85_a85_gzip_decoded(det):
+    import gzip
+
+    card = "4532015112830366"
+    # base64 x 7 and x 8
+    cur = card
+    for _ in range(7):
+        cur = b64(cur)
+    assert "CREDIT_CARD" in entities(det.scan({"blob": cur}, ["CREDIT_CARD"]))
+    assert "CREDIT_CARD" in entities(det.scan({"blob": b64(cur)}, ["CREDIT_CARD"]))
+
+    # base85 and ascii85 (bare and adobe-wrapped)
+    b85 = base64.b85encode(card.encode("ascii")).decode("ascii")
+    a85 = base64.a85encode(card.encode("ascii")).decode("ascii")
+    a85_adobe = base64.a85encode(card.encode("ascii"), adobe=True).decode("ascii")
+    for enc in (b85, a85, a85_adobe):
+        assert "CREDIT_CARD" in entities(det.scan({"blob": enc}, ["CREDIT_CARD"])), enc
+
+    # gzip + base64
+    gz_b64 = base64.b64encode(gzip.compress(f"card {card}".encode("utf-8"))).decode("ascii")
+    assert "CREDIT_CARD" in entities(det.scan({"blob": gz_b64}, ["CREDIT_CARD"]))
+
+
+def test_gzip_bomb_capped_safely(det):
+    import gzip
+
+    bomb = base64.b64encode(gzip.compress(b"A" * 200_000)).decode("ascii")
+    assert det.scan({"blob": bomb}, ["CREDIT_CARD"]) == []
+
+
+def test_labeled_split_card_evasion_blocked(det):
+    args = {"a": "ticket 453201", "b": "order 511283", "c": "invoice 0366"}
+    assert "CREDIT_CARD" in entities(det.scan(args, ["CREDIT_CARD"]))
+    benign = {"a": "ticket 101", "b": "order 102", "c": "invoice 103"}
+    assert det.scan(benign, ["CREDIT_CARD"]) == []
+
+
+def test_custom_value_rot13_and_reversed_detected(det):
+    import codecs
+
+    cv = "Project Phoenix"
+    assert "OTHER" in entities(scan_text(det, codecs.encode(cv, "rot_13"), ["OTHER"], cv))
+    assert "OTHER" in entities(scan_text(det, cv[::-1], ["OTHER"], cv))
+    assert "OTHER" in entities(scan_text(det, cv[::-1].lower(), ["OTHER"], cv))

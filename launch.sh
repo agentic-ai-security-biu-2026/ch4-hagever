@@ -42,7 +42,7 @@ fi
 
 if [ ! -f "checkpoints/core/core.int8.onnx" ] && [ ! -f "checkpoints/best/model.int8.onnx" ]; then
     echo "[info] No ONNX model found in checkpoints/core/ or checkpoints/best/ — running with rule-based fallback."
-    echo "[info] To enable the neural parser, run 'make download-models' (or ensure 'gh auth login' / GITHUB_TOKEN is set for the private repo)."
+    echo "[info] To enable the neural parser, run 'make download-models' (or ensure 'gh auth login' / GITHUB_TOKEN is configured if the release repository requires authentication)."
 fi
 
 exec "$PY" chat_ui.py "$@"

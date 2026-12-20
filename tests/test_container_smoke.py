@@ -60,10 +60,24 @@ def _top_level_imports(path: Path) -> set[str]:
 
 
 def _containerfile_pip_imports(text: str) -> set[str]:
-    """Extract normalized importable package names from Containerfile's pip install block."""
+    """Extract normalized importable package names from Containerfile's pip install step (inline or -r requirements.txt)."""
+    found: set[str] = set()
+    req_match = re.search(r"pip install[^\n]*-r\s+(\S+)", text)
+    if req_match:
+        req_name = Path(req_match.group(1)).name
+        assert f"COPY {req_name}" in text, f"Containerfile installs -r {req_name} without COPY {req_name}"
+        req_path = ROOT / req_name
+        assert req_path.is_file(), f"Referenced requirements file missing: {req_path}"
+        for raw_line in req_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            pkg = re.split(r"[<>=!~\s]", line.strip("\"'"))[0].lower()
+            if pkg:
+                found.add(PIP_TO_IMPORT.get(pkg, pkg.replace("-", "_")))
+        return found
     match = re.search(r"pip install[^\n]*\\\n(?P<body>(?:\s+[^\n]+\n)+)", text)
     assert match, "Could not locate pip install block in Containerfile"
-    found: set[str] = set()
     for raw_line in match.group("body").splitlines():
         line = raw_line.strip().rstrip("\\").strip()
         if not line or line.startswith("&&"):

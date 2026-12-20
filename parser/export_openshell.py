@@ -112,7 +112,7 @@ def _entry(r: Rule) -> dict:
 def build(rules: list[Rule]) -> dict:
     """Place each rule in exactly one section."""
     approvals = {name: [] for name in GATES.values()} | {"escalate_tools": []}
-    deny, windows, budgets, egress, guards = [], [], [], [], []
+    deny, windows, budgets, egress, fs_write, guards = [], [], [], [], [], []
     for r in rules:
         if isinstance(r, DataRule):
             guards.append(_entry(r))
@@ -122,6 +122,8 @@ def build(rules: list[Rule]) -> dict:
             budgets.append(_entry(r))
         elif r.scope in OUTBOUND or r.tool in ("external_api", "external_apis") or r.host_allowlist:
             egress.append(_entry(r))
+        elif r.path_prefix is not None:
+            fs_write.append(_entry(r))
         elif r.verdict == "escalate":
             approvals["escalate_tools"].append(_entry(r))
         elif r.require == "time_window":
@@ -131,15 +133,30 @@ def build(rules: list[Rule]) -> dict:
     blanket = any(e["tool"] in (ANY_TOOL, "external_api", "external_apis") and "allowed_hours" not in e
                   and "categories" not in e and "budget" not in e and "host_allowlist" not in e
                   and e["verdict"] == "deny" for e in egress)
-    return {"sandbox": {
+    allow_hosts = sorted({h for r in rules if isinstance(r, ActionRule) and r.host_allowlist for h in r.host_allowlist})
+    egress_doc = {
+        "default": "deny_external" if blanket else ("deny" if allow_hosts else "allow"),
+        "internal_hosts": sorted(INTERNAL_HOSTS) + [f"*{s}" for s in INTERNAL_HOST_SUFFIXES],
+        "rules": egress,
+    }
+    if allow_hosts:
+        egress_doc["allow_hosts"] = allow_hosts
+    sandbox = {
         "credentials": {"provider_keys_in_agent": False},
         "approvals": approvals,
         "tools": {"deny": deny, "time_windows": windows, "budgets": budgets},
-        "egress": {"default": "deny_external" if blanket else "allow",
-                   "internal_hosts": sorted(INTERNAL_HOSTS) + [f"*{s}" for s in INTERNAL_HOST_SUFFIXES],
-                   "rules": egress},
+        "egress": egress_doc,
         "data_guards": guards,
-    }}
+    }
+    if fs_write:
+        sandbox["filesystem"] = {
+            "write": {
+                "default": "deny",
+                "allow_prefixes": sorted({e["path_prefix"] for e in fs_write if e.get("path_prefix")}),
+                "rules": fs_write,
+            }
+        }
+    return {"sandbox": sandbox}
 
 
 def to_openshell_yaml(rules: list[Rule]) -> str:

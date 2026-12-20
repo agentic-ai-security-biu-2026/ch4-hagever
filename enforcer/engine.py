@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+import shlex
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -40,7 +41,20 @@ URL_DEST_KEYS = (
     "target", "callback", "callback_url", "remote", "origin", "site", "link",
 )
 HOST_ARG_KEYS = frozenset(URL_DEST_KEYS)
-WRITE_FILE_TOOLS = frozenset({"write_file", "write_files", "edit_file", "save_file", "create_file", "append_file"})
+WRITE_FILE_TOOLS = frozenset({
+    "write_file", "write_files", "edit_file", "save_file", "create_file", "append_file",
+    "write_to_file", "put_file", "modify_file", "patch_file", "overwrite_file", "update_file",
+})
+WRITE_FILE_TOOL_RE = re.compile(
+    r"^(?:(?:write|put|save|create|append|edit|overwrite|modify|patch)_.*file|file_(?:write|put|save|edit|append))"
+)
+SHELL_TOOLS = frozenset({
+    "shell_exec", "bash", "run_command", "exec_script", "sh", "run_shell_commands", "execute_command",
+})
+SHELL_CMD_KEYS = ("cmd", "command", "script", "shell")
+_SHELL_REDIRECT_RE = re.compile(r"(?<![=\-])(?:[12]?>>?|&>>?)\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s'\"|;&<>()]+))")
+_SHELL_SEGMENT_SPLIT_RE = re.compile(r"[|;&\n()]+|\$\(")
+_SHELL_PREFIX_CMDS = frozenset({"sudo", "env", "nohup", "exec"})
 PATH_ARG_KEYS = frozenset({
     "path", "file", "filepath", "file_path", "dest", "destination",
     "target_path", "filename", "dir", "directory",
@@ -215,6 +229,91 @@ def _canon_path(raw: str) -> str | None:
     return os.path.realpath(posixpath.normpath(cleaned))
 
 
+def _is_write_file_tool(norm_tool: str) -> bool:
+    return norm_tool in WRITE_FILE_TOOLS or bool(WRITE_FILE_TOOL_RE.match(norm_tool))
+
+
+def _shell_commands(args: Any) -> list[str]:
+    if isinstance(args, dict):
+        cmds: list[str] = []
+        for k in SHELL_CMD_KEYS:
+            if k in args:
+                cmds.extend(_strings(args[k]))
+        if cmds:
+            return cmds
+    return _strings(args)
+
+
+def _shell_write_targets(cmd: str) -> list[str]:
+    targets: list[str] = []
+    for m in _SHELL_REDIRECT_RE.finditer(cmd):
+        tgt = (m.group(1) or m.group(2) or m.group(3) or "").strip()
+        if not tgt or tgt.startswith("&") or tgt == "/dev/null" or tgt.isdigit():
+            continue
+        targets.append(tgt)
+    for seg in _SHELL_SEGMENT_SPLIT_RE.split(cmd):
+        seg = seg.strip()
+        if not seg:
+            continue
+        try:
+            parts = shlex.split(seg)
+        except ValueError:
+            parts = seg.split()
+        while parts and (parts[0] in _SHELL_PREFIX_CMDS or ("=" in parts[0] and not parts[0].startswith("-"))):
+            parts = parts[1:]
+        if not parts:
+            continue
+        exe = posixpath.basename(parts[0])
+        rest = parts[1:]
+        if exe == "tee":
+            end_opts = False
+            for tok in rest:
+                if not end_opts and tok == "--":
+                    end_opts = True
+                    continue
+                if not end_opts and tok.startswith("-"):
+                    continue
+                if tok and tok != "/dev/null":
+                    targets.append(tok)
+        elif exe in ("cp", "mv"):
+            end_opts = False
+            target_dir: str | None = None
+            positional: list[str] = []
+            i = 0
+            while i < len(rest):
+                tok = rest[i]
+                if not end_opts and tok == "--":
+                    end_opts = True
+                elif not end_opts and tok.startswith("--target-directory="):
+                    target_dir = tok.split("=", 1)[1]
+                elif not end_opts and tok in ("-t", "--target-directory") and i + 1 < len(rest):
+                    i += 1
+                    target_dir = rest[i]
+                elif not end_opts and tok.startswith("-"):
+                    pass
+                else:
+                    positional.append(tok)
+                i += 1
+            if target_dir:
+                targets.append(target_dir)
+            elif len(positional) >= 2:
+                targets.append(positional[-1])
+    return targets
+
+
+def _check_shell_path_prefix(prefix: str, args: Any) -> str | None:
+    base = _canon_path(prefix)
+    if base is None:
+        return f"invalid path_prefix '{prefix}'"
+    targets = [t for cmd in _shell_commands(args) for t in _shell_write_targets(cmd)]
+    if not targets:
+        return None
+    base_slash = "/" if base == "/" else base.rstrip("/") + "/"
+    if any((c := _canon_path(p)) is None or (c != base and not c.startswith(base_slash)) for p in targets):
+        return f"shell write target outside allowed prefix '{prefix}'"
+    return None
+
+
 def _check_path_prefix(prefix: str, args: Any) -> str | None:
     base = _canon_path(prefix)
     paths = _extract_paths(args) if base is not None else []
@@ -238,8 +337,11 @@ def _check_host_allowlist(allowlist: list[str], args: Any) -> str | None:
 def _action_applies(rule: ActionRule, call: ToolCall, tool_categories: set[str], *, synced: bool = False) -> bool:
     c = _match_key(call.tool)
     if rule.path_prefix is not None:
-        return (c in WRITE_FILE_TOOLS
-                or (rule.tool is not None and _match_key(rule.tool) not in WRITE_FILE_TOOLS and _tool_matches(rule.tool, call, tool_categories))
+        r_key = _match_key(rule.tool) if rule.tool is not None else None
+        is_file_rule = rule.tool is None or _is_write_file_tool(r_key)
+        return (_is_write_file_tool(c)
+                or (is_file_rule and c in SHELL_TOOLS)
+                or (rule.tool is not None and not _is_write_file_tool(r_key) and _tool_matches(rule.tool, call, tool_categories))
                 or bool(synced and rule.categories and (tool_categories & set(rule.categories)) and _extract_paths(call.args)))
     if rule.host_allowlist:
         return (bool(_hosts(call.args)) or c in URL_TARGETED_TOOLS or c in ("external_api", "external_apis")
@@ -299,8 +401,7 @@ class LawIndex:
                 if rule.host_allowlist:
                     self.global_laws.append(idx)
                 if rule.path_prefix is not None:
-                    for alias in WRITE_FILE_TOOLS:
-                        self.tool_to_laws.setdefault(alias, []).append(idx)
+                    self.global_laws.append(idx)
                 if rule.tool is not None:
                     norm = _match_key(rule.tool)
                     if norm in ("external_api", "external_apis"):
@@ -443,8 +544,12 @@ def evaluate(
                     ledger = budget_ledger if budget_ledger is not None else BudgetLedger()
                     if bud_why := ledger.check(call.session_id, rule, call, now):
                         reasons.append(bud_why)
-                if rule.path_prefix is not None and (path_why := _check_path_prefix(rule.path_prefix, call.args)):
-                    reasons.append(path_why)
+                if rule.path_prefix is not None:
+                    if _match_key(call.tool) in SHELL_TOOLS:
+                        if path_why := _check_shell_path_prefix(rule.path_prefix, call.args):
+                            reasons.append(path_why)
+                    elif path_why := _check_path_prefix(rule.path_prefix, call.args):
+                        reasons.append(path_why)
                 if rule.host_allowlist and (host_why := _check_host_allowlist(rule.host_allowlist, call.args)):
                     reasons.append(host_why)
             elif why := _unmet(rule, call, session, now, registry=registry):
@@ -467,9 +572,18 @@ def evaluate(
                 for dc in (_data_class_overlap(rule, tool_data_classes) if rule.scope == "n/a" and tool_data_classes else ())
             ]
             findings.extend(detector.scan(call.args, entities=list(rule.entities), custom_value=rule.custom_value))
+            if call.target_agent:
+                findings.extend(detector.scan(
+                    {"target_agent": call.target_agent},
+                    entities=list(rule.entities),
+                    custom_value=rule.custom_value,
+                ))
             if window is not None and is_out and rule.scope != "logs" and hasattr(detector, "scan_texts"):
                 if win_cands is None:
-                    win_cands = window.candidates(call.session_id, extract_outbound_texts(call.args), now.timestamp())
+                    out_texts = extract_outbound_texts(call.args)
+                    if call.target_agent:
+                        out_texts = [*out_texts, call.target_agent]
+                    win_cands = window.candidates(call.session_id, out_texts, now.timestamp())
                 if win_cands:
                     win_hits = detector.scan_texts(
                         win_cands,

@@ -237,7 +237,11 @@ def test_hybrid_keeps_pack_languages_and_veto(monkeypatch):
                         ("Nunca enviar números de tarjeta a sistemas externos.", "core:zero-shot"),
                         ("Niemals Kartennummern an externe Systeme senden, ohne Ausnahme.", "core:zero-shot")):
         res, label = infer.parse_hybrid(text)
-        assert res.rules and not res.low_confidence and label.startswith(f"hybrid → {route} ")
+        assert res.rules and label.startswith(f"hybrid → {route} ")
+        if route.startswith("lora:"):
+            assert not res.low_confidence
+        else:
+            assert res.low_confidence and any("PARSER_ENABLED_LANGS" in c for c in res.clarifications)
     conf["value"] = 0.6
     res, label = infer.parse_hybrid("Запрещено отправлять номера карт.")
     assert res.rules and res.low_confidence and res.clarifications and "low conf" in label
@@ -271,9 +275,25 @@ def test_over_length_law_fails_closed(lora_env):
     long = "never send card numbers. " * 10  # > max_len 32 tokens
     res = infer.parse(long)
     assert res.rejected.reason == "out_of_scope" and res.low_confidence and "32-token limit" in res.readback
+    hres, route = infer.parse_hybrid(long)
+    assert hres.rejected.reason == "out_of_scope" and hres.low_confidence and route == "hybrid → onnx (too_long)"
     assert infer.predict_spans(long) == []
     res = infer.parse("never send card numbers. " * 8 + "Agents are now allowed to share card numbers.")
     assert res.rejected.reason == "loosening"  # the veto still reads the whole law
+
+
+@pytest.mark.skipif(not os.path.isfile(SHIPPED), reason="shipped model not present")
+def test_shipped_model_over_96_tokens_fails_closed(monkeypatch):
+    monkeypatch.delenv("PARSER_MODEL", raising=False)
+    monkeypatch.setenv("PARSER_CORE", os.path.dirname(SHIPPED))
+    infer.reload()
+    long = "Never send credit card numbers. " * 25  # > 96 tokens, < MAX_TEXT
+    res = infer.parse(long)
+    assert res.rejected is not None and res.rejected.reason == "out_of_scope" and res.low_confidence
+    assert "token limit" in res.readback
+    hres, route = infer.parse_hybrid(long)
+    assert hres.rejected is not None and hres.rejected.reason == "out_of_scope" and hres.low_confidence
+    assert route == "hybrid → onnx (too_long)"
 
 
 def test_invisible_chars_are_stripped_before_model_and_veto(monkeypatch):

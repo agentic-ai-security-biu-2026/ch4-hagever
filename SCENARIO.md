@@ -34,8 +34,8 @@ See [`TRACE.md`](TRACE.md) for the compiled JSON, allow and deny cases, and audi
 These controls activate as soon as an administrator configures the Police Proxy:
 
 - **Tool registry:** Quarantines any new or modified MCP tool with all 10 risk categories until an administrator approves its categories. Existing laws apply immediately without adding a new law.
-- **Honeytokens:** Loads 5 default synthetic demo canaries on a fresh state directory (plant private per-install values via `POST /admin/honeytokens` in production). Sending a canary outbound denies the call and revokes the session.
-- **Split-leak window:** Detects a card number split across up to 16 messages within a session.
+- **Honeytokens:** Fresh installations generate unique per-install random canaries by default; deterministic `HT-CUST-01` demo canaries require `ENFORCER_DEMO_CANARIES=1` (plant private per-install values via `POST /admin/honeytokens` in production). Sending a canary outbound denies the call and revokes the session.
+- **Split-leak window:** Detects a card number split across up to 16 messages within a session. Both the sliding window and per-agent session tokens are held in-memory per proxy lifecycle (ephemeral across restarts).
 - **Tamper evidence:** Signs laws with HMAC and anchors them in an HMAC-keyed hash-chained audit log (`audit.jsonl`). A 1-byte edit, rewrite, deletion, or single-file rollback causes every tool call to fail closed with a deny.
 
 ## Impact of Enforcement Failure

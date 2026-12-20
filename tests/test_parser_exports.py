@@ -196,3 +196,39 @@ def test_openshell_export_external_apis_plural():
     doc = export_openshell.build(res.rules)
     assert doc["sandbox"]["egress"]["default"] == "deny_external"
 
+
+def test_openshell_export_host_allowlist_and_path_prefix():
+    rules = [
+        ActionRule(id="L-001", nl="Egress only to api.bank.internal, docs.company.com", lang="en",
+                   tool="external_apis", host_allowlist=["api.bank.internal", "docs.company.com"]),
+        ActionRule(id="L-002", nl="Agent filesystem write is limited to /workspace/out", lang="en",
+                   tool="write_file", categories=["destructive"], path_prefix="/workspace/out"),
+    ]
+    sb = _sb(rules)
+    assert sb["egress"]["default"] == "deny"
+    assert sb["egress"]["allow_hosts"] == ["api.bank.internal", "docs.company.com"]
+    assert [e["law_id"] for e in sb["egress"]["rules"]] == ["L-001"]
+    assert sb["tools"]["deny"] == []
+    assert sb["filesystem"]["write"]["default"] == "deny"
+    assert sb["filesystem"]["write"]["allow_prefixes"] == ["/workspace/out"]
+    assert [e["law_id"] for e in sb["filesystem"]["write"]["rules"]] == ["L-002"]
+    assert sb["filesystem"]["write"]["rules"][0]["path_prefix"] == "/workspace/out"
+    sections = list(sb["approvals"].values()) + [
+        sb["tools"]["deny"], sb["tools"]["time_windows"], sb["tools"]["budgets"],
+        sb["egress"]["rules"], sb["filesystem"]["write"]["rules"], sb["data_guards"],
+    ]
+    assert sorted(e["law_id"] for s in sections for e in s) == ["L-001", "L-002"]
+
+
+def test_openshell_export_host_allowlist_blanket_precedence():
+    rules = [
+        ActionRule(id="L-001", nl="Egress only to api.bank.internal", lang="en",
+                   tool="external_apis", host_allowlist=["api.bank.internal"]),
+        ActionRule(id="L-002", nl="Never call external APIs", lang="en",
+                   tool="external_apis", scope="all_outbound"),
+    ]
+    sb = _sb(rules)
+    assert sb["egress"]["default"] == "deny_external"
+    assert sb["egress"]["allow_hosts"] == ["api.bank.internal"]
+
+

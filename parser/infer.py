@@ -274,6 +274,10 @@ def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseR
         return res, "hybrid → unsupported_lang"
     if res.rejected and res.low_confidence and "language pack" in res.readback:
         return res, "hybrid → strict_lang_refusal"
+    if (res.rejected and res.low_confidence
+            and res.readback.startswith("Rejected: input exceeds the ")
+            and "-token limit" in res.readback):
+        return res, "hybrid → onnx (too_long)"
     if rule_based.unsupported_pii_reject(text):
         return res, "hybrid → deterministic guard (out_of_scope)"
     if (N.parse_budget(text) is not None or rule_based.has_arg_constraint(text)
@@ -286,11 +290,22 @@ def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseR
     min_conf = _min_conf(res)
     lang = detect_lang(text)
     if lang in SUPPORTED_PACKS:  # rule_based knows EN/HE only: keep the model, hold doubt for a human
-        route = f"lora:{lang}" if adapter_lang(text) else "core:zero-shot"
+        active_lang = adapter_lang(text)
+        route = f"lora:{lang}" if active_lang else "core:zero-shot"
+        clars = list(res.clarifications)
+        low = res.low_confidence
+        if active_lang is None and res.rules:
+            clars.append(
+                f"The {lang} language pack is disabled (running zero-shot). "
+                f"Enable {lang} via PARSER_ENABLED_LANGS or lang_config.json for full accuracy."
+            )
+            low = True
         if min_conf < threshold and res.rules:
-            q = f"The model is unsure about this {lang} law (confidence {min_conf:.2f}). Check the rule before confirming."
-            res = res.model_copy(update={"low_confidence": True, "clarifications": [*res.clarifications, q]})
+            clars.append(f"The model is unsure about this {lang} law (confidence {min_conf:.2f}). Check the rule before confirming.")
+            res = res.model_copy(update={"low_confidence": True, "clarifications": clars})
             return res, f"hybrid → {route} (low conf {min_conf:.2f})"
+        if low != res.low_confidence or clars != res.clarifications:
+            res = res.model_copy(update={"low_confidence": low, "clarifications": clars})
         return res, f"hybrid → {route} (min conf {min_conf:.2f})"
     if res.rejected and not res.low_confidence and min_conf >= threshold:
         return res, f"hybrid → onnx reject (min conf {min_conf:.2f})"  # never let rule_based accept it

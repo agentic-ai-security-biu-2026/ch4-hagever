@@ -14,15 +14,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Runtime-only Apache-2.0 / MIT dependencies + offline spaCy model.
-RUN pip install --no-cache-dir \
-        numpy \
-        "pydantic>=2" \
-        onnxruntime \
-        tokenizers \
-        presidio-analyzer \
-        spacy \
-        tzdata \
+# Runtime-only Apache-2.0 / MIT dependencies (pinned in requirements.txt) + offline spaCy model.
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt \
+    && rm -f /tmp/requirements.txt \
     && python -m spacy download en_core_web_sm
 
 # Non-root user (UID/GID 10001) with writable state directory only; /app remains root-owned (read-only).
@@ -34,7 +29,9 @@ RUN groupadd --gid 10001 appuser \
 COPY parser/ /app/parser/
 COPY enforcer/ /app/enforcer/
 COPY policies/ /app/policies/
-RUN chmod -R a+rX /app
+# Drop non-proxy CLI helpers inside the container image to tighten the runtime TCB.
+RUN rm -f /app/enforcer/regressions.py /app/enforcer/sandbox.py \
+    && chmod -R a+rX /app
 
 USER 10001:10001
 EXPOSE 8095

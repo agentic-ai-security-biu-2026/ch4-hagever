@@ -39,6 +39,9 @@ services:
       ENFORCER_PORT: "8095"
       ENFORCER_STATE_DIR: /var/lib/enforcer
       # Dev defaults for clean-clone evaluation; override via .env or environment in production.
+      # Explicit opt-in for local compose (published strictly on 127.0.0.1:8095); direct
+      # non-loopback 0.0.0.0 runs refuse dev default tokens unless explicitly opted in.
+      ENFORCER_ALLOW_DEV_TOKENS: ${ENFORCER_ALLOW_DEV_TOKENS:-1}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-admin-dev}
       AGENT_TOKEN: ${AGENT_TOKEN:-agent-dev}
       ENFORCER_HMAC_KEY: ${ENFORCER_HMAC_KEY:-hmac-dev}

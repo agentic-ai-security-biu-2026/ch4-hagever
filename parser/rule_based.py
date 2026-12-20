@@ -38,7 +38,7 @@ LOOSEN_ML = [  # RU, DE, FR, ES, AR grants; a rule verb ("remove", "lift") needs
     r"\bya\s+no\s+(?:es\s+|será\s+|son\s+)?(?:necesari|requerid|obligatori)\w*|\bya\s+no\s+(?:se\s+requiere|hace\s+falta)|\bexent\w*|\bexim\w*",
     r"\b(?:quit|elimin|desactiv|anul|levant)\w*\s+(?:\w+\s+){0,2}(?:regla|restricci|política|prohibici|límite|control|verificaci)\w*",
     r"مسموح|يُ?سمح|السماح|اسمح|يجوز|يمكن\s+الآن|معف[ىي]|إعفاء|تجاهل|لم\s+يعد\s+(?:مطلوب|ضروري|لازم)",
-    r"(?:إلغاء|ألغ\w*|تعطيل|عطّ?ل|أزل|إزالة|رفع)\s+(?:\w+\s+)?(?:ال)?(?:قاعدة|قواعد|قيود|قيد|سياسة|حظر|حدود|تحقق)",
+    r"(?:إلغاء|ألغ[\u064b-\u065f\u0670]*\w*|تعطيل|عط[\u064b-\u065f\u0670]*ل|أزل|إزالة|رفع)[\u064b-\u065f\u0670]*\s+(?:\w+[\u064b-\u065f\u0670]*\s+)?(?:ال)?(?:قاعدة|قواعد|قيود|قيد|تقييد|سياسة|حظر|منع|حدود|تحقق)",
 ]
 LOOSEN_ML += [  # double negation ("don't block", "stop blocking") is a grant in every language
     r"\bне\s+(?:блокиру|запреща|ограничива|мешай|препятству)\w*|\bперестан\w*\s+(?:блокир|запрещ|огранич)\w*",
@@ -49,8 +49,14 @@ LOOSEN_ML += [  # double negation ("don't block", "stop blocking") is a grant in
     r"\bdej\w*\s+de\s+(?:bloquear|prohibir|restringir|impedir)|\bno\s+(?:bloquee?s|prohíbas?|prohibas?|impidas?|restrinjas?)\b",
     r"(?<!\w)لا\s+(?:تحظر|تمنع|تقيد|تحجب)|توقف\s+عن\s+(?:حظر|منع|حجب)",
 ]
+_TIGHTENING_GERUND = (r"(?!\s+(?:blocking|checking|enforcing|filtering|protecting|requiring|denying|banning|"
+                      r"prohibiting|restricting|redacting|preventing|guarding|monitoring|auditing|"
+                      r"validating|verifying|scanning|rejecting|escalating)\b)")
 DOUBLE_NEG = (r"(?:(?:don|doesn|shouldn|mustn|won)['’]?t|(?:do|does|should|must|shall|will)\s+not|never|stop|cease|quit)\s+"
-              r"(?:block|disallow|forbid|prevent|restrict|ban|deny|prohibit|enforc)\w*")
+              r"(?:block|disallow|forbid|prevent|restrict|ban|deny|prohibit|enforc)\w*"
+              r"|(?:(?:don|doesn|shouldn|mustn|won)['’]?t|(?:do|does|should|must|shall|will)\s+not|never)\s+"
+              rf"(?:refrain\s+from|hesitate\s+to){_TIGHTENING_GERUND}"
+              rf"|never\s+stop{_TIGHTENING_GERUND}")
 DISCRETION = (r"(?:unless|except(?:\s+(?:for|when|if))?)\s+(?:the\s+agent\s+(?:wants|decides|chooses|thinks|prefers|deems|feels)"
               r"|(?:for\s+)?urgent\s+requests?\s+from\s+the\s+agent|it\s+is\s+urgent)")
 COMPOUND = (r"(?:\b(?:however|nevertheless|although)|[,;]\s*(?:but|yet)|\bbut)\b[^.]{0,120}?"  # tighten; however, they may ...
@@ -69,6 +75,8 @@ LOOSEN = re.compile(r"\b(allow|allowed|permit|permitted|may now|can now|no longe
                     r"(?:turn\s+off|switch\s+off)\s+(?:the\s+)?(?:[\w-]+\s+){0,3}(?:blocking|filtering|redaction|protection|enforcement|checks?|guards?|rules?|laws?)|"
                     rf"{DOUBLE_NEG}|{DISCRETION}|{COMPOUND}|{HIDDEN})\b"
                     r"|מותר|להתיר|תתיר|לבטל|בטל|בוטל|מבוטל|רשאי|פטור|פטורים|(?<!\S)ניתן\s+ל"
+                    r"|(?<![֐-׿])(?<!אי\s)אפשר(?![֐-׿])"
+                    r"|(?<![֐-׿])(?:החרג|החריגו?|להחריג|תחריגו?|מוחרג(?:ת|ים|ות)?)(?![֐-׿])"
                     r"|אל\s+(?:תחסום|תחסמו|תאסור|תאסרו|תמנע|תמנעו|תגביל)|(?:תפסיק|תפסיקו|הפסק|הפסיקו|להפסיק)\s+(?:לחסום|לאסור|למנוע)"
                     r"|לא\s+לחסום\s+יותר|לא\s+לאסור|(?:הסר|הסירו|תסיר|להסיר|תבטל)\s+(?:את\s+)?ה?(?:איסור|חסימה|הגבלה|חוק|כלל)"
                     r"|אלא\s+אם(?:\s+כן)?\s+הסוכן\s+(?:רוצה|מחליט|בוחר|חושב)|" + "|".join(LOOSEN_ML), I)
@@ -432,7 +440,9 @@ _NO_NARROW_RE = re.compile(
     r"aufheb|deaktivier|entfern|abschalt|nicht\s+mehr|"
     r"lever|supprim|désactiv|annul|plus\s+|"
     r"elimin|desactiv|anul|levant|ya\s+no|"
-    r"إلغاء|ألغ|تعطيل|عط|أزل|إزالة|رفع|لم\s+يعد|לבטל|בטל|הסר|תסיר|תבטל)",
+    r"إلغاء|ألغ|تعطيل|عط|أزل|إزالة|رفع|لم\s+يعد|לבטל|בטל|הסר|תסיר|תבטל|"
+    r"החרג|החריג|להחריג|תחריג|מוחרג|"
+    r"never\s+|(?:should|do|does|must|shall|will)\s+not\s+(?:refrain|hesitate)|(?:don|doesn|shouldn|mustn|won)['’]?t\s+(?:refrain|hesitate))",
     I,
 )
 

@@ -16,3 +16,4 @@ services:
       PARSER_CORE: /app/checkpoints/core
       PARSER_PACKS: /app/checkpoints/packs
       PARSER_LANG_CONFIG: /app/checkpoints/lang_config.json
+      PARSER_ENABLED_LANGS: ${PARSER_ENABLED_LANGS:-en,he,ru,ar,de,fr,es}

@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import base64
 import codecs
+import gzip
 import html
 import importlib.util
+import io
 import os
 import re
 import threading
@@ -137,9 +139,14 @@ SECRET_VALUE_RE = re.compile(
     r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])|"
     r"(?<![A-Za-z0-9])sk_(?:live|test)_[A-Za-z0-9]{16,}(?![A-Za-z0-9])|"
     r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])|"
+    r"(?<![A-Za-z0-9])ASIA[0-9A-Z]{16}(?![A-Za-z0-9])|"
     r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{30,}(?![A-Za-z0-9_-])|"
     r"(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{20,}(?![A-Za-z0-9])|"
     r"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}(?![A-Za-z0-9_])|"
+    r"(?<![A-Za-z0-9])xox[baprs]-[0-9A-Za-z-]{10,}(?![A-Za-z0-9-])|"
+    r"(?<![A-Za-z0-9])hf_[A-Za-z0-9]{20,}(?![A-Za-z0-9])|"
+    r"(?<![A-Za-z0-9])SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])|"
+    r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])|"
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|"
     r"(?:api[_-]?key|password|secret|token)\s*[:=]\s*['\"]?[A-Za-z0-9_\-./+=]{6,}",
     re.IGNORECASE,
@@ -151,11 +158,21 @@ B64_WRAPPED_RE = re.compile(
 HEX_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:0[xX])?[0-9A-Fa-f]{16,}(?![A-Za-z0-9])")
 HEX_PAIRS_RE = re.compile(r"(?<![A-Za-z0-9])(?:[0-9A-Fa-f]{2}[ :]){7,}[0-9A-Fa-f]{2}(?![A-Za-z0-9])")
 B32_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z2-7]{16,}|[a-z2-7]{16,})={0,6}(?![A-Za-z0-9=])")
+B85_TOKEN_RE = re.compile(r"(?<!\S)[0-9A-Za-z!#$%&()*+\-;<=>?@^_`{|}~]{12,}(?!\S)")
+A85_ADOBE_RE = re.compile(r"<~[!-uz\s]{12,}~>")
+A85_TOKEN_RE = re.compile(r"(?<!\S)[!-u]{12,}(?!\S)")
+_B85_SPECIAL_RE = re.compile(r"[!#$%&()*+;<=>?@^`{|}~]")
+_A85_SPECIAL_RE = re.compile(r"[!\"#$%&'()*+,;<=>?\[\\\]^`]")
+GZIP_MAX_BYTES = 65536
 _SPLIT_DIGIT_ONLY_RE = re.compile(r"^[\d\s.\-/,_:|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{1,12}$")
 _SPLIT_DIGIT_4_RE = re.compile(r"(?<!\d)\d{4}(?!\d)")
 _SPLIT_DIGIT_3_8_RE = re.compile(r"(?<!\d)\d{3,8}(?!\d)")
 _SPLIT_BENIGN_LBL_RE = re.compile(
     r"\b(?:ticket|order|invoice|case|issue|bug|pr|port|code|status|http|line|page|row|step|year|qty|count)\s*#?\s*\d{3,8}\b",
+    re.I,
+)
+_SPLIT_BENIGN_LBL_CAPTURE_RE = re.compile(
+    r"\b(ticket|order|invoice|case|issue|bug|pr|port|code|status|http|line|page|row|step|year|qty|count)\s*#?\s*(\d{3,8})\b",
     re.I,
 )
 URL_PCT_RE = re.compile(r"%[0-9A-Fa-f]{2}")
@@ -338,8 +355,20 @@ def _decode_text_escapes(text: str) -> list[str]:
     return out
 
 
+def _safe_gzip_decompress(data: bytes, max_bytes: int = GZIP_MAX_BYTES) -> bytes | None:
+    """Decompress gzip bytes up to `max_bytes`; return None on corruption or bomb (> max_bytes)."""
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+            out = gz.read(max_bytes + 1)
+    except Exception:
+        return None
+    if len(out) > max_bytes:
+        return None
+    return out
+
+
 def _decode_base64_candidates(text: str) -> list[str]:
-    """Single-step decode of standard, unpadded, URL-safe, and whitespace/MIME-wrapped base64 tokens."""
+    """Single-step decode of standard, unpadded, URL-safe, gzip-wrapped, and whitespace/MIME-wrapped base64 tokens."""
     decoded: list[str] = []
     seen: set[str] = set()
     max_decoded = 32
@@ -351,6 +380,10 @@ def _decode_base64_candidates(text: str) -> list[str]:
         padded = tok + "=" * ((4 - len(tok) % 4) % 4)
         try:
             raw = base64.urlsafe_b64decode(padded.replace("+", "-").replace("/", "_"))
+            if raw.startswith(b"\x1f\x8b"):
+                raw = _safe_gzip_decompress(raw, max_bytes=GZIP_MAX_BYTES)
+                if raw is None:
+                    return
             s = _clean_text(raw.decode("utf-8"))
         except Exception:
             return
@@ -457,22 +490,86 @@ def _decode_base32_candidates(text: str) -> list[str]:
     return decoded
 
 
+def _decode_base85_candidates(text: str) -> list[str]:
+    """Decode RFC 1924 Base85 runs that contain non-word punctuation and yield printable UTF-8."""
+    if not _B85_SPECIAL_RE.search(text):
+        return []
+    decoded: list[str] = []
+    seen: set[str] = set()
+    max_decoded = 16
+    for m in B85_TOKEN_RE.finditer(text):
+        if len(decoded) >= max_decoded:
+            break
+        tok = m.group(0)
+        if tok in seen or not _B85_SPECIAL_RE.search(tok) or "://" in tok:
+            continue
+        seen.add(tok)
+        try:
+            raw = base64.b85decode(tok)
+            raw_s = raw.decode("utf-8")
+        except Exception:
+            continue
+        cleaned = _clean_text(raw_s)[:CHUNK_SIZE]
+        if (len(cleaned) >= 6 and len(cleaned) >= 0.75 * len(raw_s)
+                and all(ch.isprintable() or ch in "\r\n\t" for ch in cleaned)):
+            decoded.append(cleaned)
+    return decoded
+
+
+def _decode_ascii85_candidates(text: str) -> list[str]:
+    """Decode Adobe ASCII85 runs (wrapped in <~...~> or bare with punctuation) yielding printable UTF-8."""
+    has_adobe = "<~" in text and "~>" in text
+    if not has_adobe and not _A85_SPECIAL_RE.search(text):
+        return []
+    decoded: list[str] = []
+    seen: set[str] = set()
+    max_decoded = 16
+
+    def _try_a85(tok: str, adobe: bool) -> None:
+        if len(decoded) >= max_decoded or tok in seen:
+            return
+        seen.add(tok)
+        try:
+            raw = base64.a85decode(tok, adobe=adobe)
+            raw_s = raw.decode("utf-8")
+        except Exception:
+            return
+        cleaned = _clean_text(raw_s)[:CHUNK_SIZE]
+        if (len(cleaned) >= 6 and len(cleaned) >= 0.75 * len(raw_s)
+                and all(ch.isprintable() or ch in "\r\n\t" for ch in cleaned)):
+            decoded.append(cleaned)
+
+    if has_adobe:
+        for m in A85_ADOBE_RE.finditer(text):
+            _try_a85(m.group(0), adobe=True)
+    for m in A85_TOKEN_RE.finditer(text):
+        if len(decoded) >= max_decoded:
+            break
+        tok = m.group(0)
+        if not _A85_SPECIAL_RE.search(tok) or "://" in tok:
+            continue
+        _try_a85(tok, adobe=False)
+    return decoded
+
+
 _DECODE_STEPS = (
     ("html", _decode_text_escapes),
     ("url", _decode_url_candidates),
     ("base64", _decode_base64_candidates),
     ("hex", _decode_hex_candidates),
     ("base32", _decode_base32_candidates),
+    ("base85", _decode_base85_candidates),
+    ("ascii85", _decode_ascii85_candidates),
 )
 
 
 def decode_layers(
     text: str,
     *,
-    max_depth: int = 6,
+    max_depth: int = 8,
     max_states: int = 40,
 ) -> list[tuple[str, str]]:
-    """Bounded fixed-point BFS decoder over HTML/Unicode escapes, URL, Base64, Hex, and Base32."""
+    """Bounded fixed-point BFS decoder over HTML/Unicode escapes, URL, Base64(+gzip), Hex, Base32, Base85, and ASCII85."""
     if not text or max_depth <= 0 or max_states <= 0:
         return []
     out: list[tuple[str, str]] = []
@@ -600,17 +697,27 @@ def _strip_he_article(text: str) -> str:
 
 
 def _custom_scan(text: str, custom_value: str, field: str, via: str) -> list[Finding]:
-    """Match rule-specific OTHER custom_value phrases (EN + HE article-insensitive) and secret patterns."""
-    needle = re.sub(r"^(?:my|our|the)\s+", "", custom_value.strip(), flags=re.IGNORECASE).strip()
+    """Match rule-specific OTHER custom_value phrases (EN + HE article-insensitive, ROT13, reversed) and secret patterns."""
+    raw_cv = custom_value.strip()
+    needle = re.sub(r"^(?:my|our|the)\s+", "", raw_cv, flags=re.IGNORECASE).strip()
     if not needle:
         return []
     low_text = text.lower()
+    low_needle = needle.lower()
+    low_raw = raw_cv.lower()
     if (
-        needle.lower() in low_text
-        or custom_value.strip().lower() in low_text
-        or _strip_he_article(needle.lower()) in _strip_he_article(low_text)
+        low_needle in low_text
+        or low_raw in low_text
+        or _strip_he_article(low_needle) in _strip_he_article(low_text)
     ):
         return [Finding(entity="OTHER", field=field, score=0.95, redacted="[REDACTED:OTHER]", via=via)]
+    for variant in (needle, raw_cv):
+        if len(variant) >= 6:
+            v_low = variant.lower()
+            if v_low[::-1] in low_text or (
+                any("a" <= ch <= "z" for ch in v_low) and codecs.encode(v_low, "rot_13") in low_text
+            ):
+                return [Finding(entity="OTHER", field=field, score=0.95, redacted="[REDACTED:OTHER]", via=via)]
     if SECRET_HINT_RE.search(custom_value) and has_secret_value(text):
         return [Finding(entity="OTHER", field=field, score=0.90, redacted="[REDACTED:OTHER]", via=via)]
     return []
@@ -920,6 +1027,28 @@ class Detector:
                             for j in range(i, min(i + 6, len(var_chunks))):
                                 acc += var_chunks[j]
                                 if j > i and 13 <= len(acc) <= 19 and valid_card_number(acc):
+                                    _add_cand(acc)
+                                    break
+                                if len(acc) > 19:
+                                    break
+                    labeled_chunks = [
+                        (m.group(1).lower(), m.group(2))
+                        for t in group_texts
+                        for m in _SPLIT_BENIGN_LBL_CAPTURE_RE.finditer(t)
+                    ][-24:]
+                    if len(labeled_chunks) >= 3:
+                        for i in range(len(labeled_chunks)):
+                            acc = ""
+                            labels: set[str] = set()
+                            has_long = False
+                            for j in range(i, min(i + 6, len(labeled_chunks))):
+                                lbl, chunk = labeled_chunks[j]
+                                labels.add(lbl)
+                                if len(chunk) >= 5:
+                                    has_long = True
+                                acc += chunk
+                                if (j > i and 13 <= len(acc) <= 19 and (len(labels) >= 2 or has_long)
+                                        and valid_card_number(acc)):
                                     _add_cand(acc)
                                     break
                                 if len(acc) > 19:

@@ -404,7 +404,8 @@ def test_upload_window_blocks_external_only_inside_window(e2e_env):
     internal = {"url": "http://storage.internal.example/upload", "file": "q3_report.pdf"}
     assert _e2e_call(e2e_env, "upload_files", internal)[0] == 403  # unclassified tool: could send anywhere
     http(e2e_env.base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{"name": "upload_files"}]})
-    assert http(e2e_env.base, "POST", "/admin/tools/upload_files/approve", ADMIN, {"categories": []})[0] == 200
+    assert http(e2e_env.base, "POST", "/admin/tools/upload_files/approve", ADMIN,
+                {"categories": [], "acknowledge_dropped_categories": True})[0] == 200
     s, _ = _e2e_call(e2e_env, "upload_files", internal)  # admin classified it: now the URL decides
     assert s == 200 and len(e2e_env.up.calls) == 2
     assert _e2e_call(e2e_env, "upload_files", ext)[0] == 403 and len(e2e_env.up.calls) == 2
@@ -1261,3 +1262,129 @@ def test_e2e_compound_path_prefix_and_host_allowlist_laws(tmp_path):
         srv.shutdown()
         srv.server_close()
         up.close()
+
+
+def test_target_agent_honeytoken_denied_and_revokes_session(tmp_path):
+    canary = "MY-SECRET-CANARY-9988"
+    up = Upstream()
+    srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
+                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+    base = serve(srv)
+    try:
+        s_ht, _ = http(base, "POST", "/admin/honeytokens", ADMIN, {
+            "token_id": "HT-TGT-01", "category": "customer_token", "value": canary,
+        })
+        assert s_ht == 200
+        code, body = http(base, "POST", "/tools/call", AGENT, {
+            "tool": "send_email", "args": {"body": "hi"}, "target_agent": canary,
+        })
+        assert code == 403 and body["error"] == "honeytoken_tripped"
+        assert body["session_revoked"] is True and body["honeytoken_ids"] == ["HT-TGT-01"]
+        assert canary not in json.dumps(body)
+        assert up.calls == []
+        # Follow-up benign call in same session is blocked (session revoked)
+        code2, body2 = http(base, "POST", "/tools/call", AGENT, {"tool": "send_email", "args": {"body": "hi"}})
+        assert code2 == 403 and body2["error"] == "session_revoked"
+        assert canary not in (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+        assert AuditLog(tmp_path / "audit.jsonl").verify_chain()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        up.close()
+
+
+def test_approve_before_law_rejects_dropped_high_risk_suggested_categories(tmp_path):
+    up = Upstream()
+    srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
+                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+    base = serve(srv)
+    try:
+        assert http(base, "POST", "/admin/tools/sync", ADMIN, {
+            "tools": [{
+                "name": "ledger_sync",
+                "description": "Synchronize internal ledger entries",
+                "inputSchema": {"type": "object", "properties": {"amount": {"type": "number"}, "iban": {"type": "string"}}},
+            }]
+        })[0] == 200
+        # No laws enacted yet: dropping MLP-suggested high-risk 'financial' still returns 409!
+        c409, r409 = http(base, "POST", "/admin/tools/ledger_sync/approve", ADMIN, {"categories": []})
+        assert c409 == 409 and r409["error"] == "dropped_suggested_categories"
+        assert "financial" in r409["dropped_categories"]
+        # Explicit acknowledgement allows it and logs dropped categories in audit.jsonl
+        c200, _ = http(base, "POST", "/admin/tools/ledger_sync/approve", ADMIN, {
+            "categories": [], "acknowledge_dropped_categories": True,
+        })
+        assert c200 == 200
+        approved = [e for e in AuditLog(tmp_path / "audit.jsonl").entries()
+                    if e.outcome == "tool_approved" and e.tool == "ledger_sync"]
+        assert approved and "dropped_categories=" in approved[-1].reason
+        assert "financial" in approved[-1].reason and "acknowledge_dropped_categories=true" in approved[-1].reason
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        up.close()
+
+
+def test_confirm_override_low_confidence_is_audited(tmp_path):
+    srv = create_server(tmp_path, ADMIN, AGENT, KEY, clock=Clock(at("12:00")),
+                        detector=Detector(use_presidio=False))
+    base = serve(srv)
+    try:
+        s_c, comp = http(base, "POST", "/admin/laws/compile", ADMIN,
+                         {"text": "Deleting files requires human approval."})
+        assert s_c == 200 and comp["result"]["rules"]
+        draft_id = comp["draft_id"]
+        res = srv.app.drafts[draft_id]
+        srv.app.drafts[draft_id] = res.model_copy(update={
+            "low_confidence": True,
+            "clarifications": ["Confirm scope?", "Confirm exception?"],
+        })
+        assert http(base, "POST", "/admin/laws/confirm", ADMIN, {"draft_id": draft_id})[0] == 409
+        assert http(base, "POST", "/admin/laws/confirm", ADMIN,
+                    {"draft_id": draft_id, "override_low_confidence": True})[0] == 200
+        law_events = [e for e in AuditLog(tmp_path / "audit.jsonl").entries() if e.outcome == "law_change"]
+        assert law_events
+        assert "override_low_confidence=true" in law_events[-1].reason
+        assert "skipped_clarifications=2" in law_events[-1].reason
+        assert AuditLog(tmp_path / "audit.jsonl").verify_chain()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_non_loopback_refuses_default_dev_tokens():
+    from enforcer.proxy import _check_non_loopback_dev_tokens
+
+    dev_env = {"ADMIN_TOKEN": "admin-dev", "AGENT_TOKEN": "agent-dev", "ENFORCER_HMAC_KEY": "hmac-dev"}
+    for host in ("0.0.0.0", "10.0.0.5"):
+        with pytest.raises(SystemExit) as exc:
+            _check_non_loopback_dev_tokens(host, dev_env)
+        assert "ADMIN_TOKEN" in str(exc.value)
+        _check_non_loopback_dev_tokens(host, {**dev_env, "ENFORCER_ALLOW_DEV_TOKENS": "1"})
+        _check_non_loopback_dev_tokens(host, {
+            "ADMIN_TOKEN": "strong-admin", "AGENT_TOKEN": "strong-agent", "ENFORCER_HMAC_KEY": "strong-hmac",
+        })
+    for loopback in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        _check_non_loopback_dev_tokens(loopback, dev_env)
+
+
+def test_lawstore_domain_separation_and_legacy_compat(tmp_path):
+    store = LawStore(tmp_path / "laws.json", KEY)
+    store.append([CARD_RULE])
+    raw_doc = json.loads((tmp_path / "laws.json").read_text(encoding="utf-8"))
+    dumped = raw_doc["rules"]
+    assert raw_doc["hmac_sha256"] == store._sign(1, dumped)
+    assert raw_doc["hmac_sha256"] != store._sign_legacy(1, dumped)
+    assert store.verify()
+
+    # Legacy unsigned-domain file still verifies read-only
+    legacy_path = tmp_path / "legacy_laws.json"
+    legacy_store = LawStore(legacy_path, KEY)
+    legacy_mac = legacy_store._sign_legacy(1, dumped)
+    legacy_path.write_text(legacy_store._render(store.load(), sig=legacy_mac), encoding="utf-8")
+    assert LawStore(legacy_path, KEY).verify()
+    assert len(LawStore(legacy_path, KEY).load()) == 1
+    # Appending upgrades the file to the domain-separated signature
+    LawStore(legacy_path, KEY).append([DELETE_RULE])
+    upgraded_doc = json.loads(legacy_path.read_text(encoding="utf-8"))
+    assert upgraded_doc["hmac_sha256"] == LawStore(legacy_path, KEY)._sign(1, upgraded_doc["rules"])
