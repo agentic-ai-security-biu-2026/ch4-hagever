@@ -319,7 +319,7 @@ def test_container_runtime_subprocess_proxy_persistence(tmp_path):
             token=agent_tok,
         )[0] == 403
 
-        # Budget usage -> persists budgets.json
+        # Budget usage & single-use warrant -> persisted in unified runtime_state.json
         assert _http_json(
             f"{proxy_url}/tools/call",
             "POST",
@@ -327,7 +327,6 @@ def test_container_runtime_subprocess_proxy_persistence(tmp_path):
             token=agent_tok,
         )[0] == 200
 
-        # Single-use warrant -> persists warrants_spent.json
         c_w, w_resp = _http_json(
             f"{proxy_url}/admin/warrants",
             "POST",
@@ -343,8 +342,8 @@ def test_container_runtime_subprocess_proxy_persistence(tmp_path):
             token=agent_tok,
         )[0] == 200
 
-        # All 6 persistent state files must exist in ENFORCER_STATE_DIR
-        for fname in ("laws.json", "registry.json", "honeytokens.json", "budgets.json", "warrants_spent.json", "audit.jsonl"):
+        # All 5 persistent state files must exist in ENFORCER_STATE_DIR
+        for fname in ("laws.json", "registry.json", "honeytokens.json", "runtime_state.json", "audit.jsonl"):
             assert (proxy_state / fname).is_file(), f"Missing persisted state file {fname}"
     finally:
         _stop_proc(proc)
@@ -362,7 +361,10 @@ def test_container_runtime_subprocess_proxy_persistence(tmp_path):
     proxy_url_2 = f"http://127.0.0.1:{proxy_port_2}"
     try:
         hz2 = _wait_healthz(proxy_url_2, proc2)
-        assert hz2 == {"ok": True, "laws_count": 3, "laws_valid": True, "audit_valid": True}
+        assert hz2 == {
+            "ok": True, "laws_count": 3, "laws_valid": True, "audit_valid": True,
+            "state_valid": True, "witness_configured": False, "witness_valid": True,
+        }
 
         # Laws, budgets, and spent warrants all enforce across restart
         assert _http_json(

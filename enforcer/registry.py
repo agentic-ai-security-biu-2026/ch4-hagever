@@ -1,15 +1,7 @@
-"""Signed MCP tool provenance registry (registry.json), quarantine, /approve-tool, and tool resolver.
-
-Fail-closed invariants:
-  - Any newly discovered MCP tool starts status="quarantined" with ALL 10 risk categories and is hidden from agents.
-  - Any schema/description/annotations change upstream changes schema_hash and immediately RE-QUARANTINES the tool.
-  - registry.json is canonical JSON signed with domain-separated HMAC-SHA256; any byte tamper raises TamperError.
-"""
+"""Signed MCP tool provenance registry (registry.json), quarantine, capability invariants, and tool resolver."""
 from __future__ import annotations
 
 import hashlib
-import hmac
-import os
 import threading
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -18,18 +10,16 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from enforcer.store import TamperError, _canon, _write_atomic
-from parser.categories import (
-    RISK_CATEGORIES,
-    canonicalize_categories,
-    embed_text,
-    featurize,
-    suggest_tool_categories,
-)
+from enforcer.store import SignedDocument, TamperError, _canon
+from parser.categories import RISK_CATEGORIES, canonicalize_categories, embed_text, featurize, suggest_fs_write, suggest_tool_categories
 from parser.normalize import tool_name
 from parser.schema import RiskCategory
 
 _DOMAIN = b"registry:v1:"
+FORBIDDEN_DETOKENIZE_CATS = frozenset({
+    "code_execution", "outbound", "network", "destructive",
+    "persistence", "agent_delegation", "bulk_export",
+})
 
 
 class _Model(BaseModel):
@@ -44,6 +34,21 @@ def canonicalize_data_classes(values: list[str] | None) -> list[str]:
     return sorted({v.strip().upper() for v in values if v.strip()})
 
 
+def canonicalize_detokenize_sinks(values: dict[str, Any] | None) -> dict[str, list[str]]:
+    if values is None:
+        return {}
+    if not isinstance(values, dict):
+        raise ValueError("detokenize_sinks must be an object mapping arg keys to entity lists")
+    out: dict[str, list[str]] = {}
+    for k, ents in values.items():
+        if not isinstance(k, str) or not k.strip():
+            raise ValueError("detokenize_sinks keys must be non-empty strings")
+        if not isinstance(ents, list) or not ents or any(not isinstance(e, str) or not e.strip() for e in ents):
+            raise ValueError(f"detokenize_sinks['{k}'] must be a non-empty list of entity strings")
+        out[k.strip()] = sorted({e.strip().upper() for e in ents})
+    return {k: out[k] for k in sorted(out)}
+
+
 class ToolRecord(_Model):
     name: str = Field(min_length=1, max_length=128)
     description: str = ""
@@ -54,6 +59,9 @@ class ToolRecord(_Model):
     categories: list[RiskCategory] = Field(default_factory=list)
     suggested_categories: list[RiskCategory] = Field(default_factory=list)
     data_classes: list[str] = Field(default_factory=list)
+    fs_write: bool = False
+    unscrubbable_secret: bool = False
+    detokenize_sinks: dict[str, list[str]] = Field(default_factory=dict)
     updated_at: str
 
     @field_validator("data_classes", mode="before")
@@ -61,11 +69,10 @@ class ToolRecord(_Model):
     def _canon_data_classes(cls, v: Any) -> list[str]:
         return canonicalize_data_classes(v)
 
-
-class SignedRegistry(_Model):
-    version: int = 1
-    tools: dict[str, ToolRecord] = Field(default_factory=dict)
-    hmac_sha256: str
+    @field_validator("detokenize_sinks", mode="before")
+    @classmethod
+    def _canon_detokenize_sinks(cls, v: Any) -> dict[str, list[str]]:
+        return canonicalize_detokenize_sinks(v)
 
 
 def compute_schema_hash(tool_desc: dict[str, Any]) -> str:
@@ -83,91 +90,51 @@ class DroppedSuggestedCategoriesError(Exception):
     """Raised when an approval omits suggested risk categories guarded by an enacted law without acknowledgement."""
 
     def __init__(self, tool: str, suggested_categories: list[str], dropped_categories: list[str]):
-        self.tool = tool
-        self.suggested_categories = list(suggested_categories)
-        self.dropped_categories = list(dropped_categories)
-        super().__init__(
-            f"tool '{tool}' approval omits suggested categories {self.dropped_categories} without acknowledgement"
-        )
+        self.tool, self.suggested_categories, self.dropped_categories = tool, list(suggested_categories), list(dropped_categories)
+        super().__init__(f"tool '{tool}' approval omits suggested categories {self.dropped_categories} without acknowledgement")
 
 
 class ToolRegistry:
-    """HMAC-SHA256 signed tool provenance store with quarantine & re-quarantine on drift."""
+    """HMAC-SHA256 signed tool provenance store backed by SignedDocument."""
 
     def __init__(self, path: Path, hmac_key: bytes):
-        if not hmac_key:
-            raise ValueError("empty HMAC key")
-        self.path, self._key, self._lock = Path(path), hmac_key, threading.Lock()
-        self._cache_sig: tuple[int, int, int, int, int] | None = None
-        self._cache_tools: dict[str, ToolRecord] = {}
-        self._cache_hmac: str = ""
-
-    def _sign(self, version: int, tools_dict: dict[str, dict]) -> str:
-        msg = _DOMAIN + _canon({"version": version, "tools": tools_dict}).encode("utf-8")
-        return hmac.new(self._key, msg, hashlib.sha256).hexdigest()
-
-    def _render(self, tools: dict[str, ToolRecord]) -> str:
-        ordered = {k: tools[k].model_dump(mode="json") for k in sorted(tools)}
-        return _canon({"version": 1, "tools": ordered, "hmac_sha256": self._sign(1, ordered)})
+        self._doc = SignedDocument(path, hmac_key, _DOMAIN, version=1, label="registry")
+        self.path, self._lock = self._doc.path, threading.Lock()
+        self._tools_cache: tuple[str, dict[str, ToolRecord]] | None = None
 
     def load(self) -> dict[str, ToolRecord]:
-        try:
-            st = os.stat(self.path)
-        except FileNotFoundError:
-            self._cache_sig, self._cache_tools, self._cache_hmac = None, {}, ""
+        payload = self._doc.load()
+        if payload is None:
+            self._tools_cache = None
             return {}
-        except OSError as e:
-            raise TamperError(f"unreadable registry file: {type(e).__name__}") from None
-        sig = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-        if sig == self._cache_sig:
-            return dict(self._cache_tools)
+        if set(payload) != {"tools"} or not isinstance(payload["tools"], dict):
+            raise TamperError("invalid registry file structure")
+        mac = self._doc._cache_hmac
+        if self._tools_cache is not None and self._tools_cache[0] == mac:
+            return dict(self._tools_cache[1])
         try:
-            raw = self.path.read_text(encoding="utf-8")
-            doc = SignedRegistry.model_validate_json(raw)
-        except (OSError, UnicodeDecodeError, ValidationError) as e:
-            self._cache_sig = None
+            tools = {k: ToolRecord.model_validate(v) for k, v in payload["tools"].items()}
+        except ValidationError as e:
             raise TamperError(f"unreadable registry file: {type(e).__name__}") from None
-        ordered = {k: doc.tools[k].model_dump(mode="json") for k in sorted(doc.tools)}
-        if not hmac.compare_digest(doc.hmac_sha256, self._sign(doc.version, ordered)):
-            self._cache_sig = None
-            raise TamperError("bad registry signature")
-        if doc.version != 1 or raw != self._render(doc.tools):
-            self._cache_sig = None
-            raise TamperError("non-canonical registry file")
-        self._cache_sig, self._cache_tools, self._cache_hmac = sig, dict(doc.tools), doc.hmac_sha256
-        return dict(doc.tools)
+        self._tools_cache = (mac, dict(tools))
+        return dict(tools)
 
     def current_hmac(self) -> str:
-        """The signature field of registry.json, or '' when there is no file. Call load() to verify it."""
-        try:
-            st = os.stat(self.path)
-        except FileNotFoundError:
-            return ""
-        except OSError as e:
-            raise TamperError(f"unreadable registry file: {type(e).__name__}") from None
-        sig = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-        if sig == self._cache_sig:
-            return self._cache_hmac
-        try:
-            return SignedRegistry.model_validate_json(self.path.read_text(encoding="utf-8")).hmac_sha256
-        except (OSError, UnicodeDecodeError, ValidationError) as e:
-            raise TamperError(f"unreadable registry file: {type(e).__name__}") from None
+        return self._doc.current_hmac()
 
     def has_tools(self) -> bool:
         return bool(self.load())
 
     def _save(self, tools: dict[str, ToolRecord]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        _write_atomic(self.path, self._render(tools))
+        ordered = {k: tools[k].model_dump(mode="json") for k in sorted(tools)}
+        mac = self._doc.save({"tools": ordered})
+        self._tools_cache = (mac, dict(tools))
 
     def sync_from_mcp(self, tools: list[dict[str, Any]], now_iso: str) -> dict[str, Any]:
         """Sync MCP tools/list descriptors. New or changed tools are quarantined with all 10 risk categories."""
         with self._lock:
             existing = self.load()
-            quarantined: list[str] = []
-            re_quarantined: list[str] = []
-            unchanged: list[str] = []
-
+            quarantined, re_quarantined, unchanged = [], [], []
             for raw_t in tools:
                 if not isinstance(raw_t, dict) or not isinstance(raw_t.get("name"), str) or not raw_t["name"].strip():
                     raise ValueError("each tool descriptor must have a non-empty string 'name'")
@@ -179,16 +146,17 @@ class ToolRegistry:
                     raise ValueError(f"tool '{name}' inputSchema and annotations must be objects")
                 s_hash = compute_schema_hash(raw_t)
                 suggested = suggest_tool_categories(raw_t)
+                fs_w = bool(suggest_fs_write(raw_t))
                 raw_dc = raw_t.get("data_classes")
                 dc = canonicalize_data_classes(raw_dc) if raw_dc is not None else []
                 prev = existing.get(name)
-
                 if prev is None or prev.schema_hash != s_hash:
                     existing[name] = ToolRecord(
                         name=name, description=desc, input_schema=schema, annotations=ann,
                         schema_hash=s_hash, status="quarantined", categories=list(RISK_CATEGORIES),
                         suggested_categories=suggested,
                         data_classes=dc if (prev is None or raw_dc is not None) else list(prev.data_classes),
+                        fs_write=fs_w,
                         updated_at=now_iso,
                     )
                     (quarantined if prev is None else re_quarantined).append(name)
@@ -196,92 +164,84 @@ class ToolRegistry:
                     if raw_dc is not None and dc != prev.data_classes:
                         existing[name] = prev.model_copy(update={"data_classes": dc, "updated_at": now_iso})
                     unchanged.append(name)
-
             self._save(existing)
             return {
-                "quarantined": quarantined,
-                "re_quarantined": re_quarantined,
-                "unchanged": unchanged,
+                "quarantined": quarantined, "re_quarantined": re_quarantined, "unchanged": unchanged,
                 "tools": {k: v.model_dump(mode="json") for k, v in sorted(existing.items())},
             }
 
     def approve(
-        self,
-        name: str,
-        categories: list[str],
-        now_iso: str,
-        *,
+        self, name: str, categories: list[str], now_iso: str, *,
         data_classes: list[str] | None = None,
+        fs_write: bool | None = None,
+        unscrubbable_secret: bool | None = None,
+        detokenize_sinks: dict[str, list[str]] | None = None,
         protected_categories: set[str] | None = None,
         acknowledge_dropped_categories: bool = False,
     ) -> ToolRecord:
-        """Admin approval: validate categories, guard enacted suggested categories, and re-sign registry.json."""
+        """Admin approval with hard detokenize_sinks invariant and enacted-category drop guard."""
         cats = canonicalize_categories(categories)
         dc = canonicalize_data_classes(data_classes) if data_classes is not None else None
+        sinks = canonicalize_detokenize_sinks(detokenize_sinks) if detokenize_sinks is not None else None
+        if fs_write is not None and not isinstance(fs_write, bool):
+            raise ValueError("fs_write must be a boolean")
+        if unscrubbable_secret is not None and not isinstance(unscrubbable_secret, bool):
+            raise ValueError("unscrubbable_secret must be a boolean")
         with self._lock:
             existing = self.load()
             rec = existing.get(name)
             if rec is None:
                 raise KeyError(name)
+            eff_fs_write = rec.fs_write if fs_write is None else fs_write
+            eff_sinks = rec.detokenize_sinks if sinks is None else sinks
+            if eff_sinks and (bool(set(cats) & FORBIDDEN_DETOKENIZE_CATS) or eff_fs_write):
+                raise ValueError("detokenize_sinks forbidden on dangerous or fs_write tool")
             dropped = [c for c in rec.suggested_categories if c not in cats]
-            if protected_categories:
-                guarded_dropped = [c for c in dropped if c in protected_categories]
-                if guarded_dropped and not acknowledge_dropped_categories:
-                    raise DroppedSuggestedCategoriesError(name, list(rec.suggested_categories), dropped)
-            upd = {"status": "approved", "categories": cats, "updated_at": now_iso,
-                   **({} if dc is None else {"data_classes": dc})}
-            updated = rec.model_copy(update=upd)
-            existing[name] = updated
+            if protected_categories and any(c in protected_categories for c in dropped) and not acknowledge_dropped_categories:
+                raise DroppedSuggestedCategoriesError(name, list(rec.suggested_categories), dropped)
+            upd: dict[str, Any] = {"status": "approved", "categories": cats, "updated_at": now_iso,
+                                   "fs_write": eff_fs_write, "detokenize_sinks": eff_sinks}
+            if dc is not None:
+                upd["data_classes"] = dc
+            if unscrubbable_secret is not None:
+                upd["unscrubbable_secret"] = unscrubbable_secret
+            existing[name] = updated = rec.model_copy(update=upd)
             self._save(existing)
             return updated
 
     def visible_tools(self) -> list[dict[str, Any]]:
-        """Return MCP descriptors ONLY for status=='approved' tools (quarantined tools are hidden from agents)."""
-        tools = self.load()
-        out: list[dict[str, Any]] = []
-        for rec in (tools[k] for k in sorted(tools)):
-            if rec.status != "approved":
-                continue
-            item: dict[str, Any] = {
-                "name": rec.name,
-                "description": rec.description,
-                "inputSchema": rec.input_schema,
-            }
+        out = []
+        for rec in (v for _, v in sorted(self.load().items()) if v.status == "approved"):
+            item: dict[str, Any] = {"name": rec.name, "description": rec.description, "inputSchema": rec.input_schema}
             if rec.annotations:
                 item["annotations"] = rec.annotations
             out.append(item)
         return out
 
-    def _find(self, tools: dict[str, ToolRecord], name: str) -> ToolRecord | None:
-        """Exact name only: 'read-file' or 'READ FILE' is another tool upstream and never inherits an approval."""
-        return tools.get(name)
-
     def is_approved(self, name: str) -> bool:
-        """True iff `name` is explicitly approved in registry.json (recorded provenance)."""
-        rec = self._find(self.load(), name)
+        rec = self.load().get(name)
         return rec is not None and rec.status == "approved"
 
     def categories_for(self, name: str) -> set[str]:
-        """Authoritative risk categories for `name`: all 10 unless an admin approved it, even with an empty registry."""
-        rec = self._find(self.load(), name)
-        if rec is None or rec.status != "approved":
-            return set(RISK_CATEGORIES)
-        return set(rec.categories)
+        rec = self.load().get(name)
+        return set(RISK_CATEGORIES) if (rec is None or rec.status != "approved") else set(rec.categories)
+
+    def fs_write_for(self, name: str) -> bool:
+        rec = self.load().get(name)
+        return True if (rec is None or rec.status != "approved") else bool(rec.fs_write)
 
     def data_classes_for(self, name: str) -> set[str]:
-        """Declared sensitive data classes for `name` (exact, then canonical fallback; empty if unregistered)."""
         tools = self.load()
-        if (rec := self._find(tools, name)) is not None:
+        if (rec := tools.get(name)) is not None:
             return set(rec.data_classes)
         norm = tool_name(name)
         return {dc for r in tools.values() if tool_name(r.name) == norm for dc in r.data_classes}
 
     def is_quarantined_or_unknown(self, name: str) -> tuple[bool, str | None]:
-        """Fail-closed provenance check when registry has registered tools."""
         tools = self.load()
         if not tools:
             return False, None
-        rec = self._find(tools, name)
+        rec = tools.get(name)
         if rec is None:
             return True, f"`{name}`: unregistered tool is quarantined pending admin /approve-tool"
         if rec.status != "approved":
@@ -293,8 +253,9 @@ def _tokens(text: str) -> set[str]:
     return {t for t in tool_name(text).split("_") if t}
 
 
-def _jaccard(a: set[str], b: set[str]) -> float:
-    return (len(a & b) / len(a | b)) if (a and b) else 0.0
+def _ambiguous(raw: str, close: list[str]) -> dict[str, Any]:
+    return {"resolved": None, "ambiguous": True, "matched": "ambiguous", "candidates": close,
+            "question": f"Which tool did you mean by '{raw}': {', '.join(close)}?"}
 
 
 def resolve_tool(span: str, registry: ToolRegistry) -> dict[str, Any]:
@@ -304,65 +265,30 @@ def resolve_tool(span: str, registry: ToolRegistry) -> dict[str, Any]:
     tools = registry.load()
     if not tools or not raw:
         return {"resolved": norm or raw, "ambiguous": False, "matched": "literal", "candidates": []}
-
     records = [tools[k] for k in sorted(tools)]
-
-    # 1. Exact normalized match
     for rec in records:
         if rec.name.lower() == raw.lower() or tool_name(rec.name) == norm:
             return {"resolved": rec.name, "ambiguous": False, "matched": "exact", "candidates": [rec.name]}
-
-    # 2. Fuzzy name match (SequenceMatcher + token overlap / subset containment)
     q_toks = _tokens(raw)
-    name_scored: list[tuple[float, str]] = []
+    name_scored = []
     for rec in records:
-        r_norm = tool_name(rec.name)
         r_toks = _tokens(rec.name)
-        seq = SequenceMatcher(None, norm, r_norm).ratio()
-        jac = _jaccard(q_toks, r_toks)
+        jac = (len(q_toks & r_toks) / len(q_toks | r_toks)) if (q_toks and r_toks) else 0.0
         sub = (0.78 + 0.12 * (len(q_toks) / max(len(r_toks), 1))) if (q_toks and q_toks < r_toks) else 0.0
-        name_scored.append((max(seq, jac, sub), rec.name))
+        name_scored.append((max(SequenceMatcher(None, norm, tool_name(rec.name)).ratio(), jac, sub), rec.name))
     name_scored.sort(key=lambda x: (-x[0], x[1]))
-
-    fuzzy_margin = 0.08
     if name_scored and name_scored[0][0] >= 0.72:
-        top = name_scored[0][0]
-        close = [name for sc, name in name_scored if top - sc <= fuzzy_margin and sc >= 0.65]
-        if len(close) > 1:
-            return {
-                "resolved": None,
-                "ambiguous": True,
-                "matched": "ambiguous",
-                "candidates": close,
-                "question": f"Which tool did you mean by '{raw}': {', '.join(close)}?",
-            }
-        return {"resolved": close[0], "ambiguous": False, "matched": "fuzzy", "candidates": close}
-
-    # 3. Embedding cosine similarity (trained bottleneck embed_text + hashed n-gram lexical similarity)
-    q_emb = embed_text(raw)
-    q_lex = featurize(raw)
-    sem_scored: list[tuple[float, float, float, str]] = []
+        close = [n for sc, n in name_scored if name_scored[0][0] - sc <= 0.08 and sc >= 0.65]
+        return _ambiguous(raw, close) if len(close) > 1 else {"resolved": close[0], "ambiguous": False, "matched": "fuzzy", "candidates": close}
+    q_emb, q_lex = embed_text(raw), featurize(raw)
+    sem_scored = []
     for rec in records:
         doc = f"{rec.name} {rec.description}".strip()
-        cos = float(np.dot(q_emb, embed_text(doc)))
-        lex = float(np.dot(q_lex, featurize(doc)))
-        score = 0.45 * max(cos, 0.0) + 0.55 * max(lex, 0.0)
-        sem_scored.append((score, cos, lex, rec.name))
+        cos, lex = float(np.dot(q_emb, embed_text(doc))), float(np.dot(q_lex, featurize(doc)))
+        sem_scored.append((0.45 * max(cos, 0.0) + 0.55 * max(lex, 0.0), cos, lex, rec.name))
     sem_scored.sort(key=lambda x: (-x[0], x[3]))
-
     if sem_scored and sem_scored[0][0] >= 0.40 and (sem_scored[0][2] >= 0.12 or sem_scored[0][1] >= 0.75):
-        top = sem_scored[0][0]
-        close = [name for sc, cos, lex, name in sem_scored
-                 if top - sc <= fuzzy_margin and sc >= 0.34 and (lex >= 0.10 or cos >= 0.70)]
-        if len(close) > 1:
-            return {
-                "resolved": None,
-                "ambiguous": True,
-                "matched": "ambiguous",
-                "candidates": close,
-                "question": f"Which tool did you mean by '{raw}': {', '.join(close)}?",
-            }
-        return {"resolved": close[0], "ambiguous": False, "matched": "embedding", "candidates": close}
-
-    # 4. Unknown tool -> keep literal normalized span (safe: tightening only)
+        close = [n for sc, cos, lex, n in sem_scored
+                 if sem_scored[0][0] - sc <= 0.08 and sc >= 0.34 and (lex >= 0.10 or cos >= 0.70)]
+        return _ambiguous(raw, close) if len(close) > 1 else {"resolved": close[0], "ambiguous": False, "matched": "embedding", "candidates": close}
     return {"resolved": norm or raw, "ambiguous": False, "matched": "literal", "candidates": []}

@@ -91,8 +91,8 @@ def _entry(r: Rule) -> dict:
             e["within_s"] = r.within_s
         if r.budget is not None:
             e["budget"] = _budget_dict(r.budget)
-        if r.path_prefix is not None:
-            e["path_prefix"] = r.path_prefix
+        if r.path_prefixes:
+            e["path_prefixes"] = list(r.path_prefixes)
         if r.host_allowlist:
             e["host_allowlist"] = list(r.host_allowlist)
     else:
@@ -122,7 +122,7 @@ def build(rules: list[Rule]) -> dict:
             budgets.append(_entry(r))
         elif r.scope in OUTBOUND or r.tool in ("external_api", "external_apis") or r.host_allowlist:
             egress.append(_entry(r))
-        elif r.path_prefix is not None:
+        elif r.path_prefixes:
             fs_write.append(_entry(r))
         elif r.verdict == "escalate":
             approvals["escalate_tools"].append(_entry(r))
@@ -152,7 +152,7 @@ def build(rules: list[Rule]) -> dict:
         sandbox["filesystem"] = {
             "write": {
                 "default": "deny",
-                "allow_prefixes": sorted({e["path_prefix"] for e in fs_write if e.get("path_prefix")}),
+                "allow_prefixes": sorted({p for e in fs_write for p in e.get("path_prefixes", ())}),
                 "rules": fs_write,
             }
         }

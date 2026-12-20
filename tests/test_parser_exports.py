@@ -212,7 +212,7 @@ def test_openshell_export_host_allowlist_and_path_prefix():
     assert sb["filesystem"]["write"]["default"] == "deny"
     assert sb["filesystem"]["write"]["allow_prefixes"] == ["/workspace/out"]
     assert [e["law_id"] for e in sb["filesystem"]["write"]["rules"]] == ["L-002"]
-    assert sb["filesystem"]["write"]["rules"][0]["path_prefix"] == "/workspace/out"
+    assert sb["filesystem"]["write"]["rules"][0]["path_prefixes"] == ["/workspace/out"]
     sections = list(sb["approvals"].values()) + [
         sb["tools"]["deny"], sb["tools"]["time_windows"], sb["tools"]["budgets"],
         sb["egress"]["rules"], sb["filesystem"]["write"]["rules"], sb["data_guards"],

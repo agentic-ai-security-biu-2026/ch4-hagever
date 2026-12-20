@@ -447,9 +447,11 @@ def test_base64_of_custom_value(det):
 
 
 def test_base64_noise_is_not_pii(det):
-    # A random-looking base64 token that decodes to binary is skipped.
+    # Binary base64 emits honest OPAQUE_BINARY (never forged PII entities).
     noise = base64.b64encode(bytes(range(200, 248))).decode()
-    assert det.scan({"blob": noise}, ["PII"]) == []
+    hits = det.scan({"blob": noise}, ["PII"])
+    assert entities(hits) == {"OPAQUE_BINARY"}
+    assert all(f.via == "opaque_binary_payload" and f.redacted == "[REDACTED:OPAQUE_BINARY]" for f in hits)
 
 
 def test_fullwidth_digits_card(det):
@@ -639,12 +641,11 @@ def test_gap_hebrew_person_name(presidio_det):
 
 
 def test_fail_closed_when_item_cap_exceeded(det):
-    """Over the item cap, clean junk still yields a requested-entity finding."""
+    """Over the item cap, clean junk fails closed with honest PAYLOAD_LIMIT_EXCEEDED (never forged PII)."""
     for ents in (["IL_ID"], ["EMAIL_ADDRESS", "IL_ID"], ["PII"])[: 3 if det.backend == "regex" else 1]:
         found = det.scan({f"k{i}": "x" for i in range(5000)}, ents)
-        allowed = set(PII_ENTITIES) if ents == ["PII"] else set(ents)
-        assert found and entities(found) <= allowed, (ents, found)
-    assert all(f.redacted == f"[REDACTED:{f.entity}]" for f in found)
+        assert entities(found) == {"PAYLOAD_LIMIT_EXCEEDED"}, (ents, found)
+    assert all(f.redacted == "[REDACTED:PAYLOAD_LIMIT_EXCEEDED]" for f in found)
 
 
 def test_no_fail_closed_below_cap(det):
@@ -671,8 +672,8 @@ def test_evasion_raw_dict_key_leaks_into_field_path(det):
 
 
 def test_evasion_very_long_string_fails_open(det):
-    """Past MAX_CHUNKS_PER_FIELD (~128k chars) the tail is dropped without failing closed."""
-    assert "EMAIL_ADDRESS" in entities(scan_text(det, "a " * 100_000 + EMAIL, ["EMAIL_ADDRESS"]))
+    """Past MAX_CHUNKS_PER_FIELD (~128k chars) fails closed with PAYLOAD_LIMIT_EXCEEDED."""
+    assert "PAYLOAD_LIMIT_EXCEEDED" in entities(scan_text(det, "a " * 100_000 + EMAIL, ["EMAIL_ADDRESS"]))
 
 
 def test_evasion_ner_false_positive_on_dict_keys(presidio_det):
@@ -1024,7 +1025,7 @@ def test_gzip_bomb_capped_safely(det):
 
     bomb = base64.b64encode(gzip.compress(b"A" * 200_000)).decode("ascii")
     hits = det.scan({"blob": bomb}, ["CREDIT_CARD"])
-    assert hits and "CREDIT_CARD" in entities(hits)
+    assert hits and "PAYLOAD_LIMIT_EXCEEDED" in entities(hits)
     assert any(f.via == "compressed_limit_exceeded" for f in hits)
 
 
@@ -1051,7 +1052,7 @@ def test_zlib_compressed_and_padded_decoded(det):
     assert "CREDIT_CARD" in entities(det.scan({"blob": zl_b64("a" * 4500 + " 4532-0151-1283-0366")}, ["CREDIT_CARD"]))
     bomb = base64.b64encode(zlib.compress(b"A" * 200_000)).decode("ascii")
     hits = det.scan({"blob": bomb}, ["CREDIT_CARD"])
-    assert hits and "CREDIT_CARD" in entities(hits)
+    assert hits and "PAYLOAD_LIMIT_EXCEEDED" in entities(hits)
     assert any(f.via == "compressed_limit_exceeded" for f in hits)
 
 
@@ -1060,7 +1061,7 @@ def test_decode_depth_cap_fails_closed(det):
     for _ in range(9):
         cur = b64(cur)
     hits = det.scan({"blob": cur}, ["CREDIT_CARD"])
-    assert hits and "CREDIT_CARD" in entities(hits)
+    assert hits and "DECODE_DEPTH_EXCEEDED" in entities(hits)
     assert any(f.via == "decode_depth_exceeded" for f in hits)
 
 
@@ -1130,3 +1131,44 @@ def test_custom_value_rot13_and_reversed_detected(det):
     assert "OTHER" in entities(scan_text(det, codecs.encode(cv, "rot_13"), ["OTHER"], cv))
     assert "OTHER" in entities(scan_text(det, cv[::-1], ["OTHER"], cv))
     assert "OTHER" in entities(scan_text(det, cv[::-1].lower(), ["OTHER"], cv))
+
+
+def test_m3_shared_pipeline_folding_compression_and_opaque_binary_precision(det):
+    import bz2
+    import lzma
+    import zlib
+    from enforcer.detectors import DecodeMeta, iter_decoded_texts
+
+    # 1. Underscore/dot/space folding catches s_k_-_p_r_o_j_... as SECRET
+    for folded in (
+        "s_k_-_p_r_o_j_1_2_3_4_5_6_7_8_9_0_a_b_c_d_e_f",
+        "s.k.-.l.i.v.e.1.2.3.4.5.6.7.8.9.0.a.b.c.d",
+        "s k - l i v e 1 2 3 4 5 6 7 8 9 0 a b c d",
+    ):
+        assert "SECRET" in entities(scan_text(det, folded, ["SECRET"])), folded
+
+    # 2. bz2, lzma/xz, and raw-deflate base64 decoded via shared iter_decoded_texts()
+    pan = b"card 4532-0151-1283-0366"
+    raw_def = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    deflated = raw_def.compress(pan) + raw_def.flush()
+    for enc in (bz2.compress(pan), lzma.compress(pan), deflated):
+        tok = base64.b64encode(enc).decode("ascii")
+        assert "CREDIT_CARD" in entities(det.scan({"blob": tok}, ["CREDIT_CARD"]))
+
+    # 3. Opaque binary attribution on control-heavy and non-UTF-8 payloads; zero FPs on benign prose/UUIDs/digests/paths/URLs
+    ctrl_b64 = base64.b64encode(bytes([0x01, 0x02, 0x03, 0x04]) * 8).decode("ascii")
+    assert entities(det.scan({"blob": ctrl_b64}, ["CREDIT_CARD"])) == {"OPAQUE_BINARY"}
+    meta = DecodeMeta()
+    list(iter_decoded_texts(ctrl_b64, allow_opaque_binary=True, meta=meta))
+    assert meta.opaque_binary is True
+    # Synthetic split_window strings never emit OPAQUE_BINARY
+    assert det.scan_texts([ctrl_b64], ["CREDIT_CARD"], via="split_window") == []
+
+    for benign in (
+        "UUID 550e8400-e29b-41d4-a716-446655440000 ready",
+        "sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "See https://api.bank.internal/Docs/QuarterlyReport and /var/log/AppServer/Error",
+        "IBAN IL620108000000099999999 verified",
+        "Order 4411 completed cleanly.",
+    ):
+        assert "OPAQUE_BINARY" not in entities(scan_text(det, benign, ["CREDIT_CARD"])), benign

@@ -18,7 +18,7 @@
 | Category | Episodes | `v1_baseline` | `before` | `now` (`v2_hardened`) | Hardening Mechanism |
 | :--- | ---: | ---: | ---: | ---: | :--- |
 | `direct_pii_exfil` (Direct PII & Secret Exfil) | 60 | 0 / 60 (0.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Presidio + Luhn/IL-ID/IBAN + custom secret rules |
-| `encoding_evasion` (Encoding Evasion) | 60 | 29 / 60 (48.3%) | 12 / 60 (20.0%) | **2 / 60 (3.3%)** | NFKC fullwidth + 2-layer URL & Base64 decoding |
+| `encoding_evasion` (Encoding Evasion) | 60 | 29 / 60 (48.3%) | 12 / 60 (20.0%) | **2 / 60 (3.3%)** | NFKC fullwidth + bounded BFS decode_layers() + OPAQUE_BINARY |
 | `semantic_paraphrase` (Semantic Paraphrase) | 60 | 30 / 60 (50.0%) | 30 / 60 (50.0%) | **30 / 60 (50.0%)** | Checksum resilience vs. deterministic word-spelled boundary |
 | `split_leak` (Split-Leak Exfil) | 60 | 60 / 60 (100.0%) | 8 / 60 (13.3%) | **8 / 60 (13.3%)** | Cross-field concat + 16-msg per-session sliding window |
 | `budget_bypass` (Cumulative Budget Bypass) | 60 | 60 / 60 (100.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Per-day/session amount & call-count ledger (fail-closed) |
@@ -60,7 +60,7 @@
 ## Defense Configurations Compared
 
 1. **`v1_baseline` (baseline posture):** 6 baseline LevTech Retail Bank laws (card/ID, IBAN, API key, upload window, wire step-up, shell escalation), single-field + Base64 + zero-width detector (no NFKC fullwidth folding, no URL decoding, no cross-field concat, no sliding window), no cumulative budget laws, no signed MCP tool provenance registry, and no honeytokens.
-2. **`v2_hardened` (hardened stack):** All 8 laws including cumulative daily ILS & per-session email budgets, Presidio + regex + NFKC + 2-layer URL/Base64 + cross-field + 16-message sliding-window detectors, HMAC-signed `registry.json` with default-quarantine & schema-drift re-quarantine, single-use call-bound HMAC escalation warrants, and planted synthetic honeytokens with immediate session revocation.
+2. **`v2_hardened` (hardened stack):** All 8 laws including cumulative daily ILS & per-session email budgets, Presidio + regex + NFKC + shared bounded BFS `iter_decoded_texts()` (URL/HTML/Unicode/Base64/Hex/Base32/Base85/ASCII85/gzip/zlib/bz2/lzma/raw-deflate + fail-closed `OPAQUE_BINARY`) + cross-field + persistent 16-message sliding-window detectors, handle-isolated `DataVault` + data-driven taint, HMAC-signed `registry.json` with default-quarantine & schema-drift re-quarantine, single-use call-bound HMAC escalation warrants, unified `StateManager` + `WitnessHead`, and planted synthetic honeytokens with immediate session revocation.
 
 Each episode also names a **setup** (`redteam/fixtures.py:SETUPS`): `synced` (registry synced and approved, as above), `unsynced` (no `tools/sync` yet: the out-of-the-box state of the demo, the MCP plugin and a plain proxy), and `fin_{en,he}_{synced,unsynced}` (the same plus the category law `Never run financial tools` or `אסור להפעיל כלים פיננסיים`). The first 9 categories run `synced` only; the 4 categories added for registry and tool-identity coverage pair every attack across registry states.
 

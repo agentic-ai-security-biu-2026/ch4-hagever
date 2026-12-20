@@ -982,7 +982,7 @@ def test_session_window_zero_false_positives_on_benign_emails_and_json_keys(tmp_
         assert http_call(base, "POST", "/tools/call", AGENT, {"tool": "send_mail", "args": {f"f{j:02d}": "ok" for j in range(16)}})[0] == 200
 
         # 2. Six benign business emails containing dates, times, tickets, builds, and metrics
-        srv.app.window.clear()
+        assert http_call(base, "POST", "/admin/sessions/default/reset", ADMIN, {})[0] == 200
         benign_msgs = [
             "Hi team, sprint 12 review is at 14:30 in room 204.",
             "Closed tickets 101, 102, 103, 104, 105, 106 today.",
@@ -997,7 +997,7 @@ def test_session_window_zero_false_positives_on_benign_emails_and_json_keys(tmp_
             assert c == 200, (msg, c, out)
 
         # 3. 65-field split-leak probe must allow calls 1-3 and deny ONLY call 4: [200, 200, 200, 403]
-        srv.app.window.clear()
+        assert http_call(base, "POST", "/admin/sessions/default/reset", ADMIN, {})[0] == 200
         codes = []
         for ch in ("4532", "0151", "1283", "0366"):
             clk.t += 1
@@ -1326,7 +1326,7 @@ def test_audit_log_cached_verify_and_tamper_invalidation(tmp_path):
 
 
 def test_state_file_single_deletion_across_restart_fails_closed(tmp_path):
-    """Deleting warrants_spent.json, budgets.json, or honeytokens.json before restart must fail closed."""
+    """Deleting runtime_state.json or honeytokens.json before restart must fail closed."""
     from enforcer.proxy import Enforcer
     from parser.schema import ActionRule, Budget
 
@@ -1340,10 +1340,10 @@ def test_state_file_single_deletion_across_restart_fails_closed(tmp_path):
     w = w_res["warrant"]
     s_ok, _ = app1.tools_call({"tool": "shell_exec", "args": {"cmd": "ls"}, "warrant": w}, "default")
     assert s_ok == 200
-    (d1 / "warrants_spent.json").unlink()
+    (d1 / "runtime_state.json").unlink()
     app1_restarted = Enforcer(d1, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_presidio=False))
     s_rep, rep_body = app1_restarted.tools_call({"tool": "shell_exec", "args": {"cmd": "ls"}, "warrant": w}, "default")
-    assert s_rep == 403 and rep_body["error"] == "warrants_tampered"
+    assert s_rep == 403 and rep_body["error"] == "state_tampered"
 
     # 2. Budgets single-file deletion across restart
     d2 = tmp_path / "budgets"
@@ -1353,10 +1353,10 @@ def test_state_file_single_deletion_across_restart_fails_closed(tmp_path):
     app2.audit.append_law_anchor(1, app2.laws.current_hmac(), "init", app2.now().isoformat())
     s_b1, _ = app2.tools_call({"tool": "wire_transfer", "args": {"amount": 10}}, "default")
     assert s_b1 == 200
-    (d2 / "budgets.json").unlink()
+    (d2 / "runtime_state.json").unlink()
     app2_restarted = Enforcer(d2, ADMIN, AGENT, b"b" * 32, "", "", None, Detector(use_presidio=False))
     s_b2, b2_body = app2_restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 10}}, "default")
-    assert s_b2 == 403 and b2_body["error"] == "budgets_tampered"
+    assert s_b2 == 403 and b2_body["error"] == "state_tampered"
 
     # 3. Custom honeytoken single-file deletion across restart
     d3 = tmp_path / "honeytokens"
@@ -1523,7 +1523,7 @@ def test_budget_currency_enforcement_and_multi_key_amount_smuggling(tmp_path):
     s_htg, b_htg = app.admin_get(["honeytokens"])
     assert s_htg == 200 and b_htg["valid"] is False
     hz = app.healthz()
-    assert hz["ok"] is True  # laws/audit intact; tamper on laws makes ok=False
+    assert hz["ok"] is False and hz["state_valid"] is False  # tampered honeytokens.json must make healthz lie-proof
     (tmp_path / "laws.json").write_text("corrupt", encoding="utf-8")
     assert app.healthz()["ok"] is False
 

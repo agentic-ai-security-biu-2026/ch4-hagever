@@ -156,7 +156,10 @@ def test_agent_can_never_approve(env):
 def test_newer_deny_law_and_tamper_win_over_y(env):
     app, base, up, state = env
     wait, p = held(base, CALL)
-    LawStore(state / "laws.json", KEY).append([DENY_UPLOAD])  # enacted while the call waits
+    added = app.laws.append([DENY_UPLOAD])  # enacted while the call waits
+    app.state.record_audit(lambda root: app.audit.append_law_anchor(
+        len(app.laws.load()), app.laws.current_hmac(), f"enacted {added[0].id}", app.now().isoformat(), state_root=root
+    ))
     code, out = http(base, "POST", f"/admin/escalations/{p['escalation_id']}/approve", ADMIN, {})
     assert (code, out["error"]) == (403, "blocked_by_newer_law")
     code, out = wait()

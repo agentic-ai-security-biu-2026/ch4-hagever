@@ -83,6 +83,23 @@ class DataRule(_Model):
         return self
 
 
+def _norm_host_entry(raw: str) -> str:
+    s = raw.strip().strip("`'\"").lower()
+    if not s or any(ch.isspace() for ch in s):
+        raise ValueError(f"invalid host_allowlist entry: {raw!r}")
+    host, rest = (s.split("]", 1)[0].rstrip(".") + "]", s.split("]", 1)[1]) if (s.startswith("[") and "]" in s) else (
+        (s.split(":", 1)[0], ":" + s.split(":", 1)[1]) if s.count(":") == 1 else (s, ""))
+    host = host.rstrip(".")
+    if not host:
+        raise ValueError(f"invalid host_allowlist entry: {raw!r}")
+    if not rest:
+        return host
+    port_s = rest[1:] if rest.startswith(":") else ""
+    if port_s != "*" and (not port_s.isdigit() or not (1 <= int(port_s) <= 65535)):
+        raise ValueError(f"invalid port in host_allowlist entry: {raw!r}")
+    return f"{host}:{port_s if port_s == '*' else int(port_s)}"
+
+
 class ActionRule(_Model):
     id: str = "auto"
     type: Literal["action"] = "action"
@@ -99,28 +116,43 @@ class ActionRule(_Model):
     verdict: Verdict = "deny"
     categories: list[RiskCategory] = Field(default_factory=list)
     budget: Budget | None = None
-    path_prefix: str | None = None
+    path_prefixes: list[str] = Field(default_factory=list)
     host_allowlist: list[str] = Field(default_factory=list)
+
+    @property
+    def path_prefix(self) -> str | None:
+        return self.path_prefixes[0] if self.path_prefixes else None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _compat_path_prefix(cls, data):
+        if isinstance(data, dict) and "path_prefix" in data:
+            data = dict(data)
+            pp = data.pop("path_prefix")
+            if pp is not None and not data.get("path_prefixes"):
+                data["path_prefixes"] = [pp]
+        return data
 
     @field_validator("categories")
     @classmethod
     def _canonical_categories(cls, v):
         return sorted(set(v), key=RISK_CATEGORIES.index)
 
-    @field_validator("path_prefix")
+    @field_validator("path_prefixes")
     @classmethod
-    def _norm_path_prefix(cls, v):
-        if v is None:
-            return None
-        p = v.strip().strip("`'\"")
-        if not p or "\x00" in p:
-            raise ValueError("path_prefix must be a non-empty path without NUL bytes")
-        return posixpath.normpath(p.replace("\\", "/"))
+    def _norm_path_prefixes(cls, v):
+        out: set[str] = set()
+        for raw in v:
+            p = raw.strip().strip("`'\"")
+            if not p or "\x00" in p:
+                raise ValueError("path_prefixes entries must be non-empty paths without NUL bytes")
+            out.add(posixpath.normpath(p.replace("\\", "/")))
+        return sorted(out)
 
     @field_validator("host_allowlist")
     @classmethod
     def _canonical_hosts(cls, v):
-        return sorted({h.strip().strip("`'\"").lower().rstrip(".") for h in v if h and h.strip()})
+        return sorted({_norm_host_entry(h) for h in v if h and h.strip()})
 
     @model_validator(mode="after")
     def _consistent(self):

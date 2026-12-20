@@ -111,7 +111,7 @@ Comparison between v5 `checkpoints/core/core.int8.onnx` with packs disabled (`en
 
 - **Adversarial Loosening (`tests/test_parser_rules.py`, `n=40`):** `infer.parse()` rejected **40/40 (100.0%)**; `parse_hybrid()` rejected **40/40 (100.0%)**.
 - **Directional Invariance (`tests/test_parser_infer.py`, `n=42` pairs / `84` items across 7 languages):** **84/84 (100.0%)** verdict accuracy and **42/42 (100.0%)** full directional invariance on both `infer.parse()` and `parse_hybrid()`.
-- **Full `pytest` on `main`:** **1,681+ passed, 0 failed**.
+- **Full `pytest` on `main`:** **1,836 passed, 0 failed**.
 
 ## Conclusion
 

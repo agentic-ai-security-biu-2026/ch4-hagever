@@ -1003,7 +1003,7 @@ def test_path_prefix_and_host_allowlist_compilation():
             assert res.rejected is None and res.rules and not res.low_confidence
             r = res.rules[0]
             assert (r.type, r.tool, r.path_prefix, r.verdict) == ("action", "write_file", "/workspace/out", "deny")
-            assert "destructive" in r.categories and "/workspace/out" in res.readback
+            assert r.categories == [] and "/workspace/out" in res.readback
 
     eg = "Egress only to api.bank.internal, docs.company.com"
     for res in (rb.parse(eg), infer.parse(eg), infer.parse_hybrid(eg)[0]):

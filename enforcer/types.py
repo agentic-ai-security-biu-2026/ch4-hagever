@@ -92,8 +92,6 @@ class AuditEntry(_Model):
     laws_hmac: str | None = None
     registry_count: int | None = None  # set on tool_quarantined / tool_approved anchors
     registry_hmac: str | None = None
-    honeytokens_hmac: str | None = None  # set on honeytoken_planted anchors
-    budgets_hmac: str | None = None  # set on budget-modifying calls / resets
-    warrants_hmac: str | None = None  # set on spent-warrant updates
+    state_root: str | None = None  # composite HMAC-SHA256 root over all 4 persistent stores
     call_hash: str | None = None  # escalations: SHA-256 of the held call, never the call itself
     warrant_id: str | None = None  # signed single-use warrant id on warrant-approved calls

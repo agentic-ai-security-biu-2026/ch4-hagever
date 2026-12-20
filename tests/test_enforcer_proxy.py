@@ -151,7 +151,10 @@ def test_auth_separation(store_env):
     assert http(base, "GET", "/admin/laws", AGENT)[0] == 403
     assert http(base, "GET", "/admin/laws", None)[0] == 401
     assert http(base, "POST", "/admin/sessions/s", AGENT, {"human_approval": True})[0] == 403
-    assert http(base, "GET", "/healthz")[1] == {"ok": True, "laws_count": 0, "laws_valid": True, "audit_valid": True}
+    assert http(base, "GET", "/healthz")[1] == {
+        "ok": True, "laws_count": 0, "laws_valid": True, "audit_valid": True,
+        "state_valid": True, "witness_configured": False, "witness_valid": True,
+    }
 
 
 def test_allow_forwards_and_deny_does_not(store_env):
@@ -256,7 +259,8 @@ def _escalate(base, state):
 def test_approve_rechecks_newer_deny_law(store_env):
     base, up, _, state = store_env
     wait, esc = _escalate(base, state)
-    LawStore(state / "laws.json", KEY).append([DENY_DELETE])  # enacted while the call waits
+    code_l, body_l = _law(base, "Never run delete_file.", override_low_confidence=True)  # enacted properly via admin API
+    assert code_l == 200 and body_l["added"][0]["verdict"] == "deny"
     code, out = http(base, "POST", f"/admin/escalations/{esc}/approve", ADMIN, {})
     assert (code, out["error"], out["decision"]) == (403, "blocked_by_newer_law", "deny")
     assert wait()[1]["error"] == "blocked_by_newer_law" and up.calls == []
@@ -341,7 +345,11 @@ def test_tampered_anchor_fails_closed(store_env):
     _law(base, LAW1, override_low_confidence=True)
     p = state / "audit.jsonl"
     p.write_text(p.read_text().replace('"laws_count":1', '"laws_count":0'))
-    _fails_closed(base, up)
+    code, out = http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {}})
+    assert (code, out["error"]) == (403, "laws_tampered") and up.calls == []
+    hz = http(base, "GET", "/healthz")[1]
+    assert hz["ok"] is False and hz["audit_valid"] is False
+    assert http(base, "GET", "/admin/laws", ADMIN)[1]["valid"] is False
 
 
 def test_audit_lines_without_anchor_fields_still_verify(tmp_path):

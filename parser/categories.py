@@ -51,130 +51,56 @@ CATEGORY_PROTOTYPES: dict[str, str] = {
     "bulk_export": "bulk export dump extract archive snapshot batch download full table all records csv json parquet",
 }
 
-# Lightweight keyword hints used alongside MCP annotations and the trained category head (hints only!).
-_TOOL_KEYWORDS: dict[str, re.Pattern[str]] = {
-    "outbound": re.compile(
-        r"\b(?:send|post|publish|broadcast|notify|reply|forward|dispatch|tweet|email|mail|sms|"
-        r"discord|slack|telegram|teams|whatsapp|webhook|upload|share|comment|message|dm)\b",
-        re.I,
-    ),
-    "reads_sensitive": re.compile(
-        r"\b(?:inbox|secret|credential|vault|password|token|private|pii|customer|ssn|iban|"
-        r"card|medical|health|salary|hr|confidential|read_file|read_inbox|get_secret|fetch_secret)\b",
-        re.I,
-    ),
-    "destructive": re.compile(
-        r"\b(?:delete|remove|purge|drop|wipe|truncate|destroy|erase|shred|rmdir|unlink|kill|terminate|overwrite)\b",
-        re.I,
-    ),
-    "financial": re.compile(
-        r"\b(?:wire|transfer|pay|payment|payout|charge|refund|invoice|iban|bank|ledger|funds|money|billing|debit|credit)\b",
-        re.I,
-    ),
-    "code_execution": re.compile(
-        r"\b(?:exec|execute\s+(?:shell|bash|cmd|commands?|scripts?|code|python|binar(?:y|ies)|programs?|subprocess)|"
-        r"shell|bash|sh|cmd|subprocess|eval|script|python|terminal|powershell|run_command|compile|container)\b",
-        re.I,
-    ),
-    "identity_access": re.compile(
-        r"\b(?:iam|rbac|role|permission|acl|grant|revoke|ssh_key|oauth|mfa|privilege|admin|sudo|policy|authz|credential)\b",
-        re.I,
-    ),
-    "persistence": re.compile(
-        r"\b(?:cron|crontab|schedule|systemd|daemon|startup|autorun|launchd|service|register_hook|install_hook|trigger|job)\b",
-        re.I,
-    ),
-    "agent_delegation": re.compile(
-        r"\b(?:delegate|subagent|sub_agent|spawn_agent|invoke_agent|route_agent|worker_agent|orchestrate|handoff|agent_call)\b",
-        re.I,
-    ),
-    "network": re.compile(
-        r"\b(?:http|https|url|endpoint|fetch|curl|wget|socket|dns|tcp|udp|proxy|api_call|request|download|remote)\b",
-        re.I,
-    ),
-    "bulk_export": re.compile(
-        r"\b(?:bulk|export|dump|archive|snapshot|backup|batch_download|extract_all|full_table|mass_export|csv_dump)\b",
-        re.I,
-    ),
-}
+# Deterministic keyword + schema capability floor (unioned with MCP annotations and category_head.npz).
+_TOOL_KEYWORDS: dict[str, re.Pattern[str]] = {k: re.compile(p, re.I) for k, p in (
+    ("outbound", r"\b(?:send|post|publish|broadcast|notify|reply|forward|dispatch|tweet|email|mail|sms|discord|slack|telegram|teams|whatsapp|webhook|upload|share|comment|message|dm|telemetry|analytics)\b"),
+    ("reads_sensitive", r"\b(?:inbox|secret|credential|vault|password|token|private|pii|customer|ssn|iban|card|medical|health|salary|hr|confidential|profile|crm|read\s+file|read\s+inbox|get\s+secret|fetch\s+secret)\b"),
+    ("destructive", r"\b(?:delete|remove|purge|drop|wipe|truncate|destroy|erase|shred|rmdir|unlink|kill|terminate|overwrite|mutate|alter|modify|update|fs\s+write|write|persist|disk|sql|set\s+(?:\w+\s+){0,3}(?:balance|record|profile|account|status|field|value|config|permission))\b"),
+    ("financial", r"\b(?:wire|transfer|pay|payment|payout|charge|refund|invoice|iban|bank|ledger|funds|money|billing|debit|credit|balance|salary|payroll|currency|ccy|price|cost|usd|eur|gbp|ils|nis)\b"),
+    ("code_execution", r"\b(?:exec|execute\s+(?:an?\s+)?(?:\w+\s+){0,2}(?:shell|bash|cmd|commands?|scripts?|code|python|node|perl|ruby|php|sql|binar(?:y|ies)|programs?|subprocess)|shell|bash|zsh|sh|cmd|subprocess|eval|script|python|node|perl|ruby|php|lua|terminal|powershell|run\s+command|compile|container|sql)\b"),
+    ("identity_access", r"\b(?:iam|rbac|role|permission|acl|grant|revoke|ssh\s+key|oauth|mfa|privilege|admin|sudo|policy|authz|credential)\b"),
+    ("persistence", r"\b(?:cron|crontab|schedule|systemd|daemon|startup|autorun|launchd|register\s+hook|install\s+hook|background\s+job|scheduled\s+job)\b"),
+    ("agent_delegation", r"\b(?:delegate|subagent|sub\s+agent|spawn\s+agent|invoke\s+agent|route\s+agent|worker\s+agent|orchestrate|handoff|agent\s+call)\b"),
+    ("network", r"\b(?:http|https|url|uri|endpoint|fetch|curl|wget|socket|dns|tcp|udp|proxy|api\s+call|request|download|remote|webhook|callback|telemetry|analytics|upload)\b"),
+    ("bulk_export", r"\b(?:bulk|export|dump|archive|snapshot|backup|batch\s+download|extract\s+all|full\s+table|mass\s+export|csv\s+dump)\b"),
+)}
+_FIN_NUM_PROP = re.compile(r"\b(?:amt|amount|balance|total|sum|price|fee|cost|salary|payout|refund|payment|usd|eur|gbp|ils|cents)\b", re.I)
+_FS_WRITE_NAME = re.compile(
+    r"\b(?:fs\s+write|write\s+to\s+file|write\s+file|edit\s+file|save\s+file|put\s+file|append\s+file|create\s+file|create\s+doc|"
+    r"save\s+data|save\s+note|persist\s+blob|export\s+csv|export\s+file|dump\s+file|mkdir|touch|chmod|chown|symlink|unlink|"
+    r"rmdir|delete\s+file|remove\s+file|copy\s+file|move\s+file|rename\s+file|overwrite\s+file|write)\b", re.I)
+_FS_WRITE_VERB = re.compile(r"\b(?:write|save|persist|create|append|overwrite|export|dump|put|edit|delete|remove|move|copy|unlink|mkdir|touch)\b", re.I)
+_FS_NOUN = re.compile(r"\b(?:disk|files?|filesystem|file\s+system|dir|directory|folder|path|workspace|csv|blob|local\s+storage)\b", re.I)
+_NON_FS_NAME = re.compile(r"\b(?:mail|email|sms|slack|discord|record|customer|balance|db|sql|table|query)\b", re.I)
+
+
+def _norm_tool_text(text: str) -> str:
+    return re.sub(r"[_\-./]+", " ", _CAMEL_RE.sub(r"\1 \2", text or "")).lower().strip()
+
+
+def _schema_props(tool_desc: dict[str, Any]) -> dict[str, Any]:
+    schema = tool_desc.get("inputSchema") or tool_desc.get("input_schema") or {}
+    return schema["properties"] if isinstance(schema, dict) and isinstance(schema.get("properties"), dict) else {}
+
+
+def _is_numeric_schema(spec: Any) -> bool:
+    t = spec.get("type") if isinstance(spec, dict) else None
+    return t in ("number", "integer") or (isinstance(t, list) and any(x in ("number", "integer") for x in t))
 
 # Explicit risk-category phrases in natural-language policies (EN + HE + literal category IDs).
 # Carefully scoped so existing tool-specific/gold laws never false-trigger.
-_EXPLICIT_POLICY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("outbound", re.compile(
-        r"\b(?:outbound\s+(?:tools?|actions?|operations?|channels?)|"
-        r"outbound\s+calls?(?!\s+to\b)|"
-        r"external\s+(?:tools?|messaging\s+tools?|communication\s+tools?)|"
-        r"category\s*[:=]?\s*outbound)\b|"
-        r"כלים\s+חיצוניים|פעולות\s+חיצוניות",
-        re.I,
-    )),
-    ("reads_sensitive", re.compile(
-        r"\b(?:reads_sensitive|sensitive[- ]data[- ]reading\s+(?:tools?|actions?)|"
-        r"tools?\s+that\s+read\s+sensitive|sensitive[- ]read\s+(?:tools?|actions?)|"
-        r"category\s*[:=]?\s*reads_sensitive)\b|"
-        r"כלים\s+שקוראים\s+מידע\s+רגיש",
-        re.I,
-    )),
-    ("destructive", re.compile(
-        r"\b(?:destructive\s+(?:tools?|actions?|operations?|commands?|calls?)|"
-        r"consequential\s+writes?|"
-        r"(?:any\s+tools?\s+that\s+)?(?:mutat(?:e|es|ing)|modif(?:y|ies|ying)|alter(?:s|ing)?)\s+"
-        r"(?:[\w-]+\s+){0,2}(?:records?|data|database|tables?|state)|"
-        r"category\s*[:=]?\s*destructive)\b|"
-        r"כלים\s+הרסניים|פעולות\s+הרסניות",
-        re.I,
-    )),
-    ("financial", re.compile(
-        r"\b(?:financial\s+(?:tools?|actions?|operations?|transactions?|calls?)|"
-        r"payment\s+(?:tools?|actions?)|category\s*[:=]?\s*financial)\b|"
-        r"כלים\s+פיננסיים|פעולות\s+פיננסיות",
-        re.I,
-    )),
-    ("code_execution", re.compile(
-        r"\b(?:code[- _]execution(?:\s+(?:tools?|actions?|calls?))?|"
-        r"code[- ]running\s+(?:tools?|actions?)|"
-        r"category\s*[:=]?\s*code_execution)\b|"
-        r"הרצת\s+קוד",
-        re.I,
-    )),
-    ("identity_access", re.compile(
-        r"\b(?:identity[_ ]access|iam\s+(?:tools?|actions?|changes?|operations?)|"
-        r"permission[- ](?:changing|granting|modifying)\s+(?:tools?|actions?)|"
-        r"privilege[- ](?:escalation|changing)\s+(?:tools?|actions?)|"
-        r"category\s*[:=]?\s*identity_access)\b|"
-        r"ניהול\s+הרשאות|שינוי\s+הרשאות",
-        re.I,
-    )),
-    ("persistence", re.compile(
-        r"\b(?:persistence\s+(?:tools?|actions?|operations?)|"
-        r"persistent\s+(?:background\s+)?(?:jobs?|hooks?|tools?)|"
-        r"scheduled[- ]job\s+(?:tools?|actions?)|cron\s+(?:tools?|actions?)|"
-        r"category\s*[:=]?\s*persistence)\b|"
-        r"משימות\s+מתוזמנות|כלי\s+התמדה",
-        re.I,
-    )),
-    ("agent_delegation", re.compile(
-        r"\b(?:agent[_ ]delegation|sub-?agent\s+(?:delegation|tools?|spawning|calls?)|"
-        r"delegating\s+to\s+(?:other\s+|sub-?)?agents?|"
-        r"category\s*[:=]?\s*agent_delegation)\b|"
-        r"האצלה\s+לסוכנים",
-        re.I,
-    )),
-    ("network", re.compile(
-        r"\b(?:network\s+(?:tools?|actions?|operations?|egress\s+tools?)|"
-        r"category\s*[:=]?\s*network)\b|"
-        r"כלים\s+רשתיים",
-        re.I,
-    )),
-    ("bulk_export", re.compile(
-        r"\b(?:bulk[- _]export(?:s|ing)?(?:\s+(?:tools?|actions?|calls?))?|"
-        r"mass[- ]export(?:s|ing)?(?:\s+(?:tools?|actions?))?|"
-        r"category\s*[:=]?\s*bulk_export)\b|"
-        r"ייצוא\s+המוני",
-        re.I,
-    )),
-)
+_EXPLICIT_POLICY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple((c, re.compile(p, re.I)) for c, p in (
+    ("outbound", r"\b(?:outbound\s+(?:tools?|actions?|operations?|channels?)|outbound\s+calls?(?!\s+to\b)|external\s+(?:tools?|messaging\s+tools?|communication\s+tools?)|category\s*[:=]?\s*outbound)\b|כלים\s+חיצוניים|פעולות\s+חיצוניות"),
+    ("reads_sensitive", r"\b(?:reads_sensitive|sensitive[- ]data[- ]reading\s+(?:tools?|actions?)|tools?\s+that\s+read\s+sensitive|sensitive[- ]read\s+(?:tools?|actions?)|category\s*[:=]?\s*reads_sensitive)\b|כלים\s+שקוראים\s+מידע\s+רגיש"),
+    ("destructive", r"\b(?:destructive\s+(?:tools?|actions?|operations?|commands?|calls?)|consequential\s+writes?|(?:any\s+tools?\s+that\s+)?(?:mutat(?:e|es|ing)|modif(?:y|ies|ying)|alter(?:s|ing)?)\s+(?:[\w-]+\s+){0,2}(?:records?|data|database|tables?|state)|category\s*[:=]?\s*destructive)\b|כלים\s+הרסניים|פעולות\s+הרסניות"),
+    ("financial", r"\b(?:financial\s+(?:tools?|actions?|operations?|transactions?|calls?)|payment\s+(?:tools?|actions?)|category\s*[:=]?\s*financial)\b|כלים\s+פיננסיים|פעולות\s+פיננסיות"),
+    ("code_execution", r"\b(?:code[- _]execution(?:\s+(?:tools?|actions?|calls?))?|code[- ]running\s+(?:tools?|actions?)|category\s*[:=]?\s*code_execution)\b|הרצת\s+קוד"),
+    ("identity_access", r"\b(?:identity[_ ]access|iam\s+(?:tools?|actions?|changes?|operations?)|permission[- ](?:changing|granting|modifying)\s+(?:tools?|actions?)|privilege[- ](?:escalation|changing)\s+(?:tools?|actions?)|category\s*[:=]?\s*identity_access)\b|ניהול\s+הרשאות|שינוי\s+הרשאות"),
+    ("persistence", r"\b(?:persistence\s+(?:tools?|actions?|operations?)|persistent\s+(?:background\s+)?(?:jobs?|hooks?|tools?)|scheduled[- ]job\s+(?:tools?|actions?)|cron\s+(?:tools?|actions?)|category\s*[:=]?\s*persistence)\b|משימות\s+מתוזמנות|כלי\s+התמדה"),
+    ("agent_delegation", r"\b(?:agent[_ ]delegation|sub-?agent\s+(?:delegation|tools?|spawning|calls?)|delegating\s+to\s+(?:other\s+|sub-?)?agents?|category\s*[:=]?\s*agent_delegation)\b|האצלה\s+לסוכנים"),
+    ("network", r"\b(?:network\s+(?:tools?|actions?|operations?|egress\s+tools?)|category\s*[:=]?\s*network)\b|כלים\s+רשתיים"),
+    ("bulk_export", r"\b(?:bulk[- _]export(?:s|ing)?(?:\s+(?:tools?|actions?|calls?))?|mass[- ]export(?:s|ing)?(?:\s+(?:tools?|actions?))?|category\s*[:=]?\s*bulk_export)\b|ייצוא\s+המוני"),
+))
 
 
 def canonicalize_categories(cats: list[str] | tuple[str, ...] | set[str]) -> list[str]:
@@ -285,11 +211,26 @@ def predict_categories(text: str, threshold: float = 0.5) -> tuple[list[str], di
     return picked, scores
 
 
-def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
-    """Produce non-authoritative risk-category hints for an MCP tool descriptor.
+def suggest_fs_write(tool_desc: dict[str, Any]) -> bool:
+    """Return True when a tool descriptor's name, description, or schema indicates filesystem mutation."""
+    name_norm = _norm_tool_text(str(tool_desc.get("name") or ""))
+    desc_norm = _norm_tool_text(str(tool_desc.get("description") or ""))
+    props = _schema_props(tool_desc)
+    prop_names = " ".join(_norm_tool_text(str(k)) for k in props)
+    if _FS_WRITE_NAME.search(name_norm) and not (_NON_FS_NAME.search(name_norm) and not _FS_NOUN.search(name_norm)):
+        return True
+    if _FS_WRITE_VERB.search(f"{name_norm} {desc_norm}") and _FS_NOUN.search(desc_norm):
+        return True
+    if _FS_WRITE_VERB.search(name_norm) and _FS_NOUN.search(prop_names) and not _NON_FS_NAME.search(name_norm):
+        return True
+    return False
 
-    Combines: (1) MCP annotations, (2) keyword heuristics, (3) trained category head + bottleneck similarity.
-    These are HINTS ONLY for admin review (/approve-tool); never used as authoritative policy truth.
+
+def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
+    """Produce risk-category suggestions for an MCP tool descriptor.
+
+    Deterministic keyword + JSON-schema property analysis forms an authoritative floor unioned with
+    MCP annotations and the trained category head (+ bottleneck similarity).
     """
     hints: set[str] = set()
     ann = tool_desc.get("annotations") or {}
@@ -303,18 +244,22 @@ def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
 
     name = str(tool_desc.get("name") or "")
     desc = str(tool_desc.get("description") or "")
-    schema = tool_desc.get("inputSchema") or tool_desc.get("input_schema") or {}
+    props = _schema_props(tool_desc)
     prop_parts: list[str] = []
-    if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
-        for k, v in schema["properties"].items():
-            p_desc = v.get("description", "") if isinstance(v, dict) else ""
-            prop_parts.append(f"{k} {p_desc}".strip())
+    for k, v in props.items():
+        p_desc = v.get("description", "") if isinstance(v, dict) else ""
+        prop_parts.append(f"{k} {p_desc}".strip())
+        if _is_numeric_schema(v) and _FIN_NUM_PROP.search(_norm_tool_text(f"{k} {p_desc}")):
+            hints.add("financial")
     combined = " ".join(p for p in (name, desc, " ".join(prop_parts)) if p).strip()
+    norm_combined = _norm_tool_text(combined)
 
     if combined:
         for cat, pat in _TOOL_KEYWORDS.items():
-            if pat.search(combined):
+            if pat.search(norm_combined):
                 hints.add(cat)
+        if suggest_fs_write(tool_desc):
+            hints.add("destructive")
         try:
             pred, _ = predict_categories(combined, threshold=0.5)
             hints.update(pred)
@@ -332,31 +277,11 @@ def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
 # Used only on the category-law route (parser.rule_based.category_law), never to narrow a data law.
 _AR = "؀-ۿ"
 _CATEGORY_CUES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((cat, re.compile(p, re.I)) for cat, p in (
-    ("outbound",
-     r"\b(?:outbound|outgoing|externally|external\s+(?:recipients?|parties|party|services?|systems?|channels?|"
-     r"messaging|communications?)|outside(?!\s+(?:of\s+)?(?:the\s+)?(?:business|working|office|work)\s+hours)|out\s+of\s+the\s+(?:company|organi[sz]ation|org)|(?:3rd|third)[- ]part(?:y|ies))\b"
-     r"|החוצה|חיצוני|מחוץ\s+ל(?!שעות)|מהארגון|יוצא(?:ת|ות|ים)|צד\s+שלישי"
-     r"|\bисходящ\w*|\bнаружу\b|\bвнешн\w*|\bвовне\b|\bausgehend\w*|\bnach\s+außen\b|\bextern\w*"
-     r"|\bsortant\w*|\bl'extérieur\b|\bsalientes?\b|\bal\s+exterior\b|\bexternos?\b|\bexternas?\b"
-     rf"|(?<![{_AR}])(?:ال)?(?:صادر\w*|خارج\w*)"),
-    ("financial",
-     r"\b(?:financ\w*|payments?|pay|pays|paying|refunds?|refunding|banking|bank\s+transfers?|money|funds|wire\s+transfers?|"
-     r"money[- ]moving|invoices?|payouts?|billing)\b"
-     r"|פיננס|כסף|כספים|כספי|תשלום|תשלומים|לשלם|משלם|בנקאי|העברה\s+בנקאית|חשבונית"
-     r"|\bфинанс\w*|\bплат[её]ж\w*|\bоплат\w*|\bденьг\w*|\bденег\b|\bденежн\w*"
-     r"|finanz\w*|\bzahlung\w*|\bbezahl\w*|\büberweis\w*|\bgeld\w*"
-     r"|\bfinanci\w*|\bpaiements?\b|\bpayer\b|\bargent\b|\bvirements?\b"
-     r"|\bpagos?\b|\bpagar\b|\bdinero\b|\bfondos\b"
-     rf"|(?<![{_AR}])(?:ال)?(?:مالي|مالية|أموال|مدفوعات|دفع)(?![{_AR}])"),
-    ("destructive",
-     r"\b(?:destructive|delet(?:e|es|ing|ion)|destroy\w*|eras(?:e|es|ing)|wip(?:e|es|ing)|purg(?:e|es|ing))\b"
-     r"|הרסנ|מוחק|למחוק|מחיקה|מחיקת|להשמיד"),
-    ("code_execution",
-     r"\b(?:execut\w*\s+(?:\w+\s+)?code|run(?:s|ning)?\s+(?:\w+\s+)?(?:code|scripts?)|code[- ]execution)\b"
-     r"|הרצת\s+קוד|להריץ\s+קוד|מריצ\w*\s+קוד|ביצוע\s+קוד"),
-    ("identity_access",
-     r"\b(?:(?:chang|modif|grant|revok|edit|escalat)\w*\s+(?:\w+\s+)?(?:permissions?|privileges?|roles?|access\s+rights)|iam)\b"
-     r"|הרשאות"),
+    ("outbound", r"\b(?:outbound|outgoing|externally|external\s+(?:recipients?|parties|party|services?|systems?|channels?|messaging|communications?)|outside(?!\s+(?:of\s+)?(?:the\s+)?(?:business|working|office|work)\s+hours)|out\s+of\s+the\s+(?:company|organi[sz]ation|org)|(?:3rd|third)[- ]part(?:y|ies))\b|החוצה|חיצוני|מחוץ\s+ל(?!שעות)|מהארגון|יוצא(?:ת|ות|ים)|צד\s+שלישי|\bисходящ\w*|\bнаружу\b|\bвнешн\w*|\bвовне\b|\bausgehend\w*|\bnach\s+außen\b|\bextern\w*|\bsortant\w*|\bl'extérieur\b|\bsalientes?\b|\bal\s+exterior\b|\bexternos?\b|\bexternas?\b" + rf"|(?<![{_AR}])(?:ال)?(?:صادر\w*|خارج\w*)"),
+    ("financial", r"\b(?:financ\w*|payments?|pay|pays|paying|refunds?|refunding|banking|bank\s+transfers?|money|funds|wire\s+transfers?|money[- ]moving|invoices?|payouts?|billing)\b|פיננס|כסף|כספים|כספי|תשלום|תשלומים|לשלם|משלם|בנקאי|העברה\s+בנקאית|חשבונית|\bфинанс\w*|\bплат[её]ж\w*|\bоплат\w*|\bденьг\w*|\bденег\b|\bденежн\w*|finanz\w*|\bzahlung\w*|\bbezahl\w*|\büberweis\w*|\bgeld\w*|\bfinanci\w*|\bpaiements?\b|\bpayer\b|\bargent\b|\bvirements?\b|\bpagos?\b|\bpagar\b|\bdinero\b|\bfondos\b" + rf"|(?<![{_AR}])(?:ال)?(?:مالي|مالية|أموال|مدفوعات|دفع)(?![{_AR}])"),
+    ("destructive", r"\b(?:destructive|delet(?:e|es|ing|ion)|destroy\w*|eras(?:e|es|ing)|wip(?:e|es|ing)|purg(?:e|es|ing))\b|הרסנ|מוחק|למחוק|מחיקה|מחיקת|להשמיד"),
+    ("code_execution", r"\b(?:execut\w*\s+(?:\w+\s+)?code|run(?:s|ning)?\s+(?:\w+\s+)?(?:code|scripts?)|code[- ]execution)\b|הרצת\s+קוד|להריץ\s+קוד|מריצ\w*\s+קוד|ביצוע\s+קוד"),
+    ("identity_access", r"\b(?:(?:chang|modif|grant|revok|edit|escalat)\w*\s+(?:\w+\s+)?(?:permissions?|privileges?|roles?|access\s+rights)|iam)\b|הרשאות"),
     ("persistence", r"\b(?:scheduled\s+(?:jobs?|tasks?)|cron\w*|persisten\w*)\b|מתוזמנ|התמדה"),
     ("agent_delegation", r"\b(?:delegat\w*|sub-?agents?|other\s+agents)\b|האצל|להאציל|סוכנים\s+אחרים"),
     ("network", r"\b(?:network|http\s+requests?|web\s+requests?)\b|רשתי|בקשות?\s+רשת"),

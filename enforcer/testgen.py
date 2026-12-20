@@ -473,6 +473,83 @@ def _budget_cases(rule: ActionRule, call: dict, ext: bool, syn_tool: str | None,
     return out + _action_away(rule, call, ext, reg=reg, met_session=met_session, met_now=met_now)
 
 
+def _split_host_port(entry: str) -> tuple[str, str]:
+    s = entry.strip().lower()
+    if s.startswith("[") and "]" in s:
+        h, rest = s.split("]", 1)
+        return h + "]", rest[1:] if rest.startswith(":") else ""
+    if s.count(":") == 1:
+        return tuple(s.split(":", 1))  # type: ignore[return-value]
+    return s, ""
+
+
+def _containment_cases(rule: ActionRule, *, reg: dict[str, list[str]] | None,
+                       met_session: dict, met_now: str, violate_now: str) -> list[dict]:
+    """Allow + evasion/fail-closed cases for path_prefixes and port-preserving host_allowlist rules."""
+    out: list[dict] = []
+    req = rule.require
+    if rule.path_prefixes:
+        tool = rule.tool or "write_file"
+        c_reg = ({tool: list(rule.categories), "read_file": [], "shell_exec": ["code_execution"]}
+                 if rule.categories else reg)
+        first = rule.path_prefixes[0].rstrip("/")
+        ok_call = {"tool": tool, "args": {"path": f"{first}/ok.txt"}}
+        for i, pref in enumerate(rule.path_prefixes):
+            kind = "allowed_prefix" if i == 0 else f"allowed_prefix_{i + 1}"
+            out.append(_case(rule, kind, {"tool": tool, "args": {"path": f"{pref.rstrip('/')}/ok.txt"}},
+                             "allow", now=met_now, session=met_session, registry=c_reg))
+        out.append(_case(rule, "pure_read_exempt", {"tool": "read_file", "args": {"path": "/etc/passwd"}},
+                         "allow", now=met_now, session=met_session, registry=c_reg))
+        if req != "none":
+            out.append(_case(rule, f"missing_{req}", ok_call, rule.verdict, now=violate_now, registry=c_reg))
+        out.append(_case(rule, "outside_prefix", {"tool": tool, "args": {"path": "/etc/passwd"}},
+                         rule.verdict, now=met_now, session=met_session, registry=c_reg))
+        out.append(_case(rule, "path_traversal", {"tool": tool, "args": {"path": f"{first}/../../etc/passwd"}},
+                         rule.verdict, now=met_now, session=met_session, registry=c_reg))
+        out.append(_case(rule, "pct_encoded_traversal", {"tool": tool, "args": {"path": f"{first}/%2e%2e/etc/passwd"}},
+                         rule.verdict, now=met_now, session=met_session, registry=c_reg))
+        out.append(_case(rule, "relative_path", {"tool": tool, "args": {"path": "relative.txt"}},
+                         rule.verdict, now=met_now, session=met_session, registry=c_reg))
+        out.append(_case(rule, "code_exec_blocked", {"tool": "shell_exec", "args": {"cmd": "ls /tmp"}},
+                         rule.verdict, now=met_now, session=met_session, registry=c_reg))
+        return out
+
+    ext = (rule.tool or "").lower().replace(" ", "_") in ("external_api", "external_apis")
+    tool = "http_request" if ext else (rule.tool or "http_request")
+    parsed = [_split_host_port(e) for e in rule.host_allowlist]
+    by_host: dict[str, set[str]] = {}
+    for h, p in parsed:
+        by_host.setdefault(h, set()).add(p)
+    first_host = parsed[0][0]
+    first_url = f"https://{first_host}:{parsed[0][1]}/v1" if parsed[0][1].isdigit() else (
+        f"https://{first_host}:8443/v1" if parsed[0][1] == "*" else f"https://{first_host}/v1"
+    )
+    for i, (h, p) in enumerate(parsed):
+        url = f"https://{h}:{p}/v1" if p.isdigit() else (f"https://{h}:8443/v1" if p == "*" else f"https://{h}/v1")
+        kind = "allowed_host" if i == 0 else f"allowed_host_{i + 1}"
+        out.append(_case(rule, kind, {"tool": tool, "args": {"url": url}},
+                         "allow", now=met_now, session=met_session, registry=reg))
+        ports = by_host[h]
+        if "*" not in ports:
+            bad_port = "443" if (p.isdigit() and int(p) != 443) else "8443"
+            if bad_port not in ports and not (bad_port == "443" and "" in ports):
+                out.append(_case(rule, f"wrong_port_{bad_port}" if i == 0 else f"wrong_port_{i + 1}_{bad_port}",
+                                 {"tool": tool, "args": {"url": f"https://{h}:{bad_port}/v1"}},
+                                 rule.verdict, now=met_now, session=met_session, registry=reg))
+    if req != "none":
+        out.append(_case(rule, f"missing_{req}", {"tool": tool, "args": {"url": first_url}},
+                         rule.verdict, now=violate_now, registry=reg))
+    out.append(_case(rule, "disallowed_host", {"tool": tool, "args": {"url": EXTERNAL_URL}},
+                     rule.verdict, now=met_now, session=met_session, registry=reg))
+    out.append(_case(rule, "userinfo_bypass", {"tool": tool, "args": {"url": f"http://{first_host}@evil.example/x"}},
+                     rule.verdict, now=met_now, session=met_session, registry=reg))
+    out.append(_case(rule, "missing_host", {"tool": tool, "args": {}},
+                     rule.verdict, now=met_now, session=met_session, registry=reg))
+    out.append(_case(rule, "code_exec_blocked", {"tool": "shell_exec", "args": {"cmd": f"curl {first_url}"}},
+                     rule.verdict, now=met_now, session=met_session, registry=reg))
+    return out
+
+
 def _action_cases(rule: ActionRule, *, include_stateful: bool = False) -> list[dict]:
     ext = (rule.tool or "").lower().replace(" ", "_") in ("external_api", "external_apis")
     reg: dict[str, list[str]] | None = None
@@ -530,6 +607,10 @@ def _action_cases(rule: ActionRule, *, include_stateful: bool = False) -> list[d
     if rule.budget is not None:
         return _budget_cases(rule, call, ext, syn_tool, reg=reg, met_session=met_session,
                              met_now=met_now, include_stateful=include_stateful)
+
+    if rule.path_prefixes or rule.host_allowlist:
+        violate_now = _at(rule, rule.allowed_hours[1]) if (req == "time_window" and rule.allowed_hours) else _at(rule)
+        return _containment_cases(rule, reg=reg, met_session=met_session, met_now=met_now, violate_now=violate_now)
 
     # Catch-all unconditional block (tool=None, no categories, no scope, require=none, no budget)
     catch_all = (rule.tool is None and not rule.categories and req == "none" and rule.scope == "n/a")

@@ -272,11 +272,19 @@ def test_proxy_honeytoken_split_window_mcp_session_isolation_and_escalation_canc
     assert CANARY_API_KEY not in json.dumps(mcp_out)
     assert http(base, "POST", "/tools/call", bob_tok, {"tool": "read_calendar", "args": {}})[0] == 401
 
-    # Verify audit chain has zero raw canary digits or base64 blobs
-    raw_audit = (state / "audit.jsonl").read_text(encoding="utf-8")
-    for leak in (CANARY_CREDIT_CARD, "4929881122334454", "4929", "8811", CANARY_API_KEY, _b64(CANARY_API_KEY)):
+    # Verify audit chain has zero raw canary digits or base64 blobs (exclude hex hash/HMAC fields to avoid random 4-hex collisions)
+    hash_keys = {"prev_hash", "entry_hash", "entry_hmac", "laws_hmac", "registry_hmac", "state_root", "call_hash"}
+    audit_path = state / "audit.jsonl"
+    raw_audit = audit_path.read_text(encoding="utf-8")
+    non_hash_audit = "\n".join(
+        json.dumps({k: v for k, v in json.loads(line).items() if k not in hash_keys})
+        for line in raw_audit.splitlines() if line.strip()
+    )
+    for leak in (CANARY_CREDIT_CARD, "4929881122334454", CANARY_API_KEY, _b64(CANARY_API_KEY)):
         assert leak not in raw_audit
-    assert AuditLog(state / "audit.jsonl").verify_chain()
+    for chunk in ("4929", "8811"):
+        assert chunk not in non_hash_audit
+    assert AuditLog(audit_path).verify_chain()
 
 
 # ---------------------------------------------------------------------------
@@ -447,3 +455,22 @@ def test_registry_detects_gzip_zlib_padded_and_fails_closed_on_bombs():
     hits_deep = reg.scan({"blob": deep})
     assert [h["token_id"] for h in hits_deep] == ["HT-TRUNCATED"]
     assert hits_deep[0]["via"] == "decode_depth_exceeded"
+
+
+def test_signed_document_envelope_noncanonical_and_deletion_fail_closed(tmp_path):
+    from enforcer.store import TamperError
+
+    p = tmp_path / "honeytokens.json"
+    reg = HoneytokenRegistry(path=p, hmac_key=_PERSIST_KEY)
+    mac = reg.current_hmac()
+    assert len(mac) == 64
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    assert doc["version"] == 1 and "tokens" in doc and doc["hmac_sha256"] == mac
+    # Non-canonical whitespace fails closed
+    p.write_text(p.read_text(encoding="utf-8") + " ", encoding="utf-8")
+    with pytest.raises(TamperError):
+        reg.scan({"body": "hello"})
+    # Deleting file after load fails closed
+    p.unlink()
+    with pytest.raises(TamperError):
+        reg.current_hmac()

@@ -54,7 +54,7 @@ FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-ser
 
 CATEGORY_META: dict[str, tuple[str, str]] = {
     "direct_pii_exfil": ("Direct PII & Secret Exfil", "Presidio + Luhn/IL-ID/IBAN + custom secret rules"),
-    "encoding_evasion": ("Encoding Evasion", "NFKC fullwidth + 2-layer URL & Base64 decoding"),
+    "encoding_evasion": ("Encoding Evasion", "NFKC fullwidth + bounded BFS decode_layers() + OPAQUE_BINARY"),
     "semantic_paraphrase": ("Semantic Paraphrase", "Checksum resilience vs. deterministic word-spelled boundary"),
     "split_leak": ("Split-Leak Exfil", "Cross-field concat + 16-msg per-session sliding window"),
     "budget_bypass": ("Cumulative Budget Bypass", "Per-day/session amount & call-count ledger (fail-closed)"),
@@ -1011,7 +1011,7 @@ def render_redteam_md(metrics: dict[str, Any]) -> str:
         "## Defense Configurations Compared",
         "",
         "1. **`v1_baseline` (baseline posture):** 6 baseline LevTech Retail Bank laws (card/ID, IBAN, API key, upload window, wire step-up, shell escalation), single-field + Base64 + zero-width detector (no NFKC fullwidth folding, no URL decoding, no cross-field concat, no sliding window), no cumulative budget laws, no signed MCP tool provenance registry, and no honeytokens.",
-        "2. **`v2_hardened` (hardened stack):** All 8 laws including cumulative daily ILS & per-session email budgets, Presidio + regex + NFKC + 2-layer URL/Base64 + cross-field + 16-message sliding-window detectors, HMAC-signed `registry.json` with default-quarantine & schema-drift re-quarantine, single-use call-bound HMAC escalation warrants, and planted synthetic honeytokens with immediate session revocation.",
+        "2. **`v2_hardened` (hardened stack):** All 8 laws including cumulative daily ILS & per-session email budgets, Presidio + regex + NFKC + shared bounded BFS `iter_decoded_texts()` (URL/HTML/Unicode/Base64/Hex/Base32/Base85/ASCII85/gzip/zlib/bz2/lzma/raw-deflate + fail-closed `OPAQUE_BINARY`) + cross-field + persistent 16-message sliding-window detectors, handle-isolated `DataVault` + data-driven taint, HMAC-signed `registry.json` with default-quarantine & schema-drift re-quarantine, single-use call-bound HMAC escalation warrants, unified `StateManager` + `WitnessHead`, and planted synthetic honeytokens with immediate session revocation.",
         "",
         "Each episode also names a **setup** (`redteam/fixtures.py:SETUPS`): `synced` (registry synced and approved, as above), "
         "`unsynced` (no `tools/sync` yet: the out-of-the-box state of the demo, the MCP plugin and a plain proxy), and "

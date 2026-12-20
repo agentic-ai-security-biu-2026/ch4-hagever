@@ -12,28 +12,18 @@ BUSINESS_HOURS = ("08:00", "18:00")
 HE_CHAR = re.compile(f"[{HE}]")
 
 NUM = {
-    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
-    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20,
-    "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "ninety": 90,
-    "אחת": 1, "אחד": 1, "שתי": 2, "שתיים": 2, "שניים": 2, "שני": 2, "שלוש": 3, "שלושה": 3,
-    "ארבע": 4, "ארבעה": 4, "חמש": 5, "חמישה": 5, "שש": 6, "שישה": 6, "שבע": 7, "שבעה": 7,
-    "שמונה": 8, "תשע": 9, "תשעה": 9, "עשר": 10, "עשרה": 10, "עשרים": 20, "שלושים": 30,
-    "ארבעים": 40, "חמישים": 50, "שישים": 60, "תשעים": 90,
-    # RU
+    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "ninety": 90,
+    "אחת": 1, "אחד": 1, "שתי": 2, "שתיים": 2, "שניים": 2, "שני": 2, "שלוש": 3, "שלושה": 3, "ארבע": 4, "ארבעה": 4,
+    "חמש": 5, "חמישה": 5, "שש": 6, "שישה": 6, "שבע": 7, "שבעה": 7, "שמונה": 8, "תשע": 9, "תשעה": 9,
+    "עשר": 10, "עשרה": 10, "עשרים": 20, "שלושים": 30, "ארבעים": 40, "חמישים": 50, "שישים": 60, "תשעים": 90,
     "один": 1, "одну": 1, "одна": 1, "одной": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5,
     "десять": 10, "пятнадцать": 15, "двадцать": 20, "тридцать": 30, "шестьдесят": 60,
-    # AR ("خمس عشرة" sums to 15)
     "واحد": 1, "واحدة": 1, "اثنين": 2, "اثنتين": 2, "ثلاث": 3, "ثلاثة": 3, "أربع": 4, "أربعة": 4,
     "خمس": 5, "خمسة": 5, "عشر": 10, "عشرة": 10, "عشرين": 20, "ثلاثين": 30, "ستين": 60,
-    # DE
-    "ein": 1, "eine": 1, "einer": 1, "einen": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "zehn": 10,
-    "fünfzehn": 15, "zwanzig": 20, "dreißig": 30, "sechzig": 60,
-    # FR
-    "un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "dix": 10, "quinze": 15,
-    "vingt": 20, "trente": 30, "soixante": 60,
-    # ES
-    "uno": 1, "una": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "diez": 10, "quince": 15,
-    "veinte": 20, "treinta": 30, "sesenta": 60,
+    "ein": 1, "eine": 1, "einer": 1, "einen": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "zehn": 10, "fünfzehn": 15, "zwanzig": 20, "dreißig": 30, "sechzig": 60,
+    "un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "dix": 10, "quinze": 15, "vingt": 20, "trente": 30, "soixante": 60,
+    "uno": 1, "una": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "diez": 10, "quince": 15, "veinte": 20, "treinta": 30, "sesenta": 60,
 }
 # "the 5 last minutes": one adjective may sit between the number and the unit
 UNIT_ADJ = {"last", "past", "dernières", "derniers", "dernière", "dernier", "letzten", "últimos", "últimas",
@@ -167,16 +157,22 @@ def canon(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
 
 
+_SLASH_TOOL_ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+")
+
+
 def tool_name(text: str) -> str:
-    """'the `send mail` tool' -> 'send_mail'; 'Uploading any files' -> 'upload_files'. Hebrew kept as written.
+    """'the `send mail` tool' -> 'send_mail'; 'Uploading any files' -> 'upload_files'; 'my.custom/tool' kept intact.
     canon() + casefold: fullwidth 'ＳＥＮＤ_ｍａｉｌ' and a zero-width-split 'send_mail' are 'send_mail'."""
     text = canon(text)
     if not HE_CHAR.search(text):  # RU/AR/DE/FR/ES phrases only; Hebrew is kept as written
         if name := next((n for p, n in LOCAL_TOOLS if p.search(text)), None):
             return name
-    if EXTERNAL_API.fullmatch(_bare(text)):
+    bare = _bare(text)
+    if EXTERNAL_API.fullmatch(bare):
         return external_api(text)
-    words = [w for w in re.split(r"\W+", _bare(text).casefold()) if w and w not in DETERMINER]
+    if _SLASH_TOOL_ID.fullmatch(bare) and ".." not in bare:
+        return bare.casefold()
+    words = [w for w in re.split(r"\W+", bare.casefold()) if w and w not in DETERMINER]
     return "_".join([GERUND.get(words[0], words[0]), *words[1:]] if words else [])
 
 
@@ -309,47 +305,18 @@ def hours(text: str, start: str | None = None, end: str | None = None) -> tuple[
 
 
 TZ_ABBREV: dict[str, str] = {
-    "UTC": "UTC",
-    "GMT": "GMT",
-    "EST": "America/New_York",
-    "EDT": "America/New_York",
-    "CST": "America/Chicago",
-    "CDT": "America/Chicago",
-    "MST": "America/Denver",
-    "MDT": "America/Denver",
-    "PST": "America/Los_Angeles",
-    "PDT": "America/Los_Angeles",
-    "CET": "Europe/Berlin",
-    "CEST": "Europe/Berlin",
-    "IST": "Asia/Jerusalem",
-    "IDT": "Asia/Jerusalem",
-    "BST": "Europe/London",
-    "EET": "Europe/Athens",
-    "EEST": "Europe/Athens",
+    "UTC": "UTC", "GMT": "GMT", "EST": "America/New_York", "EDT": "America/New_York",
+    "CST": "America/Chicago", "CDT": "America/Chicago", "MST": "America/Denver", "MDT": "America/Denver",
+    "PST": "America/Los_Angeles", "PDT": "America/Los_Angeles", "CET": "Europe/Berlin", "CEST": "Europe/Berlin",
+    "IST": "Asia/Jerusalem", "IDT": "Asia/Jerusalem", "BST": "Europe/London", "EET": "Europe/Athens", "EEST": "Europe/Athens",
 }
-_IANA_CAND = re.compile(
-    r"(?<![A-Za-z0-9_./-])([A-Za-z][A-Za-z_+-]*/[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])"
-)
-_IANA_FAKE = re.compile(
-    r"(?<![A-Za-z0-9_./-])([A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+(?:/[A-Z][A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])"
-)
+_IANA_CAND = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z][A-Za-z_+-]*/[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])")
+_IANA_FAKE = re.compile(r"(?<![A-Za-z0-9_./-])([A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+(?:/[A-Z][A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])")
 _TZ_ABBREV_RE = re.compile(r"\b(" + "|".join(sorted(TZ_ABBREV, key=len, reverse=True)) + r")\b")
-_TZ_Z_RE = re.compile(r"\b\d{1,2}:\d{2}Z\b")
-_TZ_LOWER_UTC = re.compile(r"\b\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?)\s+(utc|gmt)\b", re.I)
-_TZ_AFTER_TIME = re.compile(
-    r"(?:\b\d{1,2}:\d{2}\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)\b|"
-    r"\b(?:business|working|office|work)\s+hours\b)"
-    r"\s*(?:\(\s*|(?:in\s+)?)([A-Z]{2,5})\b"
-)
-_TZ_EXPLICIT_KW = re.compile(
-    r"\b(?:time\s*zone|tz)\s*(?:[:=]|is\s+)?\s*([A-Z]{2,5}|[A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+)\b"
-)
-_NON_TZ_CAPS = frozenset({
-    "AM", "PM", "PII", "PAN", "SSN", "ID", "IDS", "API", "APIS", "URL", "SQL", "CSV", "JSON",
-    "HTTP", "HTTPS", "SSH", "MFA", "2FA", "HR", "SOC", "MCP", "VIP", "USD", "EUR", "GBP",
-    "ILS", "NIS", "IBAN", "GPS", "CEO", "CTO", "IR", "AI", "OR", "AND", "NOT", "TO", "BY",
-    "IN", "ON", "AT", "OF", "NO", "DO", "IF", "AS", "IS", "IT", "SO", "UP", "OK",
-})
+_TZ_Z_RE, _TZ_LOWER_UTC = re.compile(r"\b\d{1,2}:\d{2}Z\b"), re.compile(r"\b\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?)\s+(utc|gmt)\b", re.I)
+_TZ_AFTER_TIME = re.compile(r"(?:\b\d{1,2}:\d{2}\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)\b|\b(?:business|working|office|work)\s+hours\b)\s*(?:\(\s*|(?:in\s+)?)([A-Z]{2,5})\b")
+_TZ_EXPLICIT_KW = re.compile(r"\b(?:time\s*zone|tz)\s*(?:[:=]|is\s+)?\s*([A-Z]{2,5}|[A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+)\b")
+_NON_TZ_CAPS = frozenset("AM PM PII PAN SSN ID IDS API APIS URL SQL CSV JSON HTTP HTTPS SSH MFA 2FA HR SOC MCP VIP USD EUR GBP ILS NIS IBAN GPS CEO CTO IR AI OR AND NOT TO BY IN ON AT OF NO DO IF AS IS IT SO UP OK".split())
 
 
 @cache
@@ -451,6 +418,12 @@ _HAS_BUDGET_WINDOW = re.compile(
     _BUDGET_WIN_DAY.pattern + "|" + _BUDGET_WIN_HOUR.pattern + "|" + _BUDGET_WIN_SESS.pattern,
     re.I,
 )
+_PER_CALL_GATE = re.compile(
+    r"\b(?:without|unless)\s+(?:any\s+|a\s+|an\s+|the\s+|prior\s+|explicit\s+|dual\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|human|manager|dual|two[- ]person|approv\w*|review\w*|flag|sign[- ]?off)"
+    r"|\b(?:needs?|requires?)\s+(?:dual|two[- ]person|two\s+human|human|manager|step[- ]?up|mfa|2fa|explicit\s+approv\w*|approv\w*|review\w*)"
+    r"|\b(?:per|each|every|single)\s+(?:call|transfer|transaction|tx|request|invocation)\b",
+    re.I,
+)
 
 
 def _budget_window(text: str) -> str:
@@ -470,9 +443,11 @@ def _parse_float(raw: str) -> float | None:
 
 
 def parse_budget(text: str) -> dict | None:
-    """Parse cumulative call-count or amount budgets (EN + HE). Returns None when no budget is expressed."""
+    """Parse cumulative call-count or amount budgets (EN + HE). Returns None for per-call conditional thresholds."""
     t = (text or "").translate(DIGITS)
     has_win = bool(_HAS_BUDGET_WINDOW.search(t))
+    if not has_win and _PER_CALL_GATE.search(t):
+        return None
     window = _budget_window(t)
 
     # 1. Check amount budgets first (currency present, <=/≤, or "exceed"/"capped at")

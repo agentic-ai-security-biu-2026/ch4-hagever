@@ -297,10 +297,11 @@ def mcp_servers_config() -> dict:
     url = os.environ.get("ENFORCER_URL") or dotenv.get("ENFORCER_URL") or f"http://127.0.0.1:{port}"
     token = os.environ.get("AGENT_TOKEN") or dotenv.get("AGENT_TOKEN") or "agent-dev"
     env_cfg = {"PYTHONPATH": str(root), "ENFORCER_URL": url, "AGENT_TOKEN": token}
-    for key in ("UPSTREAM_MCP_CMD", "UPSTREAM_MCP_URL"):
-        val = os.environ.get(key) or dotenv.get(key)
-        if val:
-            env_cfg[key] = val
+    if not (os.environ.get("ENFORCER_URL") or dotenv.get("ENFORCER_URL")):
+        for key in ("UPSTREAM_MCP_CMD", "UPSTREAM_MCP_URL"):
+            val = os.environ.get(key) or dotenv.get(key)
+            if val:
+                env_cfg[key] = val
     return {"mcpServers": {"policy-compiler": {
         "command": sys.executable,
         "args": ["-m", "enforcer.mcp_plugin"],

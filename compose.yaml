@@ -34,10 +34,12 @@ services:
       - "127.0.0.1:${ENFORCER_PORT:-8095}:8095"
     volumes:
       - enforcer-state:/var/lib/enforcer
+      - enforcer-witness:/var/lib/enforcer-witness
     environment:
       ENFORCER_HOST: "0.0.0.0"
       ENFORCER_PORT: "8095"
       ENFORCER_STATE_DIR: /var/lib/enforcer
+      ENFORCER_WITNESS_PATH: /var/lib/enforcer-witness/head.json
       # Dev defaults for clean-clone evaluation; override via .env or environment in production.
       # Explicit opt-in for local compose (published strictly on 127.0.0.1:8095); direct
       # non-loopback 0.0.0.0 runs refuse dev default tokens unless explicitly opted in.
@@ -74,3 +76,4 @@ networks:
 
 volumes:
   enforcer-state:
+  enforcer-witness:

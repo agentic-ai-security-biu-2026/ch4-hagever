@@ -13,7 +13,7 @@ from functools import cache
 import numpy as np
 
 from parser import lang_packs, normalize as N, rule_based
-from parser.assemble import assemble
+from parser.assemble import _shell_meta_reject, assemble, audit_semantic_conservation, has_shell_metachar_identifier
 from parser.lang_router import (
     SUPPORTED_DISPLAY,
     SUPPORTED_PACKS,
@@ -22,7 +22,7 @@ from parser.lang_router import (
     route_adapter,
 )
 from parser.labels import APPLIES, HEADS, IGNORE_INDEX, MULTI_LABEL, bio_spans
-from parser.schema import MAX_TEXT, ParseResult, Reject
+from parser.schema import MAX_TEXT, ActionRule, Budget, ParseResult, Reject
 
 _DEFAULT_MODEL_DIR = "checkpoints/best"
 MODEL_DIR = os.environ.get("PARSER_MODEL", _DEFAULT_MODEL_DIR)
@@ -169,66 +169,80 @@ def predict_spans(text: str) -> list[dict]:
         return []
 
 
+def _rej(text: str, msg: str, reason: str = "out_of_scope", low: bool = True) -> ParseResult:
+    return ParseResult(rejected=Reject(reason=reason, nl=(text.strip() or "<empty>")[:MAX_TEXT]),
+                       low_confidence=low, readback=msg)
+
+
 def _too_long(text: str, err: TooLong) -> ParseResult:
-    """A loosening veto still wins; otherwise fail closed and ask for shorter rules."""
-    veto = rule_based.parse(text)
-    if veto.rejected and veto.rejected.reason == "loosening":
-        return veto
     max_len, n = err.args
-    return ParseResult(rejected=Reject(reason="out_of_scope", nl=text.strip()[:MAX_TEXT]), low_confidence=True,
-                       readback=f"Rejected: input exceeds the {max_len}-token limit ({n} tokens); "
-                                "split into shorter rules.")
+    return _rej(text, f"Rejected: input exceeds the {max_len}-token limit ({n} tokens); split into shorter rules.")
 
 
 def _strict_langs_enabled() -> bool:
     return os.environ.get("PARSER_STRICT_LANGS", "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _unsupported_reject(text: str, lang_name: str) -> ParseResult:
-    nl = (text.strip() or "<empty>")[:MAX_TEXT]
-    return ParseResult(
-        rejected=Reject(reason="out_of_scope", nl=nl),
-        low_confidence=True,
-        readback=f"Rejected: unsupported language ({lang_name}); supported languages are {SUPPORTED_DISPLAY}.",
-    )
+def _reconcile_model_result(text: str, res: ParseResult) -> ParseResult:
+    """Single-pass enricher: reconcile ONNX output with deterministic extractors without dropping PII."""
+    det_ents = rule_based.detect_entities(text)
+    path_prefixes = rule_based.extract_path_prefixes(text)
+    host_spec = rule_based.extract_host_allowlist(text)
+    budget, cat_law = N.parse_budget(text), rule_based.category_law(text)
 
-
-def _strict_pack_reject(text: str, lang_code: str) -> ParseResult:
-    nl = (text.strip() or "<empty>")[:MAX_TEXT]
-    return ParseResult(
-        rejected=Reject(reason="out_of_scope", nl=nl),
-        low_confidence=True,
-        readback=(f"Rejected: language pack '{lang_code}' is not enabled; "
-                  f"enable the '{lang_code}' pack to compile {lang_code.upper()} laws."),
-    )
+    if path_prefixes or host_spec is not None:
+        if det_ents and res.rules and any(r.type == "data" for r in res.rules):
+            covered = {e for r in res.rules if r.type == "data" for e in r.entities}
+            if all(e in covered for e in det_ents):
+                rules = list(res.rules)
+                if path_prefixes and not any(r.type == "action" and r.path_prefixes for r in rules):
+                    rules.append(ActionRule(nl=text.strip(), lang=N.lang(text), tool="write_file", verdict=rules[0].verdict, path_prefixes=path_prefixes))
+                if host_spec and host_spec[0] and not any(r.type == "action" and r.host_allowlist for r in rules):
+                    rules.append(ActionRule(nl=text.strip(), lang=N.lang(text), tool="external_apis", verdict=rules[0].verdict, host_allowlist=host_spec[0]))
+                return audit_semantic_conservation(text, res.model_copy(update={"rules": rules}))
+        return rb if (rb := rule_based.parse(text)).rules else audit_semantic_conservation(text, res)
+    if budget is not None:
+        if res.rules and all(r.type == "action" for r in res.rules) and not rule_based.pseudo_tool(text, res):
+            b = Budget(**budget)
+            return audit_semantic_conservation(text, res.model_copy(update={"rules": [r.model_copy(update={"budget": b}) if r.budget is None else r for r in res.rules]}))
+        return rb if (rb := rule_based.parse(text)).rules else audit_semantic_conservation(text, res)
+    if cat_law and not det_ents and (rb := rule_based.parse(text)).rules:
+        return rb
+    if res.rejected and res.rejected.reason == "out_of_scope" and (
+        rule_based.is_review_before_enable_law(text) or rule_based.has_slash_tool(text)
+        or (det_ents and bool(rule_based.TIGHTEN.search(text)))
+    ):
+        return rb if (rb := rule_based.parse(text)).rules else res
+    return audit_semantic_conservation(text, res)
 
 
 def parse(text: str) -> ParseResult:
     text = rule_based.sanitize(text or "")  # strip zero-width/BiDi controls and fold mixed-script homoglyphs
+    if veto := rule_based.loosening_veto(text):
+        return veto
+    if has_shell_metachar_identifier(text):
+        return _shell_meta_reject(text)
     if unsup := detect_unsupported_lang(text):
-        if veto := rule_based.loosening_veto(text):
-            return veto
-        return _unsupported_reject(text, unsup)
+        if unsup == "unsupported Latin" and (loaded := _model()) is not None and text.strip() and len(text) <= MAX_TEXT:
+            try:
+                cand = assemble(text, *_predict(text, *loaded))
+                if cand.rejected and cand.rejected.reason == "nonsense" and _min_conf(cand) >= HYBRID_THRESHOLD:
+                    return cand
+            except TooLong:
+                pass
+        return _rej(text, f"Rejected: unsupported language ({unsup}); supported languages are {SUPPORTED_DISPLAY}.")
     if _strict_langs_enabled():
         lang = detect_lang(text)
         if lang in SUPPORTED_PACKS:
-            if veto := rule_based.loosening_veto(text):
-                return veto
             pm, enabled = _packs()
             if lang not in enabled or pm.get_adapter(lang) is None:
-                return _strict_pack_reject(text, lang)
+                return _rej(text, f"Rejected: language pack '{lang}' is not enabled; "
+                                  f"enable the '{lang}' pack to compile {lang.upper()} laws.")
     if rej := rule_based.unsupported_pii_reject(text):
         return rej
     clauses = rule_based.split_clauses(text)
     if len(clauses) > 1:
-        if veto := rule_based.loosening_veto(text):
-            return veto
         return rule_based.merge_clause_results(text, [parse(c) for c in clauses])
-    if (N.parse_budget(text) is not None or rule_based.category_law(text)
-            or rule_based.has_arg_constraint(text)):  # deterministic routes
-        if veto := rule_based.loosening_veto(text):
-            return veto
-        return rule_based.parse(text)
     loaded = _model()
     if loaded is None:
         return rule_based.parse(text)
@@ -238,14 +252,8 @@ def parse(text: str) -> ParseResult:
         res = assemble(text, *_predict(text, *loaded))
     except TooLong as err:
         return _too_long(text, err)
-    veto = rule_based.parse(text) if res.rules else None  # defense in depth: laws may only tighten
-    if veto and veto.rejected and veto.rejected.reason == "loosening":
-        return veto
-    if res.rejected and res.rejected.reason == "out_of_scope" and rule_based.is_review_before_enable_law(text):
-        rb = rule_based.parse(text)
-        if rb.rules and not rb.rejected:
-            return rb
-    if rule_based.pseudo_tool(text, res):  # never a guessed tool name or a "tools" data rule
+    res = _reconcile_model_result(text, res)
+    if res.confidence and rule_based.pseudo_tool(text, res):  # never a guessed tool name or a "tools" data rule
         if rule_based.category_law(text, force=True):
             return rule_based.parse(text, force_categories=True)
         return ParseResult(rejected=Reject(reason="out_of_scope", nl=text.strip()[:MAX_TEXT]), low_confidence=True,
@@ -262,7 +270,7 @@ def _min_conf(res: ParseResult) -> float:
 
 
 def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseResult, str]:
-    """ONNX parse with confidence-gated fallback to rule_based (0/60 false-accepts on gold)."""
+    """Unified ONNX parse with deterministic enrichment, conservation gate, and confidence-gated fallback."""
     text = rule_based.sanitize(text or "")
     clauses = rule_based.split_clauses(text)
     if len(clauses) > 1:
@@ -270,23 +278,28 @@ def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseR
             return veto, "hybrid → deterministic guard (loosening)"
         return rule_based.merge_clause_results(text, [parse_hybrid(c, threshold)[0] for c in clauses]), f"hybrid → compound ({len(clauses)} clauses)"
     res = parse(text)
-    if res.rejected and res.low_confidence and "unsupported language" in res.readback:
-        return res, "hybrid → unsupported_lang"
-    if res.rejected and res.low_confidence and "language pack" in res.readback:
-        return res, "hybrid → strict_lang_refusal"
-    if (res.rejected and res.low_confidence
-            and res.readback.startswith("Rejected: input exceeds the ")
-            and "-token limit" in res.readback):
-        return res, "hybrid → onnx (too_long)"
+    if res.rejected and res.low_confidence:
+        if "shell metacharacters" in res.readback:
+            return res, "hybrid → conservation gate (shell metacharacters)"
+        if "unsupported language" in res.readback:
+            return res, "hybrid → unsupported_lang"
+        if "language pack" in res.readback:
+            return res, "hybrid → strict_lang_refusal"
+        if res.readback.startswith("Rejected: input exceeds the ") and "-token limit" in res.readback:
+            return res, "hybrid → onnx (too_long)"
     if rule_based.unsupported_pii_reject(text):
         return res, "hybrid → deterministic guard (out_of_scope)"
-    if (N.parse_budget(text) is not None or rule_based.has_arg_constraint(text)
-            or rule_based.category_law(text, force=bool(res.rules and all(r.categories for r in res.rules)))):
-        return res, "hybrid → rule_based (budget, category, or arg constraint)"
     if _model() is None:
         return res, "rule_based (fallback)"
     if res.rules and not res.confidence and rule_based.is_review_before_enable_law(text):
         return res, "hybrid → rule_based (review_before_enable)"
+    if (N.parse_budget(text) is not None or rule_based.has_arg_constraint(text)
+            or (rule_based.category_law(text, force=bool(res.rules and all(r.categories for r in res.rules)))
+                and not rule_based.detect_entities(text))):
+        if res.rules and not res.confidence:
+            return res, "hybrid → unified (budget, category, or arg constraint)"
+    if res.rules and not res.confidence and rule_based.has_slash_tool(text):
+        return res, "hybrid → rule_based (slash tool id)"
     min_conf = _min_conf(res)
     lang = detect_lang(text)
     if lang in SUPPORTED_PACKS:  # rule_based knows EN/HE only: keep the model, hold doubt for a human

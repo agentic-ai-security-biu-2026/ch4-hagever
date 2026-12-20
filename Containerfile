@@ -23,8 +23,8 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt \
 # Non-root user (UID/GID 10001) with writable state directory only; /app remains root-owned (read-only).
 RUN groupadd --gid 10001 appuser \
     && useradd --uid 10001 --gid 10001 --create-home appuser \
-    && mkdir -p /var/lib/enforcer /app/checkpoints/core /app/checkpoints/packs \
-    && chown -R 10001:10001 /var/lib/enforcer
+    && mkdir -p /var/lib/enforcer /var/lib/enforcer-witness /app/checkpoints/core /app/checkpoints/packs \
+    && chown -R 10001:10001 /var/lib/enforcer /var/lib/enforcer-witness
 
 COPY parser/ /app/parser/
 COPY enforcer/ /app/enforcer/
