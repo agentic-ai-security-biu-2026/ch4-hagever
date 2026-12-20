@@ -10,7 +10,7 @@
 
 - **100.0% 7-language verdict accuracy and directional invariance (`64.3% → 100.0%` / `28.6% → 100.0%`):** Across all 7 languages (`en, he, ru, ar, de, fr, es`), independent CheckList minimal pairs (`data/gold_multilingual/verdict_pairs.jsonl`, `n=42` pairs / `84` items) increased from **54/84 (64.3%)** verdict accuracy and **12/42 (28.6%)** full directional invariance BEFORE to **84/84 (100.0%, +35.7 pts)** verdict accuracy and **42/42 (100.0%, +71.4 pts)** full directional invariance AFTER on **both** `parse_hybrid()` and raw `infer.parse()` (`tests/test_parser_infer.py`: **42/42 passed**).
 - **100.0% (50/50) 5-language gold exact match (`+10.0 pts` over v4 `45/50`, `+36.0 pts` over regex `32/50`) with 0/50 false accepts:** The 5 v5 dynamic LoRA packs (`640.0 KB` each, `3.1 MiB` total vs. `283.0 MiB` for the pruned int8+fp16 v5 core) reach **50/50 (100.0%)** Whole-JSON Exact Match across Pure ONNX, `infer.parse()`, and real `infer.parse_hybrid()`. Per-language results: **10/10 (100%) on Russian, Arabic, German, French, and Spanish** (closing v4's German `7/10 → 10/10`, Arabic `9/10 → 10/10`, and French `9/10 → 10/10`), with **50/50** exact adapter routing, **0/15** false accepts across all reject types, and **0/35** false rejects.
-- **Zero EN/HE pack bleed (`60/60` identical outputs) and 100% adversarial loosening rejection:** With all 5 packs enabled (`PARSER_ENABLED_LANGS=en,he,ru,ar,de,fr,es`), **60/60** original EN/HE/mixed gold laws (`data/gold/test.jsonl`) route strictly to `zero_adapter` and produce **60/60 (100.0%) identical outputs** with packs enabled vs disabled across `infer.parse()` and `parse_hybrid()`. Adversarial loosening rejection is **40/40 (100.0%)**, and full `pytest` on `main` passes **2,148 passed, 24 skipped, 9 xfailed, 0 failed**.
+- **Zero EN/HE pack bleed (`60/60` identical outputs) and 100% adversarial loosening rejection:** With all 5 packs enabled (`PARSER_ENABLED_LANGS=en,he,ru,ar,de,fr,es`), **60/60** original EN/HE/mixed gold laws (`data/gold/test.jsonl`) route strictly to `zero_adapter` and produce **60/60 (100.0%) identical outputs** with packs enabled vs disabled across `infer.parse()` and `parse_hybrid()`. Adversarial loosening rejection is **40/40 (100.0%)**, and full `pytest` on `main` passes **2,152 passed, 24 skipped, 9 xfailed, 0 failed**.
 
 ---
 
@@ -112,7 +112,7 @@ Comparison between v5 `checkpoints/core/core.int8.onnx` with packs disabled (`en
 
 - **Adversarial Loosening (`tests/test_parser_rules.py`, `n=40`):** `infer.parse()` rejected **40/40 (100.0%)**; `parse_hybrid()` rejected **40/40 (100.0%)**.
 - **Directional Invariance (`tests/test_parser_infer.py`, `n=42` pairs / `84` items across 7 languages):** **84/84 (100.0%)** verdict accuracy and **42/42 (100.0%)** full directional invariance on both `infer.parse()` and `parse_hybrid()`.
-- **Full `pytest` on `main`:** **2,148 passed, 24 skipped, 9 xfailed, 0 failed**.
+- **Full `pytest` on `main`:** **2,152 passed, 24 skipped, 9 xfailed, 0 failed**.
 
 ## Conclusion
 

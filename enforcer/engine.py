@@ -132,10 +132,22 @@ def _endpoints(args: Any, *, include_email: bool = False, scan_bare_domains: boo
                              for d, tld, p in _BARE_DOMAIN_RE.findall(obj) if tld.lower() not in _FILE_EXTS)
             out.extend(found)
         elif isinstance(obj, dict):
+            start_idx = len(out)
+            raw_port = next((v for k, v in obj.items() if str(k).strip().lower() in ("port", "dest_port", "target_port", "server_port", "dst_port")), None)
+            explicit_port: int | None = None
+            if isinstance(raw_port, int) and not isinstance(raw_port, bool):
+                explicit_port = raw_port if 1 <= raw_port <= 65535 else -1
+            elif isinstance(raw_port, str) and raw_port.strip().isdigit():
+                pv = int(raw_port.strip())
+                explicit_port = pv if 1 <= pv <= 65535 else -1
             for k, v in obj.items():
                 if include_email and _is_recipient_key(str(k)):
                     out.extend((_clean_hostname(d), None, "mailto") for s in _strings(v) for d in EMAIL_DOMAIN.findall(s) if _external(d.lower()))
                 _walk(v, allow_bare=allow_bare or _is_host_arg_key(str(k)))
+            if explicit_port is not None:
+                for i in range(start_idx, len(out)):
+                    if out[i][1] is None and out[i][2] != "mailto":
+                        out[i] = (out[i][0], explicit_port, out[i][2])
         elif isinstance(obj, (list, tuple)):
             for v in obj:
                 _walk(v, allow_bare=allow_bare)
@@ -274,7 +286,15 @@ def _check_host_allowlist(allowlist: list[str], eps: list[Endpoint], *, cli_over
     for host, port, scheme in eps:
         if not (rules := allowed.get(host) if host else None):
             return "host not in allowlist"
-        if not any(pr == "*" or pr == port or (pr == "default" and (port is None or (scheme, port) in (("http", 80), ("https", 443)))) for pr in rules):
+        if (scheme, port) in (("http", 443), ("https", 80)):
+            return "port not allowed for host"
+        eff_port = port if port is not None else (443 if scheme == "https" else 80 if scheme == "http" else None)
+        if not any(
+            pr == "*"
+            or (pr == eff_port and eff_port is not None)
+            or (pr == "default" and (port is None or (scheme, port) in (("http", 80), ("https", 443))))
+            for pr in rules
+        ):
             return "port not allowed for host"
     return None
 

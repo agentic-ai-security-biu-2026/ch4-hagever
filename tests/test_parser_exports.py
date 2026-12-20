@@ -232,3 +232,10 @@ def test_openshell_export_host_allowlist_blanket_precedence():
     assert sb["egress"]["allow_hosts"] == ["api.bank.internal"]
 
 
+
+
+def test_openshell_export_approval_gated_external_apis_not_default_allow():
+    r = ActionRule(id="L-001", nl="No agent may call external APIs without an approval flag.", lang="en",
+                   tool="external_apis", require="approval_flag", scope="all_outbound")
+    sb = _sb([r])
+    assert sb["egress"]["default"] == "deny_without_approval"

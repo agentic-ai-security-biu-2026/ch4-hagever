@@ -311,3 +311,58 @@ def test_m4b_csv_reversed_luhn_fp_guard():
     assert det.scan({"csv": "1001, 2002, 3003, 4004, 5005, 6006"}, ["CREDIT_CARD"]) == []
     for rev_pan in ("6630-3821-1510-2354", "6630382115102354"):
         assert "CREDIT_CARD" in {f.entity for f in det.scan({"text": rev_pan}, ["CREDIT_CARD"])}, rev_pan
+
+
+# ---------------------------------------------------------------------------
+# Audit 11: Decoder state-cap fail-closed, host:port scheme/arg, HTML/URI/B32
+# ---------------------------------------------------------------------------
+
+def test_decoder_state_cap_fails_closed_for_detectors_and_honeytokens():
+    from enforcer.honeytokens import default_honeytoken_registry
+
+    det = Detector(use_presidio=False)
+    b64 = lambda s: base64.b64encode(s.encode()).decode()
+    pad = " ".join(b64(f"benign-item-{i:03d}") for i in range(33))
+    hits_cc = det.scan({"body": f"{pad} {b64('4532-0151-1283-0366')}"}, ["CREDIT_CARD"])
+    assert any(f.entity == "PAYLOAD_LIMIT_EXCEEDED" for f in hits_cc), hits_cc
+
+    pad_hex = " ".join(f"benign-item-{i:03d}".encode().hex() for i in range(33))
+    hits_hex = det.scan({"body": f"{pad_hex} {'4532-0151-1283-0366'.encode().hex()}"}, ["CREDIT_CARD"])
+    assert any(f.entity == "PAYLOAD_LIMIT_EXCEEDED" for f in hits_hex), hits_hex
+
+    ht = default_honeytoken_registry()
+    hits_ht = ht.scan({"body": f"{pad} {b64('CUST-CANARY-7741-ZETA')}"})
+    assert any(h["token_id"] == "HT-TRUNCATED" for h in hits_ht), hits_ht
+
+
+def test_host_allowlist_implicit_https_443_scheme_and_separate_port():
+    rules_443 = [ActionRule(nl="Egress only to api.internal.example:443", lang="en", tool="external_apis",
+                            host_allowlist=["api.internal.example:443"], verdict="deny")]
+    det = Detector(use_presidio=False)
+    assert evaluate(ToolCall(tool="http_get", args={"url": "https://api.internal.example/v1"}),
+                    rules_443, SessionState(), det, _utc(12, 0)).outcome == "allow"
+    assert evaluate(ToolCall(tool="http_get", args={"url": "http://api.internal.example:443/v1"}),
+                    rules_443, SessionState(), det, _utc(12, 0)).outcome == "deny"
+    assert evaluate(ToolCall(tool="http_request", args={"host": "api.internal.example", "port": 443}),
+                    rules_443, SessionState(), det, _utc(12, 0)).outcome == "allow"
+    assert evaluate(ToolCall(tool="http_request", args={"host": "api.internal.example", "port": 9999}),
+                    rules_443, SessionState(), det, _utc(12, 0)).outcome == "deny"
+
+    rules_def = [ActionRule(nl="Egress only to api.internal.example", lang="en", tool="external_apis",
+                            host_allowlist=["api.internal.example"], verdict="deny")]
+    assert evaluate(ToolCall(tool="http_request", args={"host": "api.internal.example", "port": 9999}),
+                    rules_def, SessionState(), det, _utc(12, 0)).outcome == "deny"
+
+
+def test_html_named_entities_secret_key_db_uri_and_mixed_case_b32(tmp_path):
+    det = Detector(use_presidio=False)
+    assert "CREDIT_CARD" in {f.entity for f in det.scan({"text": "4532&hyphen;0151&hyphen;1283&hyphen;0366"}, ["CREDIT_CARD"])}
+    assert "CREDIT_CARD" in {f.entity for f in det.scan({"text": "&#X34;&#X35;&#X33;&#X32;-0151-1283-0366"}, ["CREDIT_CARD"])}
+    assert "SECRET" in {f.entity for f in det.scan({"text": "secret_key: supersecretvalue123"}, ["SECRET"])}
+    assert "SECRET" in {f.entity for f in det.scan({"text": "postgres://admin:S3cr3tP4ssw0rd@db.prod.example:5432/bank"}, ["SECRET"])}
+    b32_mixed = "".join(c.lower() if i % 2 else c for i, c in enumerate(base64.b32encode(b"4532-0151-1283-0366").decode()))
+    assert "CREDIT_CARD" in {f.entity for f in det.scan({"text": b32_mixed}, ["CREDIT_CARD"])}
+
+    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    sc, info = vault.scrub_response("s1", "read_inbox", {"a": "secret_key: supersecretvalue123", "b": "postgres://admin:S3cr3tP4ssw0rd@db.prod.example:5432/bank"}, active_entities=["SECRET"], ts=TS)
+    assert info["dirty"] is True and "supersecretvalue123" not in sc["a"] and "S3cr3tP4ssw0rd" not in sc["b"]

@@ -52,7 +52,7 @@ CC_4X4_SEP_RE = re.compile(r"(?<!\d)\d{4}(?:\s*(?:[^\s\d]{1,4}|and|or|then|plus)
 CC_8X8_SEP_RE = re.compile(r"(?<!\d)\d{8}\s*[^\s\d]{1,3}\s*\d{8}(?!\d)")
 IL_ID_RE = re.compile(rf"(?<!\d)\d(?:{SEP}\d){{8}}(?!\d)")
 IL_ID_3X3_SEP_RE = re.compile(r"(?<![A-Za-z0-9])\d{3}([^\s\d])\d{3}\1\d{3}(?![A-Za-z0-9])")
-HTML_NUM_ENT_RE = re.compile(r"&#(?:\d{2,7}|x[0-9a-fA-F]{2,6});")
+HTML_NUM_ENT_RE = re.compile(r"&(?:#(?:\d{2,7}|[xX][0-9a-fA-F]{2,6})|[A-Za-z][A-Za-z0-9]{1,20});")
 UNICODE_ESC_RE = re.compile(r"(?:\\u[0-9a-fA-F]{4}|\\x[0-9a-fA-F]{2}|\\[0-3][0-7]{2}){4,}")
 _ESC_UNIT_RE = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([0-3][0-7]{2})")
 IBAN_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}(?:[ .\-/_:|]{0,2}\d{2})(?:(?:[ .\-/_:|]{1,2}[A-Z0-9]{2,4}){2,15}|(?:[ .\-/_:|]{0,2}[A-Z0-9]{4}){2,7})(?:[ .\-/_:|]{0,2}[A-Z0-9]{1,4})?(?![A-Za-z0-9])", re.I)
@@ -83,7 +83,9 @@ NON_HOME_ADDR_PREFIX_RE = re.compile(r"\b(?:office|work|company|corporate|busine
 SECRET_HINT_RE = re.compile(r"api[\s_-]?key|secret|password|passcode|token|private[\s_-]?key|\.env|credential|סיסמ|מפתח|סוד", re.I)
 SECRET_VALUE_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|A(?:KIA|SIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|hf_[A-Za-z0-9]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])"
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[_-]?key|password|secret|token)\s*[:=]\s*['\"]?[A-Za-z0-9_\-./+=]{6,}", re.I,
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps)://[^\s:/@]+:[^\s/@]{6,}@[^\s/]+"
+    r"|(?:(?:api|secret|private|access|auth)[_-]?key|password|secret|token)\s*[:=]\s*['\"]?[A-Za-z0-9_\-./+=]{6,}", re.I,
 )
 _AWS_SECRET_KEY_RE = re.compile(r"(?:aws[_-]?secret(?:[_-]?access)?[_-]?key|secret[_-]?access[_-]?key)\s*[:=]\s*['\"]?([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])", re.I)
 BASIC_AUTH_RE = re.compile(r"\bBasic\s+[A-Za-z0-9+/]{8,}={0,2}(?![A-Za-z0-9+/=])", re.I)
@@ -97,7 +99,7 @@ REV_B64_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9+/_=-])={1,2}[A-Za-z0-9+/_-]{14,}(
 B64_WRAPPED_RE = re.compile(r"(?<![A-Za-z0-9+/_-])(?:[A-Za-z0-9+/_-]{4,}\s+){1,}[A-Za-z0-9+/_-]{2,}={0,2}(?![A-Za-z0-9+/_-])")
 HEX_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:0[xX])?[0-9A-Fa-f]{16,}(?![A-Za-z0-9])")
 HEX_PAIRS_RE = re.compile(r"(?<![A-Za-z0-9])(?:[0-9A-Fa-f]{2}[ :-]){7,}[0-9A-Fa-f]{2}(?![A-Za-z0-9])")
-B32_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z2-7]{16,}|[a-z2-7]{16,})={0,6}(?![A-Za-z0-9=])")
+B32_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z2-7]{16,}={0,6}(?![A-Za-z0-9=])")
 B85_TOKEN_RE = re.compile(r"(?<!\S)[0-9A-Za-z!#$%&()*+\-;<=>?@^_`{|}~]{12,}(?!\S)")
 A85_ADOBE_RE = re.compile(r"<~[!-uz\s]{12,}~>")
 A85_TOKEN_RE = re.compile(r"(?<!\S)[!-u]{12,}(?!\S)")
@@ -346,7 +348,12 @@ def _dec_url(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
 def _dec_b64(text: str, meta: DecodeMeta | None = None, *, allow_opaque_binary: bool = False) -> list[str]:
     decoded, seen = [], set()
     def _try(tok: str, *, wrapped: bool = False, pct_frag: bool = False, rev: bool = False) -> bool:
-        if len(decoded) >= 32 or len(tok) < 12 or tok in seen: return False
+        if len(decoded) >= 32:
+            if meta is not None:
+                meta.oversize = True
+            return False
+        if len(tok) < 12 or tok in seen:
+            return False
         seen.add(tok)
         if len(tok) % 4 == 1: return not wrapped and tok.count("-") >= 2 and _try(tok.replace("-", ""), wrapped=True)
         padded = tok + "=" * ((4 - len(tok) % 4) % 4)
@@ -394,7 +401,10 @@ def _dec_b64(text: str, meta: DecodeMeta | None = None, *, allow_opaque_binary: 
 def _dec_hex(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
     out, seen = [], set()
     for m in (m for pat in (HEX_TOKEN_RE, HEX_PAIRS_RE) for m in pat.finditer(text)):
-        if len(out) >= 32: break
+        if len(out) >= 32:
+            if meta is not None:
+                meta.oversize = True
+            break
         hx = re.sub(r"[ :-]", "", m.group(0)).removeprefix("0x").removeprefix("0X")
         if len(hx) >= 16 and len(hx) % 2 == 0 and hx not in seen:
             seen.add(hx)
@@ -406,7 +416,11 @@ def _dec_b32(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
     out, seen = [], set()
     for m in B32_TOKEN_RE.finditer(text):
         tok = m.group(0)
-        if len(out) >= 32 or tok in seen or not any(c in "234567=" for c in tok): continue
+        if tok in seen or not any(c in "234567=" for c in tok): continue
+        if len(out) >= 32:
+            if meta is not None:
+                meta.oversize = True
+            break
         seen.add(tok)
         body = tok.rstrip("=").upper()
         if len(body) % 8 in (1, 3, 6): continue
@@ -419,7 +433,12 @@ def _dec_85(text: str, meta: DecodeMeta | None, ascii85: bool) -> list[str]:
     if not adobe_ok and not spec.search(text): return []
     out, seen = [], set()
     def _try(tok: str, adobe: bool = False) -> None:
-        if len(out) >= 16 or tok in seen: return
+        if len(out) >= 16:
+            if meta is not None:
+                meta.oversize = True
+            return
+        if tok in seen:
+            return
         seen.add(tok)
         try:
             raw = base64.a85decode(tok, adobe=adobe) if ascii85 else base64.b85decode(tok)
@@ -428,7 +447,10 @@ def _dec_85(text: str, meta: DecodeMeta | None, ascii85: bool) -> list[str]:
     if adobe_ok:
         for m in A85_ADOBE_RE.finditer(text): _try(m.group(0), True)
     for m in (A85_TOKEN_RE if ascii85 else B85_TOKEN_RE).finditer(text):
-        if len(out) >= 16: break
+        if len(out) >= 16:
+            if meta is not None:
+                meta.oversize = True
+            break
         if spec.search(m.group(0)) and "://" not in m.group(0): _try(m.group(0))
     return out
 
@@ -450,7 +472,9 @@ def _decode_layers_with_meta(text: str, *, max_depth: int = 8, max_states: int =
                 seen.add(nxt)
                 via = outer or step_via
                 out.append((nxt, via))
-                if len(out) >= max_states: return out, meta
+                if len(out) >= max_states:
+                    meta.oversize = True
+                    return out, meta
                 if depth + 1 < max_depth: queue.append((nxt, via, depth + 1))
                 elif not meta.depth_exceeded and any(c and c not in seen for _, pf in _DECODE_STEPS for c in pf(nxt, meta, allow_opaque_binary=False)):
                     meta.depth_exceeded = True

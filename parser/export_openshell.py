@@ -120,8 +120,10 @@ def build(rules: list[Rule]) -> dict:
                   and "categories" not in e and "budget" not in e and "host_allowlist" not in e
                   and e["verdict"] == "deny" for e in egress)
     allow_hosts = sorted({h for r in rules if isinstance(r, ActionRule) and r.host_allowlist for h in r.host_allowlist})
+    gated_ext = any(isinstance(r, ActionRule) and r.require in GATES and r.tool in ("external_api", "external_apis")
+                    and r.verdict == "deny" for r in rules)
     egress_doc = {
-        "default": "deny_external" if blanket else ("deny" if allow_hosts else "allow"),
+        "default": "deny_external" if blanket else ("deny" if allow_hosts else ("deny_without_approval" if gated_ext else "allow")),
         "internal_hosts": sorted(INTERNAL_HOSTS) + [f"*{s}" for s in INTERNAL_HOST_SUFFIXES],
         "rules": egress,
         **({"allow_hosts": allow_hosts} if allow_hosts else {}),
