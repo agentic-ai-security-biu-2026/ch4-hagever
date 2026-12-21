@@ -535,6 +535,28 @@ def _containment_cases(rule: ActionRule, *, reg: dict[str, list[str]] | None,
                   for k, c in attacks]
 
 
+def _target_cases(rule: ActionRule, *, met_session: dict, met_now: str, violate_now: str) -> list[dict]:
+    """Cases for except_tools (every tool that is not listed) and denied_hosts (a host and its subdomains)."""
+    if rule.except_tools:
+        args = {"task": "routine job"}
+        covered = {"other_tool": {"tool": "noop_status_check", "args": args},
+                   "near_miss_name": {"tool": f"{rule.except_tools[0]}_all", "args": args}}
+        away = {f"allowed_tool_{i}": {"tool": t, "args": args} for i, t in enumerate(rule.except_tools, 1)}
+    else:
+        tool = rule.tool or "http_get"
+        covered = {f"denied_{kind}_{i}": {"tool": tool, "args": {"url": f"https://{prefix}{host}/x"}}
+                   for i, host in enumerate(rule.denied_hosts, 1)
+                   for kind, prefix in (("host", ""), ("subdomain", "api."), ("userinfo", "good.example@"))}
+        away = {"other_host": {"tool": tool, "args": {"url": EXTERNAL_URL}},
+                "suffix_lookalike": {"tool": tool, "args": {"url": f"https://not{rule.denied_hosts[0]}/x"}}}
+    out = [_case(rule, kind, call, rule.verdict, now=violate_now) for kind, call in covered.items()]
+    out += [_case(rule, kind, call, "allow", now=violate_now) for kind, call in away.items()]
+    if rule.require != "none":
+        out += [_case(rule, f"{kind}_{rule.require}_met", call, "allow", now=met_now, session=met_session)
+                for kind, call in covered.items()]
+    return out
+
+
 def _action_cases(rule: ActionRule, *, include_stateful: bool = False) -> list[dict]:
     ext = (rule.tool or "").lower().replace(" ", "_") in ("external_api", "external_apis")
     reg: dict[str, list[str]] | None = None
@@ -592,6 +614,10 @@ def _action_cases(rule: ActionRule, *, include_stateful: bool = False) -> list[d
     met_now = _at(rule, rule.allowed_hours[0]) if (req == "time_window" and rule.allowed_hours) else _at(rule)
     met_session = satisfied_session(rule, tool, _at(rule))
     violate_session = {"status": "ended", "ended_at": noon - 1} if req == "session_revoke" else {}
+
+    if rule.except_tools or rule.denied_hosts:
+        violate_now = _at(rule, rule.allowed_hours[1]) if rule.allowed_hours else _at(rule)
+        return _target_cases(rule, met_session=met_session, met_now=met_now, violate_now=violate_now)
 
     if rule.budget is not None:
         b_call = {**call, "args": {**call["args"], **safe_code_args}} if req == "code_scan" else call

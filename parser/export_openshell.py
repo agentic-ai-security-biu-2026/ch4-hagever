@@ -99,7 +99,8 @@ def _entry(r: Rule) -> dict:
     if isinstance(r, ActionRule):
         opts = (("tool", r.tool or ANY_TOOL), ("categories", list(r.categories) or None), ("within_s", r.within_s),
                 ("budget", _budget_dict(r.budget) if r.budget is not None else None),
-                ("path_prefixes", list(r.path_prefixes) or None), ("host_allowlist", list(r.host_allowlist) or None))
+                ("path_prefixes", list(r.path_prefixes) or None), ("host_allowlist", list(r.host_allowlist) or None),
+                ("except_tools", list(r.except_tools) or None), ("denied_hosts", list(r.denied_hosts) or None))
     else:
         opts = (("entities", list(r.entities)), ("custom_value", r.custom_value),
                 ("categories", list(r.categories) or None))
@@ -375,6 +376,13 @@ def _build_egress_doc(rules: list[Rule], egress: list[dict]) -> dict:
                                          ("egress_conflicts", egress_conflicts)))
 
 
+def _build_allow_only(entries: list[dict]) -> dict:
+    """Tools that survive every unconditional 'no other tool' law; laws with a requirement stay in rules only."""
+    hard = [set(e["except_tools"]) for e in entries if not e["conditional"]]
+    doc = {"tools": sorted(set.intersection(*hard))} if hard else {}
+    return doc | {"rules": [{k: v for k, v in e.items() if k != "conditional"} for e in entries]}
+
+
 def _build_filesystem_doc(rules: list[Rule], fs_write: list[dict], fs_read: list[dict]) -> dict:
     fs_doc: dict = {}
     for key, entries, want_read in (("write", fs_write, False), ("read", fs_read, True)):
@@ -405,7 +413,7 @@ def build(rules: list[Rule]) -> dict:
     """Project rules orthogonally into every applicable sandbox section."""
     approvals = {name: [] for name in GATES.values()} | {"escalate_tools": []}
     deny, windows, budgets, egress, fs_write, fs_read, guards = [], [], [], [], [], [], []
-    code_scan_rules, session_revoke_rules = [], []
+    code_scan_rules, session_revoke_rules, allow_only, deny_hosts = [], [], [], []
     for r in rules:
         e = _entry(r)
         if isinstance(r, DataRule):
@@ -414,9 +422,13 @@ def build(rules: list[Rule]) -> dict:
         hits = _target_sections(
             r, approvals, code_scan_rules, session_revoke_rules, budgets, fs_write, fs_read, egress
         )
+        if r.denied_hosts:
+            hits.append(deny_hosts)
+        if r.except_tools:
+            allow_only.append(e | {"conditional": _is_conditional(r) or r.verdict != "deny"})
         if r.require == "time_window" and hits:
             hits.append(windows)
-        if not hits:
+        if not hits and not r.except_tools:
             hits.append(_fallback_section(r, approvals, egress, windows, deny))
         for sec in hits:
             sec.append(e)
@@ -427,6 +439,11 @@ def build(rules: list[Rule]) -> dict:
         "egress": _build_egress_doc(rules, egress),
         "data_guards": guards,
     }
+    if allow_only:
+        sandbox["tools"]["allow_only"] = _build_allow_only(allow_only)
+    if deny_hosts:
+        sandbox["egress"]["deny_hosts"] = sorted({h for e in deny_hosts for h in e["denied_hosts"]})
+        sandbox["egress"]["deny_host_rules"] = deny_hosts
     fs_doc = _build_filesystem_doc(rules, fs_write, fs_read)
     if fs_doc:
         sandbox["filesystem"] = fs_doc

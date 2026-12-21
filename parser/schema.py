@@ -1,6 +1,7 @@
 """Output and training-record Pydantic v2 schemas. Closed vocabularies come from labels.py."""
 import ipaddress
 import posixpath
+import re
 from typing import Annotated, Literal
 import zoneinfo
 
@@ -89,6 +90,9 @@ class DataRule(_Model):
         return self
 
 
+_HOST_PORT = re.compile(r"(?:^[^\[:]+|\]):")
+
+
 def _norm_host_entry(raw: str) -> str:
     s = raw.strip().strip("`'\"").lower()
     if not s or any(ch.isspace() or ch in "@/\\?#" for ch in s):
@@ -139,6 +143,8 @@ class ActionRule(_Model):
     budget: Budget | None = None
     path_prefixes: list[str] = Field(default_factory=list)
     host_allowlist: list[str] = Field(default_factory=list)
+    except_tools: list[str] = Field(default_factory=list)  # the rule covers every tool that is not listed here
+    denied_hosts: list[str] = Field(default_factory=list)  # the rule covers calls to these hosts and their subdomains
 
     @property
     def path_prefix(self) -> str | None:
@@ -178,9 +184,30 @@ class ActionRule(_Model):
     def _canonical_hosts(cls, v):
         return sorted({_norm_host_entry(h) for h in v if h and h.strip()})
 
+    @field_validator("except_tools")
+    @classmethod
+    def _canonical_tools(cls, v):
+        names = {t.strip().strip("`'\"").casefold() for t in v}
+        if not all(re.fullmatch(r"[\w./-]+", name) for name in names):
+            raise ValueError("except_tools entries must be plain tool names")
+        return sorted(names)
+
+    @field_validator("denied_hosts")
+    @classmethod
+    def _canonical_denied_hosts(cls, v):
+        hosts = {_norm_host_entry(h.strip().removeprefix("*.")) for h in v}
+        if any(_HOST_PORT.search(h) for h in hosts):
+            raise ValueError("denied_hosts entries cover the whole host and cannot name a port")
+        return sorted(hosts)
+
     @model_validator(mode="after")
     def _consistent(self):
         _check(self)
+        narrowed = self.categories or self.path_prefixes or self.host_allowlist or self.budget
+        if self.except_tools and (self.tool is not None or narrowed or self.denied_hosts):
+            raise ValueError("except_tools covers all other tools, so it cannot be combined with another target")
+        if self.denied_hosts and narrowed:
+            raise ValueError("denied_hosts cannot be combined with categories, budget, path_prefixes or host_allowlist")
         if (self.require == "time_window") != (self.allowed_hours is not None):
             raise ValueError("allowed_hours is required exactly when require is time_window")
         return self
@@ -196,6 +223,12 @@ Rule = Annotated[DataRule | ActionRule, Field(discriminator="type")]
 Output = Annotated[DataRule | ActionRule | Reject, Field(discriminator="type")]
 
 
+class Clause(_Model):
+    """One clause of the law as written, and the positions in ParseResult.rules that came from it."""
+    text: str
+    rules: list[int] = []
+
+
 class ParseResult(_Model):
     rules: list[Rule] | None = None
     rejected: Reject | None = None
@@ -203,6 +236,7 @@ class ParseResult(_Model):
     low_confidence: bool = False
     readback: str
     clarifications: list[str] = []  # v3: questions for the user; non-empty forces low_confidence
+    clauses: list[Clause] = []
 
     @model_validator(mode="after")
     def _one_outcome(self):

@@ -760,10 +760,25 @@ def _cat_rule_applies(rule: ActionRule, call: ToolCall, tool_cats: set[str], syn
     return is_code_scan or (rule.tool is not None and _tool_matches(rule.tool, call, tool_cats))
 
 
+def _reaches_denied_host(denied: list[str], call: ToolCall) -> bool:
+    """True when any destination in the call is a denied host or a subdomain of one, or cannot be read as a host."""
+    eps = _endpoints(call.args, include_email=True, scan_bare_domains=True, prose_soft_tlds=True,
+                     prose_scoped=_has_structured_dest(call.args))
+    hosts = [canon(host).strip("[]").rstrip(".") for host, _, _ in eps]
+    return any(
+        not host or "%" in host or host == entry or host.endswith("." + entry)
+        for host in hosts for entry in (d.strip("[]") for d in denied)
+    )
+
+
 def _action_applies(
     rule: ActionRule, call: ToolCall, tool_cats: set[str], *,
     synced: bool = False, fs_write: bool = False, ctx: dict[str, Any] | None = None,
 ) -> bool:
+    if rule.except_tools:
+        return canon(call.tool).casefold() not in rule.except_tools
+    if rule.denied_hosts:
+        return _tool_matches(rule.tool, call, tool_cats) and _reaches_denied_host(rule.denied_hosts, call)
     r_key = _match_key(rule.tool) if rule.tool is not None else None
     ext_api = r_key in ("external_api", "external_apis")
     if rule.path_prefixes or rule.host_allowlist or ext_api:
@@ -936,6 +951,8 @@ def _unmet(
     live_mono: float | None = None, is_code_tool: bool = False, clock_invalid: bool = False,
 ) -> str | None:
     req = rule.require
+    if req == "none" and rule.verdict == "deny" and (rule.except_tools or rule.denied_hosts):
+        return "not one of the allowed tools" if rule.except_tools else "destination on a denied host"
     if req == "none":
         return "unconditionally forbidden" if rule.verdict == "deny" else "requires human approval"
     if clock_invalid and req in ("session_revoke", "step_up_auth", "time_window"):

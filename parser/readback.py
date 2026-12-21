@@ -53,6 +53,8 @@ def readback(item: DataRule | ActionRule | Reject) -> str:
             else "any unreviewed tool" if item.require == "review_before_enable"
             else "agent-generated code" if item.require == "code_scan"
             else "any elevated tool" if item.require == "session_revoke" else "any tool")
+    if item.except_tools:
+        tool = f"any tool other than {_join([f'`{t}`' for t in item.except_tools])}"
     is_read_allow = item.tool == "read_file" and bool(item.path_prefixes)
     verb = "enabling" if item.require == "review_before_enable" else ("reading via" if is_read_allow else "running")
     lead = f"Block {verb}" if item.verdict == "deny" else f"Escalate before {verb}"
@@ -66,4 +68,6 @@ def readback(item: DataRule | ActionRule | Reject) -> str:
         if item.path_prefixes else ""
     )
     hosts = f" to hosts outside allowlist [{', '.join(item.host_allowlist)}]" if item.host_allowlist else ""
+    if item.denied_hosts:
+        hosts = f" with a destination on {_join(item.denied_hosts)} (subdomains included)"
     return f"{lead} {tool}{where}{path}{hosts}{req_txt}{within}{_hours(item)}{_budget(item)}."
