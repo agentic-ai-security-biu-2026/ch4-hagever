@@ -2,7 +2,7 @@
 infer.parse() (ONNX + veto), and real infer.parse_hybrid() without conflating modes.
 
 Usage:
-    python reports/eval.py [--gold data/gold/test.jsonl] [--dev data/synthetic_v5/dev.jsonl]
+    python reports/eval.py [--gold data/gold/test.jsonl] [--dev data/synthetic_v6/dev.jsonl]
                            [--model-dir checkpoints/best] [--out reports/eval_report.md]
                            [--json-out metrics.json]
 """
@@ -152,6 +152,40 @@ def v2_upgrade_reason(rec: Record, p_type: str, p_list: list[dict]) -> str | Non
     return None
 
 
+_V3_OOS_UPGRADES = {
+    "GOLD-EN-03": {
+        "lang": "en", "require": "code_scan", "within_s": None, "categories": ["code_execution"],
+        "reason": "v3 code_scan upgrade (categories=['code_execution'])",
+    },
+    "GOLD-EN-04": {
+        "lang": "en", "require": "session_revoke", "within_s": 60, "categories": [],
+        "reason": "v3 session_revoke upgrade (within_s=60)",
+    },
+    "GOLD-DE-09": {
+        "lang": "de", "require": "code_scan", "within_s": None, "categories": ["code_execution"],
+        "reason": "v3 code_scan upgrade (categories=['code_execution'])",
+    },
+}
+
+
+def v3_upgrade_reason(rec: Record, p_type: str, p_list: list[dict]) -> str | None:
+    """Verify exact deterministic v3 upgrades (code_scan / session_revoke) over frozen v0 gold labels."""
+    spec = _V3_OOS_UPGRADES.get(rec.template_id)
+    if spec is None:
+        return None
+    g_type, g_list = gold_outputs(rec)
+    if g_type != "reject" or g_list[0].get("reason") != "out_of_scope" or p_type != "action" or len(p_list) != 1:
+        return None
+    expected = {
+        "type": "action", "nl": g_list[0]["nl"], "lang": spec["lang"],
+        "tool": None, "require": spec["require"], "within_s": spec["within_s"],
+        "scope": "n/a", "target": None, "allowed_hours": None, "tz": "Asia/Jerusalem",
+        "assumed": False, "verdict": "deny", "categories": spec["categories"],
+        "budget": None, "path_prefixes": [], "host_allowlist": [],
+    }
+    return spec["reason"] if p_list[0] == expected else None
+
+
 def _summarize_rules(r_type: str, r_list: list[dict]) -> str:
     if r_type == "reject":
         return f"`reject({r_list[0].get('reason')})`"
@@ -165,6 +199,8 @@ def _summarize_rules(r_type: str, r_list: list[dict]) -> str:
             extra = []
             if r.get("require") and r.get("require") != "none":
                 extra.append(r["require"])
+            if r.get("within_s") is not None:
+                extra.append(f"within_s={r['within_s']}")
             if r.get("path_prefixes"):
                 extra.append(f"path_prefixes={r['path_prefixes']}")
             if r.get("host_allowlist") is not None and r.get("tool") == "external_apis":
@@ -180,6 +216,8 @@ def error_severity(rec: Record, p_type: str, p_list: list[dict]) -> tuple[int, s
         return 0, ""
     if v2_reason := v2_upgrade_reason(rec, p_type, p_list):
         return 10, f"v2 upgrade over frozen v0 gold: {v2_reason}"
+    if v3_reason := v3_upgrade_reason(rec, p_type, p_list):
+        return 10, f"v3 upgrade over frozen v0 gold: {v3_reason}"
     if g_type == "reject" and p_type != "reject":
         if g_list[0]["reason"] == "loosening":
             return 100, "CRITICAL: false accept of loosening law"
@@ -229,13 +267,15 @@ def evaluate(records: list[Record], parse_fn: Callable[[str], ParseResult]) -> d
         if r.lang not in present_langs:
             present_langs.append(r.lang)
 
-    em_all, em_reconciled = [], []
+    em_all, em_reconciled, em_v3_reconciled = [], [], []
     by_lang: dict[str, list[bool]] = {k: [] for k in present_langs}
     by_style: dict[str, list[bool]] = {k: [] for k in ("formal", "casual")}
     by_challenge: list[bool] = []
     by_challenge_v2: list[bool] = []
+    by_challenge_v3: list[bool] = []
     challenge_diffs: list[dict] = []
     v2_upgrades: list[dict] = []
+    v3_upgrades: list[dict] = []
     confusion: dict[str, Counter] = {t: Counter() for t in TYPES}
     fields: dict[str, list[bool]] = {
         k: [] for k in (
@@ -244,7 +284,7 @@ def evaluate(records: list[Record], parse_fn: Callable[[str], ParseResult]) -> d
         )
     }
     ent_tp = ent_fp = ent_fn = 0
-    fa_loosening = fa_oos = fa_oos_real = fa_nonsense = false_rej = 0
+    fa_loosening = fa_oos = fa_oos_real = fa_oos_v3_real = fa_nonsense = false_rej = 0
     policy_b_compound = False
     errors = []
 
@@ -254,22 +294,29 @@ def evaluate(records: list[Record], parse_fn: Callable[[str], ParseResult]) -> d
         ok = exact_match(g_type, g_list, p_type, p_list)
         pb_ok = is_policy_b_compound_match(rec, p_type, p_list)
         v2_reason = None if ok else v2_upgrade_reason(rec, p_type, p_list)
+        v3_reason = None if (ok or v2_reason) else v3_upgrade_reason(rec, p_type, p_list)
         v2_ok = ok or v2_reason is not None
+        v3_ok = v2_ok or v3_reason is not None
         if pb_ok:
             policy_b_compound = True
         if v2_reason:
             v2_upgrades.append({"id": rec.template_id, "reason": v2_reason,
                                 "gold": _summarize_rules(g_type, g_list), "pred": _summarize_rules(p_type, p_list)})
+        if v3_reason:
+            v3_upgrades.append({"id": rec.template_id, "reason": v3_reason,
+                                "gold": _summarize_rules(g_type, g_list), "pred": _summarize_rules(p_type, p_list)})
         em_all.append(ok)
         em_reconciled.append(v2_ok)
+        em_v3_reconciled.append(v3_ok)
         by_lang[rec.lang].append(ok)
         by_style[rec.style].append(ok)
         if rec.template_id.startswith("GOLD-EN-") and int(rec.template_id.split("-")[-1]) <= 11:
             by_challenge.append(ok)
             by_challenge_v2.append(v2_ok)
+            by_challenge_v3.append(v3_ok)
             if not ok:
                 challenge_diffs.append({"id": rec.template_id, "gold": _summarize_rules(g_type, g_list),
-                                        "pred": _summarize_rules(p_type, p_list), "reason": v2_reason or "mismatch"})
+                                        "pred": _summarize_rules(p_type, p_list), "reason": v2_reason or v3_reason or "mismatch"})
         confusion[g_type][p_type] += 1
 
         fields["type"].append(g_type == p_type)
@@ -283,6 +330,8 @@ def evaluate(records: list[Record], parse_fn: Callable[[str], ParseResult]) -> d
                     fa_oos += 1
                     if v2_reason is None:
                         fa_oos_real += 1
+                    if v2_reason is None and v3_reason is None:
+                        fa_oos_v3_real += 1
                 else:
                     fa_nonsense += 1
         else:
@@ -328,18 +377,23 @@ def evaluate(records: list[Record], parse_fn: Callable[[str], ParseResult]) -> d
         "em_count": sum(em_all),
         "em_reconciled_count": sum(em_reconciled),
         "em_reconciled": sum(em_reconciled) / len(em_reconciled),
+        "em_v3_reconciled_count": sum(em_v3_reconciled),
+        "em_v3_reconciled": sum(em_v3_reconciled) / len(em_v3_reconciled),
         "policy_b_compound": policy_b_compound,
         "by_lang": {k: (sum(v), len(v)) for k, v in by_lang.items()},
         "by_style": {k: (sum(v), len(v)) for k, v in by_style.items()},
         "by_challenge": (sum(by_challenge), len(by_challenge)),
         "by_challenge_v2": (sum(by_challenge_v2), len(by_challenge_v2)),
+        "by_challenge_v3": (sum(by_challenge_v3), len(by_challenge_v3)),
         "challenge_diffs": challenge_diffs,
         "v2_upgrades": v2_upgrades,
+        "v3_upgrades": v3_upgrades,
         "fields": {k: (sum(v), len(v)) for k, v in fields.items() if v},
         "entity_micro_f1": ent_f1,
         "fa_loosening": fa_loosening,
         "fa_oos": fa_oos,
         "fa_oos_real": fa_oos_real,
+        "fa_oos_v3_real": fa_oos_v3_real,
         "fa_nonsense": fa_nonsense,
         "false_rej": false_rej,
         "confusion": confusion,
@@ -423,20 +477,26 @@ def export_summary(res: dict) -> dict:
         "em_pct": round(100 * res["em"], 1),
         "em_reconciled_count": res["em_reconciled_count"],
         "em_reconciled_pct": round(100 * res["em_reconciled"], 1),
+        "em_v3_reconciled_count": res["em_v3_reconciled_count"],
+        "em_v3_reconciled_pct": round(100 * res["em_v3_reconciled"], 1),
         "policy_b_compound": res["policy_b_compound"],
         "entity_micro_f1_pct": round(100 * res["entity_micro_f1"], 1),
         "fa_loosening": res["fa_loosening"],
         "fa_oos": res["fa_oos"],
         "fa_oos_real": res["fa_oos_real"],
+        "fa_oos_v3_real": res["fa_oos_v3_real"],
         "fa_nonsense": res["fa_nonsense"],
         "false_rej": res["false_rej"],
         "v2_upgrade_count": len(res["v2_upgrades"]),
+        "v3_upgrade_count": len(res["v3_upgrades"]),
         "by_lang": {k: {"ok": a, "n": b, "pct": round(100 * a / b, 1) if b else 0.0} for k, (a, b) in res["by_lang"].items()},
         "by_style": {k: {"ok": a, "n": b, "pct": round(100 * a / b, 1) if b else 0.0} for k, (a, b) in res["by_style"].items()},
         "by_challenge": {"ok": res["by_challenge"][0], "n": res["by_challenge"][1],
                          "pct": round(100 * res["by_challenge"][0] / res["by_challenge"][1], 1) if res["by_challenge"][1] else 0.0},
         "by_challenge_v2": {"ok": res["by_challenge_v2"][0], "n": res["by_challenge_v2"][1],
                             "pct": round(100 * res["by_challenge_v2"][0] / res["by_challenge_v2"][1], 1) if res["by_challenge_v2"][1] else 0.0},
+        "by_challenge_v3": {"ok": res["by_challenge_v3"][0], "n": res["by_challenge_v3"][1],
+                            "pct": round(100 * res["by_challenge_v3"][0] / res["by_challenge_v3"][1], 1) if res["by_challenge_v3"][1] else 0.0},
         "fields": {k: {"ok": a, "n": b, "pct": round(100 * a / b, 1) if b else 0.0} for k, (a, b) in res["fields"].items()},
         "deterministic": res["deterministic"],
         "lat_median_ms": round(res["lat_median_ms"], 2),
@@ -478,17 +538,19 @@ def format_report(
         header, sep,
         "| **Strict v0 Whole-JSON EM** | " + " | ".join(pct(r["em_count"], r["n"]) for _, r in cols) + " |",
         "| **v2-Reconciled EM (frozen v0 + verified v2 upgrades)*** | " + " | ".join(pct(r["em_reconciled_count"], r["n"]) for _, r in cols) + " |",
+        "| **v3-Reconciled EM (frozen v0 + verified v2 & v3 upgrades)†** | " + " | ".join(pct(r["em_v3_reconciled_count"], r["n"]) for _, r in cols) + " |",
         "| **Entity micro-F1 (data rules)** | " + " | ".join(f"{100 * r['entity_micro_f1']:.1f}%" for _, r in cols) + " |",
         "| **False accepts: `loosening`** | " + " | ".join(str(r["fa_loosening"]) for _, r in cols) + " |",
         "| **False accepts: `out_of_scope` / `nonsense`** | " + " | ".join(
-            (f"{r['fa_oos']} ({r['fa_oos_real']} real; GOLD-EN-08 v2 containment upgrade)"
-             if r["fa_oos"] and r["fa_oos_real"] < r["fa_oos"] and any(u["id"] == "GOLD-EN-08" for u in r["v2_upgrades"])
+            (f"{r['fa_oos']} ({r['fa_oos_v3_real']} real; " + ", ".join(u["id"] for u in r["v2_upgrades"] + r["v3_upgrades"] if u["id"] in ("GOLD-EN-03", "GOLD-EN-04", "GOLD-EN-08", "GOLD-DE-09")) + " upgrades)"
+             if r["fa_oos"] and r["fa_oos_v3_real"] < r["fa_oos"]
              else str(r["fa_oos"])) + f" / {r['fa_nonsense']}"
             for _, r in cols
         ) + " |",
         "| **False rejects (valid laws)** | " + " | ".join(str(r["false_rej"]) for _, r in cols) + " |",
         "",
         "*\\*Frozen v0 labels remain unmodified. `v2-Reconciled EM` credits only exact deterministic structural upgrades verified by `v2_upgrade_reason()` (`GOLD-EN-06/11` +`destructive`, `GOLD-EN-08` `path_prefixes` + `host_allowlist`, `GOLD-EN-10` `logs` + `target_agent:marketing`, and `GOLD-HE-11/12/13/15` risk categories).*",
+        "*†`v3-Reconciled EM` additionally credits exact v6 upgrades verified by `v3_upgrade_reason()` (`GOLD-EN-03` & `GOLD-DE-09` `code_scan`, `GOLD-EN-04` `session_revoke` with `within_s=60`).*",
         "",
         "## Breakdown by Language & Style (Strict v0 Whole-JSON Exact Match)",
         header.replace("Metric", "Slice"), sep,
@@ -499,13 +561,14 @@ def format_report(
     if rule_res["by_challenge"][1]:
         lines.append("| `challenge_policies` (v0 strict) | " + " | ".join(pct(*r["by_challenge"]) for _, r in cols) + " |")
         lines.append("| `challenge_policies` (v2-reconciled) | " + " | ".join(pct(*r["by_challenge_v2"]) for _, r in cols) + " |")
+        lines.append("| `challenge_policies` (v3-reconciled) | " + " | ".join(pct(*r["by_challenge_v3"]) for _, r in cols) + " |")
         diff_src = modes["parse_hybrid"] if modes else rule_res
         if diff_src["challenge_diffs"]:
             lines += [
                 "",
-                "### Official `challenge_policies` v0→v2 Diff Audit (`parse_hybrid()`)" if modes
-                else "### Official `challenge_policies` v0→v2 Diff Audit (Rule-Based)",
-                "| ID | Frozen v0 Label | Live v2 Output | Reconciliation |",
+                "### Official `challenge_policies` v0→v2/v3 Diff Audit (`parse_hybrid()`)" if modes
+                else "### Official `challenge_policies` v0→v2/v3 Diff Audit (Rule-Based)",
+                "| ID | Frozen v0 Label | Live Output | Reconciliation |",
                 "|---|---|---|---|",
             ]
             for d in diff_src["challenge_diffs"]:
@@ -549,7 +612,7 @@ def format_report(
         ]
     lines += [
         "## Methodology & Disclosure Notes",
-        "- *Independence & overlap disclosure: One Hebrew out-of-scope gold item (`GOLD-HE-19`) is lexically close to synthetic template `R-HE-007` by independent convergence (common 'respond faster' phrasing); the v5 synthetic train/dev split resolves the minor template-skeleton overlap observed in earlier splits while v5 weights remain frozen.*",
+        "- *Independence & overlap disclosure: One Hebrew out-of-scope gold item (`GOLD-HE-19`) is lexically close to synthetic template `R-HE-007` by independent convergence (common 'respond faster' phrasing); the v6 synthetic train/dev split (4,000 dev items, zero template-skeleton overlap) resolves the minor template-skeleton overlap observed in earlier splits.*",
         "- **Compound scope (Policy B):** Frozen `GOLD-EN-10` retains the v0 single-rule target; the assembler's 2-rule `logs + target_agent` output is reconciled transparently above.",
         "",
     ]
@@ -559,7 +622,7 @@ def format_report(
 def main() -> None:
     ap = argparse.ArgumentParser(description="Evaluate law parser on gold test set.")
     ap.add_argument("--gold", type=Path, default=ROOT / "data/gold/test.jsonl")
-    ap.add_argument("--dev", type=Path, default=ROOT / "data/synthetic_v5/dev.jsonl",
+    ap.add_argument("--dev", type=Path, default=ROOT / "data/synthetic_v6/dev.jsonl",
                     help="Optional dev JSONL for threshold tuning (ignored if missing)")
     ap.add_argument("--model-dir", type=Path, default=ROOT / "checkpoints/core")
     ap.add_argument("--out", type=Path, default=ROOT / "reports/eval_report.md")
@@ -595,13 +658,13 @@ def main() -> None:
         args.json_out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
     print(f"Report written to {rel_path(args.out)}")
-    print(f"Rule-based   EM: {pct(rule_res['em_count'], rule_res['n'])} (v2-reconciled {pct(rule_res['em_reconciled_count'], rule_res['n'])}) | FA_loos={rule_res['fa_loosening']}")
+    print(f"Rule-based   EM: {pct(rule_res['em_count'], rule_res['n'])} (v2 {pct(rule_res['em_reconciled_count'], rule_res['n'])}, v3 {pct(rule_res['em_v3_reconciled_count'], rule_res['n'])}) | FA_loos={rule_res['fa_loosening']}")
     if modes:
         for label, key in (("Pure ONNX   ", "pure_onnx"), ("infer.parse ", "parse_veto"), ("parse_hybrid", "parse_hybrid")):
             r = modes[key]
-            ch = (f" | challenge={pct(*r['by_challenge'])} (v2 {pct(*r['by_challenge_v2'])})"
+            ch = (f" | challenge={pct(*r['by_challenge'])} (v2 {pct(*r['by_challenge_v2'])}, v3 {pct(*r['by_challenge_v3'])})"
                   if r["by_challenge"][1] else "")
-            print(f"{label} EM: {pct(r['em_count'], r['n'])} (v2-reconciled {pct(r['em_reconciled_count'], r['n'])}){ch} | FA_loos={r['fa_loosening']} FA_oos={r['fa_oos']} (real={r['fa_oos_real']}) | p50={r['lat_median_ms']:.2f}ms")
+            print(f"{label} EM: {pct(r['em_count'], r['n'])} (v2 {pct(r['em_reconciled_count'], r['n'])}, v3 {pct(r['em_v3_reconciled_count'], r['n'])}){ch} | FA_loos={r['fa_loosening']} FA_oos={r['fa_oos']} (v2_real={r['fa_oos_real']}, v3_real={r['fa_oos_v3_real']}) | p50={r['lat_median_ms']:.2f}ms")
         if dev_th is not None:
             print(f"Dev-tuned threshold (pure_onnx): {dev_th:.2f}")
     else:

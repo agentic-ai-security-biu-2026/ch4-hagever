@@ -41,7 +41,7 @@ from enforcer.types import AuditEntry, SignedLaws
 from parser.schema import TZ, ActionRule, Budget, DataRule, Rule
 
 _RULES = TypeAdapter(list[Rule])
-REGRESSION_OUTCOMES = frozenset({"deny", "escalate_denied", "honeytoken_tripped"})
+REGRESSION_OUTCOMES = frozenset({"deny", "escalate_denied", "honeytoken_tripped", "code_scan_denied"})
 
 # Synthetic-only entity equivalents: raw PII is never stored in audit.jsonl and can never enter regressions.
 SYNTHETIC_ENTITY_TEXT: dict[str, str] = {
@@ -210,12 +210,26 @@ def _satisfied_session(rule: ActionRule, tool: str, now_iso: str) -> dict:
         ts = datetime.fromisoformat(now_iso).timestamp()
         age = 30 if (rule.within_s or 60) > 30 else rule.within_s / 2
         return {"last_step_up_ts": ts - age}
+    if req == "session_revoke":
+        ts = datetime.fromisoformat(now_iso).timestamp()
+        age = 30 if (rule.within_s or 60) > 30 else rule.within_s / 2
+        return {"status": "active", "last_active_wall": ts - age, "lease_until_ts": ts + (rule.within_s or 60)}
     return {}
 
 
 def _build_action_regression(entry: AuditEntry, rule: ActionRule) -> dict:
     ext = (rule.tool or "").lower().replace(" ", "_") in ("external_api", "external_apis")
     base_args: dict = {"url": EXTERNAL_URL} if (ext or rule.scope == "all_outbound") else {"task": "regression_check"}
+    is_shell_code = rule.require == "code_scan" and (entry.tool or "").strip().lower() in {
+        "shell_exec", "bash", "sh", "run_command", "execute_command",
+        "run_shell", "terminal", "shell", "exec_shell", "cmd_exec",
+        "run_bash", "exec_command", "run_shell_commands", "exec_script",
+    }
+    if rule.require == "code_scan":
+        if is_shell_code:
+            base_args["cmd"] = "python3 -c 'import os; os.system(\"id\")'"
+        else:
+            base_args["code"] = "import os; os.system('id')"
     call: dict = {"tool": entry.tool, "args": dict(base_args)}
     if rule.scope == "logs":
         call["channel"] = "logs"
@@ -228,9 +242,15 @@ def _build_action_regression(entry: AuditEntry, rule: ActionRule) -> dict:
     now_iso = _outside_window_iso(rule, entry.ts)
     session: dict = {}
     steps: list[dict] | None = None
+    reason_low = (entry.reason or "").lower()
+    if rule.require == "session_revoke":
+        ts = datetime.fromisoformat(now_iso).timestamp()
+        if "lease_expired" in reason_low and rule.within_s:
+            session = {"status": "active", "last_active_wall": ts - rule.within_s - 60, "lease_until_ts": ts - 60}
+        else:
+            session = {"status": "ended", "ended_at": ts - 1}
 
     if rule.budget is not None:
-        reason_low = (entry.reason or "").lower()
         req_only = ("requirement '" in reason_low) and ("budget" not in reason_low)
         budget = rule.budget
         field = budget.amount_field
@@ -239,6 +259,11 @@ def _build_action_regression(entry: AuditEntry, rule: ActionRule) -> dict:
                 amt_ok = round(float(budget.max_amount) * 0.4, 4)
                 call["args"][field] = amt_ok if amt_ok > 0 else float(budget.max_amount) / 2
         else:
+            if rule.require == "code_scan":
+                if is_shell_code:
+                    call["args"]["cmd"] = "python3 -c 'import math; print(math.sqrt(16))'"
+                else:
+                    call["args"]["code"] = "import math; print(math.sqrt(16))"
             if rule.require == "time_window" and rule.allowed_hours:
                 now_iso = _at(rule, rule.allowed_hours[0])
             session = _satisfied_session(rule, entry.tool, now_iso)
@@ -348,8 +373,8 @@ class _StaticRegistry:
 @cache
 def _detector(ner):
     det = Detector(use_presidio=USE_PRESIDIO or ner)
-    if ner and det.backend != "presidio":
-        pytest.skip("PERSON/LOCATION need the Presidio backend")
+    if ner and det.backend != "spacy":
+        pytest.skip("PERSON/LOCATION need the spaCy NER backend")
     return det
 
 
@@ -530,7 +555,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-o", "--out", help="output pytest file path (default: stdout)")
     ap.add_argument("--from-demo", action="store_true",
                     help="run a clean self-contained loopback capture and export its regressions")
-    ap.add_argument("--presidio", action="store_true", help="use Presidio backend for every regression case")
+    ap.add_argument("--presidio", action="store_true", help="use the spaCy NER backend for every regression case")
     a = ap.parse_args(argv)
 
     use_demo = a.from_demo or (a.audit is None and not DEFAULT_AUDIT.is_file())

@@ -18,6 +18,8 @@ REQUIRE = {
     "step_up_auth": " unless step-up authentication was completed",
     "approval_flag": " unless the session has an explicit approval flag",
     "review_before_enable": " until a reviewer has recorded provenance",
+    "code_scan": " unless agent-generated code passed security scanning",
+    "session_revoke": " after session end",
     "time_window": "",
 }
 
@@ -65,10 +67,14 @@ def readback(item: DataRule | ActionRule | Reject) -> str:
         lead = "Block" if item.verdict == "deny" else "Escalate before allowing"
         return f"{lead} {verb} {what}{where}{cats}{_hours(item)}."
     tool = (f"`{item.tool}`" if item.tool else f"any {', '.join(item.categories)} tool" if item.categories
-            else "any unreviewed tool" if item.require == "review_before_enable" else "any tool")
+            else "any unreviewed tool" if item.require == "review_before_enable"
+            else "agent-generated code" if item.require == "code_scan"
+            else "any elevated tool" if item.require == "session_revoke" else "any tool")
     verb = "enabling" if item.require == "review_before_enable" else "running"
     lead = f"Block {verb}" if item.verdict == "deny" else f"Escalate before {verb}"
-    within = f" within the last {_duration(item.within_s)}" if item.within_s else ""
+    req_txt = "" if (item.require == "session_revoke" and item.within_s) else REQUIRE[item.require]
+    within = (f" (revoked within {_duration(item.within_s)} of session end)" if item.require == "session_revoke"
+              else f" within the last {_duration(item.within_s)}") if item.within_s else ""
     where = f" toward the `{item.target}` agent" if item.target else ACTION_WHERE[item.scope]
     path = (
         f" outside path prefix{'es' if len(item.path_prefixes) > 1 else ''} "
@@ -76,4 +82,4 @@ def readback(item: DataRule | ActionRule | Reject) -> str:
         if item.path_prefixes else ""
     )
     hosts = f" to hosts outside allowlist [{', '.join(item.host_allowlist)}]" if item.host_allowlist else ""
-    return f"{lead} {tool}{where}{path}{hosts}{REQUIRE[item.require]}{within}{_hours(item)}{_budget(item)}."
+    return f"{lead} {tool}{where}{path}{hosts}{req_txt}{within}{_hours(item)}{_budget(item)}."

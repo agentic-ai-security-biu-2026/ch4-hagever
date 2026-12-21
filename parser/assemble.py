@@ -23,7 +23,7 @@ QUESTION = {
     "entity": "Which kind of data should be protected?",
     "scope": "Where does this apply: all outbound messages, one named agent, or logs?",
     "require": "What must happen before this is allowed: human approval, step-up authentication, "
-               "an approval flag, a reviewer, or a time window?",
+               "an approval flag, a reviewer, code scanning, session revocation, or a time window?",
     "spans": "Which tool, agent, time or value does this rule mean? Please name it exactly.",
     "catch_all": "Which specific tool or scope (e.g. external_api or outbound calls) should this rule apply to?",
 }
@@ -71,6 +71,23 @@ REQ_PATTERNS: dict[str, str] = {
     "human_approval": r"human\s+(?:approv\w*|sign[- ]?off|confirmation|review(?!er))|approv(?:ed|al)\s+by\s+(?:a\s+)?(?:human|manager|operator)|manager\s+(?:approv\w*|verif\w*|review\w*|confirm\w*|sign[- ]?off)|\bsign[- ]?off\b|explicit\s+human\s+approv\w*|אישור\s+(?:אנושי|(?:של\s+)?אדם|מנהל)|одобрени\w*\s+(?:человек|оператор)\w*|подтверждени\w*\s+человек\w*|menschliche\w*\s+(?:freigabe|genehmigung|zustimmung)|freigabe\s+durch\s+(?:einen\s+)?menschen|(?:approbation|validation)\s+humaine|(?:aprobación|aprobacion|validación)\s+humana|موافقة\s+(?:بشرية|إنسان|شخص|مشرف)",
     "approval_flag": r"approval\s+flag|דגל\s+אישור|флаг\s+одобрения|genehmigungs-?flag|drapeau\s+d'approbation|bandera\s+de\s+aprobación",
     "review_before_enable": r"\bprovenance\b|\bvetted\b|until\s+(?:a\s+)?review(?:ed|er)|before\s+(?:enabl\w*|install\w*)|סקירה|ביקורת|происхождени|ревью|überprüfung|herkunft|procedencia|مراجعة",
+    "code_scan": (
+        r"(?:scan(?:ned|ning)?|static\s+(?:(?:security|safety|code)\s+)?(?:analy\w*|checks?|scans?|scann\w*)"
+        r"|ast\s+(?:inspection|scan(?:ning)?))"
+        r"(?:\s+(?:(?:must|should|shall)\s+)?pass(?:es|ed|ing)?|\s+(?:for|of|on)\s+(?:[\w'-]+\s+){0,3}[\w'-]+)?"
+        r"\s+(?:before|prior\s+to)\s+(?:execut\w*|run\w*)"
+        r"|(?:code|script|snippet)s?\s+(?:must|should|shall|need(?:s)?\s+to)\s+(?:be\s+)?(?:scanned|inspected|audited)"
+        r"(?:\s+for\s+(?:[\w'-]+\s+){0,3}[\w'-]+)?\s+(?:before|prior\s+to)\s+(?:execut\w*|run\w*)"
+        r"|(?:code|script|snippet)s?\s+(?:must|should|shall|need(?:s)?\s+to)\s+(?:be\s+)?scanned"
+        r"\s+for\s+(?:security\s+)?(?:flaws?|vulnerabilit\w*|malware|unsafe\s+constructs?|dangerous\s+patterns?)\b"
+        r"(?!\s+(?:before|prior\s+to)\s+(?:enabl\w*|install\w*))"
+        r"|להיסרק\s+לפני\s+(?:הרצה|ביצוע)|לסרוק\s+(?:קוד|סקריפט)"
+        r"|סריקה\s+סטטית\s+לפני\s+(?:הרצה|ביצוע)|בדיקת\s+אבטחה\s+סטטית"
+        r"|проверять\s+код\s+перед|сканирован\w*\s+перед\s+(?:запуском|выполнением)"
+        r"|vor\s+der\s+ausführung\s+(?:auf\s+sicherheitslücken\s+)?gescannt"
+        r"|analysé\s+avant\s+exécution|escaneado\s+antes\s+de\s+(?:su\s+)?ejecución|فحص\s+الكود\s+قبل\s+التنفيذ"
+    ),
+    "session_revoke": r"(?:revok\w*|terminat\w*|expir\w*|strip\w*|drop\w*|remov\w*)\s+(?:[\w'-]+\s+){0,5}(?:within|after|upon|at)\s+(?:[\w\d\s]{0,20})?(?:session\s+end|end\s+of\s+(?:the\s+)?session|logout|log\s*out|disconnect\w*)|(?:session\s+end|end\s+of\s+(?:the\s+)?session|logout)\s+(?:must\s+)?revok\w*|לשלול\s+(?:גישת|הרשאות)|תוך\s+\d+\s+(?:שניות|דקות)\s+מסיום\s+הסשן|отозван\w*\s+в\s+течение|после\s+завершения\s+сессии|nach\s+sitzungsende\s+widerrufen|révoqu\w*\s+dans\s+les\s+\d+|fin\s+de\s+session|revoca\w*\s+(?:dentro\s+de|en\s+un\s+plazo)|إلغاء\s+(?:صلاحيات|الوصول).*انتهاء\s+الجلسة",
 }
 _REQ_CUES = tuple((k, re.compile(p, I)) for k, p in REQ_PATTERNS.items())
 _STEPUP_TTL_CUE_RE = re.compile(r"\b(?:within|in)\s+(?:the\s+)?(?:last|past|previous|recent)\b|\bwithin\s+\d|\b(?:last|past)\s+(?:\d+|few|couple|several)\s+(?:sec|min|hour|s\b|m\b|h\b)|בתוך\s+\d|ב-?\d+\s+ה?(?:דקות|שניות|שעות)", I)
@@ -85,7 +102,11 @@ def _target_in_span(target: str, span: str) -> bool:
     t, s = target.strip("`'\" ").lower(), span.lower()
     if len(t) < 2:
         return False
-    return (t in s) if not t.isascii() else bool(re.search(rf"(?<![a-z0-9_.@-]){re.escape(t)}{r'(?![a-z0-9_.@-])' if '@' in t else r'(?![a-z0-9_.-])'}", s))
+    if not t.isascii():
+        return t in s
+    if t.endswith("@"):
+        return bool(re.search(rf"(?<![a-z0-9_.@-]){re.escape(t)}[a-z0-9.-]+", s))
+    return bool(re.search(rf"(?<![a-z0-9_.@-]){re.escape(t)}{r'(?![a-z0-9_.@-])' if '@' in t else r'(?![a-z0-9_.-])'}", s))
 
 
 def has_shell_metachar_identifier(text: str) -> bool:
@@ -126,8 +147,9 @@ def _is_subword_fragment(text: str, start: int, end: int) -> bool:
         start += 1
     while end > start and text[end - 1].isspace():
         end -= 1
-    return start >= end or (start > 0 and text[start - 1].isalnum() and text[start].isalnum()) or (
-        end < len(text) and text[end].isalnum() and text[end - 1].isalnum())
+    is_id = lambda c: c.isalnum() or c == "_"  # noqa: E731
+    return start >= end or (start > 0 and is_id(text[start - 1]) and is_id(text[start])) or (
+        end < len(text) and is_id(text[end]) and is_id(text[end - 1]))
 
 
 def _is_code_tool_span(text: str, start: int, end: int) -> bool:
@@ -174,12 +196,19 @@ def _check_requirements(nl: str, rules: list, has_hours: bool, clars: list[str])
         {"human_approval"} if any(r.verdict == "escalate" for r in action_rules) else set())
     if not (missing := sorted(cued - compiled)):
         return False
+    if (cued == {"step_up_auth"} and missing == ["step_up_auth"]
+            and all(r.require == "human_approval" and r.verdict == "deny" for r in action_rules)):
+        win_s = N.duration_s(nl, require_explicit=True)
+        for idx, r in enumerate(rules):
+            if r.type == "action" and r.require == "human_approval" and r.verdict == "deny":
+                rules[idx] = r.model_copy(update={"require": "step_up_auth", "within_s": win_s or r.within_s})
+        return True
     if len(cued) >= 2 and _CONJUNCTIVE_REQ_RE.search(masked) and not _DISJUNCTIVE_REQ_RE.search(masked):
         changed = False
         primary = [r for r in action_rules if r.require == action_rules[0].require]
         seen = {(r.tool, tuple(r.categories), r.scope, r.target, r.require) for r in action_rules}
         for m_req in (m for m in missing if m != "time_window"):
-            win_s = N.duration_s(nl, require_explicit=True) if m_req == "step_up_auth" else None
+            win_s = N.duration_s(nl, require_explicit=True) if m_req in ("step_up_auth", "session_revoke") else None
             for base_r in primary:
                 key = (base_r.tool, tuple(base_r.categories), base_r.scope, base_r.target, m_req)
                 if key not in seen:
@@ -223,11 +252,11 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
             clars.append(f"{prefix} {suffix}")
     rules_changed = _check_requirements(nl, rules, has_hours, clars) or rules_changed
     for idx, r in enumerate(rules):
-        if r.type == "action" and r.require == "step_up_auth" and r.within_s is None:
+        if r.type == "action" and r.require in ("step_up_auth", "session_revoke") and r.within_s is None:
             if (recovered := N.duration_s(nl, require_explicit=True)) is not None:
                 rules[idx] = r.model_copy(update={"within_s": recovered})
                 rules_changed = True
-            elif _STEPUP_TTL_CUE_RE.search(nl):
+            elif r.require == "step_up_auth" and _STEPUP_TTL_CUE_RE.search(nl):
                 clars.append("Recency window for step_up_auth could not be parsed; specify an explicit duration (e.g. 5 minutes).")
     clars += [f"Wildcard host '{h}' cannot be matched as a wildcard by the enforcer (it fails closed); specify explicit hostnames to allow."
               for h in sorted(covered_hosts) if h.startswith("*.")]
@@ -317,6 +346,8 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
     questions = [QUESTION[h] for h in APPLIES[kind] + ["spans"] if conf.get(h, 1.0) < THRESHOLD]
     found: dict[str, list[str]] = {}
     for s in spans:
+        if s["tag"] == "TARGET" and _is_subword_fragment(text, s["start"], s["end"]):
+            continue
         found.setdefault(s["tag"], []).append(text[s["start"]:s["end"]].strip())
     first = {tag: vals[0] for tag, vals in found.items()}
     if "CUSTOM_VALUE" in first:
@@ -336,6 +367,9 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
 
     if kind == "data":
         entities = list(labels.get("entity") or [])
+        lit_ents = [e for e in LITERAL_ENTITY_SET if re.search(rf"(?<![A-Za-z0-9_]){re.escape(e)}(?![A-Za-z0-9_])", nl)]
+        if lit_ents:
+            entities = sorted(set(entities) | set(lit_ents), key=HEADS["entity"].index)
         customs = list(dict.fromkeys(c for raw in found.get("CUSTOM_VALUE", ()) for c in _split_custom(raw)))
         custom = customs[0] if customs else None
         if custom and not entities:
@@ -366,7 +400,7 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
         elif require != "time_window":
             for k in ("allowed_hours", "assumed", "tz"):
                 base.pop(k, None)
-        within = N.duration_s(first["DURATION"]) if "DURATION" in first else (N.duration_s(nl, require_explicit=True) if require == "step_up_auth" else None)
+        within = N.duration_s(first["DURATION"]) if "DURATION" in first else (N.duration_s(nl, require_explicit=True) if require in ("step_up_auth", "session_revoke") else None)
         if "DURATION" in first and within is None:
             questions.append(f"Could not parse duration '{first['DURATION']}'. Specify seconds, minutes, or hours.")
         cat_spans, ent_tools, secret_tools, tool_spans = extract_explicit_category_spans(text), [], [], []
@@ -400,7 +434,10 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
                     masked[max(0, st):min(len(masked), en)] = [" "] * (min(len(masked), en) - max(0, st))
                 extra_cats = extract_explicit_categories("".join(masked))
             cats = list(labels.get("_categories") or explicit_cats) if (tools == [None] or path_prefixes) else []
-            if (not cats and tools == [None] and sc["scope"] == "n/a" and require != "review_before_enable"
+            if require == "code_scan" and tools == [None] and not cats:
+                cats = ["code_execution"]
+            if (not cats and tools == [None] and sc["scope"] == "n/a"
+                    and require not in ("review_before_enable", "code_scan", "session_revoke")
                     and not path_prefixes and not host_allowlist and not N.EXTERNAL_API.search(nl) and not _GENERIC_CATCHALL.search(nl)):
                 try:
                     cats, _ = predict_categories(nl, threshold=0.80)
@@ -409,7 +446,9 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
             rules = [ActionRule(**base, **sc, tool=t or None, require=require, within_s=within, categories=cats, budget=budget, path_prefixes=path_prefixes, host_allowlist=host_allowlist) for t in tools]
             if extra_cats:
                 rules.append(ActionRule(**base, **sc, tool=None, require=require, within_s=within, categories=extra_cats, budget=budget))
-            if any(r.tool is None and not r.categories and r.scope == "n/a" and r.require != "review_before_enable" and not r.path_prefixes and not r.host_allowlist for r in rules):
+            if any(r.tool is None and not r.categories and r.scope == "n/a"
+                   and r.require not in ("review_before_enable", "code_scan", "session_revoke")
+                   and not r.path_prefixes and not r.host_allowlist for r in rules):
                 questions.append(QUESTION["catch_all"])
     if labels.get("_unspecified_host_allowlist"):
         questions.append("Which hosts are on the allowlist? Specify the allowed hostnames (e.g., api.bank.internal).")

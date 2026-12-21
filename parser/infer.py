@@ -204,6 +204,10 @@ def _reconcile_model_result(text: str, res: ParseResult) -> tuple[ParseResult, b
         or (det_ents and bool(rule_based.TIGHTEN.search(text)))
     ):
         return (rb, True) if (rb := rule_based.parse(text)).rules else (res, False)
+    if (res.rejected and res.rejected.reason == "loosening" and not rule_based.loosening_veto(text)
+            and rule_based.TIGHTEN.search(text)
+            and ((N.TOOL_ID.search(text) and N.hours(text)) or det_ents)):
+        return (rb, True) if (rb := rule_based.parse(text)).rules else (res, False)
     return audit_semantic_conservation(text, res), False
 
 def _parse_traced(text: str) -> _TracedParse:

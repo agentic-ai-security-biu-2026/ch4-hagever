@@ -239,3 +239,41 @@ def test_openshell_export_approval_gated_external_apis_not_default_allow():
                    tool="external_apis", require="approval_flag", scope="all_outbound")
     sb = _sb([r])
     assert sb["egress"]["default"] == "deny_without_approval"
+
+
+def test_openshell_export_code_scan_and_session_lifecycle():
+    rules = [
+        ActionRule(id="L-001", nl="Agent-generated code must be scanned before execution.", lang="en",
+                   require="code_scan", categories=["code_execution"], verdict="deny"),
+        ActionRule(id="L-002", nl="Escalate exec_python without static scan.", lang="en",
+                   tool="exec_python", require="code_scan", verdict="escalate"),
+        ActionRule(id="L-003", nl="Revoke elevated tool access within 60 seconds of session end.", lang="en",
+                   require="session_revoke", within_s=60, verdict="deny"),
+        ActionRule(id="L-004", nl="Revoke admin access within 30 seconds of logout.", lang="en",
+                   tool="admin_console", require="session_revoke", within_s=30, verdict="deny"),
+    ]
+    sb = _sb(rules)
+    assert sb["code_scan"]["required"] is True
+    assert sb["code_scan"]["on_failure"] == "deny"
+    assert [e["law_id"] for e in sb["code_scan"]["rules"]] == ["L-001", "L-002"]
+    assert sb["code_scan"]["rules"][0]["tool"] == "*" and sb["code_scan"]["rules"][0]["categories"] == ["code_execution"]
+    assert sb["code_scan"]["rules"][1]["tool"] == "exec_python" and sb["code_scan"]["rules"][1]["verdict"] == "escalate"
+    assert sb["session_lifecycle"]["revoke_on_end"] is True
+    assert sb["session_lifecycle"]["max_revoke_delay_s"] == 30
+    assert [e["law_id"] for e in sb["session_lifecycle"]["rules"]] == ["L-003", "L-004"]
+    # Exclusivity: neither rule family leaks into approvals, tools, egress, or data_guards
+    sections = list(sb["approvals"].values()) + [
+        sb["tools"]["deny"], sb["tools"]["time_windows"], sb["tools"]["budgets"],
+        sb["egress"]["rules"], sb["data_guards"],
+        sb["code_scan"]["rules"], sb["session_lifecycle"]["rules"],
+    ]
+    assert sorted(e["law_id"] for s in sections for e in s) == ["L-001", "L-002", "L-003", "L-004"]
+
+    # Escalate-only code_scan sets on_failure="escalate"; session_revoke without within_s yields None
+    sb_esc = _sb([
+        ActionRule(id="L-010", nl="Escalate unscanned scripts.", lang="en", require="code_scan", verdict="escalate"),
+        ActionRule(id="L-011", nl="Revoke access at session end.", lang="en", require="session_revoke"),
+    ])
+    assert sb_esc["code_scan"]["on_failure"] == "escalate"
+    assert sb_esc["session_lifecycle"]["max_revoke_delay_s"] is None
+    assert "code_scan" not in _sb([]) and "session_lifecycle" not in _sb([])

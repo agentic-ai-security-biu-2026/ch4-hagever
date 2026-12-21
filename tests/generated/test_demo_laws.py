@@ -722,8 +722,8 @@ class _StaticRegistry:
 @cache
 def _detector(ner):
     det = Detector(use_presidio=USE_PRESIDIO or ner)
-    if ner and det.backend != "presidio":
-        pytest.skip("PERSON/LOCATION need the Presidio backend")
+    if ner and det.backend != "spacy":
+        pytest.skip("PERSON/LOCATION need the spaCy NER backend")
     return det
 
 

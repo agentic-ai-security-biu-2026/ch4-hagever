@@ -246,8 +246,8 @@ def _enc_oct(s: str) -> str:
 def test_b3_detector_and_vault_close_encoding_and_secret_gaps(tmp_path, payload, ent):
     for use_presidio in (False, True):
         det = Detector(use_presidio=use_presidio)
-        if use_presidio and det.backend != "presidio":
-            pytest.skip("Presidio backend unavailable")
+        if use_presidio and det.backend != "spacy":
+            pytest.skip("spaCy NER backend unavailable")
         found = det.scan({"body": payload}, [ent])
         assert ent in {f.entity for f in found}, (use_presidio, payload, found)
     assert has_secret_value(payload) is (ent == "SECRET")
@@ -280,11 +280,11 @@ def test_b3_encoding_and_secret_placeholders_zero_fp(benign):
     assert not has_secret_value(benign)
 
 
-@pytest.mark.parametrize("use_presidio", [False, True], ids=["regex", "presidio"])
+@pytest.mark.parametrize("use_presidio", [False, True], ids=["regex", "spacy"])
 def test_b3_tracking_and_office_address_zero_fp_and_positives_preserved(tmp_path, use_presidio):
     det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "presidio":
-        pytest.skip("Presidio backend unavailable")
+    if use_presidio and det.backend != "spacy":
+        pytest.skip("spaCy NER backend unavailable")
 
     # Benign tracking & corporate/office/work/business/hq/headquarters addresses -> 0 FPs
     assert det.scan({"body": f"FedEx tracking {IL_ID} delivered."}, ["IL_ID"]) == []

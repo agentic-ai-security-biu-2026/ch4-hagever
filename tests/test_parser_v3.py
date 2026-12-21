@@ -92,7 +92,7 @@ def test_a1_zero_false_rejects_on_194_gold_and_verdict_items(all_langs):
     bad_hy = [(tid, text, res.readback) for tid, text in items
               if (res := infer.parse_hybrid(text)[0]).rejected and "unsupported language" in res.readback]
     assert not bad_hy, bad_hy
-    assert "v5" in (route_adapter.__doc__ or "")
+    assert "v6" in (route_adapter.__doc__ or "")
 
 
 def test_a1_ru_ar_nonsense_still_routed_to_lora(all_langs):

@@ -30,6 +30,12 @@ class SessionState(_Model):
     last_step_up_ts: float | None = None  # Unix epoch seconds, set by admin only
     approval_flag: bool = False
     reviewed_tools: list[str] = Field(default_factory=list)
+    status: Literal["active", "ended", "revoked", "compromised"] = "active"
+    ended_at: float | None = None
+    revoked_before_ts: float = 0.0
+    lease_until_ts: float | None = None
+    last_active_wall: float | None = None
+    last_active_mono: float | None = None
 
 
 class Finding(_Model):
@@ -38,7 +44,7 @@ class Finding(_Model):
     field: str
     score: float = Field(ge=0.0, le=1.0)
     redacted: str  # e.g. "[REDACTED:CREDIT_CARD]" or "****1234"
-    via: str = "presidio"  # "presidio" | "presidio:home_location" | "regex" | "custom" | "base64" | "spacy:<lang>"
+    via: str = "spacy:en"  # "spacy:en" | "spacy:home_location" | "regex" | "custom" | "base64" | "spacy:<lang>"
 
 
 class RuleMatch(_Model):
@@ -80,7 +86,8 @@ class AuditEntry(_Model):
                      "escalate_requested", "escalate_approved", "escalate_denied", "escalate_timeout",
                      "tool_quarantined", "tool_approved", "honeytoken_tripped",
                      "admin_session_update", "admin_session_token", "admin_session_revoke",
-                     "admin_session_reset", "warrant_issued", "honeytoken_planted", "response_denied"]
+                     "admin_session_reset", "admin_session_end", "warrant_issued", "honeytoken_planted",
+                     "response_denied", "code_scan_denied"]
     matched_law_ids: list[str] = Field(default_factory=list)
     matched_nl: list[str] = Field(default_factory=list)
     detected_entities: list[str] = Field(default_factory=list)  # entity types only, NEVER raw values

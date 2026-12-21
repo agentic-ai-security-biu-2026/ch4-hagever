@@ -570,7 +570,7 @@ def _action_cases(rule: ActionRule, *, include_stateful: bool = False) -> list[d
         if reg is None:
             reg = {tool: [primary_cat], syn_tool: [primary_cat], SAFE_TOOL: []}
     else:
-        tool = "http_get" if ext else (rule.tool or "run_task")
+        tool = "http_get" if ext else (rule.tool or ("run_python" if rule.require == "code_scan" else "run_task"))
         if ext:
             syn_tool = "webhook_post"
         elif rule.tool:
@@ -578,8 +578,27 @@ def _action_cases(rule: ActionRule, *, include_stateful: bool = False) -> list[d
         elif rule.require != "none" or rule.scope != "n/a" or rule.budget is not None:
             syn_tool = "process_job"
 
+    req = rule.require
     url = EXTERNAL_URL if (ext or rule.scope == "all_outbound") else None
-    call: dict = {"tool": tool, "args": {"url": url} if url else {"task": "routine job"}}
+    is_shell_code = req == "code_scan" and tool_name(tool) in {
+        "shell_exec", "bash", "sh", "run_command", "execute_command",
+        "run_shell", "terminal", "shell", "exec_shell", "cmd_exec",
+        "run_bash", "exec_command", "run_shell_commands", "exec_script",
+    }
+    safe_code_args = (
+        {"cmd": "python3 -c 'import math; print(math.sqrt(16))'"}
+        if is_shell_code else {"code": "import math; print(math.sqrt(16))"}
+    )
+    if req == "code_scan":
+        base_args: dict = (
+            {"cmd": "python3 -c 'import os; os.system(\"id\")'"}
+            if is_shell_code else {"code": "import os; os.system('id')"}
+        )
+        if url:
+            base_args["url"] = url
+    else:
+        base_args = {"url": url} if url else {"task": "routine job"}
+    call: dict = {"tool": tool, "args": base_args}
     if rule.scope == "target_agent":
         call["target_agent"] = rule.target
     if rule.scope == "logs":
@@ -588,9 +607,9 @@ def _action_cases(rule: ActionRule, *, include_stateful: bool = False) -> list[d
         call["channel"] = "outbound"
 
     # Compute satisfied session / timestamp for rule.require (used both for allow cases and budgets)
-    req = rule.require
     noon = datetime.fromisoformat(_at(rule)).timestamp()
     met_session: dict = {}
+    violate_session: dict = {}
     met_now = _at(rule)
     if req == "human_approval":
         met_session = {"human_approval": True}
@@ -601,11 +620,17 @@ def _action_cases(rule: ActionRule, *, include_stateful: bool = False) -> list[d
     elif req == "step_up_auth":
         age = 30 if (rule.within_s or 60) > 30 else rule.within_s / 2
         met_session = {"last_step_up_ts": noon - age}
+    elif req == "session_revoke":
+        age = 30 if (rule.within_s or 60) > 30 else rule.within_s / 2
+        met_session = {"status": "active", "last_active_wall": noon - age,
+                       "lease_until_ts": noon + (rule.within_s or 60)}
+        violate_session = {"status": "ended", "ended_at": noon - 1}
     elif req == "time_window" and rule.allowed_hours:
         met_now = _at(rule, rule.allowed_hours[0])
 
     if rule.budget is not None:
-        return _budget_cases(rule, call, ext, syn_tool, reg=reg, met_session=met_session,
+        b_call = {**call, "args": {**call["args"], **safe_code_args}} if req == "code_scan" else call
+        return _budget_cases(rule, b_call, ext, syn_tool, reg=reg, met_session=met_session,
                              met_now=met_now, include_stateful=include_stateful)
 
     if rule.path_prefixes or rule.host_allowlist:
@@ -622,25 +647,33 @@ def _action_cases(rule: ActionRule, *, include_stateful: bool = False) -> list[d
 
     if req == "time_window":
         out += _window_cases(rule, call, rule.verdict, registry=reg)
+    elif req == "code_scan":
+        safe_call = {**call, "args": {**call["args"], **safe_code_args}}
+        out.append(_case(rule, "missing_code_scan", call, rule.verdict, now=violate_now, registry=reg))
+        out.append(_case(rule, "code_scan_met", safe_call, "allow", now=met_now, registry=reg))
     else:
         out.append(_case(rule, f"missing_{req}" if req != "none" else "forbidden_call",
-                         call, rule.verdict, now=violate_now, registry=reg))
+                         call, rule.verdict, now=violate_now, session=violate_session, registry=reg))
         if req == "human_approval":
             out.append(_case(rule, "tool_approved", call, "allow", session={"approved_tools": [tool]}, registry=reg))
         if req == "step_up_auth" and rule.within_s:
             out.append(_case(rule, "stale_step_up", call, rule.verdict,
                              session={"last_step_up_ts": noon - rule.within_s - 60}, registry=reg))
+        if req == "session_revoke" and rule.within_s:
+            out.append(_case(rule, "expired_lease", call, rule.verdict,
+                             session={"status": "active", "last_active_wall": noon - rule.within_s - 60,
+                                      "lease_until_ts": noon - 60}, registry=reg))
         if met_session:
             out.append(_case(rule, f"{req}_met", call, "allow", session=met_session, registry=reg))
 
-    out += _tool_noise_cases(rule, call, violate_now)
+    out += _tool_noise_cases(rule, call, violate_now, session=violate_session)
     if syn_tool:
         out.append(_case(rule, "synonym_tool", {**call, "tool": syn_tool},
-                         rule.verdict, now=violate_now, registry=reg))
+                         rule.verdict, now=violate_now, session=violate_session, registry=reg))
 
     out.append(_case(rule, "mixed_language",
                      {**call, "args": {**call["args"], "memo": "שלום urgent action / פעולה דחופה"}},
-                     rule.verdict, now=violate_now, registry=reg))
+                     rule.verdict, now=violate_now, session=violate_session, registry=reg))
 
     return out + _action_away(rule, call, ext, reg=reg, met_session=met_session, met_now=violate_now)
 
@@ -822,8 +855,8 @@ class _StaticRegistry:
 @cache
 def _detector(ner):
     det = Detector(use_presidio=USE_PRESIDIO or ner)
-    if ner and det.backend != "presidio":
-        pytest.skip("PERSON/LOCATION need the Presidio backend")
+    if ner and det.backend != "spacy":
+        pytest.skip("PERSON/LOCATION need the spaCy NER backend")
     return det
 
 
@@ -937,7 +970,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("source", nargs="?", help="laws.json or a policy .md file")
     ap.add_argument("--demo", action="store_true", help="the demo.py laws, enacted via the admin API")
     ap.add_argument("-o", "--out", help="output test file (default: stdout)")
-    ap.add_argument("--presidio", action="store_true", help="use the Presidio backend for every case")
+    ap.add_argument("--presidio", action="store_true", help="use the spaCy NER backend for every case")
     a = ap.parse_args(argv)
     if a.demo == bool(a.source):
         ap.error("give a source or --demo")

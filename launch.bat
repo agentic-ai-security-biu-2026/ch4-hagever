@@ -41,7 +41,7 @@ if not exist ".venv\Scripts\python.exe" (
 
 set "PY=.venv\Scripts\python.exe"
 
-"%PY%" -c "import numpy, pydantic, onnxruntime, tokenizers, presidio_analyzer, spacy, tzdata; spacy.load('en_core_web_sm')" >nul 2>&1
+"%PY%" -c "import numpy, pydantic, onnxruntime, tokenizers, spacy, tzdata; spacy.load('en_core_web_sm')" >nul 2>&1
 if errorlevel 1 (
     echo [setup] Installing runtime dependencies ^(first run only^)...
     "%PY%" -m pip install --upgrade pip

@@ -41,6 +41,7 @@ class Warrant(BaseModel):
     law_ids: list[str] = Field(default_factory=list)
     issued_at: float
     expires_at: float
+    session_generation: int = 0
     hmac_sha256: str = Field(min_length=64, max_length=64)
 
 
@@ -57,7 +58,7 @@ class WarrantAuthority:
         return hmac.new(self._key, msg, hashlib.sha256).hexdigest()
 
     def issue(self, call: ToolCall, call_hash: str, law_ids: list[str], escalation_id: str,
-              now_ts: float, ttl_s: float = MAX_WARRANT_TTL_S) -> Warrant:
+              now_ts: float, ttl_s: float = MAX_WARRANT_TTL_S, *, session_generation: int = 0) -> Warrant:
         if isinstance(ttl_s, bool) or not isinstance(ttl_s, (int, float)) or not math.isfinite(ttl_s):
             raise ValueError("warrant ttl_s must be a finite number")
         if not (0 < ttl_s <= MAX_WARRANT_TTL_S):
@@ -65,11 +66,13 @@ class WarrantAuthority:
         issued_at = float(now_ts)
         payload = {"warrant_id": f"W-{secrets.token_hex(12)}", "escalation_id": escalation_id, "call_hash": call_hash,
                    "tool": call.tool, "session_id": call.session_id, "law_ids": list(law_ids),
-                   "issued_at": issued_at, "expires_at": issued_at + float(ttl_s)}
+                   "issued_at": issued_at, "expires_at": issued_at + float(ttl_s),
+                   "session_generation": int(session_generation)}
         return Warrant(**payload, hmac_sha256=self._sign(payload))
 
-    def verify_and_consume(self, warrant: Warrant | dict | None, expected_call_hash: str, now_ts: float) -> Warrant:
-        """Verify HMAC, TTL/expiry, call_hash binding, and single-use replay protection atomically."""
+    def verify_and_consume(self, warrant: Warrant | dict | None, expected_call_hash: str, now_ts: float,
+                           session_revoked_before: float = 0.0, session_revoked_generation: int = 0) -> Warrant:
+        """Verify HMAC, TTL/expiry, call_hash binding, revocation watermark, and single-use replay protection."""
         try:
             w = warrant if isinstance(warrant, Warrant) else Warrant.model_validate(warrant) if isinstance(warrant, dict) else None
         except ValidationError:
@@ -85,6 +88,15 @@ class WarrantAuthority:
             raise WarrantError("warrant_expired", "warrant expired or not yet valid")
         if not hmac.compare_digest(w.call_hash, expected_call_hash):
             raise WarrantError("warrant_call_mismatch", "warrant call_hash does not match call")
+        if not math.isfinite(session_revoked_before):
+            raise WarrantError("warrant_session_revoked", "invalid session revocation watermark")
+        if session_revoked_generation > 0:
+            if w.session_generation <= session_revoked_generation:
+                raise WarrantError("warrant_session_revoked", "warrant was issued before session revocation")
+            if session_revoked_before > 0 and w.issued_at < session_revoked_before:
+                raise WarrantError("warrant_session_revoked", "warrant was issued before session revocation")
+        elif session_revoked_before > 0 and w.issued_at <= session_revoked_before:
+            raise WarrantError("warrant_session_revoked", "warrant was issued before session revocation")
         cutoff = now_f - _CLOCK_SKEW_S
         with self._lock:
             state = self._store.load() if self._store is not None else None

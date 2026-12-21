@@ -99,11 +99,16 @@ def build(rules: list[Rule]) -> dict:
     """Place each rule in exactly one section."""
     approvals = {name: [] for name in GATES.values()} | {"escalate_tools": []}
     deny, windows, budgets, egress, fs_write, guards = [], [], [], [], [], []
+    code_scan_rules, session_revoke_rules = [], []
     for r in rules:
         if isinstance(r, DataRule):
             guards.append(_entry(r))
         elif r.require in GATES:
             approvals[GATES[r.require]].append(_entry(r))
+        elif r.require == "code_scan":
+            code_scan_rules.append(_entry(r))
+        elif r.require == "session_revoke":
+            session_revoke_rules.append(_entry(r))
         elif r.budget is not None:
             budgets.append(_entry(r))
         elif r.scope in OUTBOUND or r.tool in ("external_api", "external_apis") or r.host_allowlist:
@@ -141,6 +146,19 @@ def build(rules: list[Rule]) -> dict:
             "allow_prefixes": sorted({p for e in fs_write for p in e.get("path_prefixes", ())}),
             "rules": fs_write,
         }}
+    if code_scan_rules:
+        sandbox["code_scan"] = {
+            "required": True,
+            "on_failure": "deny" if any(e["verdict"] == "deny" for e in code_scan_rules) else "escalate",
+            "rules": code_scan_rules,
+        }
+    if session_revoke_rules:
+        delays = [e["within_s"] for e in session_revoke_rules if e.get("within_s") is not None]
+        sandbox["session_lifecycle"] = {
+            "revoke_on_end": True,
+            "max_revoke_delay_s": min(delays) if delays else None,
+            "rules": session_revoke_rules,
+        }
     return {"sandbox": sandbox}
 
 

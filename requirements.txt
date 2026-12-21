@@ -6,6 +6,5 @@ numpy==2.5.5
 pydantic==2.14.4
 onnxruntime==1.32.0
 tokenizers==0.23.3
-presidio-analyzer==2.2.362
 spacy==3.8.21
 tzdata==2026.6

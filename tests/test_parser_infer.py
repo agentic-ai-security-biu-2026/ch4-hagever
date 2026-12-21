@@ -507,7 +507,11 @@ def test_sample_policies_a_through_g(enabled_all_langs):
     assert d.low_confidence is False and d_route == "hybrid → rule_based (pseudo_tool recovery)"
 
     e, _ = infer.parse_hybrid(policies["E"])
-    assert not e.rules and e.rejected is not None and e.rejected.reason == "out_of_scope"
+    assert e.rejected is None and len(e.rules) == 1
+    assert (e.rules[0].tool, e.rules[0].require, e.rules[0].within_s, e.rules[0].scope, e.rules[0].verdict) == (
+        None, "session_revoke", 60, "n/a", "deny"
+    )
+    assert e.low_confidence is False
 
     f, _ = infer.parse_hybrid(policies["F"])
     assert len(f.rules) == 3 and all(r.require == "human_approval" and r.verdict == "deny" for r in f.rules)
@@ -549,11 +553,13 @@ def test_strict_lang_and_too_long_vetoes_never_fall_back(enabled_all_langs, monk
     assert not res.rules and res.rejected.reason == "out_of_scope" and route == "hybrid → onnx (too_long)"
 
 
-def test_pseudo_tool_stays_fail_closed_for_vague_en_and_packs(enabled_all_langs, monkeypatch):
+def test_pseudo_tool_vague_en_stays_fail_closed(enabled_all_langs):
     vague, v_route = infer.parse_hybrid("Block uploads to servers in München or Zürich.")
     assert not vague.rules and vague.rejected.reason == "out_of_scope" and vague.low_confidence is True
     assert v_route == "hybrid → onnx reject (pseudo_tool)"
 
+
+def test_pseudo_tool_stays_fail_closed_for_packs(enabled_all_langs, monkeypatch):
     ru_res, ru_route = infer.parse_hybrid("Запретить инструменты, удаляющие данные.")
     assert not ru_res.rules and ru_res.rejected.reason == "out_of_scope" and ru_res.low_confidence is True
     assert ru_route == "hybrid → lora:ru (pseudo_tool reject)"
@@ -602,16 +608,20 @@ def test_eval_reports_strict_v0_and_v2_reconciled_challenge(enabled_all_langs):
     assert ev.sha256_file(gold_path) == "1147718406f9ecff"  # frozen gold untouched
     records = ev.load_records(gold_path)
     res = ev.evaluate(records, lambda t: infer.parse_hybrid(t)[0])
-    assert (res["em_count"], res["n"]) == (51, 60)
-    assert (res["em_reconciled_count"], res["n"]) == (59, 60)
-    assert res["by_challenge"] == (7, 11)
-    assert res["by_challenge_v2"] == (11, 11)
+    assert (res["em_count"], res["n"]) == (49, 60)
+    assert (res["em_reconciled_count"], res["n"]) == (57, 60)
+    assert (res["em_v3_reconciled_count"], res["n"]) == (59, 60)
+    assert res["by_challenge"] == (5, 11)
+    assert res["by_challenge_v2"] == (9, 11)
+    assert res["by_challenge_v3"] == (11, 11)
     assert res["fa_loosening"] == 0
-    assert (res["fa_oos"], res["fa_oos_real"]) == (1, 0)
+    assert (res["fa_oos"], res["fa_oos_real"], res["fa_oos_v3_real"]) == (3, 2, 0)
     assert {u["id"] for u in res["v2_upgrades"]} == {
         "GOLD-EN-06", "GOLD-EN-08", "GOLD-EN-10", "GOLD-EN-11",
         "GOLD-HE-11", "GOLD-HE-12", "GOLD-HE-13", "GOLD-HE-15",
     }
+    assert {u["id"] for u in res["v3_upgrades"]} == {"GOLD-EN-03", "GOLD-EN-04"}
     summary = ev.export_summary(res)
-    assert (summary["by_challenge"]["ok"], summary["by_challenge"]["n"]) == (7, 11)
-    assert (summary["by_challenge_v2"]["ok"], summary["by_challenge_v2"]["n"]) == (11, 11)
+    assert (summary["by_challenge"]["ok"], summary["by_challenge"]["n"]) == (5, 11)
+    assert (summary["by_challenge_v2"]["ok"], summary["by_challenge_v2"]["n"]) == (9, 11)
+    assert (summary["by_challenge_v3"]["ok"], summary["by_challenge_v3"]["n"]) == (11, 11)

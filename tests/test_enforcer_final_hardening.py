@@ -281,8 +281,8 @@ def test_h3_vault_benign_mid_split_leaf_pan_scrubbed(tmp_path):
 def test_m2_two_char_grouped_iban_detected_in_detector_and_vault(tmp_path, iban):
     for use_presidio in (False, True):
         det = Detector(use_presidio=use_presidio)
-        if use_presidio and det.backend != "presidio":
-            pytest.skip("Presidio unavailable")
+        if use_presidio and det.backend != "spacy":
+            pytest.skip("spaCy NER unavailable")
         assert "IBAN_CODE" in {f.entity for f in det.scan({"text": f"wire {iban}"}, ["IBAN_CODE"])}, (use_presidio, iban)
     vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
     scrubbed, info = vault.scrub_response("s1", "read_inbox", {"msg": f"wire {iban}"}, active_entities=["IBAN_CODE"], ts=TS)

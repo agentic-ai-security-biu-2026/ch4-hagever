@@ -398,10 +398,32 @@ def matching_budget_rules(call: ToolCall, rules: list[Rule], *, registry=None, i
             and _action_applies(r, call, tool_cats, synced=synced, fs_write=fs_write)]
 
 
-def _unmet(rule: ActionRule, call: ToolCall, session: SessionState, now: datetime, registry=None) -> str | None:
+def _unmet(rule: ActionRule, call: ToolCall, session: SessionState, now: datetime, registry=None,
+           *, code_provenance: dict[str, dict[str, Any]] | None = None,
+           live_mono: float | None = None) -> str | None:
     tool, req = call.tool, rule.require
     if req == "none":
         return "unconditionally forbidden" if rule.verdict == "deny" else "requires human approval"
+    if req == "code_scan":
+        from enforcer.codescan import scan_code_call
+        ok, reason = scan_code_call(tool, call.args, provenance=code_provenance)
+        return None if ok else f"requirement 'code_scan' not met ({reason})"
+    if req == "session_revoke":
+        if session.status != "active" or session.ended_at is not None:
+            return "requirement 'session_revoke' not met (session_ended)"
+        now_ts = now.timestamp()
+        if session.last_active_wall is not None and now_ts < session.last_active_wall - 5.0:
+            return "requirement 'session_revoke' not met (session_clock_rollback)"
+        if rule.within_s is not None:
+            if session.last_active_wall is not None and (now_ts - session.last_active_wall) > rule.within_s:
+                return "requirement 'session_revoke' not met (session_lease_expired)"
+            if (live_mono is not None and session.last_active_mono is not None
+                    and (live_mono - session.last_active_mono) > rule.within_s):
+                return "requirement 'session_revoke' not met (session_lease_expired)"
+            if (session.last_active_wall is None and session.lease_until_ts is not None
+                    and now_ts > session.lease_until_ts):
+                return "requirement 'session_revoke' not met (session_lease_expired)"
+        return None
     listed = lambda seq: tool in (set(seq) | {tool_name(t) for t in seq})  # noqa: E731
     age = None if session.last_step_up_ts is None else now.timestamp() - session.last_step_up_ts
     ok = {
@@ -409,7 +431,9 @@ def _unmet(rule: ActionRule, call: ToolCall, session: SessionState, now: datetim
         "step_up_auth": lambda: age is not None and age >= 0 and (rule.within_s is None or age <= rule.within_s),
         "time_window": lambda: rule.allowed_hours is not None and _in_allowed_hours(rule.allowed_hours, rule.tz, now),
         "approval_flag": lambda: session.approval_flag is True,
-        "review_before_enable": lambda: bool(registry is not None and hasattr(registry, "is_approved") and registry.is_approved(tool)) or listed(session.reviewed_tools),
+        "review_before_enable": lambda: bool(
+            registry is not None and hasattr(registry, "is_approved") and registry.is_approved(tool)
+        ) or listed(session.reviewed_tools),
     }[req]()
     return None if ok else f"requirement '{req}' not met"
 
@@ -452,7 +476,8 @@ def _data_match(rule: DataRule, call: ToolCall, detector, tool_dc: set[str], win
 
 
 def evaluate(call: ToolCall, rules: list[Rule], session: SessionState, detector, now: datetime | float | None = None,
-             *, registry=None, window=None, budget_ledger: BudgetLedger | None = None, index: LawIndex | None = None) -> Decision:
+             *, registry=None, window=None, budget_ledger: BudgetLedger | None = None, index: LawIndex | None = None,
+             code_provenance: dict[str, dict[str, Any]] | None = None, live_mono: float | None = None) -> Decision:
     """`now`: aware datetime or Unix epoch seconds (injectable clock); default is real UTC time."""
     now, matched = _as_utc(now), []
     synced, tool_cats, tool_dc, fs_write = _reg_info(call, registry)
@@ -468,7 +493,9 @@ def evaluate(call: ToolCall, rules: list[Rule], session: SessionState, detector,
             if not _action_applies(rule, call, tool_cats, synced=synced, fs_write=fs_write, ctx=c_ctx):
                 continue
             reasons = [why for cond, fn in (
-                (rule.require != "none" or not (rule.budget or rule.path_prefixes or rule.host_allowlist), lambda r=rule: _unmet(r, call, session, now, registry=registry)),
+                (rule.require != "none" or not (rule.budget or rule.path_prefixes or rule.host_allowlist),
+                 lambda r=rule: _unmet(r, call, session, now, registry=registry,
+                                       code_provenance=code_provenance, live_mono=live_mono)),
                 (rule.budget is not None, lambda r=rule: (budget_ledger or BudgetLedger()).check(call.session_id, r, call, now)),
                 (bool(rule.path_prefixes), lambda r=rule: "code execution disallowed under path_prefixes" if c_ctx["is_code"] else _check_path_prefixes(r.path_prefixes, c_ctx["paths"], require_path=c_ctx["is_fs"])),
                 (bool(rule.host_allowlist), lambda r=rule: "code execution disallowed under host_allowlist" if c_ctx["is_code"] else _check_host_allowlist(r.host_allowlist, c_ctx["eps"], cli_override=c_ctx["cli_override"])),

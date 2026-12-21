@@ -250,9 +250,23 @@ class _Bridge:
     """Forwards each message to a running proxy's POST /mcp, so sessions and escalations live in one place."""
 
     def __init__(self, url: str, token: str):
-        self.url, self.token = url.rstrip("/") + "/mcp", token
+        self.base_url = url.rstrip("/")
+        self.url, self.token = self.base_url + "/mcp", token
         # an escalated call is held by the proxy until a human decides: outlast its timeout
         self.timeout = max(150.0, float(os.environ.get("ESCALATION_TIMEOUT_S", 120)) + 30)
+
+    def close(self) -> None:
+        if not self.token:
+            return
+        req = urllib.request.Request(
+            self.base_url + "/session/end",
+            data=b"{}",
+            method="POST",
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"},
+        )
+        with suppress(urllib.error.URLError, OSError, ValueError):
+            with _OPENER.open(req, timeout=2.0):
+                pass
 
     def __call__(self, msg) -> dict | None:
         req = urllib.request.Request(self.url, data=json.dumps(msg).encode(), method="POST", headers={

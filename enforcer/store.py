@@ -26,7 +26,10 @@ _LAWS_DOMAIN = b"policy-compiler:laws:v1\n"
 _RUNTIME_DOMAIN = b"policy-compiler:runtime:v2\n"
 _WITNESS_DOMAIN = b"policy-compiler:witness:v1\n"
 _ROOT_DOMAIN = b"pc:root:v2:"
-_RUNTIME_KEYS = frozenset({"budgets", "spent_warrants", "window", "session_token_hashes", "session_taint", "vault_meta"})
+_RUNTIME_KEYS = frozenset({
+    "budgets", "spent_warrants", "window", "session_token_hashes",
+    "session_taint", "vault_meta", "sessions", "code_provenance",
+})
 _RULES = TypeAdapter(list[Rule])
 _StatSig = tuple[int, int, int, int, int]
 
@@ -182,7 +185,7 @@ class LawStore:
 
 
 class RuntimeStateStore:
-    """Unified runtime_state.json: budgets, spent_warrants, window, session_token_hashes, session_taint, vault_meta."""
+    """Unified runtime_state.json: budgets, spent_warrants, window, tokens, taint, vault_meta, sessions, provenance."""
 
     def __init__(self, path: Path, hmac_key: bytes):
         self._doc = SignedDocument(path, hmac_key, _RUNTIME_DOMAIN, version=2, label="runtime state")

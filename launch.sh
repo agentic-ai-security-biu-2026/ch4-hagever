@@ -25,7 +25,7 @@ fi
 
 PY=".venv/bin/python"
 
-if ! "$PY" -c "import numpy, pydantic, onnxruntime, tokenizers, presidio_analyzer, spacy, tzdata; spacy.load('en_core_web_sm')" >/dev/null 2>&1; then
+if ! "$PY" -c "import numpy, pydantic, onnxruntime, tokenizers, spacy, tzdata; spacy.load('en_core_web_sm')" >/dev/null 2>&1; then
     echo "[setup] Installing runtime dependencies (first run only)..."
     "$PY" -m pip install --upgrade pip
     "$PY" -m pip install -r requirements.txt

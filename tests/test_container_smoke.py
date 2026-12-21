@@ -41,7 +41,6 @@ RUNTIME_PARSER_FILES = (
 
 # Distribution package name -> Python top-level import name.
 PIP_TO_IMPORT = {
-    "presidio-analyzer": "presidio_analyzer",
     "pyyaml": "yaml",
 }
 
@@ -171,10 +170,12 @@ def test_containerfile_covers_all_runtime_imports_and_hardening():
     assert "policies" not in ignore_lines and "policies/" not in ignore_lines
     assert "policies/sample.md" not in ignore_lines
 
-    # Offline spaCy model and tzdata installed
+    # Offline spaCy model and tzdata installed; Presidio removed (direct spaCy NER only)
     assert "en_core_web_sm" in cf
     installed = _containerfile_pip_imports(cf)
     assert "tzdata" in installed
+    assert "spacy" in installed
+    assert "presidio_analyzer" not in installed
 
     # Every top-level third-party import across enforcer/ and parser/ runtime modules
     stdlib = sys.stdlib_module_names

@@ -165,6 +165,6 @@ def detect_unsupported_lang(text: str) -> str | None:
 
 
 def route_adapter(text: str, enabled_packs) -> str | None:
-    """The pack to load for this law, or None: run the frozen v5 core with no adapter."""
+    """The pack to load for this law, or None: run the frozen v6 core with no adapter."""
     lang = detect_lang(text)
     return lang if lang in SUPPORTED_PACKS and lang in set(enabled_packs or ()) else None

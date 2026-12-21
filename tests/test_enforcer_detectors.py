@@ -77,8 +77,8 @@ def b64(s: str) -> str:
 @pytest.fixture(scope="module")
 def presidio_det() -> Detector:
     det = Detector(use_presidio=True)
-    if det.backend != "presidio":
-        pytest.skip("presidio-analyzer / en_core_web_sm not available")
+    if det.backend != "spacy":
+        pytest.skip("en_core_web_sm not available")
     return det
 
 
@@ -89,7 +89,7 @@ def regex_det() -> Detector:
     return det
 
 
-@pytest.fixture(params=["presidio", "regex"])
+@pytest.fixture(params=["spacy", "regex"])
 def det(request, presidio_det_lazy) -> Detector:
     return presidio_det_lazy(request.param)
 
@@ -100,10 +100,10 @@ def presidio_det_lazy():
 
     def get(kind: str) -> Detector:
         if kind not in cache:
-            cache[kind] = Detector(use_presidio=(kind == "presidio"))
+            cache[kind] = Detector(use_presidio=(kind == "spacy"))
         d = cache[kind]
-        if kind == "presidio" and d.backend != "presidio":
-            pytest.skip("presidio-analyzer / en_core_web_sm not available")
+        if kind == "spacy" and d.backend != "spacy":
+            pytest.skip("en_core_web_sm not available")
         return d
 
     return get
@@ -129,7 +129,7 @@ def test_pii_union_matches_label_contract():
 
 
 def test_backends_report_their_name(presidio_det, regex_det):
-    assert presidio_det.backend == "presidio"
+    assert presidio_det.backend == "spacy"
     assert regex_det.backend == "regex"
 
 
@@ -497,8 +497,8 @@ def test_findings_are_valid_models(det):
         assert isinstance(f, Finding)
         assert 0.0 <= f.score <= 1.0
         assert (
-            f.via in {"presidio", "regex", "custom", "base64"}
-            or f.via.startswith(("spacy:", "presidio:"))
+            f.via in {"regex", "custom", "base64"}
+            or f.via.startswith("spacy:")
         )
         Finding.model_validate(f.model_dump())
 
@@ -549,7 +549,7 @@ LATENCY_ARGS = {
 }
 
 
-@pytest.mark.parametrize("kind", ["presidio", "regex"])
+@pytest.mark.parametrize("kind", ["spacy", "regex"])
 def test_warm_scan_latency_under_50ms(presidio_det_lazy, kind):
     det = presidio_det_lazy(kind)
     for _ in range(3):
@@ -860,29 +860,43 @@ def no_network(monkeypatch):
 
 
 def test_missing_en_model_falls_back_to_regex(monkeypatch, no_network):
-    import enforcer.detectors as D
-    import presidio_analyzer
+    import spacy
 
-    built = []
+    import enforcer.detectors as D
+
+    loaded = []
+    monkeypatch.setattr(D, "_EN_NER_NLP", D._EN_NER_UNSET)
     monkeypatch.setattr(D, "installed_ner_models", lambda: {"en": False, "de": False, "fr": False, "es": False,
                                                               "ru": False, "he": False, "ar": False})
-    monkeypatch.setattr(presidio_analyzer, "AnalyzerEngine", lambda *a, **k: built.append(1))
+    monkeypatch.setattr(spacy, "load", lambda *a, **k: loaded.append(a))
     det = D.Detector(use_presidio=True, enabled_langs={"en", "he"})
-    assert det.backend == "regex" and built == []  # Presidio never instantiated
+    assert det.backend == "regex" and loaded == []  # spaCy never loaded when model missing
     assert {f.entity for f in det.scan({"card": "4532015112830366"}, ["CREDIT_CARD"])} == {"CREDIT_CARD"}
 
 
 def test_analyzer_systemexit_falls_back_to_regex(monkeypatch, no_network):
+    import spacy
+
     import enforcer.detectors as D
-    import presidio_analyzer
 
     def boom(*a, **k):
         raise SystemExit(1)  # what spacy.cli.download() raises when the download fails offline
 
-    monkeypatch.setattr(presidio_analyzer, "AnalyzerEngine", boom)
+    monkeypatch.setattr(D, "_EN_NER_NLP", D._EN_NER_UNSET)
+    monkeypatch.setattr(spacy, "load", boom)
     det = D.Detector(use_presidio=True, enabled_langs={"en", "he"})
     assert det.backend == "regex"
     assert det.scan({"to": "jane.doe@example.com"}, ["PII"])
+
+
+def test_no_presidio_imported_and_shared_spacy_ner(presidio_det):
+    import enforcer.detectors as D
+    import enforcer.vault as V
+
+    assert "presidio_analyzer" not in sys.modules
+    assert presidio_det._en_nlp is D.get_en_ner()
+    assert V._get_ner_nlp() is presidio_det._en_nlp
+    assert presidio_det._en_nlp.pipe_names == ["tok2vec", "ner"]
 
 
 def test_constants_come_from_contracts():
@@ -942,14 +956,14 @@ def test_unrelated_numbers_across_lines_are_not_one_card(text):
     assert not Detector(use_presidio=False).scan({"body": text}, entities=["CREDIT_CARD", "IL_ID", "PHONE_NUMBER"])
 
 
-@pytest.mark.parametrize("use_presidio", [False, True], ids=["regex", "presidio"])
+@pytest.mark.parametrize("use_presidio", [False, True], ids=["regex", "spacy"])
 def test_first_message_mime_wrapped_base64_pan_blocked(tmp_path, use_presidio):
     from enforcer.proxy import create_server
     from tests._enforcer_kit import ADMIN, AGENT, Clock, at, http, serve
 
     det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "presidio":
-        pytest.skip("Presidio backend not installed in this environment")
+    if use_presidio and det.backend != "spacy":
+        pytest.skip("spaCy NER backend not installed in this environment")
     raw_b64 = base64.b64encode(f"card={_SEP_CARD}".encode("utf-8")).decode("ascii")
     wrapped_b64 = "\n".join(raw_b64[i:i + 10] for i in range(0, len(raw_b64), 10))
     srv = create_server(
@@ -1283,8 +1297,10 @@ def test_split_email_filename_ext_and_example_no_fp(det, presidio_det):
         {"a": "YWxpY2VAZ21", "b": "haWwuY29t"},
     ):
         assert "EMAIL_ADDRESS" in entities(det.scan(args, entities=["EMAIL_ADDRESS"])), args
-    # Presidio skips RFC 2606 .example standalone; split_fields must stay consistent.
-    assert presidio_det.scan({"to": "ops@bank.example", "body": "ticket 4411 closed"}, entities=["EMAIL_ADDRESS"]) == []
+    # Direct regex email scanning stays consistent across single-field and multi-field calls (no split_fields FP).
+    hits = presidio_det.scan({"to": "ops@bank.example", "body": "ticket 4411 closed"}, entities=["EMAIL_ADDRESS"])
+    assert {f.entity for f in hits} == {"EMAIL_ADDRESS"}
+    assert all(f.via == "regex" and f.field == "to" for f in hits)
 
 
 def test_non_id_prefix_suppression_parity(det):

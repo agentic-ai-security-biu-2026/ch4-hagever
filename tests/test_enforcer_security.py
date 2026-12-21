@@ -342,8 +342,8 @@ def test_agent_declared_internal_channel_mcp_meta_ignored(env):
 ])
 def test_first_message_separators_and_base64_blocked(use_presidio, entity, payload):
     det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "presidio":
-        pytest.skip("presidio not available")
+    if use_presidio and det.backend != "spacy":
+        pytest.skip("spaCy NER backend not available")
     hits = det.scan({"body": payload}, entities=[entity])
     assert entity in {f.entity for f in hits}, (use_presidio, entity, payload)
 
@@ -857,8 +857,8 @@ def test_mcp_meta_warrant_and_standalone_stdio_escalate_fast_fail(tmp_path):
 @pytest.mark.parametrize("use_presidio", [False, True])
 def test_direct_secret_scan_presidio_and_regex(use_presidio):
     det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "presidio":
-        pytest.skip("presidio not available")
+    if use_presidio and det.backend != "spacy":
+        pytest.skip("spaCy NER backend not available")
     for val in (_API_KEY, _STRIPE_KEY, _GH_PAT):
         hits = det.scan({"body": f"token {val}"}, entities=["SECRET"])
         assert {f.entity for f in hits} == {"SECRET"}, (use_presidio, val, hits)
@@ -1072,8 +1072,8 @@ def test_dropped_enacted_category_requires_ack_and_audits(tmp_path):
 @pytest.mark.parametrize("use_presidio", [False, True])
 def test_hex_base32_reversed_pan_and_rot13_secrets(use_presidio):
     det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "presidio":
-        pytest.skip("presidio not available")
+    if use_presidio and det.backend != "spacy":
+        pytest.skip("spaCy NER backend not available")
 
     pan_hex = _PAN_RAW.encode("ascii").hex()
     pan_hex_pairs = " ".join(pan_hex[i:i + 2] for i in range(0, len(pan_hex), 2))
@@ -1175,8 +1175,8 @@ def test_zero_benign_false_positives_on_shas_uuids_and_json_keys(tmp_path):
 @pytest.mark.parametrize("use_presidio", [False, True])
 def test_rot13_benign_fx_slugs_allowed_and_real_rot13_secrets_caught(use_presidio):
     det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "presidio":
-        pytest.skip("presidio not available")
+    if use_presidio and det.backend != "spacy":
+        pytest.skip("spaCy NER backend not available")
 
     benign_slugs = [
         "Applied fx-transition-smooth-2026 to checkout button.",

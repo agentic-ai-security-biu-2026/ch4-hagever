@@ -495,10 +495,13 @@ def test_export_regressions_from_real_audit_passes_dedups_and_zero_raw_pii(tmp_p
     assert any("_L007_nuke_bucket" in fn for fn in fns)
 
     # Verify ZERO original input PII/secrets ever leaked into audit.jsonl OR generated test file!
+    # Strip 64-char hex digest values before checking short 4-digit "4242" to avoid random SHA-256 hex collisions.
     audit_raw = audit_p.read_text(encoding="utf-8")
+    audit_no_hex = re.sub(r"\b[0-9a-f]{64}\b", "<HEX64>", audit_raw)
+    src_no_hex = re.sub(r"\b[0-9a-f]{64}\b", "<HEX64>", src)
     for sensitive in (_INPUT_CARD, _INPUT_CARD.replace("-", ""), "4242", _INPUT_IL_ID, _INPUT_EMAIL, _INPUT_SECRET):
-        assert sensitive not in audit_raw, f"audit leaked {sensitive}"
-        assert sensitive not in src, f"regression file leaked {sensitive}"
+        assert sensitive not in audit_no_hex, f"audit leaked {sensitive}"
+        assert sensitive not in src_no_hex, f"regression file leaked {sensitive}"
 
     # Verify synthetic equivalents ARE present
     assert "4532-0151-1283-0366" in src

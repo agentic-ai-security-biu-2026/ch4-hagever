@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING, Any
 from enforcer.detectors import (
     A85_ADOBE_RE, B32_TOKEN_RE, B64_TOKEN_RE, B64_WRAPPED_RE, B85_TOKEN_RE, HEX_PAIRS_RE, HEX_TOKEN_RE,
     IBAN_RE, NER_TARGETS, PII_ENTITIES, REV_B64_TOKEN_RE, SECRET_VALUE_RE,
-    SPACY_EXCLUDE, SPACY_LABELS, SPAN_ENTITY_RULES, UNICODE_ESC_RE, DecodeMeta, _AWS_SECRET_KEY_RE,
+    SPACY_LABELS, SPAN_ENTITY_RULES, UNICODE_ESC_RE, DecodeMeta, _AWS_SECRET_KEY_RE,
     _INLINE_HTML_TAG_RE, _extract_strings, _is_benign_home_addr, _is_benign_il_id, _is_benign_rot13_sk_slug,
-    canonicalize_text, canonicalize_with_map, has_secret_value, iter_decoded_texts, valid_card_number, valid_iban, valid_il_id,
+    canonicalize_text, canonicalize_with_map, get_en_ner, has_secret_value, iter_decoded_texts, valid_card_number, valid_iban, valid_il_id,
 )
 from enforcer.registry import FORBIDDEN_DETOKENIZE_CATS
 from enforcer.types import Finding, ToolCall
@@ -36,20 +36,7 @@ _BENIGN_SPLIT_KEYS = frozenset({
     "year", "port", "status", "code", "count", "qty", "line", "page", "row",
     "version", "timestamp", "created_at", "updated_at", "width", "height", "size", "len", "index",
 })
-_NER_LOCK, _NER_UNSET = threading.Lock(), object()
-_NER_NLP: Any = _NER_UNSET
-
-def _get_ner_nlp() -> Any:
-    global _NER_NLP
-    if _NER_NLP is _NER_UNSET:
-        with _NER_LOCK:
-            if _NER_NLP is _NER_UNSET:
-                try:
-                    import spacy
-                    _NER_NLP = spacy.load("en_core_web_sm", exclude=list(SPACY_EXCLUDE))
-                except Exception:
-                    _NER_NLP = None
-    return _NER_NLP
+_get_ner_nlp = get_en_ner
 
 def _canary_entity(cat: str) -> str:
     return _CANARY_MAP.get(cat.lower()) or re.sub(r"[^A-Z_]", "_", cat.upper()).strip("_") or "CANARY"

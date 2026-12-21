@@ -4,7 +4,7 @@ The Law Parser compiles plain-text policies into validated Pydantic v2 JSON rule
 
 ```
 text ─► sanitize zero-width/BiDi ─► lang_router (<0.02 ms)
-     ├─► frozen v5 core (core.int8.onnx) + optional 640 KB LoRA pack ─► head labels + BIO spans ─┐
+     ├─► frozen v6 core (core.int8.onnx) + optional 643.0 KB LoRA pack ─► head labels + BIO spans ─┐
      └─► rule_based.py (offline fallback + 7-lang loosening veto)    ─► head labels + char spans ┴─► assemble.py ─► ParseResult
 ```
 
@@ -60,10 +60,10 @@ git checkout training
 
 | Artifact | Size | CPU Latency (p50 / p95) | Notes |
 |---|---:|---:|---|
-| `checkpoints/core/core.int8.onnx` | `283.0 MiB` | `~18.5 / 21.2 ms` | 7-lang pruned int8 embeddings + fp16 weight storage (`Cast` to fp32 compute; 100% head / 99.98% BIO token PyTorch parity, zero `torch`) |
+| `checkpoints/core/core.int8.onnx` | `283.04 MiB` | `19.94 / 22.89 ms` EN/HE (`19.57 / 21.36 ms` 5-lang) | 7-lang pruned int8 embeddings + fp16 matmul weight storage (`Cast` to fp32 compute; 8-class `require` head: `+code_scan`, `+session_revoke`; 100% head / `99.96–99.98%` BIO token PyTorch parity, zero `torch`) |
 | Pruned `en+he` core (`prune_core_vocab`) | `228.1 MiB` | `~6.5 ms` | `-64.6%` vocab (`-54.9 MiB` vs. 7-lang pruned core), bit-identical on EN/HE |
-| Per-language LoRA pack (`adapter.npz`) | `640 KB` | `~0 ms` delta | 5 packs combined = `3.1 MiB` (0.12% trainable params) |
-| `rule_based.py` fallback | `0 MB` | `0.11 / 0.21 ms` | Runs immediately on a fresh clone with no checkpoints |
+| Per-language LoRA pack (`adapter.npz`) | `643.0 KB` | `~0 ms` delta | 5 packs combined = `3.14 MiB` (0.12% trainable params) |
+| `rule_based.py` fallback | `0 MB` | `1.38 / 3.03 ms` | Runs immediately on a fresh clone with no checkpoints |
 
 For full gold-set evaluation metrics (Pure ONNX, ONNX+veto, and Hybrid `0.90` across EN/HE and RU/AR/DE/FR/ES), see `reports/eval_summary.md` and `reports/multilingual_lora_eval.md`.
 

@@ -8,7 +8,7 @@ HEADS = {
                "HOME_ADDRESS", "IL_ID", "IBAN_CODE", "PII", "OTHER"],
     "scope": ["all_outbound", "target_agent", "logs", "n/a"],
     "require": ["none", "human_approval", "step_up_auth", "time_window",
-                "approval_flag", "review_before_enable"],
+                "approval_flag", "review_before_enable", "code_scan", "session_revoke"],
 }
 MULTI_LABEL = {"entity"}  # sigmoid + BCE; every other head is softmax + CE
 

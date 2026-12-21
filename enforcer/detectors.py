@@ -1,4 +1,4 @@
-"""Offline PII & sensitive-data detector powered by Presidio + custom IL/HE/OTHER recognizers.
+"""Offline PII & sensitive-data detector powered by spaCy NER + custom IL/HE/OTHER recognizers.
 
 Unified around `iter_decoded_texts()` and `canonicalize_with_map()` (shared with `honeytokens`, `vault`, and `window`).
 All findings are strictly redacted: raw sensitive values never leave this module.
@@ -537,30 +537,36 @@ def _custom_scan(text: str, custom_value: str, field: str, via: str) -> list[Fin
         return [_finding("OTHER", field, 0.95, via)]
     return [_finding("OTHER", field, 0.90, via)] if (SECRET_HINT_RE.search(custom_value) and has_secret_value(text)) else []
 
-# --- Presidio & per-language spaCy NER packs ---
+# --- Shared English & per-language spaCy NER packs ---
 SPACY_LANG_MODELS = {"de": "de_core_news_sm", "fr": "fr_core_news_sm", "es": "es_core_news_sm", "ru": "ru_core_news_sm"}
 SPACY_LABELS = {"PER": "PERSON", "PERSON": "PERSON", "LOC": "LOCATION", "GPE": "LOCATION"}
 SPACY_EXCLUDE = ("parser", "lemmatizer", "trainable_lemmatizer", "tagger", "morphologizer", "attribute_ruler", "senter")
 NER_TARGETS = {"PERSON", "LOCATION"}
 LATIN_ACCENTS = re.compile(r"[àâäçéèêëíîïñóôöúùûüßœ]", re.I)
 
-def _build_presidio_analyzer():
-    from presidio_analyzer import AnalyzerEngine, EntityRecognizer, Pattern, PatternRecognizer, RecognizerResult
-    from presidio_analyzer.nlp_engine import NlpEngineProvider
-    analyzer = AnalyzerEngine(nlp_engine=NlpEngineProvider(nlp_configuration={
-        "nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}]}).create_engine(), supported_languages=["en"])
-    class ILIdRecognizer(EntityRecognizer):
-        def __init__(self): super().__init__(supported_entities=["IL_ID"], supported_language="en", name="ILIdRecognizer")
-        def load(self): pass
-        def analyze(self, text: str, entities: list[str], nlp_artifacts=None):
-            return [RecognizerResult("IL_ID", m.start(), m.end(), 0.90) for m in IL_ID_RE.finditer(text) if valid_il_id(m.group(0)) and not _is_benign_il_id(text, m.start())]
-    for rec in (
-        ILIdRecognizer(),
-        PatternRecognizer(supported_entity="HOME_ADDRESS", name="HomeAddressRecognizer",
-            patterns=[Pattern("en_street", HOME_ADDR_EN_RE.pattern, 0.85), Pattern("he_street", HOME_ADDR_HE_RE.pattern, 0.85)]),
-        PatternRecognizer(supported_entity="PHONE_NUMBER", name="ILPhoneRecognizer", patterns=[Pattern("il_phone", IL_PHONE_RE.pattern, 0.85)]),
-    ): analyzer.registry.add_recognizer(rec)
-    return analyzer
+_EN_NER_LOCK = threading.Lock()
+_EN_NER_UNSET = object()
+_EN_NER_NLP: Any = _EN_NER_UNSET
+
+
+def get_en_ner(*, reset: bool = False) -> Any:
+    """Return the shared offline English spaCy NER pipeline (`tok2vec` + `ner` only)."""
+    global _EN_NER_NLP
+    if reset:
+        with _EN_NER_LOCK:
+            _EN_NER_NLP = _EN_NER_UNSET
+    if _EN_NER_NLP is not _EN_NER_UNSET:
+        return _EN_NER_NLP
+    if not installed_ner_models()["en"]:
+        return None
+    with _EN_NER_LOCK:
+        if _EN_NER_NLP is _EN_NER_UNSET:
+            try:
+                import spacy
+                _EN_NER_NLP = spacy.load("en_core_web_sm", exclude=list(SPACY_EXCLUDE))
+            except (Exception, SystemExit):
+                return None
+    return _EN_NER_NLP
 
 def installed_ner_models() -> dict[str, bool]:
     def has(pkg: str) -> bool:
@@ -645,13 +651,17 @@ def _collect_split_candidates(val_texts: list[str], key_texts: list[str], all_di
     return cands, truncated
 
 class Detector:
-    """Offline PII & custom-asset scanner backed by Presidio (+ pure-regex fallback) and optional spaCy packs."""
-    def __init__(self, use_presidio: bool = True, score_threshold: float = 0.50, enabled_langs: set[str] | list[str] | None = None) -> None:
-        self.score_threshold, self._analyzer, self._spacy_models, self._spacy_lock = score_threshold, None, {}, threading.Lock()
+    """Offline PII & custom-asset scanner backed by spaCy NER (+ pure-regex fallback) and optional multilingual packs."""
+    def __init__(
+        self, use_presidio: bool = True, score_threshold: float = 0.50,
+        enabled_langs: set[str] | list[str] | None = None, *, use_ner: bool | None = None,
+    ) -> None:
+        enable_en_ner = use_presidio if use_ner is None else use_ner
+        self.score_threshold = score_threshold
+        self._en_nlp = get_en_ner() if enable_en_ner else None
+        self._spacy_models: dict[str, Any] = {}
+        self._spacy_lock = threading.Lock()
         self.enabled_langs = resolve_enabled_langs(enabled_langs)
-        if use_presidio and installed_ner_models()["en"]:
-            try: self._analyzer = _build_presidio_analyzer()
-            except (Exception, SystemExit): self._analyzer = None
 
     def reload_langs(self, enabled_langs: set[str] | list[str] | None = None) -> set[str]:
         with self._spacy_lock:
@@ -661,7 +671,7 @@ class Detector:
     @property
     def loaded_ner_langs(self) -> set[str]: return {l for l, nlp in self._spacy_models.items() if nlp is not None}
     @property
-    def backend(self) -> str: return "presidio" if self._analyzer is not None else "regex"
+    def backend(self) -> str: return "spacy" if self._en_nlp is not None else "regex"
     def _spacy_model(self, lang: str):
         if lang not in SPACY_LANG_MODELS or lang not in self.enabled_langs: return None
         with self._spacy_lock:
@@ -676,23 +686,42 @@ class Detector:
         lang = detect_lang(text)
         langs = ([lang] if lang in self.enabled_langs else []) if lang in SPACY_LANG_MODELS else ([x for x in ("de", "fr", "es") if x in self.enabled_langs] if lang == "en" and LATIN_ACCENTS.search(text) else [])
         return [_finding(e, field, 0.85, via_override or f"spacy:{lg}") for lg in langs if (nlp := self._spacy_model(lg)) is not None for ent in nlp(text).ents if (e := SPACY_LABELS.get(ent.label_)) in targets]
-    def _scan_text(self, text: str, targets: set[str], custom_value: str | None, field: str, via_override: str | None = None, allow_ner: bool = True) -> list[Finding]:
-        hits, eff = [], (targets if allow_ner else targets - NER_TARGETS)
-        if p_targets := sorted(eff - {"OTHER", "SECRET"}):
-            if self._analyzer is not None and allow_ner:
-                for r in self._analyzer.analyze(text=text, entities=p_targets, language="en", score_threshold=self.score_threshold):
-                    frag = text[r.start:r.end]
-                    if (r.entity_type == "CREDIT_CARD" and not valid_card_number(re.sub(r"\D", "", frag))) or (r.entity_type == "IBAN_CODE" and not valid_iban(frag)) or (r.entity_type == "HOME_ADDRESS" and _is_benign_home_addr(text, r.start)): continue
-                    hits.append(_finding(r.entity_type, field, round(float(r.score), 3), via_override or "presidio"))
-                if missing := (eff & {"HOME_ADDRESS", "IL_ID", "PHONE_NUMBER", "CREDIT_CARD", "IBAN_CODE"}) - {h.entity for h in hits}: hits.extend(_regex_scan(text, missing, field, via_override or "regex"))
-                if "HOME_ADDRESS" in eff and "HOME_ADDRESS" not in {h.entity for h in hits} and (cues := list(HOME_RESIDENTIAL_CUE_RE.finditer(text))):
-                    near = [r for r in self._analyzer.analyze(text=text, entities=["LOCATION"], language="en", score_threshold=self.score_threshold)
-                            if any(0 <= r.start - c.end() <= 60 and "\n" not in text[c.end():r.start] and not re.search(r"[.!?]\s", text[c.end():r.start]) for c in cues)]
-                    if near: hits.append(_finding("HOME_ADDRESS", field, round(float(max(near, key=lambda r: float(r.score)).score), 3), via_override or "presidio:home_location"))
-            else: hits.extend(_regex_scan(text, eff - {"SECRET"}, field, via_override or "regex"))
-        if "SECRET" in eff: hits.extend(_regex_scan(text, {"SECRET"}, field, via_override or "regex"))
-        if allow_ner and (eff & NER_TARGETS): hits.extend(self._spacy_scan(text, eff & NER_TARGETS, field, via_override))
-        if "OTHER" in eff and custom_value: hits.extend(_custom_scan(text, custom_value, field, via_override or "custom"))
+    def _scan_text(
+        self, text: str, targets: set[str], custom_value: str | None, field: str,
+        via_override: str | None = None, allow_ner: bool = True,
+    ) -> list[Finding]:
+        hits: list[Finding] = []
+        eff = targets if allow_ner else targets - NER_TARGETS
+        if struct_targets := eff - {"OTHER"} - NER_TARGETS:
+            hits.extend(_regex_scan(text, struct_targets, field, via_override or "regex"))
+        if allow_ner and self._en_nlp is not None and 0.85 >= self.score_threshold:
+            want_ner = eff & NER_TARGETS
+            cues = (
+                list(HOME_RESIDENTIAL_CUE_RE.finditer(text))
+                if "HOME_ADDRESS" in eff and not any(h.entity == "HOME_ADDRESS" for h in hits)
+                else []
+            )
+            if want_ner or cues:
+                ents = self._en_nlp(text).ents
+                for ent in ents:
+                    mapped = SPACY_LABELS.get(ent.label_)
+                    if mapped in want_ner:
+                        hits.append(_finding(mapped, field, 0.85, via_override or "spacy:en"))
+                if cues and any(
+                    SPACY_LABELS.get(ent.label_) == "LOCATION"
+                    and any(
+                        0 <= ent.start_char - c.end() <= 60
+                        and "\n" not in text[c.end():ent.start_char]
+                        and not re.search(r"[.!?]\s", text[c.end():ent.start_char])
+                        for c in cues
+                    )
+                    for ent in ents
+                ):
+                    hits.append(_finding("HOME_ADDRESS", field, 0.85, via_override or "spacy:home_location"))
+        if allow_ner and (eff & NER_TARGETS):
+            hits.extend(self._spacy_scan(text, eff & NER_TARGETS, field, via_override))
+        if "OTHER" in eff and custom_value:
+            hits.extend(_custom_scan(text, custom_value, field, via_override or "custom"))
         return hits
     @staticmethod
     def _expand_targets(entities: list[str]) -> set[str]:

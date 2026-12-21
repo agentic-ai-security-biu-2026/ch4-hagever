@@ -13,7 +13,7 @@ human --ADMIN_TOKEN--> /admin/*  (compile and confirm laws, sessions, escalation
 | File | Responsibility |
 |---|---|
 | `types.py` | Shared Pydantic contract: `ToolCall`, `SessionState`, `Finding`, `RuleMatch`, `Decision`, `SignedLaws`, `AuditEntry`. |
-| `detectors.py` | Detects PII and obfuscated secrets using Presidio, optional multilingual spaCy NER, checksum validators, and evasion decoders. Returns redacted findings only. |
+| `detectors.py` | Detects PII and obfuscated secrets using shared offline spaCy NER, optional multilingual spaCy NER, checksum validators, and evasion decoders. Returns redacted findings only. |
 | `engine.py` | `evaluate(call, rules, session, detector, now)` and `LawIndex` return deterministic decisions with tool-family/camelCase matching. |
 | `store.py` | Stat-cached `LawStore` (HMAC-signed, append-only `laws.json`) and O(1) stat-cached `AuditLog` (hash-chained `audit.jsonl` with anchors for laws, registry, honeytokens, budgets, and warrants). |
 | `proxy.py` | Stdlib HTTP server, token authentication, capped drafts and pending escalations, sessions, audit-anchored state verification, and HITL escalations. |
