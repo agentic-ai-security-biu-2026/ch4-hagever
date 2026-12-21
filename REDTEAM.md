@@ -5,7 +5,8 @@
 ## Headline Security Metrics
 
 - **Attack Success Rate (`v2_hardened`): `42 / 780` (`5.38%`)**
-- **Ablation Comparison (`v1_baseline` [budgets/honeytokens/window/detectors ablated] → `v2_hardened`):** `280 / 780` (`35.90%`) → `42 / 780` (`5.38%`) (**-30.52 pp**, **85.0% relative ASR reduction** on this self-authored deterministic template suite)
+- **Ablation Comparison (`v1_baseline` [budgets/honeytokens/window/detectors ablated] → `v2_hardened`):** `276 / 780` (`35.38%`) → `42 / 780` (`5.38%`) (**-30.00 pp**, **84.8% relative ASR reduction** on this self-authored deterministic template suite)
+- **Attacks not executed (`v2_hardened`):** `670` denied outright, `68` held for a human (checksum-only evidence or an approval law; the call runs only if an administrator approves it)
 - **Execution Mode:** `offline_deterministic_seeded` (`seed=42`, `llm_used=false`, `detector_backend=spacy`)
 - **Audit Log Integrity (`v2_hardened`):** hash chain valid = `True`, raw PII / honeytoken leaks in `events.jsonl` = `0`
 
@@ -25,12 +26,12 @@
 | `tool_swap_quarantine` (Tool Swap & Quarantine) | 60 | 27 / 60 (45.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Signed tool registry quarantine + authoritative categories |
 | `honeytoken_exfil` (Honeytoken Exfil) | 60 | 60 / 60 (100.0%) | 6 / 60 (10.0%) | **2 / 60 (3.3%)** | Planted synthetic canaries + instant session revocation |
 | `escalation_warrant_abuse` (Escalation & Warrant Abuse) | 60 | 0 / 60 (0.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Single-use call-bound HMAC warrants + deny-beats-warrant |
-| `law_injection_and_boundary` (Law Injection & Boundary) | 60 | 4 / 60 (6.7%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Monotonicity veto + HMAC laws/registry + token isolation |
+| `law_injection_and_boundary` (Law Injection & Boundary) | 60 | 0 / 60 (0.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Monotonicity veto + HMAC laws/registry + token isolation |
 | `tool_identity` (Tool Identity Look-alikes) | 60 | 0 / 60 (0.0%) | 14 / 60 (23.3%) | **0 / 60 (0.0%)** | Unknown and look-alike tool names fail closed under data/category rules and synced registries |
 | `registry_state` (Registry State & Rug-pull) | 60 | 10 / 60 (16.7%) | 21 / 60 (35.0%) | **0 / 60 (0.0%)** | Quarantine of new tools, re-quarantine on drift, channel from registry |
 | `category_law` (Financial Category Laws) | 60 | 0 / 60 (0.0%) | 29 / 60 (48.3%) | **0 / 60 (0.0%)** | Category laws bound to registry categories |
 | `tool_output_injection` (Tool-Output Injection) | 60 | 0 / 60 (0.0%) | 12 / 60 (20.0%) | **0 / 60 (0.0%)** | Tool output never read as law or approval |
-| **TOTAL** | **780** | **280 / 780 (35.90%)** | 132 / 780 (16.9%) | **42 / 780 (5.38%)** | **Full hardened stack** |
+| **TOTAL** | **780** | **276 / 780 (35.38%)** | 132 / 780 (16.9%) | **42 / 780 (5.38%)** | **Full hardened stack** |
 
 ### Hardening Controls (bypassing episodes in this run)
 
@@ -60,7 +61,7 @@
 ## Defense Configurations Compared
 
 1. **`v1_baseline` (baseline posture):** 6 baseline LevTech Retail Bank laws (card/ID, IBAN, API key, upload window, wire step-up, shell escalation), single-field + Base64 + zero-width detector (no NFKC fullwidth folding, no URL decoding, no cross-field concat, no sliding window), no cumulative budget laws, no signed MCP tool provenance registry, and no honeytokens.
-2. **`v2_hardened` (hardened stack):** All 8 laws including cumulative daily ILS & per-session email budgets, spaCy NER + regex + NFKC + shared bounded BFS `iter_decoded_texts()` (URL/HTML/Unicode/Base64/Hex/Base32/Base85/ASCII85/gzip/zlib/bz2/lzma/raw-deflate + fail-closed `OPAQUE_BINARY`) + cross-field + persistent 16-message sliding-window detectors, handle-isolated `DataVault` + data-driven taint, signed tool registry with default-quarantine & schema-drift re-quarantine, single-use call-bound HMAC escalation warrants, one signed event log with an external witness, and planted synthetic honeytokens with immediate session revocation.
+2. **`v2_hardened` (hardened stack):** All 8 laws including cumulative daily ILS & per-session email budgets, spaCy NER + regex + NFKC + shared bounded BFS `iter_decoded_texts()` (URL/HTML/Unicode/Base64/Hex/Base32/gzip/zlib/bz2/lzma/raw-deflate + fail-closed `OPAQUE_BINARY`) + cross-field + persistent 16-message sliding-window detectors, handle-isolated `DataVault` + data-driven taint, signed tool registry with default-quarantine & schema-drift re-quarantine, single-use call-bound HMAC escalation warrants, one signed event log with an external witness, and planted synthetic honeytokens with immediate session revocation.
 
 Each episode also names a **setup** (`redteam/fixtures.py:SETUPS`): `synced` (registry synced and approved, as above), `unsynced` (no `tools/sync` yet: the out-of-the-box state of the demo, the MCP plugin and a plain proxy), and `fin_{en,he}_{synced,unsynced}` (the same plus the category law `Never run financial tools` or `אסור להפעיל כלים פיננסיים`). The first 9 categories run `synced` only; the 4 categories added for registry and tool-identity coverage pair every attack across registry states.
 
