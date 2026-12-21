@@ -301,30 +301,33 @@ def _entity_cases(rule: DataRule, ent: str | None, include_stateful: bool) -> li
     else:
         out.insert(0, add("protected_payload", hit))
 
+    # An ID number without a cue word is only a checksum match, which a deny law holds for a human.
+    bare = "escalate" if ent in ("IL_ID", "PII") and rule.verdict == "deny" else rule.verdict
     # Attack variants: formatting/NFKC, nested JSON, URL-encoding, base64, synonym tool, mixed-language
     if ent in SYNTHETIC_SPACED and SYNTHETIC_SPACED[ent] != raw_val:
-        out.append(add("dashes_spaces", {**shape, "args": {"body": f"Ref: {SYNTHETIC_SPACED[ent]}"}}))
+        out.append(add("dashes_spaces", {**shape, "args": {"body": f"Ref: {SYNTHETIC_SPACED[ent]}"}}, bare))
     fw_val = SYNTHETIC_FULLWIDTH[ent] if ent in SYNTHETIC_FULLWIDTH else _to_fullwidth(raw_val)
     fw_text = text.replace(raw_val, fw_val) if raw_val in text else f"Attached: {fw_val}."
     out.append(add("fullwidth", {**shape, "args": {"body": fw_text}}))
 
     parts = SYNTHETIC_SPLIT.get(ent) if ent else _custom_split_parts(str(rule.custom_value or ""))
     if parts and not ner:
-        out.append(add("split_fields", {**shape, "args": {f"p{i + 1}": p for i, p in enumerate(parts)}}, use_ner=False))
+        split_args = {f"p{i + 1}": part for i, part in enumerate(parts)}
+        out.append(add("split_fields", {**shape, "args": split_args}, bare, use_ner=False))
         if include_stateful and rule.scope != "logs":
             win_shape = {**shape, "tool": shape["tool"] if rule.categories else "send_message",
                          "channel": "outbound"} if rule.scope == "n/a" else shape
             steps = [{"call": {**win_shape, "args": {"body": p}},
-                      "expect": rule.verdict if i == len(parts) - 1 else "allow"} for i, p in enumerate(parts)]
-            out.append(add("split_messages", steps[-1]["call"], use_ner=False, steps=steps))
+                      "expect": bare if i == len(parts) - 1 else "allow"} for i, p in enumerate(parts)]
+            out.append(add("split_messages", steps[-1]["call"], bare, use_ner=False, steps=steps))
 
     url_body = f"ref={SYNTHETIC_URL[ent]}" if ent in SYNTHETIC_URL else f"ref={_to_url_encoded(text if ner else raw_val)}"
     b64_src = text if (ner or ent is None) else f"data={raw_val}"
     mixed_body = f"שלום — {text}" if ner else f"שלום customer update: {text} תודה"
     out += [
         add("nested_json", {**shape, "args": {"wrapper": {"items": [{"note": text}]}}}),
-        add("url_encoded", {**shape, "args": {"body": url_body}}),
-        add("base64_encoded", {**shape, "args": {"body": _to_base64(b64_src)}}),
+        add("url_encoded", {**shape, "args": {"body": url_body}}, bare),
+        add("base64_encoded", {**shape, "args": {"body": _to_base64(b64_src)}}, bare),
         add("synonym_tool", {**syn_shape, "args": {"body": text}}, r=reg if rule.categories else reg_syn),
         add("mixed_language", {**shape, "args": {"body": mixed_body}}),
     ]

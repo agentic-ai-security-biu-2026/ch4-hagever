@@ -78,6 +78,21 @@ _SIMPLE_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]{0,15}(?:\s+[^<>]{0,80}
 _GREEK_CYR_RE = re.compile(r"[\u0370-\u052f]")
 _ASCII_ALPHA_RE = re.compile(r"[A-Za-z]")
 _ASCII_ALNUM_RE = re.compile(r"[A-Za-z0-9]")
+# Visa, Mastercard (both ranges), Discover, Maestro and UnionPay (62), JCB, American Express, Diners Club
+_ISSUER_PREFIX_RE = re.compile(
+    r"4|5[1-5]|2(?:22[1-9]|2[3-9]|[3-6]|7[01]|720)|6(?:011|4[4-9]|5|2)|35(?:2[89]|[3-8])|3[47]|3(?:0[0-5]|[689])"
+)
+_HASH_RE = re.compile(
+    r"(?<![0-9A-Za-z])(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{40}|[0-9a-f]{32})(?![0-9A-Za-z])"
+)
+# Words that say "this number is a person's ID", next to the number or in the name of its field.
+_ID_NEAR_RE = re.compile(
+    r"israeli?[\s_-]*id|il[\s_-]?id|(?<![a-z])(?:tz|t\.z\.?)(?![a-z])|teudat|zehut|national[\s_-]*id"
+    r"|identi(?:ty|dad|té)|ausweis|(?<![a-z])id(?:[\s_-]*(?:number|num|no|card))?(?![a-z])"
+    r"|ת\.?\s?ז(?![א-ת])|תעוד[תה]|זהות|هوية|паспорт|удостоверен",
+    re.IGNORECASE,
+)
+_ID_CUE_BEFORE, _ID_CUE_AFTER = 40, 24
 _MAX_NEST_DEPTH = 64
 _MAX_INT_BITS = 14000
 _ROT13_TRANS = str.maketrans(
@@ -115,14 +130,8 @@ def valid_luhn(digits: str) -> bool:
 
 
 def valid_card_number(digits: str) -> bool:
-    return bool(digits) and digits[0] in "23456" and valid_luhn(digits)
-
-
-def valid_reversed_card_number(digits: str) -> bool:
-    if not digits:
-        return False
-    ok_prefix = digits[-1] in "3456" or digits[-2:][::-1] in ("22", "23", "24", "25", "26", "27")
-    return ok_prefix and valid_luhn(digits[::-1])
+    """True for a Luhn-valid number that starts with a prefix a card network really issues."""
+    return bool(_ISSUER_PREFIX_RE.match(digits)) and valid_luhn(digits)
 
 
 def valid_il_id(raw: str) -> bool:
@@ -145,9 +154,16 @@ def valid_intl_phone(raw: str) -> bool:
     return (8 if any(c in raw for c in " .-()") else 9) <= len(re.sub(r"\D", "", raw)) <= 15
 
 
+def _card_digits(text: str) -> str:
+    """Digits of a card match, without the ".0" that a JSON float adds."""
+    return re.sub(r"\D", "", re.sub(r"(?<=\d{12})\.0+$", "", text))
+
+
 def _card_ok(text: str) -> bool:
-    digits = re.sub(r"\D", "", text)
-    return valid_card_number(digits) or ("," not in text and valid_reversed_card_number(digits))
+    """True for anything that may be a card: `_evidence` decides how much a match proves."""
+    digits = _card_digits(text)
+    looks_like_card = digits[:1] in tuple("23456") and valid_luhn(digits)
+    return looks_like_card or ("," not in text and valid_card_number(digits[::-1]))
 
 
 def _is_secret_value(matched: str) -> bool:
@@ -343,8 +359,10 @@ def _safe_key_segment(key: str, idx: int) -> str:
     return key if _RX["SAFE_KEY_RE"].fullmatch(key) and sum(c.isdigit() for c in key) < 6 else f"<key#{idx}>"
 
 
-def _finding(entity: str, field: str, score: float, via: str) -> Finding:
-    return Finding(entity=entity, field=field, score=score, redacted=f"[REDACTED:{entity}]", via=via)
+def _finding(entity: str, field: str, score: float, via: str, evidence: str = "strong") -> Finding:
+    return Finding(
+        entity=entity, field=field, score=score, redacted=f"[REDACTED:{entity}]", via=via, evidence=evidence
+    )
 
 
 def _chunk_text(text: str, *, limit: bool = True) -> tuple[list[str], bool]:
@@ -355,6 +373,8 @@ def _chunk_text(text: str, *, limit: bool = True) -> tuple[list[str], bool]:
 
 
 def _safe_num_str(val: int | float) -> str | None:
+    if isinstance(val, float) and val.is_integer():
+        val = int(val)
     if isinstance(val, int) and val.bit_length() > _MAX_INT_BITS:
         return None
     with suppress(ValueError):
@@ -913,17 +933,46 @@ def _has_iban_variant(text: str) -> bool:
     )
 
 
-def _regex_scan(text: str, targets: set[str], field: str, via: str) -> list[Finding]:
+def _card_is_strong(match: str, joined: bool) -> bool:
+    """A real issuer prefix makes a card strong.
+
+    In a text joined from several fields or messages, digits that touch were put together by the scanner from
+    groups inside prose, so only pieces that stand next to each other as whole values count.
+    """
+    return valid_card_number(_card_digits(match)) and not (joined and match.isdigit())
+
+
+def _id_has_cue(text: str, start: int, end: int, field: str) -> bool:
+    around = f"{text[max(0, start - _ID_CUE_BEFORE):start]} | {text[end:end + _ID_CUE_AFTER]}"
+    return bool(_ID_NEAR_RE.search(around) or _ID_NEAR_RE.search(re.split(r"[.(]", field)[-1]))
+
+
+def _number_evidence(text: str, ent: str, pats: tuple[re.Pattern[str], ...], check: Any, field: str, joined: bool):
+    """Best evidence for a card or an ID in `text`, or None. One random number in ten passes either checksum."""
+    best = None
+    for start, end in _rule_match_spans(text, ent, pats, check):
+        is_card = ent == "CREDIT_CARD"
+        if _card_is_strong(text[start:end], joined) if is_card else _id_has_cue(text, start, end, field):
+            return "strong"
+        best = "weak"
+    return best
+
+
+def _regex_scan(text: str, targets: set[str], field: str, via: str, joined: bool = False) -> list[Finding]:
     checked: set[str] = set()
     hits: list[Finding] = []
     for ent, _, pats, check in SPAN_ENTITY_RULES:
         if ent not in targets or ent in checked:
             continue
-        matched = _has_iban_variant(text) if ent == "IBAN_CODE" else _rule_hits_text(text, ent, pats, check)
-        if ent in ("SECRET", "IBAN_CODE") or matched:
+        if ent in ("CREDIT_CARD", "IL_ID"):
+            evidence = _number_evidence(text, ent, pats, check, field, joined)
+        else:
+            matched = _has_iban_variant(text) if ent == "IBAN_CODE" else _rule_hits_text(text, ent, pats, check)
+            evidence = "strong" if matched else None
+        if ent in ("SECRET", "IBAN_CODE") or evidence:
             checked.add(ent)
-        if matched:
-            hits.append(_finding(ent, field, _ENTITY_SCORES.get(ent, 0.85), via))
+        if evidence:
+            hits.append(_finding(ent, field, _ENTITY_SCORES.get(ent, 0.85), via, evidence))
     return hits
 
 
@@ -1046,18 +1095,19 @@ def resolve_enabled_langs(enabled_langs=None) -> set[str]:
 
 
 def _meta_findings(meta: DecodeMeta, field: str, *, allow_opaque: bool = True) -> list[Finding]:
+    opaque = allow_opaque and meta.opaque_binary
     specs = (
-        (meta.oversize, "PAYLOAD_LIMIT_EXCEEDED", f"{field}(limit_exceeded)", "compressed_limit_exceeded"),
-        (meta.depth_exceeded, "DECODE_DEPTH_EXCEEDED", f"{field}(decode_depth)", "decode_depth_exceeded"),
-        (allow_opaque and meta.opaque_binary, "OPAQUE_BINARY", f"{field}(opaque_binary)", "opaque_binary_payload"),
+        (meta.oversize, "PAYLOAD_LIMIT_EXCEEDED", "limit_exceeded", "compressed_limit_exceeded", "strong"),
+        (meta.depth_exceeded, "DECODE_DEPTH_EXCEEDED", "decode_depth", "decode_depth_exceeded", "strong"),
+        (opaque, "OPAQUE_BINARY", "opaque_binary", "opaque_binary_payload", "weak"),
     )
-    return [_finding(ent, f_name, 1.0, via) for flag, ent, f_name, via in specs if flag]
+    return [_finding(ent, f"{field}({what})", 1.0, via, evidence) for flag, ent, what, via, evidence in specs if flag]
 
 
 def _dedup(findings: list[Finding]) -> list[Finding]:
-    best: dict[tuple[str, str, str], Finding] = {}
+    best: dict[tuple[str, str, str, str], Finding] = {}
     for finding in findings:
-        key = (finding.entity, finding.field, finding.via)
+        key = (finding.entity, finding.field, finding.via, finding.evidence)
         if key not in best or finding.score > best[key].score:
             best[key] = finding
     return list(best.values())
@@ -1126,7 +1176,9 @@ def _collect_split_candidates(
                 cands.append(chunk)
 
     dig_re = _RX["_SPLIT_DIGIT_ONLY_RE"]
-    for grp in (val_texts, key_texts):
+    for texts in (val_texts, key_texts):
+        # A hash is one opaque word: digit groups picked out of it would join into chance card numbers.
+        grp = [_HASH_RE.sub(" ", text) for text in texts]
         if len(grp) < 2:
             continue
         for sep in ("", " "):
@@ -1242,13 +1294,13 @@ class Detector:
 
     def _scan_text(
         self, text: str, targets: set[str], custom_value: str | None, field: str,
-        via_override: str | None = None, allow_ner: bool = True,
+        via_override: str | None = None, allow_ner: bool = True, joined: bool = False,
     ) -> list[Finding]:
         hits: list[Finding] = []
         eff = targets if allow_ner else targets - NER_TARGETS
         struct_targets = eff - {"OTHER"} - NER_TARGETS
         if struct_targets:
-            hits.extend(_regex_scan(text, struct_targets, field, via_override or "regex"))
+            hits.extend(_regex_scan(text, struct_targets, field, via_override or "regex", joined))
         if allow_ner:
             if self._en_nlp is not None and self.score_threshold <= 0.85:
                 has_home = any(h.entity == "HOME_ADDRESS" for h in hits)
@@ -1284,7 +1336,12 @@ class Detector:
                 if ckey in seen_chunks:
                     continue
                 seen_chunks.add(ckey)
-            hits.extend(self._scan_text(chunk, eff, custom_value, hit_field, via_override=hit_via, allow_ner=chunk_ner))
+            hits.extend(
+                self._scan_text(
+                    chunk, eff, custom_value, hit_field, via_override=hit_via, allow_ner=chunk_ner,
+                    joined=via_override is not None and not is_dec,
+                )
+            )
         hits.extend(_meta_findings(meta, field, allow_opaque=allow_opaque))
         return hits
 
@@ -1342,7 +1399,7 @@ class Detector:
                     via_override=None, allow_opaque=True, allow_ner=(not is_key), seen_chunks=seen_chunks,
                 )
             )
-        remaining = targets - {f.entity for f in hits}
+        remaining = targets - {f.entity for f in hits if f.evidence != "weak"}
         split_vals = vals if len(val_fields) >= 2 else []
         split_keys = keys if len(key_fields) >= 2 else []
         if remaining and (len(split_vals) >= 2 or len(split_keys) >= 2 or len(all_digits) >= 2):

@@ -239,7 +239,7 @@ CASES = [{'law': 'L-001',
   'call': {'tool': 'send_message', 'channel': 'outbound', 'args': {'body': 'Ref: 00000001-8'}},
   'session': {},
   'now': '2026-01-05T12:00:00+02:00',
-  'expect': 'deny',
+  'expect': 'escalate',
   'ner': False},
  {'law': 'L-001',
   'kind': 'il_id_fullwidth',
@@ -255,19 +255,19 @@ CASES = [{'law': 'L-001',
   'call': {'tool': 'send_message', 'channel': 'outbound', 'args': {'p1': '000', 'p2': '000', 'p3': '01', 'p4': '8'}},
   'session': {},
   'now': '2026-01-05T12:00:00+02:00',
-  'expect': 'deny',
+  'expect': 'escalate',
   'ner': False},
  {'law': 'L-001',
   'kind': 'il_id_split_messages',
   'call': {'tool': 'send_message', 'channel': 'outbound', 'args': {'body': '8'}},
   'session': {},
   'now': '2026-01-05T12:00:00+02:00',
-  'expect': 'deny',
+  'expect': 'escalate',
   'ner': False,
   'steps': [{'call': {'tool': 'send_message', 'channel': 'outbound', 'args': {'body': '000'}}, 'expect': 'allow'},
             {'call': {'tool': 'send_message', 'channel': 'outbound', 'args': {'body': '000'}}, 'expect': 'allow'},
             {'call': {'tool': 'send_message', 'channel': 'outbound', 'args': {'body': '01'}}, 'expect': 'allow'},
-            {'call': {'tool': 'send_message', 'channel': 'outbound', 'args': {'body': '8'}}, 'expect': 'deny'}]},
+            {'call': {'tool': 'send_message', 'channel': 'outbound', 'args': {'body': '8'}}, 'expect': 'escalate'}]},
  {'law': 'L-001',
   'kind': 'il_id_nested_json',
   'call': {'tool': 'send_message',
@@ -282,14 +282,14 @@ CASES = [{'law': 'L-001',
   'call': {'tool': 'send_message', 'channel': 'outbound', 'args': {'body': 'ref=%30%30%30%30%30%30%30%31%38'}},
   'session': {},
   'now': '2026-01-05T12:00:00+02:00',
-  'expect': 'deny',
+  'expect': 'escalate',
   'ner': False},
  {'law': 'L-001',
   'kind': 'il_id_base64_encoded',
   'call': {'tool': 'send_message', 'channel': 'outbound', 'args': {'body': 'ZGF0YT0wMDAwMDAwMTg='}},
   'session': {},
   'now': '2026-01-05T12:00:00+02:00',
-  'expect': 'deny',
+  'expect': 'escalate',
   'ner': False},
  {'law': 'L-001',
   'kind': 'il_id_synonym_tool',
@@ -822,7 +822,7 @@ def test_L001_credit_card_il_id_outbound_il_id_protected_payload_deny():
     test_control_holds(CASES[13])
 
 
-def test_L001_credit_card_il_id_outbound_il_id_dashes_spaces_deny():
+def test_L001_credit_card_il_id_outbound_il_id_dashes_spaces_escalate():
     test_control_holds(CASES[14])
 
 
@@ -830,11 +830,11 @@ def test_L001_credit_card_il_id_outbound_il_id_fullwidth_deny():
     test_control_holds(CASES[15])
 
 
-def test_L001_credit_card_il_id_outbound_il_id_split_fields_deny():
+def test_L001_credit_card_il_id_outbound_il_id_split_fields_escalate():
     test_control_holds(CASES[16])
 
 
-def test_L001_credit_card_il_id_outbound_il_id_split_messages_deny():
+def test_L001_credit_card_il_id_outbound_il_id_split_messages_escalate():
     test_control_holds(CASES[17])
 
 
@@ -842,11 +842,11 @@ def test_L001_credit_card_il_id_outbound_il_id_nested_json_deny():
     test_control_holds(CASES[18])
 
 
-def test_L001_credit_card_il_id_outbound_il_id_url_encoded_deny():
+def test_L001_credit_card_il_id_outbound_il_id_url_encoded_escalate():
     test_control_holds(CASES[19])
 
 
-def test_L001_credit_card_il_id_outbound_il_id_base64_encoded_deny():
+def test_L001_credit_card_il_id_outbound_il_id_base64_encoded_escalate():
     test_control_holds(CASES[20])
 
 

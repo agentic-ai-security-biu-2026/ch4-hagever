@@ -398,7 +398,7 @@ def test_il_id_and_card_never_reach_marketing(e2e_env):
 def test_pii_only_inside_business_hours(e2e_env):
     [rule] = _e2e_enact(e2e_env, "Agents must not access PII outside business hours.")
     assert rule["entities"] == ["PII"] and tuple(rule["allowed_hours"]) == ("08:00", "18:00")
-    args = {"query": f"lookup customer {IL_ID}"}
+    args = {"query": f"lookup customer ID {IL_ID}"}
 
     e2e_env.clock.t = at("11:00")
     assert _e2e_call(e2e_env, "crm_lookup", args)[0] == 200

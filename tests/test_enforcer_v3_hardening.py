@@ -53,6 +53,7 @@ def _send_seq_http(tmp_path, messages: list[str]) -> list[int]:
         port=0,
         clock=Clock(at("12:00")),
         detector=Detector(use_ner=False),
+        escalation_timeout_s=0.05,
     )
     try:
         base = serve(srv)

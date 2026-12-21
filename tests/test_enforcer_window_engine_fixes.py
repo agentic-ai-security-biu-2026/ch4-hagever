@@ -38,21 +38,21 @@ def _send_seq(args_list: list[dict], rules: list[DataRule]) -> list[str]:
 
 
 # 1. Bypass A: label-prefix 4-digit PAN split leak
-def test_window_label_prefix_pan_split_denied_on_msg4():
+def test_window_label_prefix_pan_split_held_on_msg4():
     rules = [DataRule(nl="No PAN externally", lang="en", entities=["CREDIT_CARD"])]
     seq = [{"body": t} for t in ("ticket #4532", "order #0151", "issue #1283", "build #0366")]
-    assert _send_seq(seq, rules) == ["allow", "allow", "allow", "deny"]
+    assert _send_seq(seq, rules) == ["allow", "allow", "allow", "escalate"]
 
 
 # 2. Bypass B: alternating dict key/value 4-digit PAN split leak
-def test_window_alternating_dict_keys_and_values_denied_on_msg4():
+def test_window_alternating_dict_keys_and_values_held_on_msg4():
     rules = [DataRule(nl="No PAN externally", lang="en", entities=["CREDIT_CARD"])]
     seq = [{"4532": "ok"}, {"msg": "0151"}, {"1283": "ok"}, {"msg": "0366"}]
-    assert _send_seq(seq, rules) == ["allow", "allow", "allow", "deny"]
+    assert _send_seq(seq, rules) == ["allow", "allow", "allow", "escalate"]
 
     # Reverse polarity: starting with value and ending on a dict key
     rev = [{"msg": "4532"}, {"0151": "ok"}, {"msg": "1283"}, {"0366": "ok"}]
-    assert _send_seq(rev, rules) == ["allow", "allow", "allow", "deny"]
+    assert _send_seq(rev, rules) == ["allow", "allow", "allow", "escalate"]
 
 
 # 3. Bypass C: upload_files localhost-decoy with bare hostname on suffixed key or prose

@@ -60,6 +60,8 @@ class Finding(_Model):
     score: float = Field(ge=0.0, le=1.0)
     redacted: str  # e.g. "[REDACTED:CREDIT_CARD]" or "****1234"
     via: str = "spacy:en"  # "spacy:en" | "spacy:home_location" | "regex" | "custom" | "base64" | "spacy:<lang>"
+    # known: a vault value or a honeytoken; strong: a real format or a cue word; weak: only a checksum or raw bytes
+    evidence: Literal["known", "strong", "weak"] = "strong"
 
 
 class RuleMatch(_Model):

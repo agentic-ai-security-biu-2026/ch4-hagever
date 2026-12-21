@@ -1019,9 +1019,12 @@ def _data_match(rule: DataRule, call: ToolCall, det, tool_dc: set[str], win_cand
     if not findings:
         return None
     ents_hit = ", ".join(sorted({f.entity for f in findings}))
+    if rule.verdict == "deny" and all(f.evidence == "weak" for f in findings):
+        verdict, reason = "escalate", f"possible protected data, a human must check: {ents_hit}"
+    else:
+        verdict, reason = rule.verdict, f"protected data found: {ents_hit}"
     return RuleMatch(
-        law_id=rule.id, rule_type="data", verdict=rule.verdict, nl=rule.nl,
-        reason=f"protected data found: {ents_hit}", findings=findings,
+        law_id=rule.id, rule_type="data", verdict=verdict, nl=rule.nl, reason=reason, findings=findings,
     )
 
 
