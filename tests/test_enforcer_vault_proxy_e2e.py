@@ -8,9 +8,12 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pytest
+
 from enforcer.detectors import Detector
 from enforcer.honeytokens import CANARY_CREDIT_CARD
 from enforcer.proxy import create_server
+from enforcer.registry import FORBIDDEN_DETOKENIZE_CATS
 from tests._enforcer_kit import ADMIN, AGENT, CARD, Clock, at, http, serve
 
 KEY = b"vault-e2e-hmac-key-32bytes-00001"
@@ -187,3 +190,24 @@ def test_e2e_vault_zero_deadlock_zero_shell_oracle_explicit_sink_and_dynamic_tai
         srv.server_close()
         up_srv.shutdown()
         up_srv.server_close()
+
+
+@pytest.mark.parametrize(("grant", "status"), [
+    *[({"categories": [category]}, 400) for category in sorted(FORBIDDEN_DETOKENIZE_CATS)],
+    ({"categories": ["financial"], "fs_write": True}, 400),
+    ({"categories": ["financial"], "fs_write": False, "unscrubbable_secret": True}, 200),
+])
+def test_a_dangerous_tool_can_never_receive_raw_vaulted_values(tmp_path: Path, grant: dict, status: int) -> None:
+    srv = create_server(tmp_path, ADMIN, AGENT, b"k" * 32, detector=Detector(use_ner=False))
+    base = serve(srv)
+    try:
+        assert http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{"name": "sink_tool"}]})[0] == 200
+        body = {**grant, "detokenize_sinks": {"card_number": ["credit_card"]}, "acknowledge_dropped_categories": True}
+        code, out = http(base, "POST", "/admin/tools/sink_tool/approve", ADMIN, body)
+        assert code == status, out
+        if status == 200:
+            assert out["tool"]["detokenize_sinks"] == {"card_number": ["CREDIT_CARD"]}
+            assert out["tool"]["unscrubbable_secret"] is True
+    finally:
+        srv.shutdown()
+        srv.server_close()

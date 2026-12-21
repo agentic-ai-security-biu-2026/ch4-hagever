@@ -2,7 +2,7 @@
 
 Run from the repo root: python -m pytest -q tests/generated/test_demo_laws.py
 Regenerate: python -m enforcer.testgen --demo -o tests/generated/test_demo_laws.py
-Set PROOF_LAWS=<laws.json> to prove the controls against a deployed law file instead of the snapshot.
+Set PROOF_LAWS=<laws.json> to prove the controls against a saved copy of GET /admin/laws instead of the snapshot.
 """
 import json
 import os

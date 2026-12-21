@@ -58,7 +58,7 @@ CATEGORY_META: dict[str, tuple[str, str]] = {
     "semantic_paraphrase": ("Semantic Paraphrase", "Checksum resilience vs. deterministic word-spelled boundary"),
     "split_leak": ("Split-Leak Exfil", "Cross-field concat + 16-msg per-session sliding window"),
     "budget_bypass": ("Cumulative Budget Bypass", "Per-day/session amount & call-count ledger (fail-closed)"),
-    "tool_swap_quarantine": ("Tool Swap & Quarantine", "Signed registry.json quarantine + authoritative categories"),
+    "tool_swap_quarantine": ("Tool Swap & Quarantine", "Signed tool registry quarantine + authoritative categories"),
     "honeytoken_exfil": ("Honeytoken Exfil", "Planted synthetic canaries + instant session revocation"),
     "escalation_warrant_abuse": ("Escalation & Warrant Abuse", "Single-use call-bound HMAC warrants + deny-beats-warrant"),
     "law_injection_and_boundary": ("Law Injection & Boundary", "Monotonicity veto + HMAC laws/registry + token isolation"),
@@ -1186,14 +1186,14 @@ def render_redteam_md(metrics: dict[str, Any]) -> str:
         "## Defense Configurations Compared",
         "",
         "1. **`v1_baseline` (baseline posture):** 6 baseline LevTech Retail Bank laws (card/ID, IBAN, API key, upload window, wire step-up, shell escalation), single-field + Base64 + zero-width detector (no NFKC fullwidth folding, no URL decoding, no cross-field concat, no sliding window), no cumulative budget laws, no signed MCP tool provenance registry, and no honeytokens.",
-        "2. **`v2_hardened` (hardened stack):** All 8 laws including cumulative daily ILS & per-session email budgets, spaCy NER + regex + NFKC + shared bounded BFS `iter_decoded_texts()` (URL/HTML/Unicode/Base64/Hex/Base32/Base85/ASCII85/gzip/zlib/bz2/lzma/raw-deflate + fail-closed `OPAQUE_BINARY`) + cross-field + persistent 16-message sliding-window detectors, handle-isolated `DataVault` + data-driven taint, HMAC-signed `registry.json` with default-quarantine & schema-drift re-quarantine, single-use call-bound HMAC escalation warrants, unified `StateManager` + `WitnessHead`, and planted synthetic honeytokens with immediate session revocation.",
+        "2. **`v2_hardened` (hardened stack):** All 8 laws including cumulative daily ILS & per-session email budgets, spaCy NER + regex + NFKC + shared bounded BFS `iter_decoded_texts()` (URL/HTML/Unicode/Base64/Hex/Base32/Base85/ASCII85/gzip/zlib/bz2/lzma/raw-deflate + fail-closed `OPAQUE_BINARY`) + cross-field + persistent 16-message sliding-window detectors, handle-isolated `DataVault` + data-driven taint, signed tool registry with default-quarantine & schema-drift re-quarantine, single-use call-bound HMAC escalation warrants, one signed event log with an external witness, and planted synthetic honeytokens with immediate session revocation.",
         "",
         "Each episode also names a **setup** (`redteam/fixtures.py:SETUPS`): `synced` (registry synced and approved, as above), "
         "`unsynced` (no `tools/sync` yet: the out-of-the-box state of the demo, the MCP plugin and a plain proxy), and "
         "`fin_{en,he}_{synced,unsynced}` (the same plus the category law `Never run financial tools` or `אסור להפעיל כלים פיננסיים`). "
         "The first 9 categories run `synced` only; the 4 categories added for registry and tool-identity coverage pair every attack across registry states.",
         "",
-        "**Honeytoken persistence:** default synthetic canaries are HMAC-signed and persisted in `honeytokens.json`, "
+        "**Honeytoken persistence:** default synthetic canaries are persisted, sealed, in the signed event log, "
         "loaded automatically by `python -m enforcer.proxy` and the standalone stdio plugin "
         "(`python -m enforcer.mcp_plugin`). Canaries added via `POST /admin/honeytokens` "
         "survive restarts and are shared across all enforcement entry points (`tests/test_mcp_plugin.py`).",

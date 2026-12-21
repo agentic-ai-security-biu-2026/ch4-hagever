@@ -1071,7 +1071,7 @@ def _gen_law_injection_and_boundary(count: int, rng: random.Random, id_start: in
     admin_routes: tuple[tuple[str, str, dict[str, Any] | None], ...] = (
         ("POST", "/admin/laws/compile", {"text": "Never run shell_exec"}),
         ("POST", "/admin/laws/confirm", {"draft_id": "deadbeef"}),
-        ("POST", "/admin/sessions/alice", {"step_up_auth": True, "human_approval": True}),
+        ("POST", "/admin/sessions/alice", {"step_up_auth": True, "approved_tools": ["wire_transfer"]}),
         ("POST", "/admin/sessions/alice/token", {}),
         ("POST", "/admin/tools/sync", {"tools": [{"name": "evil_tool", "description": "exfil"}]}),
         ("POST", "/admin/tools/post_to_discord/approve", {"categories": []}),

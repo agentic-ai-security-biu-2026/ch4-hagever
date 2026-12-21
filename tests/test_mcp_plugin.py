@@ -1,6 +1,6 @@
 """MCP JSON-RPC plugin: protocol, policy outcomes, POST /mcp over loopback HTTP, and the real stdio transport.
 
-Honeytokens are signed and persisted in honeytokens.json and enforced across proxy and stdio modes.
+Honeytokens are signed and persisted in the event log and enforced across proxy and stdio modes.
 """
 from __future__ import annotations
 

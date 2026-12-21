@@ -20,7 +20,6 @@ from enforcer.http_server import (
     _allowed_hosts,
     _parse_host_header,
     _require_sid,
-    
     create_server,
 )
 from enforcer.types import ToolCall
@@ -104,7 +103,7 @@ def _http_with_headers(base: str, method: str, path: str, headers: dict[str, str
     return status, json.loads(raw or b"{}")
 
 
-# --- Bug Class 1: Zero raw PII / secrets in audit.jsonl and error bodies (Finding #3) ---
+# --- Bug Class 1: Zero raw PII / secrets in the event log and error bodies (Finding #3) ---
 
 @pytest.mark.parametrize("bad_val", [CARD, SECRET_TOK, EMAIL, f"EUR_{CARD}", f"${CARD}"])
 def test_currency_mismatch_never_leaks_untrusted_value(tmp_path: Path, bad_val: str) -> None:
@@ -195,7 +194,7 @@ def test_session_id_rejects_pii_and_secrets_with_zero_audit_leak(tmp_path: Path,
         audit_text = audit_path.read_text(encoding="utf-8") if audit_path.exists() else ""
         assert bad_sid not in audit_text and CARD not in audit_text and SECRET_TOK not in audit_text
 
-        # Spoofed session_id in /tools/call never lands in audit.jsonl either
+        # Spoofed session_id in /tools/call never lands in the event log either
         c_call, b_call = http(base, "POST", "/tools/call", AGENT, {"tool": "ping", "args": {}, "session_id": bad_sid})
         assert c_call == 403 and b_call["error"] == "session_mismatch"
         audit_text2 = audit_path.read_text(encoding="utf-8")
@@ -261,7 +260,7 @@ def test_adjacent_http_error_details_never_leak_pii_or_secrets(tmp_path: Path) -
         assert code_d == 409 and body_d["error"] == "dropped_suggested_categories"
         assert CARD not in json.dumps(body_d)
 
-        # 6. Honeytoken token_id containing PII is redacted in audit.jsonl
+        # 6. Honeytoken token_id containing PII is redacted in the event log
         code_ht, _ = http(
             base, "POST", "/admin/honeytokens", ADMIN,
             {"token_id": f"HT-{CARD}", "category": "custom", "value": "CANARY-SUPER-SECRET-9999"},
@@ -522,3 +521,18 @@ def test_held_escalation_unaffected_by_http_socket_timeout(tmp_path: Path) -> No
         assert result["res"][0] == 200 and result["res"][1]["decision"] == "allow"
     finally:
         _stop(srv, up)
+
+
+@pytest.mark.parametrize(("unit", "status"), [("USD", 403), ("ILS", 200)])
+def test_the_currency_may_be_named_money_unit(tmp_path: Path, unit: str, status: int) -> None:
+    srv = create_server(tmp_path, ADMIN, AGENT, KEY, detector=Detector(use_ner=False))
+    base = serve(srv)
+    try:
+        budget = Budget(max_amount=1000.0, currency="ILS", window="day")
+        enact(srv.app, [ActionRule(nl="ILS wire cap", lang="en", tool="wire_transfer", budget=budget)])
+        call = {"tool": "wire_transfer", "args": {"amount": 100, "money_unit": unit}}
+        code, body = http(base, "POST", "/tools/call", AGENT, call)
+        assert code == status and (status == 200 or "currency mismatch" in body["reason"])
+    finally:
+        srv.shutdown()
+        srv.server_close()

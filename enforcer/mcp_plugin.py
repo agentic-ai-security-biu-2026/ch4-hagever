@@ -1,6 +1,6 @@
 """Drop-in MCP security plugin: MCP JSON-RPC 2.0 in front of the Police Proxy. Stdlib only.
 
-Every tools/call goes through Enforcer.tools_call, with all its checks (signed and anchored laws, detectors,
+Every tools/call goes through Enforcer.tools_call, with all its checks (signed laws, detectors,
 session binding, escalation queue, PII-free audit). Two transports:
   POST /mcp on the HTTP proxy (agent token), or
   python -m enforcer.mcp_plugin: newline-delimited JSON-RPC on stdin/stdout. With ENFORCER_URL set it is a thin

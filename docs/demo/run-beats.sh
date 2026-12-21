@@ -87,6 +87,6 @@ C '{"tool":"wire_transfer","args":{"amount":950,"to_iban":"IL-SYNTHETIC-0001"}}'
 curl -s -H "Authorization: Bearer admin-demo" "$P/admin/laws" > "$OUT/laws.json"
 curl -s -H "Authorization: Bearer admin-demo" "$P/admin/audit" > "$OUT/audit.json"
 B '/quit' 1; exec 3>&-; wait $BPID 2> /dev/null; kill $APID; wait $APID 2> /dev/null
-leaks=$(grep -c -e 4532-0151 -e 4532015112830366 -e 000000018 -e sk-demo -e CUST-CANARY "$OUT/state/audit.jsonl")
-echo "audit chain valid: $(jq .valid "$OUT/audit.json"), entries: $(jq '.entries | length' "$OUT/audit.json"), raw secrets in audit.jsonl: $leaks"
+leaks=$(grep -c -e 4532-0151 -e 4532015112830366 -e 000000018 -e sk-demo -e CUST-CANARY "$OUT/state/events.jsonl")
+echo "audit chain valid: $(jq .valid "$OUT/audit.json"), entries: $(jq '.entries | length' "$OUT/audit.json"), raw secrets in events.jsonl: $leaks"
 echo "pane logs: $OUT/{B,C,D}.log"

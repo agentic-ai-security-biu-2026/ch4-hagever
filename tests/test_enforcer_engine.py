@@ -139,7 +139,7 @@ def test_review_before_enable(tmp_path):
     assert run({"tool": "new_plugin"}, rule).outcome == "deny"
     assert run({"tool": "new_plugin"}, rule, SessionState(reviewed_tools=["new_plugin"])).outcome == "allow"
 
-    # Tools approved in registry.json carry recorded provenance and are allowed under review_before_enable
+    # Tools approved in the registry carry recorded provenance and are allowed under review_before_enable
     reg = ToolRegistry()
     reg.sync_from_mcp([
         {"name": "read_inbox", "description": "Read inbox"},

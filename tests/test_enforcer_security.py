@@ -449,7 +449,7 @@ def test_tool_name_secret_and_canary_denied_and_redacted(tmp_path, monkeypatch):
         assert c_ht == 403 and out_ht["error"] == "honeytoken_in_tool_name" and out_ht["session_revoked"] is True
         assert CANARY_CUSTOMER_TOKEN not in json.dumps(out_ht)
 
-        # Even AFTER session is already revoked, raw API key / PAN / canary in tool name NEVER leaks to audit.jsonl
+        # Even AFTER session is already revoked, raw API key / PAN / canary in tool name NEVER leaks to the event log
         c_post, _ = http_call(base, "POST", "/tools/call", AGENT, {
             "tool": f"after_revoke_{_API_KEY}", "args": {"x": "hi"}
         })

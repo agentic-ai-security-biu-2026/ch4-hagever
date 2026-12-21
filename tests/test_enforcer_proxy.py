@@ -714,7 +714,7 @@ def test_category_head_heldout_random_tool_names_and_category_laws(acceptance_en
 
     assert http(base, "POST", "/tools/call", AGENT, {"tool": "format_date", "args": {}})[0] == 200
     assert http(base, "POST", "/tools/call", AGENT, {"tool": "nuke_bucket", "args": {}})[0] == 403
-    http(base, "POST", "/admin/sessions/default", ADMIN, {"human_approval": True})
+    http(base, "POST", "/admin/sessions/default", ADMIN, {"approved_tools": ["nuke_bucket"]})
     assert http(base, "POST", "/tools/call", AGENT, {"tool": "nuke_bucket", "args": {}})[0] == 200
     assert len(up.calls) == 2
 
