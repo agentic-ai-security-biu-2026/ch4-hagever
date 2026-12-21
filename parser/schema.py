@@ -1,4 +1,5 @@
 """Output and training-record Pydantic v2 schemas. Closed vocabularies come from labels.py."""
+import ipaddress
 import posixpath
 from typing import Annotated, Literal
 
@@ -87,11 +88,28 @@ def _norm_host_entry(raw: str) -> str:
     s = raw.strip().strip("`'\"").lower()
     if not s or any(ch.isspace() for ch in s):
         raise ValueError(f"invalid host_allowlist entry: {raw!r}")
-    host, rest = (s.split("]", 1)[0].rstrip(".") + "]", s.split("]", 1)[1]) if (s.startswith("[") and "]" in s) else (
-        (s.split(":", 1)[0], ":" + s.split(":", 1)[1]) if s.count(":") == 1 else (s, ""))
-    host = host.rstrip(".")
-    if not host:
-        raise ValueError(f"invalid host_allowlist entry: {raw!r}")
+    if s.startswith("["):
+        if "]" not in s:
+            raise ValueError(f"invalid host_allowlist entry: {raw!r}")
+        inner, rest = s[1:].split("]", 1)
+        try:
+            ipaddress.IPv6Address(inner)
+        except ValueError:
+            raise ValueError(f"invalid IPv6 host_allowlist entry: {raw!r}") from None
+        host = f"[{inner}]"
+    else:
+        if "[" in s or "]" in s:
+            raise ValueError(f"invalid host_allowlist entry: {raw!r}")
+        if s.count(":") > 1:
+            try:
+                ipaddress.IPv6Address(s)
+            except ValueError:
+                raise ValueError(f"invalid host_allowlist entry: {raw!r}") from None
+            return s
+        host, rest = (s.split(":", 1)[0], ":" + s.split(":", 1)[1]) if ":" in s else (s, "")
+        host = host.rstrip(".")
+        if not host or host.startswith(".") or ".." in host:
+            raise ValueError(f"invalid host_allowlist entry: {raw!r}")
     if not rest:
         return host
     port_s = rest[1:] if rest.startswith(":") else ""

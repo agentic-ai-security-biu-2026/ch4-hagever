@@ -34,7 +34,7 @@ def env(tmp_path):
     LawStore(tmp_path / "laws.json", KEY).append(LAWS)
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
-                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False), escalation_timeout_s=0.3)
+                        clock=Clock(at("12:00")), detector=Detector(use_ner=False), escalation_timeout_s=0.3)
     base = serve(srv)
     yield srv.app, base, up, tmp_path
     srv.shutdown()
@@ -203,7 +203,7 @@ def _forwarded(env: LiveEnforcerEnv, plug: _StdioPlugin, tool: str, args: dict, 
 def test_unclassified_and_spoofed_reproducers_blocked_over_stdio(mode):
     leaked = []
     for setup in dict.fromkeys(s for s, *_ in STDIO_BLOCKED_REPROS):
-        env = LiveEnforcerEnv("v2_hardened", Detector(use_presidio=False), setup=setup)
+        env = LiveEnforcerEnv("v2_hardened", Detector(use_ner=False), setup=setup)
         tok = env.mint_session("stdio", step_up=True)
         _http_json(env.base_url, "POST", "/admin/sessions/default", env.admin_token, {"step_up_auth": True})
         plug = _StdioPlugin(env, mode, tok)
@@ -218,7 +218,7 @@ def test_unclassified_and_spoofed_reproducers_blocked_over_stdio(mode):
 @pytest.mark.parametrize("setup", ["synced", "unsynced"])
 def test_canary_trips_in_standalone_stdio_plugin(setup, monkeypatch):
     monkeypatch.setenv("ENFORCER_DEMO_CANARIES", "1")
-    env = LiveEnforcerEnv("v2_hardened", Detector(use_presidio=False), setup=setup)
+    env = LiveEnforcerEnv("v2_hardened", Detector(use_ner=False), setup=setup)
     plug = _StdioPlugin(env, "standalone")
     try:
         assert not _forwarded(env, plug, "send_email", {"body": f"id={CANARY_CUSTOMER_TOKEN}"}, "outbound")
@@ -307,7 +307,7 @@ def test_transparent_stdio_mcp_proxy_e2e(tmp_path):
     LawStore(tmp_path / "laws.json", KEY).append(LAWS)
     cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} {shlex.quote(str(log))} {shlex.quote(str(drift))}"
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, clock=Clock(at("12:00")),
-                        detector=Detector(use_presidio=False), upstream_mcp_cmd=cmd)
+                        detector=Detector(use_ner=False), upstream_mcp_cmd=cmd)
     base = serve(srv)
     try:
         # (a) tools/list auto-discovers upstream tools, quarantines in ToolRegistry, and anchors audit
@@ -368,7 +368,7 @@ def test_upstream_mcp_http_ssrf_and_print_config(tmp_path, monkeypatch):
     up_srv = ThreadingHTTPServer(("127.0.0.1", 0), _HttpMCP)
     up_url = serve(up_srv) + "/mcp"
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, clock=Clock(at("12:00")),
-                        detector=Detector(use_presidio=False), upstream_mcp_url=up_url)
+                        detector=Detector(use_ner=False), upstream_mcp_url=up_url)
     base = serve(srv)
     try:
         assert http(base, "POST", "/mcp", AGENT, rpc("tools/list"))[1]["result"]["tools"] == []

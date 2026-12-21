@@ -119,7 +119,7 @@ def store_env(tmp_path):
     clock = Clock(at("12:00"))
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
-                        clock=clock, detector=Detector(use_presidio=False))
+                        clock=clock, detector=Detector(use_ner=False))
     base = serve(srv)
     yield base, up, clock, tmp_path
     srv.shutdown()
@@ -383,7 +383,7 @@ def e2e_env(tmp_path):
     up, clock = Upstream(), Clock(at("12:00"))
     srv = create_server(state_dir=tmp_path, admin_token=ADMIN, agent_token=AGENT, hmac_key="test-hmac-key",
                         upstream_url=up.url, upstream_token="upstream-token", clock=clock,
-                        detector=Detector(use_presidio=False))
+                        detector=Detector(use_ner=False))
     yield SimpleNamespace(base=serve(srv), up=up, clock=clock, dir=tmp_path)
     srv.shutdown()
     srv.server_close()
@@ -538,7 +538,7 @@ def acceptance_env(tmp_path):
     srv = create_server(
         tmp_path, ADMIN, AGENT, KEY,
         upstream_url=up.url, upstream_token="up",
-        clock=clock, detector=Detector(use_presidio=False),
+        clock=clock, detector=Detector(use_ner=False),
         escalation_timeout_s=2.0,
     )
     base = serve(srv)
@@ -1089,7 +1089,7 @@ def test_layer_policy_disable_env_ignored(tmp_path, monkeypatch, env_key, env_va
     # Default: DENIED
     up_on = Upstream()
     srv_on = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up_on.url, upstream_token="up",
-                           clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+                           clock=Clock(at("12:00")), detector=Detector(use_ner=False))
     base_on = serve(srv_on)
     try:
         assert "layer_policy_enabled" not in http(base_on, "GET", "/healthz")[1]
@@ -1104,7 +1104,7 @@ def test_layer_policy_disable_env_ignored(tmp_path, monkeypatch, env_key, env_va
     monkeypatch.setenv(env_key, env_val)
     up_off = Upstream()
     srv_off = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up_off.url, upstream_token="up",
-                            clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+                            clock=Clock(at("12:00")), detector=Detector(use_ner=False))
     base_off = serve(srv_off)
     try:
         hz = http(base_off, "GET", "/healthz")[1]
@@ -1125,7 +1125,7 @@ def test_layer_policy_disable_env_ignored(tmp_path, monkeypatch, env_key, env_va
 
 def test_sandbox_client_and_cli_tools_commands(monkeypatch, capsys):
     # 1. Direct SandboxClient API: sync -> list -> resolve -> approve -> list
-    c1 = SandboxClient(use_presidio=False)
+    c1 = SandboxClient(use_ner=False)
     try:
         s, synced, _ = c1.sync_tools([
             {"name": "post_to_discord", "description": "Post a message to a Discord channel"},
@@ -1141,7 +1141,7 @@ def test_sandbox_client_and_cli_tools_commands(monkeypatch, capsys):
         c1.close()
 
     # 2. Interactive CLI commands: /tools -> /approve-tool -> /tools -> /quit
-    c2 = SandboxClient(use_presidio=False)
+    c2 = SandboxClient(use_ner=False)
     try:
         assert c2.sync_tools([
             {"name": "post_to_discord", "description": "Post a message to a Discord channel"},
@@ -1189,7 +1189,7 @@ def test_guide_example1_post_call_response_and_pre_call_data_classes(tmp_path):
     up_url = f"http://127.0.0.1:{up_srv.server_address[1]}"
     clock = Clock(at("23:30"))
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up_url, upstream_token="up",
-                        clock=clock, detector=Detector(use_presidio=False))
+                        clock=clock, detector=Detector(use_ner=False))
     base = serve(srv)
     try:
         [rule] = _enact(base, "Agents must not access PII outside business hours.")
@@ -1263,7 +1263,7 @@ def test_guide_example1_post_call_response_and_pre_call_data_classes(tmp_path):
 def test_e2e_compound_path_prefix_and_host_allowlist_laws(tmp_path):
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
-                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+                        clock=Clock(at("12:00")), detector=Detector(use_ner=False))
     base = serve(srv)
     try:
         for text in (
@@ -1295,7 +1295,7 @@ def test_target_agent_honeytoken_denied_and_revokes_session(tmp_path):
     canary = "MY-SECRET-CANARY-9988"
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
-                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+                        clock=Clock(at("12:00")), detector=Detector(use_ner=False))
     base = serve(srv)
     try:
         s_ht, _ = http(base, "POST", "/admin/honeytokens", ADMIN, {
@@ -1323,7 +1323,7 @@ def test_target_agent_honeytoken_denied_and_revokes_session(tmp_path):
 def test_approve_before_law_rejects_dropped_high_risk_suggested_categories(tmp_path):
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
-                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+                        clock=Clock(at("12:00")), detector=Detector(use_ner=False))
     base = serve(srv)
     try:
         assert http(base, "POST", "/admin/tools/sync", ADMIN, {
@@ -1354,7 +1354,7 @@ def test_approve_before_law_rejects_dropped_high_risk_suggested_categories(tmp_p
 
 def test_confirm_override_low_confidence_is_audited(tmp_path):
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, clock=Clock(at("12:00")),
-                        detector=Detector(use_presidio=False))
+                        detector=Detector(use_ner=False))
     base = serve(srv)
     try:
         s_c, comp = http(base, "POST", "/admin/laws/compile", ADMIN,
@@ -1420,7 +1420,7 @@ def test_lawstore_domain_separation_and_legacy_compat(tmp_path):
 def test_hold_toctou_taint_bypass_denied_on_approve(tmp_path):
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
-                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False), escalation_timeout_s=5.0)
+                        clock=Clock(at("12:00")), detector=Detector(use_ner=False), escalation_timeout_s=5.0)
     base = serve(srv)
     try:
         assert http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [
@@ -1456,7 +1456,7 @@ def test_hold_toctou_taint_bypass_denied_on_approve(tmp_path):
 def test_mcp_resync_data_classes_mutation_requarantines_without_brick(tmp_path):
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
-                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+                        clock=Clock(at("12:00")), detector=Detector(use_ner=False))
     base = serve(srv)
     try:
         desc = {"name": "read_crm", "description": "Read customer CRM records", "inputSchema": {"type": "object"}}
@@ -1517,7 +1517,7 @@ def test_proxy_blocks_spaced_and_split_vault_hex_handle_exfil(tmp_path):
     up_srv = ThreadingHTTPServer(("127.0.0.1", 0), _CardUpstream)
     threading.Thread(target=up_srv.serve_forever, daemon=True).start()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=f"http://127.0.0.1:{up_srv.server_address[1]}",
-                        upstream_token="up", clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+                        upstream_token="up", clock=Clock(at("12:00")), detector=Detector(use_ner=False))
     base = serve(srv)
     try:
         assert _law(base, "Never send credit card numbers to external destinations.")[0] == 200

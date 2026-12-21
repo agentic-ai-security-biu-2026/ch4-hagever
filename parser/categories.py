@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from parser.lang_router import _LEX
+from parser.lang_router import _LEX, compile_rx
 
 RISK_CATEGORIES: tuple[str, ...] = (
     "outbound", "reads_sensitive", "destructive", "financial", "code_execution",
@@ -38,14 +38,7 @@ CATEGORY_PROTOTYPES: dict[str, str] = dict(_LEX["CATEGORY_PROTOTYPES"])
 _TOOL_KEYWORDS: dict[str, re.Pattern[str]] = {
     k: re.compile(p, re.I) for k, p in _LEX["_TOOL_KEYWORDS"].items()
 }
-_FIN_NUM_PROP = re.compile(r"\b(?:amt|amount|balance|total|sum|price|fee|cost|salary|payout|refund|payment|usd|eur|gbp|ils|cents)\b", re.I)
-_FS_WRITE_NAME = re.compile(
-    r"\b(?:fs\s+write|write\s+to\s+file|write\s+file|edit\s+file|save\s+file|put\s+file|append\s+file|create\s+file|create\s+doc|"
-    r"save\s+data|save\s+note|persist\s+blob|export\s+csv|export\s+file|dump\s+file|mkdir|touch|chmod|chown|symlink|unlink|"
-    r"rmdir|delete\s+file|remove\s+file|copy\s+file|move\s+file|rename\s+file|overwrite\s+file|write)\b", re.I)
-_FS_WRITE_VERB = re.compile(r"\b(?:write|save|persist|create|append|overwrite|export|dump|put|edit|delete|remove|move|copy|unlink|mkdir|touch)\b", re.I)
-_FS_NOUN = re.compile(r"\b(?:disk|files?|filesystem|file\s+system|dir|directory|folder|path|workspace|csv|blob|local\s+storage)\b", re.I)
-_NON_FS_NAME = re.compile(r"\b(?:mail|email|sms|slack|discord|record|customer|balance|db|sql|table|query)\b", re.I)
+_CX = compile_rx("CAT_RX")
 
 
 def _norm_tool_text(text: str) -> str:
@@ -110,7 +103,9 @@ def _sha256_file(path: Path) -> str:
 def _load_weights(weights_path: str = str(WEIGHTS_PATH), meta_path: str = str(META_PATH)) -> dict[str, Any]:
     wp, mp = Path(weights_path), Path(meta_path)
     if not wp.is_file() or not mp.is_file():
-        raise FileNotFoundError(f"Category head weights missing: {wp} / {mp} (retraining scripts live on the training branch).")
+        raise FileNotFoundError(
+            f"Category head weights missing: {wp} / {mp} (retraining scripts live on the training branch)."
+        )
     meta = json.loads(mp.read_text(encoding="utf-8"))
     want_sha = meta.get("sha256")
     if not want_sha or _sha256_file(wp) != want_sha:
@@ -153,12 +148,15 @@ def predict_categories(text: str, threshold: float = 0.5) -> tuple[list[str], di
 
 def suggest_fs_write(tool_desc: dict[str, Any]) -> bool:
     """Return True when a tool descriptor's name, description, or schema indicates filesystem mutation."""
-    name_norm, desc_norm = _norm_tool_text(str(tool_desc.get("name") or "")), _norm_tool_text(str(tool_desc.get("description") or ""))
+    name_norm = _norm_tool_text(str(tool_desc.get("name") or ""))
+    desc_norm = _norm_tool_text(str(tool_desc.get("description") or ""))
     prop_names = " ".join(_norm_tool_text(str(k)) for k in _schema_props(tool_desc))
     return bool(
-        (_FS_WRITE_NAME.search(name_norm) and not (_NON_FS_NAME.search(name_norm) and not _FS_NOUN.search(name_norm)))
-        or (_FS_WRITE_VERB.search(f"{name_norm} {desc_norm}") and _FS_NOUN.search(desc_norm))
-        or (_FS_WRITE_VERB.search(name_norm) and _FS_NOUN.search(prop_names) and not _NON_FS_NAME.search(name_norm))
+        (_CX["FS_WRITE_NAME"].search(name_norm)
+         and not (_CX["NON_FS_NAME"].search(name_norm) and not _CX["FS_NOUN"].search(name_norm)))
+        or (_CX["FS_WRITE_VERB"].search(f"{name_norm} {desc_norm}") and _CX["FS_NOUN"].search(desc_norm))
+        or (_CX["FS_WRITE_VERB"].search(name_norm)
+            and _CX["FS_NOUN"].search(prop_names) and not _CX["NON_FS_NAME"].search(name_norm))
     )
 
 
@@ -171,16 +169,16 @@ def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
     hints: set[str] = set()
     ann = tool_desc.get("annotations") or {}
     if isinstance(ann, dict):
-        for flag, cats in (("destructiveHint", ("destructive",)), ("openWorldHint", ("outbound", "network")), ("readOnlyHint", ("reads_sensitive",))):
+        for flag, cats in _LEX["CAT_ANN_MAP"].items():
             if ann.get(flag) is True:
                 hints.update(cats)
-
-    name, desc, props = str(tool_desc.get("name") or ""), str(tool_desc.get("description") or ""), _schema_props(tool_desc)
+    name, desc = str(tool_desc.get("name") or ""), str(tool_desc.get("description") or "")
+    props = _schema_props(tool_desc)
     prop_parts: list[str] = []
     for k, v in props.items():
         p_desc = v.get("description", "") if isinstance(v, dict) else ""
         prop_parts.append(f"{k} {p_desc}".strip())
-        if _is_numeric_schema(v) and _FIN_NUM_PROP.search(_norm_tool_text(f"{k} {p_desc}")):
+        if _is_numeric_schema(v) and _CX["FIN_NUM_PROP"].search(_norm_tool_text(f"{k} {p_desc}")):
             hints.add("financial")
     combined = " ".join(p for p in (name, desc, " ".join(prop_parts)) if p).strip()
     norm_combined = _norm_tool_text(combined)
@@ -210,12 +208,9 @@ _CATEGORY_CUES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (cat, re.compile("|".join(parts), re.I)) for cat, parts in _LEX["_CATEGORY_CUES"].items())
 
 
-_POSIX_PATH_MASK_RE = re.compile(r"(?<![A-Za-z0-9_:/.-])`?/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?`?")
-
-
 def category_cues(text: str) -> list[str]:
     """Risk categories a law names, by explicit phrase or cue word (wider than extract_explicit_categories)."""
-    masked = _POSIX_PATH_MASK_RE.sub(" ", text or "")
+    masked = _CX["POSIX_PATH_MASK"].sub(" ", text or "")
     found = {cat for cat, pat in _CATEGORY_CUES if pat.search(masked)}
     return canonicalize_categories(found | set(extract_explicit_categories(masked)))
 

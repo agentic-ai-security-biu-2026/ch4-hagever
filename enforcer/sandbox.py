@@ -77,7 +77,7 @@ class SandboxClient:
         base_url: str | None = None,
         admin_token: str | None = None,
         agent_token: str | None = None,
-        use_presidio: bool = True,
+        use_ner: bool = True,
         escalation_timeout_s: float | None = None,
     ) -> None:
         self._srv = None
@@ -100,7 +100,7 @@ class SandboxClient:
                 host="127.0.0.1",
                 port=0,
                 clock=self._clock,
-                detector=Detector(use_presidio=use_presidio),
+                detector=Detector(use_ner=use_ner),
                 escalation_timeout_s=escalation_timeout_s,
             )
             port = self._srv.server_address[1]

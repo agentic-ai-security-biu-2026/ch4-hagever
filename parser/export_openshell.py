@@ -95,12 +95,22 @@ def _intersect_host_allowlists(host_lists: list[list[str]]) -> list[str]:
     for items in host_lists:
         cur: dict[str, set[str | int]] = {}
         for s in (_norm_host_entry(x) for x in items):
-            h, p = (s[1:].split("]:", 1) if s.startswith("[") and "]:" in s else s.split(":", 1) if s.count(":") == 1 else (s.strip("[]"), ""))
+            h, p = (s[1:].split("]:", 1) if s.startswith("[") and "]:" in s
+                    else s.split(":", 1) if s.count(":") == 1 else (s.strip("[]"), ""))
             cur.setdefault(h, set()).add("default" if not p else "*" if p == "*" else int(p))
-        acc = cur if acc is None else {h: ms for h in acc.keys() & cur.keys() if (ms := {
-            b if a == "*" or (a == "default" and b in (80, 443)) else a if b in ("*", a) or (b == "default" and a in (80, 443)) else None
-            for a in acc[h] for b in cur[h]} - {None})}
-    return sorted(h if p == "default" else f"[{h}]:{p}" if ":" in h else f"{h}:{p}" for h, ps in (acc or {}).items() for p in ps)
+        if acc is None:
+            acc = cur
+            continue
+        def _pm(a, b):
+            if a == "*" or (a == "default" and b in (80, 443)):
+                return b
+            return a if b in ("*", a) or (b == "default" and a in (80, 443)) else None
+        acc = {h: ms for h in acc.keys() & cur.keys()
+               if (ms := {m for a in acc[h] for b in cur[h] if (m := _pm(a, b)) is not None})}
+    return sorted(
+        h if p == "default" else f"[{h}]:{p}" if ":" in h else f"{h}:{p}"
+        for h, ps in (acc or {}).items() for p in ps
+    )
 
 
 def build(rules: list[Rule]) -> dict:
@@ -135,42 +145,36 @@ def build(rules: list[Rule]) -> dict:
                   and "categories" not in e and "budget" not in e and "host_allowlist" not in e
                   and e["verdict"] == "deny" for e in egress)
     host_rules = [r for r in rules if isinstance(r, ActionRule) and r.host_allowlist]
-    uncond = [r.host_allowlist for r in host_rules if r.require == "none" and r.allowed_hours is None and r.budget is None]
+    is_cond = lambda r: r.require != "none" or r.allowed_hours is not None or r.budget is not None
+    uncond = [r.host_allowlist for r in host_rules if not is_cond(r)]
+    cond_hosts = sorted({h for r in host_rules if is_cond(r) for h in r.host_allowlist})
     allow_hosts = _intersect_host_allowlists(uncond or [r.host_allowlist for r in host_rules]) if host_rules else []
+    egress_esc = bool(egress) and all(e["verdict"] == "escalate" for e in egress)
     gated_ext = any(isinstance(r, ActionRule) and r.require in GATES and r.tool in ("external_api", "external_apis")
                     and r.verdict == "deny" for r in rules)
     egress_doc = {
-        "default": "deny_external" if blanket else ("deny" if host_rules else ("deny_without_approval" if gated_ext else "allow")),
+        "default": ("escalate" if egress_esc else "deny_external" if blanket
+                    else "deny" if host_rules else "deny_without_approval" if gated_ext else "allow"),
         "internal_hosts": sorted(INTERNAL_HOSTS) + [f"*{s}" for s in INTERNAL_HOST_SUFFIXES],
-        "rules": egress,
-        **({"allow_hosts": allow_hosts} if host_rules else {}),
-    }
+        "rules": egress, **({"allow_hosts": allow_hosts} if host_rules else {}),
+        **({"conditional_allow_hosts": cond_hosts} if cond_hosts else {})}
     sandbox = {
-        "credentials": {"provider_keys_in_agent": False},
-        "approvals": approvals,
+        "credentials": {"provider_keys_in_agent": False}, "approvals": approvals,
         "tools": {"deny": deny, "time_windows": windows, "budgets": budgets},
-        "egress": egress_doc,
-        "data_guards": guards,
-    }
+        "egress": egress_doc, "data_guards": guards}
     if fs_write:
         sandbox["filesystem"] = {"write": {
-            "default": "deny",
-            "allow_prefixes": sorted({p for e in fs_write for p in e.get("path_prefixes", ())}),
-            "rules": fs_write,
-        }}
+            "default": "escalate" if all(e["verdict"] == "escalate" for e in fs_write) else "deny",
+            "allow_prefixes": sorted({p for e in fs_write for p in e.get("path_prefixes", ())}), "rules": fs_write}}
     if code_scan_rules:
         sandbox["code_scan"] = {
-            "required": True,
-            "on_failure": "deny" if any(e["verdict"] == "deny" for e in code_scan_rules) else "escalate",
-            "rules": code_scan_rules,
-        }
+            "required": True, "rules": code_scan_rules,
+            "on_failure": "deny" if any(e["verdict"] == "deny" for e in code_scan_rules) else "escalate"}
     if session_revoke_rules:
         delays = [e["within_s"] for e in session_revoke_rules if e.get("within_s") is not None]
         sandbox["session_lifecycle"] = {
-            "revoke_on_end": True,
-            "max_revoke_delay_s": min(delays) if delays else None,
-            "rules": session_revoke_rules,
-        }
+            "revoke_on_end": True, "max_revoke_delay_s": min(delays) if delays else None,
+            "rules": session_revoke_rules}
     return {"sandbox": sandbox}
 
 

@@ -230,7 +230,7 @@ def test_data_custom_value():
 def test_real_regex_detector_finds_card():
     from enforcer.detectors import Detector
     call = ToolCall(tool="send_email", args={"body": "card 4111 1111 1111 1111"})
-    d = evaluate(call, [data(entities=["CREDIT_CARD"])], SessionState(), Detector(use_presidio=False), NOW)
+    d = evaluate(call, [data(entities=["CREDIT_CARD"])], SessionState(), Detector(use_ner=False), NOW)
     assert d.outcome == "deny" and d.matched[0].findings
     assert "4111" not in d.model_dump_json().replace("****1111", "")  # no raw card number in the decision
 
@@ -276,7 +276,7 @@ def _eval_target_agent(args):
         ToolCall(tool="send_message", args=args),
         [_TARGET_AGENT_LAW],
         SessionState(),
-        Detector(use_presidio=False),
+        Detector(use_ner=False),
         0,
     ).outcome
 
@@ -314,7 +314,7 @@ def test_variant_of_approved_tool_name_is_quarantined(tmp_path, name):
 
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, b"t" * 32, upstream_url=up.url, upstream_token="u",
-                        clock=Clock(kit_at("12:00")), detector=Detector(use_presidio=False))
+                        clock=Clock(kit_at("12:00")), detector=Detector(use_ner=False))
     try:
         base = serve(srv)
         http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{"name": "read_file"}]})
@@ -332,8 +332,8 @@ def test_variant_tool_name_does_not_inherit_session_approval(name):
 
     law = ActionRule(nl="read_file needs human approval", lang="en", tool="read_file", require="human_approval")
     session = SessionState(approved_tools=["read file"])  # the admin's own spelling is normalized
-    assert evaluate(ToolCall(tool="read_file"), [law], session, Detector(use_presidio=False), 0).outcome == "allow"
-    assert evaluate(ToolCall(tool=name), [law], session, Detector(use_presidio=False), 0).outcome == "deny"
+    assert evaluate(ToolCall(tool="read_file"), [law], session, Detector(use_ner=False), 0).outcome == "allow"
+    assert evaluate(ToolCall(tool=name), [law], session, Detector(use_ner=False), 0).outcome == "deny"
 
 
 @pytest.mark.parametrize("alias", ["wireTransfer", "wire_transfer_v2", "transfer_money", "bank_transfer", "make_payment"])
@@ -341,7 +341,7 @@ def test_wire_transfer_aliases_and_camelcase_match(alias):
     from enforcer.detectors import Detector
 
     law = ActionRule(nl="No wire_transfer without step-up auth", lang="en", tool="wire_transfer", require="step_up_auth", within_s=300)
-    res = evaluate(ToolCall(tool=alias, args={"amount": 500}), [law], SessionState(), Detector(use_presidio=False), 1000)
+    res = evaluate(ToolCall(tool=alias, args={"amount": 500}), [law], SessionState(), Detector(use_ner=False), 1000)
     assert res.outcome == "deny"
 
 
@@ -366,7 +366,7 @@ def test_data_classes_pre_call_enforcement(tmp_path):
     assert reg.data_classes_for("READ-CUSTOMER-RECORD") == {"PII"}  # canonical fallback
     assert reg.data_classes_for("unregistered_tool") == set()
 
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     pii_hours = [data(id="L-001", entities=["PII"], scope="n/a", allowed_hours=("08:00", "18:00"), assumed=True)]
     call = ToolCall(tool="read_customer_record", args={"customer_id": "42"})
 
@@ -392,7 +392,7 @@ def test_data_classes_pre_call_enforcement(tmp_path):
 def test_evaluate_response_blocks_pii_and_redacts():
     from enforcer.detectors import Detector
 
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     call = ToolCall(tool="read_customer_record", args={"customer_id": "42"})
     resp = {"customer": "Alice", "card": "4532-0151-1283-0366"}
     pii_hours = [data(id="L-001", entities=["PII"], scope="n/a", allowed_hours=("08:00", "18:00"), assumed=True)]
@@ -496,7 +496,7 @@ def test_host_allowlist_enforcement_and_evasion_blocking():
 def test_target_agent_pii_and_custom_value_blocked():
     from enforcer.detectors import Detector
 
-    real_det = Detector(use_presidio=False)
+    real_det = Detector(use_ner=False)
     cc_rule = [data(entities=["CREDIT_CARD"])]
     assert evaluate(
         ToolCall(tool="send_email", args={"body": "hi"}, target_agent="4532-0151-1283-0366"),

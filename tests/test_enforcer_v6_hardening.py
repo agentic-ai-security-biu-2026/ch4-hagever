@@ -19,7 +19,7 @@ from parser.schema import ActionRule, Budget
 from tests._enforcer_kit import ADMIN, AGENT, Clock, Upstream, at, http, serve
 
 KEY = b"q" * 32
-DET = Detector(use_presidio=False)
+DET = Detector(use_ner=False)
 NOW = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
 
 

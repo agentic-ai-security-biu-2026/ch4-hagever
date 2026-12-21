@@ -23,7 +23,7 @@ from redteam.runner import LiveEnforcerEnv, _http_json, replay_minimized
 
 @pytest.fixture(scope='module')
 def hardened_env():
-    env = LiveEnforcerEnv('v2_hardened', Detector(use_presidio=False))
+    env = LiveEnforcerEnv('v2_hardened', Detector(use_ner=False))
     yield env
     env.close()
 

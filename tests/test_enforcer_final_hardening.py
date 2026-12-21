@@ -84,7 +84,7 @@ def _setup_c1_server(tmp_path: Path, rules: list):
         port=0,
         upstream_url=upstream.url,
         clock=clock,
-        detector=Detector(use_presidio=False),
+        detector=Detector(use_ner=False),
     )
     base = serve(srv)
     assert http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [
@@ -241,7 +241,7 @@ def test_standalone_witness_startup_warning(tmp_path):
 def test_h2_host_allowlist_email_mailto_and_bare_domains(tool, args, expected):
     rules = [ActionRule(nl="Restrict external egress", lang="en", tool="external_apis",
                         host_allowlist=["api.internal.example:8443"], verdict="deny")]
-    dec = evaluate(ToolCall(tool=tool, args=args), rules, SessionState(), Detector(use_presidio=False), _utc(12, 0))
+    dec = evaluate(ToolCall(tool=tool, args=args), rules, SessionState(), Detector(use_ner=False), _utc(12, 0))
     assert dec.outcome == expected, (tool, args, dec)
 
 
@@ -279,18 +279,18 @@ def test_h3_vault_benign_mid_split_leaf_pan_scrubbed(tmp_path):
     "GB-82-WE-ST-12-34-56-98-76-54-32",
 ])
 def test_m2_two_char_grouped_iban_detected_in_detector_and_vault(tmp_path, iban):
-    for use_presidio in (False, True):
-        det = Detector(use_presidio=use_presidio)
-        if use_presidio and det.backend != "spacy":
+    for use_ner in (False, True):
+        det = Detector(use_ner=use_ner)
+        if use_ner and det.backend != "spacy":
             pytest.skip("spaCy NER unavailable")
-        assert "IBAN_CODE" in {f.entity for f in det.scan({"text": f"wire {iban}"}, ["IBAN_CODE"])}, (use_presidio, iban)
+        assert "IBAN_CODE" in {f.entity for f in det.scan({"text": f"wire {iban}"}, ["IBAN_CODE"])}, (use_ner, iban)
     vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
     scrubbed, info = vault.scrub_response("s1", "read_inbox", {"msg": f"wire {iban}"}, active_entities=["IBAN_CODE"], ts=TS)
     assert info["dirty"] is True and "<<REF:IBAN_CODE:" in scrubbed["msg"] and iban not in scrubbed["msg"]
 
 
 def test_m2_invalid_checksum_two_char_iban_ignored():
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert det.scan({"text": "IL 62 01 08 00 00 00 09 99 99 99 99"}, ["IBAN_CODE"]) == []
 
 
@@ -301,13 +301,13 @@ def test_m2_invalid_checksum_two_char_iban_ignored():
     b"GIF89a" + os.urandom(128),
 ])
 def test_m4a_media_magic_exempt_from_opaque_binary(raw_media):
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     blob = base64.b64encode(raw_media).decode("ascii")
     assert det.scan({"blob": blob}, ["CREDIT_CARD", "SECRET"]) == []
 
 
 def test_m4b_csv_reversed_luhn_fp_guard():
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert det.scan({"csv": "1001, 2002, 3003, 4004, 5005, 6006"}, ["CREDIT_CARD"]) == []
     for rev_pan in ("6630-3821-1510-2354", "6630382115102354"):
         assert "CREDIT_CARD" in {f.entity for f in det.scan({"text": rev_pan}, ["CREDIT_CARD"])}, rev_pan
@@ -320,7 +320,7 @@ def test_m4b_csv_reversed_luhn_fp_guard():
 def test_decoder_state_cap_fails_closed_for_detectors_and_honeytokens():
     from enforcer.honeytokens import default_honeytoken_registry
 
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     b64 = lambda s: base64.b64encode(s.encode()).decode()
     pad = " ".join(b64(f"benign-item-{i:03d}") for i in range(33))
     hits_cc = det.scan({"body": f"{pad} {b64('4532-0151-1283-0366')}"}, ["CREDIT_CARD"])
@@ -338,7 +338,7 @@ def test_decoder_state_cap_fails_closed_for_detectors_and_honeytokens():
 def test_host_allowlist_implicit_https_443_scheme_and_separate_port():
     rules_443 = [ActionRule(nl="Egress only to api.internal.example:443", lang="en", tool="external_apis",
                             host_allowlist=["api.internal.example:443"], verdict="deny")]
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert evaluate(ToolCall(tool="http_get", args={"url": "https://api.internal.example/v1"}),
                     rules_443, SessionState(), det, _utc(12, 0)).outcome == "allow"
     assert evaluate(ToolCall(tool="http_get", args={"url": "http://api.internal.example:443/v1"}),
@@ -355,7 +355,7 @@ def test_host_allowlist_implicit_https_443_scheme_and_separate_port():
 
 
 def test_html_named_entities_secret_key_db_uri_and_mixed_case_b32(tmp_path):
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert "CREDIT_CARD" in {f.entity for f in det.scan({"text": "4532&hyphen;0151&hyphen;1283&hyphen;0366"}, ["CREDIT_CARD"])}
     assert "CREDIT_CARD" in {f.entity for f in det.scan({"text": "&#X34;&#X35;&#X33;&#X32;-0151-1283-0366"}, ["CREDIT_CARD"])}
     assert "SECRET" in {f.entity for f in det.scan({"text": "secret_key: supersecretvalue123"}, ["SECRET"])}

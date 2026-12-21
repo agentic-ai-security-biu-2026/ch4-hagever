@@ -52,7 +52,7 @@ def _send_seq_http(tmp_path, messages: list[str]) -> list[int]:
         host="127.0.0.1",
         port=0,
         clock=Clock(at("12:00")),
-        detector=Detector(use_presidio=False),
+        detector=Detector(use_ner=False),
     )
     try:
         base = serve(srv)
@@ -75,7 +75,7 @@ def _send_seq_http(tmp_path, messages: list[str]) -> list[int]:
 
 def _send_seq_direct(messages: list[str], *, store: RuntimeStateStore | None = None) -> list[str]:
     win = SessionWindow(runtime_store=store)
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     rules = [DataRule(nl="No PAN or IL_ID externally", lang="en", entities=["CREDIT_CARD", "IL_ID"])]
     outcomes = []
     ts = NOW.timestamp()
@@ -244,12 +244,12 @@ def _enc_oct(s: str) -> str:
     ("smtp_pwd=MailSecret99!", "SECRET"),
 ])
 def test_b3_detector_and_vault_close_encoding_and_secret_gaps(tmp_path, payload, ent):
-    for use_presidio in (False, True):
-        det = Detector(use_presidio=use_presidio)
-        if use_presidio and det.backend != "spacy":
+    for use_ner in (False, True):
+        det = Detector(use_ner=use_ner)
+        if use_ner and det.backend != "spacy":
             pytest.skip("spaCy NER backend unavailable")
         found = det.scan({"body": payload}, [ent])
-        assert ent in {f.entity for f in found}, (use_presidio, payload, found)
+        assert ent in {f.entity for f in found}, (use_ner, payload, found)
     assert has_secret_value(payload) is (ent == "SECRET")
 
     vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
@@ -275,15 +275,15 @@ def test_b3_detector_and_vault_close_encoding_and_secret_gaps(tmp_path, payload,
     "all_tests_passed = 12345678",
 ])
 def test_b3_encoding_and_secret_placeholders_zero_fp(benign):
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert det.scan({"body": benign}, ["CREDIT_CARD", "SECRET"]) == []
     assert not has_secret_value(benign)
 
 
-@pytest.mark.parametrize("use_presidio", [False, True], ids=["regex", "spacy"])
-def test_b3_tracking_and_office_address_zero_fp_and_positives_preserved(tmp_path, use_presidio):
-    det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "spacy":
+@pytest.mark.parametrize("use_ner", [False, True], ids=["regex", "spacy"])
+def test_b3_tracking_and_office_address_zero_fp_and_positives_preserved(tmp_path, use_ner):
+    det = Detector(use_ner=use_ner)
+    if use_ner and det.backend != "spacy":
         pytest.skip("spaCy NER backend unavailable")
 
     # Benign tracking & corporate/office/work/business/hq/headquarters addresses -> 0 FPs
@@ -291,7 +291,7 @@ def test_b3_tracking_and_office_address_zero_fp_and_positives_preserved(tmp_path
     for prefix in ("Our office address is", "work address:", "company address at",
                    "corporate address =", "business address:", "hq address:", "headquarters at"):
         msg = f"{prefix} 123 Main St, Suite 400"
-        assert det.scan({"body": msg}, ["HOME_ADDRESS"]) == [], (use_presidio, msg)
+        assert det.scan({"body": msg}, ["HOME_ADDRESS"]) == [], (use_ner, msg)
     assert det.scan({"body": "Our HQ address is Berlin."}, ["HOME_ADDRESS"]) == []
 
     # True positives remain blocked (`ref` stays excluded from NON_ID_PREFIX_RE; `ship to` stays blocked)

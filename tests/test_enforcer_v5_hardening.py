@@ -18,7 +18,7 @@ from parser.schema import ActionRule, Budget
 from tests._enforcer_kit import ADMIN, AGENT, serve
 
 NOW = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
-DET = Detector(use_presidio=False)
+DET = Detector(use_ner=False)
 HOST_RULES = [ActionRule(nl="Restrict egress", lang="en", tool="external_apis",
                          host_allowlist=["api.internal.example:443"], verdict="deny")]
 HOST_RULES_8443 = [ActionRule(nl="Restrict egress", lang="en", tool="external_apis",

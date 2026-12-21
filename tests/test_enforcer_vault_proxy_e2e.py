@@ -67,7 +67,7 @@ def test_e2e_vault_zero_deadlock_zero_shell_oracle_explicit_sink_and_dynamic_tai
     witness_path = tmp_path / "witness.json"
     srv = create_server(
         state_dir, ADMIN, AGENT, KEY, upstream_url=up_url, upstream_token="up",
-        clock=Clock(at("12:00")), detector=Detector(use_presidio=False), witness_path=witness_path,
+        clock=Clock(at("12:00")), detector=Detector(use_ner=False), witness_path=witness_path,
     )
     base = serve(srv)
     try:

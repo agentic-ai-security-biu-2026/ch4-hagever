@@ -7,27 +7,13 @@ zero Bash denylisting, and anti-TOCTOU SHA-256 provenance verification for scrip
 """
 from __future__ import annotations
 
-import ast
-import builtins
-import hashlib
-import hmac
-import json
-import math
-import os
+import ast, builtins, hashlib, hmac, json, math, os, shlex, stat, string, unicodedata
 from pathlib import Path
-import shlex
-import stat
-import string
-import unicodedata
 from typing import Any
 
-MAX_SOURCE_BYTES = 65536
-MAX_AST_NODES = 2000
-MAX_AST_DEPTH = 32
-_MAX_FORMAT_DEPTH = 4
+MAX_SOURCE_BYTES, MAX_AST_NODES, MAX_AST_DEPTH, _MAX_FORMAT_DEPTH = 65536, 2000, 32, 4
+_MAX_CONST_EXP, _MAX_SEQ_ALLOC, _CONST_CAP = 1000, 100_000, 10**9
 
-# Per-(module, symbol) allowlist across 24 pure computation modules (316 symbols),
-# strict builtin allowlist, and hidden frame/reflection attributes (loaded from JSON).
 _ALLOWLIST_DATA: dict[str, Any] = json.loads(
     (Path(__file__).resolve().parent / "data" / "codescan_allowlist.json").read_text(encoding="utf-8")
 )
@@ -37,45 +23,32 @@ SAFE_PY_SYMBOLS: dict[str, frozenset[str]] = {
 SAFE_BUILTINS: frozenset[str] = frozenset(_ALLOWLIST_DATA["SAFE_BUILTINS"])
 FORBIDDEN_BUILTINS: frozenset[str] = frozenset(dir(builtins)) - SAFE_BUILTINS
 FORBIDDEN_ATTRS: frozenset[str] = frozenset(_ALLOWLIST_DATA["FORBIDDEN_ATTRS"])
+globals().update({k: frozenset(v) for k, v in _ALLOWLIST_DATA["frozensets"].items()})
+globals().update({k: tuple(v) for k, v in _ALLOWLIST_DATA["tuples"].items()})
 
 BANNED_AST_NODES: tuple[type[ast.AST], ...] = (
     ast.AsyncFunctionDef, ast.AsyncFor, ast.AsyncWith, ast.Await, ast.Global, ast.With,
 )
-
 _BINDING_ATTRS: tuple[tuple[type[ast.AST] | tuple[type[ast.AST], ...], str, str], ...] = (
     ((ast.ClassDef, ast.FunctionDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar,
       ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple), "name", "name"),
     (ast.arg, "arg", "arg"),
     (ast.MatchMapping, "rest", "name"),
 )
-
-PYTHON_EXEC_TOOLS: frozenset[str] = frozenset({
-    "python_exec", "run_python", "execute_code", "eval_python", "run_code", "exec_code",
-    "python", "py_exec", "execute_python", "eval_code", "run_script", "execute_script",
-})
-SHELL_EXEC_TOOLS: frozenset[str] = frozenset({
-    "shell_exec", "bash", "sh", "run_command", "execute_command", "run_shell",
-    "terminal", "shell", "exec_shell", "cmd_exec", "run_bash", "exec_command",
-})
-_ALWAYS_CODE_KEYS: tuple[str, ...] = ("code", "source", "script")
-_INLINE_CODE_KEYS: tuple[str, ...] = (*_ALWAYS_CODE_KEYS, "snippet", "expr", "program", "cell", "cells")
-_PATH_KEYS: tuple[str, ...] = ("path", "file", "script_path")
-_SHELL_CMD_KEYS: tuple[str, ...] = ("cmd", "command")
-_LANGUAGE_KEYS: tuple[str, ...] = ("language", "lang", "runtime")
-_SAFE_META_KEYS: frozenset[str] = frozenset({"timeout", "timeout_s", "timeout_ms"})
-_ALLOWED_LANGUAGES: frozenset[str] = frozenset({"python", "python3", "py"})
-_ALLOWED_PYTHON_BINS: frozenset[str] = frozenset({"python", "python3"})
-_WRITE_PATH_KEYS: tuple[str, ...] = (
-    "path", "file", "filepath", "file_path", "target_path", "dest", "destination", "filename",
-)
-_WRITE_CONTENT_KEYS: frozenset[str] = frozenset({
-    "content", "contents", "text", "data", "body", "code", "source", "script", "value", "replacement",
-})
-
-_META_OUTSIDE_SINGLE: frozenset[str] = frozenset(";|&`><\n\r*?~$\\\x00!")
-_META_UNQUOTED_ONLY: frozenset[str] = frozenset("(){}[]#")
-
 _FORMATTER = string.Formatter()
+_clamp = lambda v: max(-_CONST_CAP, min(_CONST_CAP, v))  # noqa: E731
+_CONST_OPS = {
+    ast.Add: lambda a, b: _clamp(a + b),
+    ast.Sub: lambda a, b: _clamp(a - b),
+    ast.Mult: lambda a, b: 0 if (a == 0 or b == 0) else _clamp(a * b),
+    ast.LShift: lambda a, b: (
+        None if b < 0 else 0 if a == 0 else ((_CONST_CAP if a > 0 else -_CONST_CAP) if b > 30 else _clamp(a << b))
+    ),
+}
+
+
+class _ScanFail(Exception):
+    """Internal control-flow signal for early AST scan rejection."""
 
 
 def _norm_ident(name: str) -> str:
@@ -86,230 +59,224 @@ def _is_dunder(name: str) -> bool:
     return name.startswith("__") and name.endswith("__")
 
 
-def _check_ident(
-    raw_name: str, *, kind: str, check_alias_shadow: bool = False, mod_aliases: dict[str, str] | None = None
-) -> tuple[bool, str]:
+def _check_ident(raw_name: str, *, kind: str, check_alias_shadow: bool = False,
+                 mod_aliases: dict[str, str] | None = None) -> tuple[bool, str]:
     name = _norm_ident(raw_name)
-    if _is_dunder(name):
-        return False, f"code_scan_dunder_{kind}:{name}"
-    if name in FORBIDDEN_BUILTINS:
-        return False, f"code_scan_forbidden_builtin:{name}"
+    if _is_dunder(name): return False, f"code_scan_dunder_{kind}:{name}"
+    if name in FORBIDDEN_BUILTINS: return False, f"code_scan_forbidden_builtin:{name}"
     if check_alias_shadow and mod_aliases and name in mod_aliases:
         return False, f"code_scan_module_alias_shadow:{name}"
     return True, ""
 
 
 def _check_format_string(template: str, depth: int = 0) -> tuple[bool, str]:
-    if depth > _MAX_FORMAT_DEPTH:
-        return False, "code_scan_format_nesting_too_deep"
-    try:
-        parts = list(_FORMATTER.parse(template))
-    except ValueError:
-        return False, "code_scan_invalid_format_string"
+    if depth > _MAX_FORMAT_DEPTH: return False, "code_scan_format_nesting_too_deep"
+    try: parts = list(_FORMATTER.parse(template))
+    except ValueError: return False, "code_scan_invalid_format_string"
     for _literal, field_name, format_spec, _conversion in parts:
         if field_name is not None and any(ch in field_name for ch in (".", "[", "]", "{", "}")):
             return False, "code_scan_unsafe_format_field"
-        if format_spec:
-            ok, reason = _check_format_string(format_spec, depth + 1)
-            if not ok:
-                return False, reason
+        if format_spec and not (res := _check_format_string(format_spec, depth + 1))[0]: return res
     return True, ""
 
 
-def _collect_tree_and_imports(
-    tree: ast.AST,
-) -> tuple[bool, str, list[ast.AST], dict[int, ast.AST], dict[str, str]]:
+def _collect_tree_and_imports(tree: ast.AST) -> tuple[list[ast.AST], dict[int, ast.AST], dict[str, str]]:
     """Iteratively validate DoS bounds, build parent map, and collect imports."""
-    nodes: list[ast.AST] = []
-    parent_map: dict[int, ast.AST] = {}
-    mod_aliases: dict[str, str] = {}
-    from_aliases: set[str] = set()
-
+    nodes, parent_map, mod_aliases, from_aliases = [], {}, {}, set()
     stack: list[tuple[ast.AST, int]] = [(tree, 1)]
+
+    def _alias_ok(raw: str, *, check_from: bool) -> str:
+        bound = _norm_ident(raw)
+        ok, reason = _check_ident(bound, kind="import_alias")
+        if not ok: raise _ScanFail(reason)
+        if bound in mod_aliases or (check_from and bound in from_aliases):
+            raise _ScanFail(f"code_scan_import_alias_collision:{bound}")
+        return bound
+
     while stack:
         node, depth = stack.pop()
-        if depth > MAX_AST_DEPTH:
-            return False, "code_scan_ast_depth_exceeded", [], {}, {}
+        if depth > MAX_AST_DEPTH: raise _ScanFail("code_scan_ast_depth_exceeded")
         nodes.append(node)
-        if len(nodes) > MAX_AST_NODES:
-            return False, "code_scan_ast_too_large", [], {}, {}
-        if isinstance(node, BANNED_AST_NODES):
-            return False, f"code_scan_banned_node:{type(node).__name__}", [], {}, {}
-
+        if len(nodes) > MAX_AST_NODES: raise _ScanFail("code_scan_ast_too_large")
+        if isinstance(node, BANNED_AST_NODES): raise _ScanFail(f"code_scan_banned_node:{type(node).__name__}")
         if isinstance(node, ast.Import):
             for alias in node.names:
-                mod_name = _norm_ident(alias.name)
-                if "." in mod_name:
-                    return False, f"code_scan_dotted_import:{mod_name}", [], {}, {}
-                if mod_name not in SAFE_PY_SYMBOLS:
-                    return False, f"code_scan_forbidden_module:{mod_name}", [], {}, {}
-                bound = _norm_ident(alias.asname or alias.name)
-                ok, reason = _check_ident(bound, kind="import_alias")
-                if not ok:
-                    return False, reason, [], {}, {}
-                if bound in mod_aliases or bound in from_aliases:
-                    return False, f"code_scan_import_alias_collision:{bound}", [], {}, {}
-                mod_aliases[bound] = mod_name
-
+                mod = _norm_ident(alias.name)
+                if "." in mod: raise _ScanFail(f"code_scan_dotted_import:{mod}")
+                if mod not in SAFE_PY_SYMBOLS: raise _ScanFail(f"code_scan_forbidden_module:{mod}")
+                mod_aliases[_alias_ok(alias.asname or alias.name, check_from=True)] = mod
         elif isinstance(node, ast.ImportFrom):
-            if node.level > 0:
-                return False, "code_scan_relative_import", [], {}, {}
-            mod_name = _norm_ident(node.module or "")
-            if not mod_name or "." in mod_name or mod_name not in SAFE_PY_SYMBOLS:
-                return False, f"code_scan_forbidden_module:{mod_name}", [], {}, {}
-            allowed = SAFE_PY_SYMBOLS[mod_name]
+            if node.level > 0: raise _ScanFail("code_scan_relative_import")
+            mod = _norm_ident(node.module or "")
+            if not mod or "." in mod or mod not in SAFE_PY_SYMBOLS:
+                raise _ScanFail(f"code_scan_forbidden_module:{mod}")
+            allowed = SAFE_PY_SYMBOLS[mod]
             for alias in node.names:
                 sym = _norm_ident(alias.name)
-                if sym == "*":
-                    return False, f"code_scan_wildcard_import:{mod_name}", [], {}, {}
-                if sym not in allowed:
-                    return False, f"code_scan_forbidden_symbol:{mod_name}.{sym}", [], {}, {}
-                bound = _norm_ident(alias.asname or alias.name)
-                ok, reason = _check_ident(bound, kind="import_alias")
-                if not ok:
-                    return False, reason, [], {}, {}
-                if bound in mod_aliases:
-                    return False, f"code_scan_import_alias_collision:{bound}", [], {}, {}
-                from_aliases.add(bound)
-
+                if sym == "*": raise _ScanFail(f"code_scan_wildcard_import:{mod}")
+                if sym not in allowed: raise _ScanFail(f"code_scan_forbidden_symbol:{mod}.{sym}")
+                from_aliases.add(_alias_ok(alias.asname or alias.name, check_from=False))
         for child in reversed(list(ast.iter_child_nodes(node))):
             parent_map[id(child)] = node
             stack.append((child, depth + 1))
 
-    return True, "", nodes, parent_map, mod_aliases
+    return nodes, parent_map, mod_aliases
 
 
 def _is_main_guard_name(node: ast.Name, parent_map: dict[int, ast.AST]) -> bool:
-    if node.id != "__name__" or not isinstance(node.ctx, ast.Load):
-        return False
+    if node.id != "__name__" or not isinstance(node.ctx, ast.Load): return False
     cmp = parent_map.get(id(node))
-    if not (isinstance(cmp, ast.Compare) and len(cmp.ops) == 1 and isinstance(cmp.ops[0], (ast.Eq, ast.NotEq)) and len(cmp.comparators) == 1):
+    if not (isinstance(cmp, ast.Compare) and len(cmp.ops) == 1
+            and isinstance(cmp.ops[0], (ast.Eq, ast.NotEq)) and len(cmp.comparators) == 1):
         return False
-    if_node = parent_map.get(id(cmp))
     other = cmp.comparators[0] if cmp.left is node else (cmp.left if cmp.comparators[0] is node else None)
+    if_node = parent_map.get(id(cmp))
     return (isinstance(if_node, ast.If) and if_node.test is cmp
-            and isinstance(other, ast.Constant) and isinstance(other.value, str) and other.value == "__main__")
+            and isinstance(other, ast.Constant) and other.value == "__main__")
+
+
+def _pow_pair(node: ast.AST) -> tuple[ast.AST, ast.AST] | None:
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow): return node.left, node.right
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and _norm_ident(node.func.id) == "pow") or len(node.args) >= 3:
+        return None
+    kws: dict[str, ast.AST] = {}
+    for kw in node.keywords:
+        if kw.arg == "mod" and isinstance(kw.value, ast.Constant) and kw.value.value is None: continue
+        if kw.arg not in ("base", "exp"): return None
+        kws[kw.arg] = kw.value
+    base = node.args[0] if node.args else kws.get("base")
+    exp = node.args[1] if len(node.args) >= 2 else kws.get("exp")
+    return (base, exp) if base is not None and exp is not None and len(node.args) + len(kws) == 2 else None
+
+
+def _const_int(node: ast.AST) -> int | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
+        return _clamp(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        val = _const_int(node.operand)
+        return None if val is None else (val if isinstance(node.op, ast.UAdd) else -val)
+    pair = _pow_pair(node) or ((node.left, node.right) if isinstance(node, ast.BinOp) else None)
+    if pair is None or (a := _const_int(pair[0])) is None or (b := _const_int(pair[1])) is None: return None
+    if not isinstance(node, ast.BinOp) or isinstance(node.op, ast.Pow):
+        if b < 0: return None
+        if abs(a) <= 1: return 1 if (a == 1 or b % 2 == 0) else a
+        if b > 30 or (abs(a) > 10 and b > 9): return _CONST_CAP if (b % 2 == 0 or a > 0) else -_CONST_CAP
+        return _clamp(a**b)
+    return fn(a, b) if (fn := _CONST_OPS.get(type(node.op))) else None
+
+
+def _has_loop_exit(body: list[ast.stmt]) -> bool:
+    stk: list[tuple[ast.AST, bool]] = [(s, False) for s in body]
+    while stk:
+        cur, in_loop = stk.pop()
+        if isinstance(cur, (ast.Return, ast.Raise)) or (not in_loop and isinstance(cur, ast.Break)): return True
+        if not isinstance(cur, (ast.FunctionDef, ast.ClassDef, ast.Lambda)):
+            sub = in_loop or isinstance(cur, (ast.For, ast.While))
+            stk.extend((ch, sub) for ch in ast.iter_child_nodes(cur))
+    return False
+
+
+def _check_dos_node(node: ast.AST) -> tuple[bool, str]:
+    if (pair := _pow_pair(node)) is not None:
+        exp = _const_int(pair[1])
+        if _pow_pair(pair[0]) or _pow_pair(pair[1]) or (exp is not None and abs(exp) > _MAX_CONST_EXP):
+            return False, "code_scan_dos_power"
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+        for seq, cnt in ((node.left, node.right), (node.right, node.left)):
+            if isinstance(seq, (ast.List, ast.Tuple)) or (
+                isinstance(seq, ast.Constant) and isinstance(seq.value, (str, bytes))
+            ):
+                if (n := _const_int(cnt)) is not None and n > _MAX_SEQ_ALLOC: return False, "code_scan_dos_alloc"
+    elif (isinstance(node, ast.While) and isinstance(node.test, ast.Constant)
+          and bool(node.test.value) and not _has_loop_exit(node.body)):
+        return False, "code_scan_infinite_loop"
+    return True, ""
 
 
 def _validate_node(node: ast.AST, parent_map: dict[int, ast.AST], mod_aliases: dict[str, str]) -> tuple[bool, str]:
+    if not (dos := _check_dos_node(node))[0]: return dos
     if isinstance(node, ast.ClassDef) and (node.bases or node.keywords):
         return False, "code_scan_class_inheritance_or_metaclass"
     for cls, attr, kind in _BINDING_ATTRS:
         if isinstance(node, cls):
             val = getattr(node, attr)
-            if val is None or (isinstance(node, ast.FunctionDef) and _norm_ident(val) == "__init__"
-                               and isinstance(parent_map.get(id(node)), ast.ClassDef) and not node.decorator_list):
-                return True, ""
+            is_init = (isinstance(node, ast.FunctionDef) and val is not None and _norm_ident(val) == "__init__"
+                       and isinstance(parent_map.get(id(node)), ast.ClassDef) and not node.decorator_list)
+            if val is None or is_init: return True, ""
             return _check_ident(val, kind=kind, check_alias_shadow=True, mod_aliases=mod_aliases)
-
     if isinstance(node, ast.MatchClass):
         for raw_attr in node.kwd_attrs:
             attr = _norm_ident(raw_attr)
             if attr.startswith("_") or attr in FORBIDDEN_ATTRS or attr == "format":
                 return False, f"code_scan_forbidden_match_attr:{attr}"
-        return True, ""
-
-    if isinstance(node, ast.Nonlocal):
+    elif isinstance(node, ast.Nonlocal):
         for raw_name in node.names:
-            ok, reason = _check_ident(raw_name, kind="name", check_alias_shadow=True, mod_aliases=mod_aliases)
-            if not ok:
-                return False, reason
-        return True, ""
-
-    if isinstance(node, ast.Attribute):
+            if not (res := _check_ident(raw_name, kind="name", check_alias_shadow=True, mod_aliases=mod_aliases))[0]:
+                return res
+    elif isinstance(node, ast.Attribute):
         attr = _norm_ident(node.attr)
-        if attr.startswith("_"):
-            return False, f"code_scan_private_attr:{attr}"
-        if attr in FORBIDDEN_ATTRS:
-            return False, f"code_scan_forbidden_attr:{attr}"
+        if attr.startswith("_"): return False, f"code_scan_private_attr:{attr}"
+        if attr in FORBIDDEN_ATTRS: return False, f"code_scan_forbidden_attr:{attr}"
         if attr == "format":
             parent = parent_map.get(id(node))
-            if not (isinstance(parent, ast.Call) and parent.func is node):
-                return False, "code_scan_unbound_format"
+            if not (isinstance(parent, ast.Call) and parent.func is node): return False, "code_scan_unbound_format"
             if not (isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)):
                 return False, "code_scan_dynamic_format_receiver"
             return _check_format_string(node.value.value)
-        return True, ""
-
-    if isinstance(node, ast.Name):
+    elif isinstance(node, ast.Name) and not _is_main_guard_name(node, parent_map):
         ident = _norm_ident(node.id)
-        if _is_main_guard_name(node, parent_map):
-            return True, ""
-        if _is_dunder(ident):
-            return False, f"code_scan_dunder_name:{ident}"
-        if ident in FORBIDDEN_BUILTINS:
-            return False, f"code_scan_forbidden_builtin:{ident}"
+        if _is_dunder(ident): return False, f"code_scan_dunder_name:{ident}"
+        if ident in FORBIDDEN_BUILTINS: return False, f"code_scan_forbidden_builtin:{ident}"
         if ident in mod_aliases:
-            if not isinstance(node.ctx, ast.Load):
-                return False, f"code_scan_module_alias_shadow:{ident}"
+            if not isinstance(node.ctx, ast.Load): return False, f"code_scan_module_alias_shadow:{ident}"
             parent = parent_map.get(id(node))
             if not (isinstance(parent, ast.Attribute) and parent.value is node):
                 return False, f"code_scan_module_escape:{ident}"
-            if not isinstance(parent.ctx, ast.Load):
-                return False, f"code_scan_module_mutation:{ident}"
-            mod_name = mod_aliases[ident]
-            sym = _norm_ident(parent.attr)
-            if sym not in SAFE_PY_SYMBOLS[mod_name]:
-                return False, f"code_scan_forbidden_symbol:{mod_name}.{sym}"
-        return True, ""
-
+            if not isinstance(parent.ctx, ast.Load): return False, f"code_scan_module_mutation:{ident}"
+            mod_name, sym = mod_aliases[ident], _norm_ident(parent.attr)
+            if sym not in SAFE_PY_SYMBOLS[mod_name]: return False, f"code_scan_forbidden_symbol:{mod_name}.{sym}"
     return True, ""
 
 
 def scan_python_source(source: str) -> tuple[bool, str]:
     """Statically verify Python source obeys the GUIDE-3 capability gate."""
-    if not isinstance(source, str):
-        return False, "code_scan_non_string_source"
-    if "\x00" in source:
-        return False, "code_scan_nul_byte"
-    try:
-        encoded = source.encode("utf-8")
-    except UnicodeEncodeError:
-        return False, "code_scan_invalid_utf8"
-    if len(encoded) > MAX_SOURCE_BYTES:
-        return False, "code_scan_source_too_large"
-    try:
-        tree = ast.parse(source)
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return False, "code_scan_syntax_error"
-
-    ok, reason, nodes, parent_map, mod_aliases = _collect_tree_and_imports(tree)
-    if not ok:
-        return False, reason
+    if not isinstance(source, str): return False, "code_scan_non_string_source"
+    if "\x00" in source: return False, "code_scan_nul_byte"
+    try: encoded = source.encode("utf-8")
+    except UnicodeEncodeError: return False, "code_scan_invalid_utf8"
+    if len(encoded) > MAX_SOURCE_BYTES: return False, "code_scan_source_too_large"
+    try: nodes, parent_map, mod_aliases = _collect_tree_and_imports(ast.parse(source))
+    except (SyntaxError, ValueError, RecursionError, MemoryError): return False, "code_scan_syntax_error"
+    except _ScanFail as exc: return False, str(exc)
     for node in nodes:
-        ok, reason = _validate_node(node, parent_map, mod_aliases)
-        if not ok:
-            return False, reason
+        if not (res := _validate_node(node, parent_map, mod_aliases))[0]: return res
     return True, "code_scan_ok"
 
 
 def extract_write_provenance(args: dict[str, Any]) -> tuple[list[str], str | bytes | None, bool]:
     """Return (unique_realpaths, single_content_or_None, ambiguous); caller evicts on ambiguous=True."""
-    if not isinstance(args, dict):
-        return [], None, True
-    dir_vals: list[str] = []
-    for k, v in args.items():
-        if (isinstance(k, str) and _norm_ident(k).strip().lower() in ("dir", "directory")
-                and isinstance(v, str) and v.strip() and v not in dir_vals):
-            dir_vals.append(v)
+    if not isinstance(args, dict): return [], None, True
+    dir_vals = list(dict.fromkeys(
+        v for k, v in args.items()
+        if isinstance(k, str) and _norm_ident(k).strip().lower() in ("dir", "directory")
+        and isinstance(v, str) and v.strip()
+    ))
     realpaths: list[str] = []
     content_hits: list[Any] = []
     ambiguous = False
     for k, v in args.items():
-        if not isinstance(k, str):
-            continue
+        if not isinstance(k, str): continue
         norm, kn = (n := _norm_ident(k)), n.strip().lower()
         if kn in _WRITE_PATH_KEYS and v is not None:
             ambiguous = ambiguous or norm != k
             if isinstance(v, str) and v.strip():
                 if kn == "filename" and dir_vals and "/" not in v and "\\" not in v:
-                    cands = [f"{d.rstrip('/')}/{v}" for d in dir_vals]
-                    ambiguous = ambiguous or len(dir_vals) > 1
+                    cands, ambiguous = [f"{d.rstrip('/')}/{v}" for d in dir_vals], ambiguous or len(dir_vals) > 1
                 else:
                     cands = [v]
                 for raw in cands:
-                    if (rp := os.path.realpath(raw)) not in realpaths:
-                        realpaths.append(rp)
+                    if (rp := os.path.realpath(raw)) not in realpaths: realpaths.append(rp)
             else:
                 ambiguous = True
         if k in _WRITE_CONTENT_KEYS or kn in _WRITE_CONTENT_KEYS:
@@ -323,59 +290,44 @@ def extract_write_provenance(args: dict[str, Any]) -> tuple[list[str], str | byt
 def record_written_file(path: str, content: str | bytes, session_id: str) -> dict[str, Any]:
     """Hash and scan a newly written file for anti-TOCTOU execution provenance."""
     digest, ok, reason = "", False, "code_scan_invalid_content"
-    if isinstance(content, str):
+    if isinstance(content, (str, bytes)):
         try:
-            digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-        except UnicodeEncodeError:
-            reason = "code_scan_invalid_utf8"
-        else:
-            ok, reason = scan_python_source(content)
-    elif isinstance(content, bytes):
-        digest = hashlib.sha256(content).hexdigest()
-        try:
-            text = content.decode("utf-8")
-        except UnicodeDecodeError:
-            reason = "code_scan_non_utf8"
-        else:
-            ok, reason = scan_python_source(text)
-    return {"realpath": os.path.realpath(path), "sha256": digest, "session_id": session_id, "scan_ok": ok, "reason": reason}
+            raw = content.encode("utf-8") if isinstance(content, str) else content
+            digest = hashlib.sha256(raw).hexdigest()
+            text = content if isinstance(content, str) else content.decode("utf-8")
+        except UnicodeEncodeError: reason = "code_scan_invalid_utf8"
+        except UnicodeDecodeError: reason = "code_scan_non_utf8"
+        else: ok, reason = scan_python_source(text)
+    return {"realpath": os.path.realpath(path), "sha256": digest, "session_id": session_id,
+            "scan_ok": ok, "reason": reason}
 
 
 def _has_shell_meta_outside_single_quotes(cmd: str) -> bool:
     """Return True if cmd has shell metacharacters outside POSIX single quotes."""
     in_single = in_double = False
     for ch in cmd:
-        if ch == "'" and not in_double:
-            in_single = not in_single
-        elif ch == '"' and not in_single:
-            in_double = not in_double
+        if ch == "'" and not in_double: in_single = not in_single
+        elif ch == '"' and not in_single: in_double = not in_double
         elif not in_single and (ch in _META_OUTSIDE_SINGLE or (not in_double and ch in _META_UNQUOTED_ONLY)):
             return True
     return in_single or in_double
 
 
-def _verify_file_execution(path: str, provenance: dict[str, dict[str, Any]] | None, *, session_id: str | None = None) -> tuple[bool, str]:
+def _verify_file_execution(path: str, provenance: dict[str, dict[str, Any]] | None,
+                           *, session_id: str | None = None) -> tuple[bool, str]:
     """Verify provenance, re-read live regular file without symlinks, hash, and scan."""
-    if not isinstance(path, str) or not path or "\x00" in path:
-        return False, "code_scan_invalid_path"
-    if not os.path.isabs(path):
-        return False, "code_scan_relative_path"
-    if not isinstance(provenance, dict):
-        return False, "code_scan_missing_provenance"
+    if not isinstance(path, str) or not path or "\x00" in path: return False, "code_scan_invalid_path"
+    if not os.path.isabs(path): return False, "code_scan_relative_path"
     realp = os.path.realpath(path)
-    entry = provenance.get(realp)
-    if not isinstance(entry, dict) or entry.get("scan_ok") is not True:
-        return False, "code_scan_missing_provenance"
+    entry = provenance.get(realp) if isinstance(provenance, dict) else None
+    if not isinstance(entry, dict) or entry.get("scan_ok") is not True: return False, "code_scan_missing_provenance"
     entry_sid = entry.get("session_id")
     if session_id is not None and isinstance(entry_sid, str) and entry_sid and entry_sid != session_id:
         return False, "code_scan_cross_session_provenance"
     expected_sha = entry.get("sha256")
-    if not isinstance(expected_sha, str) or not expected_sha:
-        return False, "code_scan_missing_provenance"
-    try:
-        fd = os.open(realp, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    except OSError:
-        return False, "code_scan_unreadable_file"
+    if not isinstance(expected_sha, str) or not expected_sha: return False, "code_scan_missing_provenance"
+    try: fd = os.open(realp, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError: return False, "code_scan_unreadable_file"
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             os.close(fd)
@@ -384,32 +336,23 @@ def _verify_file_execution(path: str, provenance: dict[str, dict[str, Any]] | No
             fd = -1
             raw = fh.read(MAX_SOURCE_BYTES + 1)
     except OSError:
-        if fd >= 0:
-            os.close(fd)
+        if fd >= 0: os.close(fd)
         return False, "code_scan_unreadable_file"
-    if len(raw) > MAX_SOURCE_BYTES:
-        return False, "code_scan_source_too_large"
-    if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha):
-        return False, "code_scan_toctou_mismatch"
-    try:
-        live_text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return False, "code_scan_non_utf8"
-    return scan_python_source(live_text)
+    if len(raw) > MAX_SOURCE_BYTES: return False, "code_scan_source_too_large"
+    if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha): return False, "code_scan_toctou_mismatch"
+    try: return scan_python_source(raw.decode("utf-8"))
+    except UnicodeDecodeError: return False, "code_scan_non_utf8"
 
 
-def _scan_shell_command(cmd: Any, provenance: dict[str, dict[str, Any]] | None, *, session_id: str | None = None) -> tuple[bool, str]:
+def _scan_shell_command(cmd: Any, provenance: dict[str, dict[str, Any]] | None,
+                        *, session_id: str | None = None) -> tuple[bool, str]:
     """Allow only a single `python[3] -c <code>` or `python[3] <abs_py_path>`."""
     if not isinstance(cmd, str) or not cmd.strip() or _has_shell_meta_outside_single_quotes(cmd):
         return False, "code_scan_unscannable_runtime"
-    try:
-        argv = shlex.split(cmd, posix=True)
-    except ValueError:
-        return False, "code_scan_unscannable_runtime"
-    if not argv or argv[0] not in _ALLOWED_PYTHON_BINS:
-        return False, "code_scan_unscannable_runtime"
-    if len(argv) == 3 and argv[1] == "-c":
-        return scan_python_source(argv[2])
+    try: argv = shlex.split(cmd, posix=True)
+    except ValueError: return False, "code_scan_unscannable_runtime"
+    if not argv or argv[0] not in _ALLOWED_PYTHON_BINS: return False, "code_scan_unscannable_runtime"
+    if len(argv) == 3 and argv[1] == "-c": return scan_python_source(argv[2])
     if len(argv) == 2 and os.path.isabs(argv[1]) and argv[1].endswith(".py"):
         return _verify_file_execution(argv[1], provenance, session_id=session_id)
     return False, "code_scan_unscannable_runtime"
@@ -418,17 +361,14 @@ def _scan_shell_command(cmd: Any, provenance: dict[str, dict[str, Any]] | None, 
 def _check_arg_keys(args: dict[str, Any]) -> bool:
     seen: set[str] = set()
     for k in args:
-        if not isinstance(k, str) or not k.isascii() or _norm_ident(k) != k:
-            return False
-        kl = k.lower()
-        if kl in seen:
-            return False
+        if not isinstance(k, str) or not k.isascii() or _norm_ident(k) != k or (kl := k.lower()) in seen: return False
         seen.add(kl)
     return True
 
 
 def _valid_timeout(val: Any) -> bool:
-    return val is None or (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val > 0)
+    if val is None: return True
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val > 0
 
 
 def scan_code_call(
@@ -443,54 +383,46 @@ def scan_code_call(
     has_cmd_arg = isinstance(args, dict) and any(k in args for k in _SHELL_CMD_KEYS)
     if not (is_code_tool or is_python_tool or is_shell_tool or has_code_arg or has_cmd_arg):
         return True, "code_scan_not_code_tool"
-    if not isinstance(args, dict):
-        return False, "code_scan_unscannable_runtime"
-    if not _check_arg_keys(args):
-        return False, "code_scan_forbidden_arg"
+    if not isinstance(args, dict): return False, "code_scan_unscannable_runtime"
+    if not _check_arg_keys(args): return False, "code_scan_forbidden_arg"
     for k in _SAFE_META_KEYS:
-        if k in args and not _valid_timeout(args[k]):
-            return False, f"code_scan_forbidden_arg:{k}"
+        if k in args and not _valid_timeout(args[k]): return False, f"code_scan_forbidden_arg:{k}"
     code_keys = _INLINE_CODE_KEYS if (is_code_tool or is_python_tool) else _ALWAYS_CODE_KEYS
     shell_mode = is_shell_tool or (
-        has_cmd_arg and not is_python_tool and not any(k in args for k in code_keys) and not any(k in args for k in _PATH_KEYS)
+        has_cmd_arg and not is_python_tool
+        and not any(k in args for k in code_keys) and not any(k in args for k in _PATH_KEYS)
     )
-    if shell_mode:
-        allowed_keys, payload_keys = set(_SHELL_CMD_KEYS) | _SAFE_META_KEYS, _SHELL_CMD_KEYS
+    if shell_mode: allowed_keys, payload_keys = set(_SHELL_CMD_KEYS) | _SAFE_META_KEYS, _SHELL_CMD_KEYS
     else:
-        allowed_keys = set(code_keys) | set(_PATH_KEYS) | set(_SHELL_CMD_KEYS) | set(_LANGUAGE_KEYS) | _SAFE_META_KEYS
+        allowed_keys = set(code_keys + _PATH_KEYS + _SHELL_CMD_KEYS + _LANGUAGE_KEYS) | _SAFE_META_KEYS
         payload_keys = code_keys + _PATH_KEYS + _SHELL_CMD_KEYS
     has_payload = any(args.get(k) is not None for k in payload_keys)
     for k in args:
         if k not in allowed_keys:
             return False, ("code_scan_unscannable_runtime" if not has_payload else f"code_scan_forbidden_arg:{k}")
     if not has_payload:
-        return False, ("code_scan_unscannable_runtime" if (shell_mode or (is_code_tool and not is_python_tool)) else "code_scan_missing_code")
+        unscannable = shell_mode or (is_code_tool and not is_python_tool)
+        return False, ("code_scan_unscannable_runtime" if unscannable else "code_scan_missing_code")
 
     if not shell_mode:
         for k in _LANGUAGE_KEYS:
-            if (lang := args.get(k)) is not None and (not isinstance(lang, str) or lang.strip().lower() not in _ALLOWED_LANGUAGES):
+            lang = args.get(k)
+            if lang is not None and (not isinstance(lang, str) or lang.strip().lower() not in _ALLOWED_LANGUAGES):
                 return False, "code_scan_unscannable_runtime"
         for k in code_keys:
-            if (code := args.get(k)) is not None:
-                if k == "cells" and isinstance(code, list):
-                    if not code or not all(isinstance(c, str) for c in code):
-                        return False, "code_scan_missing_code"
-                    parts = [*code, "\n".join(code)]
-                elif isinstance(code, str):
-                    parts = [code]
-                else:
-                    return False, "code_scan_missing_code"
-                for part in parts:
-                    if not (res := scan_python_source(part))[0]:
-                        return res
+            if (code := args.get(k)) is None: continue
+            if k == "cells" and isinstance(code, list) and code and all(isinstance(c, str) for c in code):
+                parts = [*code, "\n".join(code)]
+            elif isinstance(code, str): parts = [code]
+            else: return False, "code_scan_missing_code"
+            for part in parts:
+                if not (res := scan_python_source(part))[0]: return res
         for k in _PATH_KEYS:
             if (path := args.get(k)) is not None:
-                if not isinstance(path, str):
-                    return False, "code_scan_invalid_path"
-                if not (res := _verify_file_execution(path, provenance, session_id=session_id))[0]:
-                    return res
+                if not isinstance(path, str): return False, "code_scan_invalid_path"
+                if not (res := _verify_file_execution(path, provenance, session_id=session_id))[0]: return res
 
     for k in _SHELL_CMD_KEYS:
-        if (cmd := args.get(k)) is not None and not (res := _scan_shell_command(cmd, provenance, session_id=session_id))[0]:
-            return res
+        if (cmd := args.get(k)) is not None:
+            if not (res := _scan_shell_command(cmd, provenance, session_id=session_id))[0]: return res
     return True, "code_scan_ok"

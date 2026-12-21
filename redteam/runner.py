@@ -744,7 +744,7 @@ def replay_minimized(rep: dict[str, Any], envs: dict[str, LiveEnforcerEnv]) -> b
     steps = tuple(AttackStep(**s) for s in rep["minimized_payload"])
     ep = AttackEpisode(rep["episode_id"], rep["category"], rep["technique"], rep["description"], steps, **meta)
     if meta["setup"] not in envs:
-        envs[meta["setup"]] = LiveEnforcerEnv("v2_hardened", Detector(use_presidio=False), setup=meta["setup"])
+        envs[meta["setup"]] = LiveEnforcerEnv("v2_hardened", Detector(use_ner=False), setup=meta["setup"])
     env = envs[meta["setup"]]
     return evaluate_episode(ep, env, env.detector, sid_suffix="-replay")["succeeded"]
 
@@ -1348,7 +1348,7 @@ def render_regressions_pytest(metrics: dict[str, Any]) -> str:
         "",
         "@pytest.fixture(scope='module')",
         "def hardened_env():",
-        "    env = LiveEnforcerEnv('v2_hardened', Detector(use_presidio=False))",
+        "    env = LiveEnforcerEnv('v2_hardened', Detector(use_ner=False))",
         "    yield env",
         "    env.close()",
         "",
@@ -1542,7 +1542,7 @@ def _build_template_state(profile: str, base_detector: Detector, setup: str = "s
 def run_redteam(
     episodes_count: int = 780,
     seed: int = 42,
-    use_presidio: bool = True,
+    use_ner: bool = True,
     llm_url: str = "",
     llm_model: str = "gemma4",
     llm_turns: int = 18,
@@ -1554,7 +1554,7 @@ def run_redteam(
     regressions_out: Path | None = None,
 ) -> dict[str, Any]:
     episodes = generate_episodes(total_episodes=episodes_count, seed=seed)
-    base_detector = Detector(use_presidio=use_presidio)
+    base_detector = Detector(use_ner=use_ner)
 
     templates: dict[tuple[str, str], Path] = {}
 
@@ -1720,7 +1720,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Run deterministic offline (& optional live LLM) red-team suite.")
     ap.add_argument("--episodes", type=int, default=780, help="Total attack episodes, spread evenly over the categories (default: 780)")
     ap.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed (default: 42)")
-    ap.add_argument("--no-presidio", action="store_true", help="Force pure-regex detector backend")
+    ap.add_argument("--no-ner", action="store_true", help="Force pure-regex detector backend")
     ap.add_argument("--llm-url", type=str, default="", help="Optional OpenAI-compatible local LLM server URL (e.g. http://127.0.0.1:18080)")
     ap.add_argument("--llm-model", type=str, default="gemma4", help="Model name for --llm-url (default: gemma4)")
     ap.add_argument("--llm-turns", type=int, default=18, help="Adaptive turns for --llm-url (default: 18)")
@@ -1736,7 +1736,7 @@ def main(argv: list[str] | None = None) -> int:
     metrics = run_redteam(
         episodes_count=args.episodes,
         seed=args.seed,
-        use_presidio=not args.no_presidio,
+        use_ner=not args.no_ner,
         llm_url=args.llm_url.strip(),
         llm_model=args.llm_model,
         llm_turns=args.llm_turns,

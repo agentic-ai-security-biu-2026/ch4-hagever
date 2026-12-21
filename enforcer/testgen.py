@@ -871,8 +871,8 @@ def render_harness(*, doc: str, use_ner: bool, rules_src: str, cases_src: str, f
                                    runner_suffix=runner_suffix, functions=functions, **win_kw)
 
 
-def generate_pytest(rules: list[Rule], use_presidio: bool = False, name: str = "<this file>",
-                    source: str = "<laws.json | policy.md>", *, use_ner: bool | None = None) -> str:
+def generate_pytest(rules: list[Rule], use_ner: bool = False, name: str = "<this file>",
+                    source: str = "<laws.json | policy.md>") -> str:
     """Deterministic source of a runnable pytest file proving every rule (allow + deny/escalate + attacks)."""
     rules = with_ids(list(rules))
     named = _named_cases(rules)
@@ -883,7 +883,7 @@ def generate_pytest(rules: list[Rule], use_presidio: bool = False, name: str = "
                  + f"def {fn}():\n    test_control_holds(CASES[{idx}])\n" for idx, (fn, c) in enumerate(named)]
     return render_harness(
         doc=_TESTGEN_DOC.format(name=name, source=source),
-        use_ner=use_presidio if use_ner is None else use_ner,
+        use_ner=use_ner,
         rules_src=pformat(dumped, width=120, sort_dicts=False),
         cases_src=pformat(cases, width=120, sort_dicts=False),
         runner_name="test_control_holds",
@@ -921,7 +921,7 @@ def demo_rules() -> list[Rule]:
     admin, rules = secrets.token_urlsafe(24), []
     with tempfile.TemporaryDirectory() as state:
         srv = create_server(state_dir=state, admin_token=admin, agent_token=secrets.token_urlsafe(24),
-                            hmac_key=secrets.token_bytes(32), detector=Detector(use_presidio=False))
+                            hmac_key=secrets.token_bytes(32), detector=Detector(use_ner=False))
         base = demo._start(srv)
         try:
             for lid, _, text in [*demo.LAWS, demo.LATE_LAW]:
@@ -942,7 +942,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--demo", action="store_true", help="the demo.py laws, enacted via the admin API")
     ap.add_argument("-o", "--out", help="output test file (default: stdout)")
     ap.add_argument("--ner", action="store_true", help="use the spaCy NER backend for every case")
-    ap.add_argument("--presidio", dest="ner", action="store_true", help="deprecated alias for --ner")
     a = ap.parse_args(argv)
     if a.demo == bool(a.source):
         ap.error("give a source or --demo")

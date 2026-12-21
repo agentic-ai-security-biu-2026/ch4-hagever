@@ -29,7 +29,7 @@ from tests._enforcer_kit import ADMIN, AGENT, Clock, Upstream, at, http, serve
 from tests.test_escalation_hitl import held
 
 KEY = b"s" * 32
-DET = Detector(use_presidio=False)
+DET = Detector(use_ner=False)
 GUIDE4_POLICY = "An agent's elevated tool access must be revoked within 60 seconds of session end"
 
 

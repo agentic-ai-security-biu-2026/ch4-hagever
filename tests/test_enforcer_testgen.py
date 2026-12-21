@@ -368,7 +368,7 @@ def _seed_enforcer_incidents(state_dir: Path) -> tuple[Path, Path]:
     srv = create_server(
         state_dir, ADMIN, AGENT, _REG_KEY,
         upstream_url=up.url, upstream_token="up",
-        clock=clock, detector=Detector(use_presidio=False),
+        clock=clock, detector=Detector(use_ner=False),
         escalation_timeout_s=5.0,
     )
     base = serve(srv)
@@ -578,7 +578,7 @@ def test_budget_negative_and_missing_amount_regressions(tmp_path):
     clock = Clock(at("12:00"))
     up = Upstream()
     srv = create_server(state, ADMIN, AGENT, _REG_KEY, upstream_url=up.url, upstream_token="up",
-                        clock=clock, detector=Detector(use_presidio=False))
+                        clock=clock, detector=Detector(use_ner=False))
     base = serve(srv)
     try:
         r1 = ActionRule(nl="wire_transfer <= 5000 per day", lang="en", tool="wire_transfer",
@@ -650,7 +650,7 @@ def test_export_regressions_includes_honeytoken_tripped_with_synthetic_canary(tm
     clock = Clock(at("12:00"))
     up = Upstream()
     srv = create_server(state, ADMIN, AGENT, _REG_KEY, upstream_url=up.url, upstream_token="up",
-                        clock=clock, detector=Detector(use_presidio=False))
+                        clock=clock, detector=Detector(use_ner=False))
     base = serve(srv)
     custom_canary = "sk-PRIVATE-CANARY-DO-NOT-EXPORT-987654"
     try:
@@ -684,23 +684,22 @@ def test_export_regressions_includes_honeytoken_tripped_with_synthetic_canary(tm
     assert "1 passed" in proc.stdout
 
 
-def test_use_ner_template_and_backward_compat_aliases(tmp_path):
+def test_use_ner_template_and_cli_flag(tmp_path):
     r = DataRule(id="L-001", nl="No cards out.", lang="en", entities=["CREDIT_CARD"], scope="all_outbound")
-    for src in (generate_pytest([r], use_ner=True), generate_pytest([r], use_presidio=True)):
-        assert "USE_NER = True" in src and "USE_PRESIDIO" not in src
-        assert "Detector(use_ner=USE_NER or ner)" in src
+    src = generate_pytest([r], use_ner=True)
+    assert "USE_NER = True" in src
+    assert "Detector(use_ner=USE_NER or ner)" in src
     assert "USE_NER = False" in generate_pytest([r])
 
     audit_p, laws_p = _seed_enforcer_incidents(tmp_path / "state")
-    for kw in ({"use_ner": True}, {"use_presidio": True}):
-        r_src = export_regressions(audit_p, laws_p, hmac_key=_REG_KEY, **kw)
-        assert "USE_NER = True" in r_src and "USE_PRESIDIO" not in r_src
-        assert "Detector(use_ner=USE_NER or ner)" in r_src
+    r_src = export_regressions(audit_p, laws_p, hmac_key=_REG_KEY, use_ner=True)
+    assert "USE_NER = True" in r_src
+    assert "Detector(use_ner=USE_NER or ner)" in r_src
     assert "USE_NER = False" in export_regressions(audit_p, laws_p, hmac_key=_REG_KEY)
 
     laws_file = tmp_path / "laws.json"
     laws_file.write_text(json.dumps({"rules": [r.model_dump(mode="json")]}), encoding="utf-8")
-    for flag in ("--ner", "--presidio"):
+    for flag in ("--ner",):
         out = tmp_path / f"cli_{flag.lstrip('-')}.py"
         p = subprocess.run([sys.executable, "-m", "enforcer.testgen", str(laws_file), flag, "-o", str(out)],
                            cwd=REPO, capture_output=True, text=True, timeout=60)

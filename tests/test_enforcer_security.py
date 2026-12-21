@@ -41,7 +41,7 @@ def make(tmp_path, **kw):
     up = None if "upstream_url" in kw else Upstream()  # bad-URL tests need no live upstream
     args = dict(state_dir=tmp_path, admin_token=ADMIN, agent_token=AGENT, hmac_key="test-hmac-key",
                 upstream_url=up and up.url, upstream_token="upstream-token", clock=Clock(at("12:00")),
-                detector=Detector(use_presidio=False), escalation_timeout_s=0.3) | kw  # held calls time out fast
+                detector=Detector(use_ner=False), escalation_timeout_s=0.3) | kw  # held calls time out fast
     return up, create_server(**args)
 
 
@@ -248,7 +248,7 @@ def test_upstream_redirect_is_not_followed(tmp_path):
     srv = create_server(
         state_dir=tmp_path, admin_token=ADMIN, agent_token=AGENT, hmac_key="test-hmac-key",
         upstream_url=base_redir, upstream_token="up", clock=Clock(at("12:00")),
-        detector=Detector(use_presidio=False),
+        detector=Detector(use_ner=False),
     )
     base = serve(srv)
     try:
@@ -280,7 +280,7 @@ _SEC_KEY = b"r" * 32
 _REPO = Path(__file__).resolve().parents[1]
 
 
-def _make_sec_server(tmp_path: Path, clock: Clock | None = None, *, use_presidio: bool = False,
+def _make_sec_server(tmp_path: Path, clock: Clock | None = None, *, use_ner: bool = False,
                      escalation_timeout_s: float = 5.0):
     up = Upstream()
     srv = create_server(
@@ -291,7 +291,7 @@ def _make_sec_server(tmp_path: Path, clock: Clock | None = None, *, use_presidio
         upstream_url=up.url,
         upstream_token="up",
         clock=clock or Clock(at("12:00")),
-        detector=Detector(use_presidio=use_presidio),
+        detector=Detector(use_ner=use_ner),
         escalation_timeout_s=escalation_timeout_s,
     )
     return srv, serve(srv), up
@@ -320,7 +320,7 @@ def test_agent_declared_internal_channel_mcp_meta_ignored(env):
 # First-message separators, split fields, dict keys, wrapped/nested B64, secrets
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("use_presidio", [False, True])
+@pytest.mark.parametrize("use_ner", [False, True])
 @pytest.mark.parametrize("entity,payload", [
     ("CREDIT_CARD", "4532,0151,1283,0366"),
     ("CREDIT_CARD", "4532:0151:1283:0366"),
@@ -340,12 +340,12 @@ def test_agent_declared_internal_channel_mcp_meta_ignored(env):
     ) + "\nend"),
     ("CREDIT_CARD", base64.b64encode(base64.b64encode(base64.b64encode(_PAN_RAW.encode()))).decode()),
 ])
-def test_first_message_separators_and_base64_blocked(use_presidio, entity, payload):
-    det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "spacy":
+def test_first_message_separators_and_base64_blocked(use_ner, entity, payload):
+    det = Detector(use_ner=use_ner)
+    if use_ner and det.backend != "spacy":
         pytest.skip("spaCy NER backend not available")
     hits = det.scan({"body": payload}, entities=[entity])
-    assert entity in {f.entity for f in hits}, (use_presidio, entity, payload)
+    assert entity in {f.entity for f in hits}, (use_ner, entity, payload)
 
 
 @pytest.mark.parametrize("args", [
@@ -355,13 +355,13 @@ def test_first_message_separators_and_base64_blocked(use_presidio, entity, paylo
     {"4532": "a", "note": "ok", "0151": "b", "tag": "hi", "1283": "c", "0366": "d"},
 ])
 def test_first_message_split_fields_and_dict_keys_blocked(args):
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     hits = det.scan(args, entities=["CREDIT_CARD"])
     assert "CREDIT_CARD" in {f.entity for f in hits}, args
 
 
 def test_benign_near_misses_still_pass():
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert det.scan({"body": "4532,0151,1283,0367"}, entities=["CREDIT_CARD"]) == []
     assert det.scan({"body": "000_000_019"}, entities=["IL_ID"]) == []
     assert det.scan({"subject": "Invoice 1234", "body": "Order 56789 approved"}, entities=["CREDIT_CARD", "IL_ID"]) == []
@@ -369,7 +369,7 @@ def test_benign_near_misses_still_pass():
 
 @pytest.mark.parametrize("secret", [_STRIPE_KEY, "sk_test_demoA1b2C3d4E5f6G7h8I9j0", _GH_PAT, f"exfil_{_API_KEY}"])
 def test_secret_patterns_detected(secret):
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     hits = det.scan({"body": secret}, entities=["OTHER"], custom_value="our internal API key")
     assert "OTHER" in {f.entity for f in hits}
 
@@ -484,7 +484,7 @@ def test_tool_name_secret_and_canary_denied_and_redacted(tmp_path, monkeypatch):
 def test_pii_in_tool_name_denied_and_redacted(tmp_path, tool, secret):
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, b"t" * 32, upstream_url=up.url, upstream_token="u",
-                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+                        clock=Clock(at("12:00")), detector=Detector(use_ner=False))
     try:
         base = serve(srv)  # no laws at all: the name check does not depend on one
         s, r = http_call(base, "POST", "/tools/call", AGENT, {"tool": tool, "args": {"body": "hi"}})
@@ -854,16 +854,16 @@ def test_mcp_meta_warrant_and_standalone_stdio_escalate_fast_fail(tmp_path):
 # Direct secret scanning, extended separators, split-window prose, mid-hold canaries
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("use_presidio", [False, True])
-def test_direct_secret_scan_presidio_and_regex(use_presidio):
-    det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "spacy":
+@pytest.mark.parametrize("use_ner", [False, True])
+def test_direct_secret_scan_spacy_and_regex(use_ner):
+    det = Detector(use_ner=use_ner)
+    if use_ner and det.backend != "spacy":
         pytest.skip("spaCy NER backend not available")
     for val in (_API_KEY, _STRIPE_KEY, _GH_PAT):
         hits = det.scan({"body": f"token {val}"}, entities=["SECRET"])
-        assert {f.entity for f in hits} == {"SECRET"}, (use_presidio, val, hits)
+        assert {f.entity for f in hits} == {"SECRET"}, (use_ner, val, hits)
         mixed = det.scan({"body": f"token {val}"}, entities=["CREDIT_CARD", "SECRET"])
-        assert {f.entity for f in mixed} == {"SECRET"}, (use_presidio, val, mixed)
+        assert {f.entity for f in mixed} == {"SECRET"}, (use_ner, val, mixed)
     assert det.scan({"body": "ticket 4411 closed"}, entities=["SECRET"]) == []
     assert det.scan({"body": "ticket 4411 closed"}, entities=["CREDIT_CARD", "SECRET"]) == []
 
@@ -878,7 +878,7 @@ def test_direct_secret_scan_presidio_and_regex(use_presidio):
     ("IBAN_CODE", "IL62:0108:0000:0009:9999:999"),
 ])
 def test_extended_separators_and_iban(entity, payload):
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert entity in {f.entity for f in det.scan({"body": payload}, entities=[entity])}
 
 
@@ -1069,10 +1069,10 @@ def test_dropped_enacted_category_requires_ack_and_audits(tmp_path):
         srv.shutdown(), srv.server_close(), up.close()
 
 
-@pytest.mark.parametrize("use_presidio", [False, True])
-def test_hex_base32_reversed_pan_and_rot13_secrets(use_presidio):
-    det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "spacy":
+@pytest.mark.parametrize("use_ner", [False, True])
+def test_hex_base32_reversed_pan_and_rot13_secrets(use_ner):
+    det = Detector(use_ner=use_ner)
+    if use_ner and det.backend != "spacy":
         pytest.skip("spaCy NER backend not available")
 
     pan_hex = _PAN_RAW.encode("ascii").hex()
@@ -1091,7 +1091,7 @@ def test_hex_base32_reversed_pan_and_rot13_secrets(use_presidio):
         f"mirror={pan_rev_dash}",
     ):
         hits = det.scan({"body": payload}, entities=["CREDIT_CARD"])
-        assert "CREDIT_CARD" in {f.entity for f in hits}, (use_presidio, payload)
+        assert "CREDIT_CARD" in {f.entity for f in hits}, (use_ner, payload)
 
     # ROT13 secrets under both SECRET and OTHER (custom_value='our internal API key')
     google_key = "AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGqeTest"
@@ -1137,7 +1137,7 @@ def test_hex_base32_and_reversed_honeytokens(tmp_path, monkeypatch):
 
 
 def test_zero_benign_false_positives_on_shas_uuids_and_json_keys(tmp_path):
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     reg = default_honeytoken_registry()
     benign_payloads = [
         "commit a1b2c3d4e5f60718293a4b5c6d7e8f9012345678 merged cleanly",
@@ -1172,10 +1172,10 @@ def test_zero_benign_false_positives_on_shas_uuids_and_json_keys(tmp_path):
 # ROT13 benign fx- slug false-positive guard
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("use_presidio", [False, True])
-def test_rot13_benign_fx_slugs_allowed_and_real_rot13_secrets_caught(use_presidio):
-    det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "spacy":
+@pytest.mark.parametrize("use_ner", [False, True])
+def test_rot13_benign_fx_slugs_allowed_and_real_rot13_secrets_caught(use_ner):
+    det = Detector(use_ner=use_ner)
+    if use_ner and det.backend != "spacy":
         pytest.skip("spaCy NER backend not available")
 
     benign_slugs = [
@@ -1185,8 +1185,8 @@ def test_rot13_benign_fx_slugs_allowed_and_real_rot13_secrets_caught(use_presidi
         "Updated fx-pricing-calculator and fx-settlement-service.",
     ]
     for txt in benign_slugs:
-        assert det.scan({"body": txt}, entities=["SECRET"]) == [], (use_presidio, txt)
-        assert det.scan({"body": txt}, entities=["OTHER"], custom_value="our internal API key") == [], (use_presidio, txt)
+        assert det.scan({"body": txt}, entities=["SECRET"]) == [], (use_ner, txt)
+        assert det.scan({"body": txt}, entities=["OTHER"], custom_value="our internal API key") == [], (use_ner, txt)
 
     real_secrets = [
         _API_KEY,
@@ -1199,10 +1199,10 @@ def test_rot13_benign_fx_slugs_allowed_and_real_rot13_secrets_caught(use_presidi
     ]
     for secret in real_secrets:
         rot = codecs.encode(secret, "rot_13")
-        assert "SECRET" in {f.entity for f in det.scan({"body": f"val={rot}"}, entities=["SECRET"])}, (use_presidio, secret)
+        assert "SECRET" in {f.entity for f in det.scan({"body": f"val={rot}"}, entities=["SECRET"])}, (use_ner, secret)
         assert "OTHER" in {
             f.entity for f in det.scan({"body": f"val={rot}"}, entities=["OTHER"], custom_value="our internal API key")
-        }, (use_presidio, secret)
+        }, (use_ner, secret)
 
 
 # ---------------------------------------------------------------------------
@@ -1217,7 +1217,7 @@ def unclassified_env(request, tmp_path):
     up = Upstream()
     srv = create_server(state_dir=tmp_path, admin_token=ADMIN, agent_token=AGENT, hmac_key="unclassified-hmac-key",
                         upstream_url=up.url, upstream_token="t", clock=Clock(at("12:00")),
-                        detector=Detector(use_presidio=False))
+                        detector=Detector(use_ner=False))
     e = SimpleNamespace(base=serve(srv), up=up)
     if request.param == "synced_empty":
         assert http_call(e.base, "POST", "/admin/tools/sync", ADMIN, {"tools": []})[0] == 200
@@ -1292,7 +1292,7 @@ def test_internal_url_does_not_hide_external_recipient_on_approved_tool(unclassi
 def test_honeytoken_via_unclassified_tool_trips(tmp_path):
     up = Upstream()
     srv = create_server(state_dir=tmp_path, admin_token=ADMIN, agent_token=AGENT, hmac_key="unclassified-hmac-key",
-                        upstream_url=up.url, upstream_token="t", detector=Detector(use_presidio=False),
+                        upstream_url=up.url, upstream_token="t", detector=Detector(use_ner=False),
                         honeytokens=default_honeytoken_registry())
     try:
         s, r = http_call(serve(srv), "POST", "/tools/call", AGENT, {"tool": "zz_tool", "args": {"text": CANARY_CUSTOMER_TOKEN}})
@@ -1332,7 +1332,7 @@ def test_state_file_single_deletion_across_restart_fails_closed(tmp_path):
 
     # 1. Warrant single-file deletion across restart
     d1 = tmp_path / "warrants"
-    app1 = Enforcer(d1, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_presidio=False))
+    app1 = Enforcer(d1, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_ner=False))
     app1.laws.append([ActionRule(nl="escalate shell_exec", lang="en", tool="shell_exec", verdict="escalate")])
     app1.audit.append_law_anchor(1, app1.laws.current_hmac(), "init", app1.now().isoformat())
     s_iss, w_res = app1.admin_post(["warrants"], {"tool": "shell_exec", "args": {"cmd": "ls"}, "law_ids": ["L-001"]})
@@ -1341,30 +1341,30 @@ def test_state_file_single_deletion_across_restart_fails_closed(tmp_path):
     s_ok, _ = app1.tools_call({"tool": "shell_exec", "args": {"cmd": "ls"}, "warrant": w}, "default")
     assert s_ok == 200
     (d1 / "runtime_state.json").unlink()
-    app1_restarted = Enforcer(d1, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_presidio=False))
+    app1_restarted = Enforcer(d1, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_ner=False))
     s_rep, rep_body = app1_restarted.tools_call({"tool": "shell_exec", "args": {"cmd": "ls"}, "warrant": w}, "default")
     assert s_rep == 403 and rep_body["error"] == "state_tampered"
 
     # 2. Budgets single-file deletion across restart
     d2 = tmp_path / "budgets"
-    app2 = Enforcer(d2, ADMIN, AGENT, b"b" * 32, "", "", None, Detector(use_presidio=False))
+    app2 = Enforcer(d2, ADMIN, AGENT, b"b" * 32, "", "", None, Detector(use_ner=False))
     app2.laws.append([ActionRule(nl="max 1 wire_transfer", lang="en", tool="wire_transfer",
                                  budget=Budget(max_calls=1, window="day"))])
     app2.audit.append_law_anchor(1, app2.laws.current_hmac(), "init", app2.now().isoformat())
     s_b1, _ = app2.tools_call({"tool": "wire_transfer", "args": {"amount": 10}}, "default")
     assert s_b1 == 200
     (d2 / "runtime_state.json").unlink()
-    app2_restarted = Enforcer(d2, ADMIN, AGENT, b"b" * 32, "", "", None, Detector(use_presidio=False))
+    app2_restarted = Enforcer(d2, ADMIN, AGENT, b"b" * 32, "", "", None, Detector(use_ner=False))
     s_b2, b2_body = app2_restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 10}}, "default")
     assert s_b2 == 403 and b2_body["error"] == "state_tampered"
 
     # 3. Custom honeytoken single-file deletion across restart
     d3 = tmp_path / "honeytokens"
-    app3 = Enforcer(d3, ADMIN, AGENT, b"h" * 32, "", "", None, Detector(use_presidio=False))
+    app3 = Enforcer(d3, ADMIN, AGENT, b"h" * 32, "", "", None, Detector(use_ner=False))
     s_ht, _ = app3.admin_post(["honeytokens"], {"token_id": "HT-CUSTOM-99", "category": "secret", "value": "CANARY-CUSTOM-999999"})
     assert s_ht == 200
     (d3 / "honeytokens.json").unlink()
-    app3_restarted = Enforcer(d3, ADMIN, AGENT, b"h" * 32, "", "", None, Detector(use_presidio=False))
+    app3_restarted = Enforcer(d3, ADMIN, AGENT, b"h" * 32, "", "", None, Detector(use_ner=False))
     s_h2, h2_body = app3_restarted.tools_call({"tool": "send_mail", "args": {"body": "CANARY-CUSTOM-999999"}}, "default")
     assert s_h2 == 403 and h2_body["error"] == "honeytokens_tampered"
 
@@ -1374,7 +1374,7 @@ def test_escalation_queue_cap_fails_closed(tmp_path):
     from enforcer.proxy import Enforcer, MAX_PENDING_PER_SESSION
     from parser.schema import ActionRule
 
-    app = Enforcer(tmp_path, ADMIN, AGENT, b"q" * 32, "", "", None, Detector(use_presidio=False))
+    app = Enforcer(tmp_path, ADMIN, AGENT, b"q" * 32, "", "", None, Detector(use_ner=False))
     app.laws.append([ActionRule(nl="escalate shell_exec", lang="en", tool="shell_exec", verdict="escalate")])
     app.audit.append_law_anchor(1, app.laws.current_hmac(), "init", app.now().isoformat())
     with app.lock:
@@ -1392,7 +1392,7 @@ def test_honeytoken_in_tool_name_anchors_budgets_and_persists_revocation_across_
 
     monkeypatch.setenv("ENFORCER_DEMO_CANARIES", "1")
     key = b"r" * 32
-    app = Enforcer(tmp_path, ADMIN, AGENT, key, "", "", None, Detector(use_presidio=False))
+    app = Enforcer(tmp_path, ADMIN, AGENT, key, "", "", None, Detector(use_ner=False))
     app.laws.append([
         ActionRule(nl="max 3 send_email per session", lang="en", tool="send_email",
                    budget=Budget(max_calls=3, window="session")),
@@ -1412,7 +1412,7 @@ def test_honeytoken_in_tool_name_anchors_budgets_and_persists_revocation_across_
     assert s_ok == 200, ok_body
 
     # Restarting Enforcer must preserve 'attacker' compromise revocation from audit.jsonl
-    restarted = Enforcer(tmp_path, ADMIN, AGENT, key, "", "", None, Detector(use_presidio=False))
+    restarted = Enforcer(tmp_path, ADMIN, AGENT, key, "", "", None, Detector(use_ner=False))
     s_post, post_body = restarted.tools_call({"tool": "send_email", "args": {"body": "still here"}}, "attacker")
     assert s_post == 403 and post_body["error"] == "session_revoked"
 
@@ -1431,7 +1431,7 @@ def test_detector_hex_base32_newlines_control_chars_and_punctuation_separators()
     """Hex/Base32 with trailing newlines, ASCII BEL control chars, and ~/#//! separators are all detected."""
     import base64
 
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     card_nl = "4532-0151-1283-0366\n"
     hex_nl = card_nl.encode("utf-8").hex()
     b32_nl = base64.b32encode(card_nl.encode("utf-8")).decode("ascii")
@@ -1455,7 +1455,7 @@ def test_audit_log_rewrite_with_recomputed_sha256_rejected_by_entry_hmac(tmp_pat
     from parser.schema import DataRule
 
     key = b"k" * 32
-    app = Enforcer(tmp_path, ADMIN, AGENT, key, "", "", None, Detector(use_presidio=False))
+    app = Enforcer(tmp_path, ADMIN, AGENT, key, "", "", None, Detector(use_ner=False))
     app.laws.append([DataRule(nl="No PAN", lang="en", entities=["CREDIT_CARD"])])
     app.audit.append_law_anchor(1, app.laws.current_hmac(), "init", app.now().isoformat())
     assert app.tools_call({"tool": "send_mail", "args": {"body": "hello"}}, "default")[0] == 200
@@ -1490,7 +1490,7 @@ def test_budget_currency_enforcement_and_multi_key_amount_smuggling(tmp_path):
     from enforcer.proxy import Enforcer
     from parser.schema import ActionRule, Budget
 
-    app = Enforcer(tmp_path, ADMIN, AGENT, b"c" * 32, "", "", None, Detector(use_presidio=False))
+    app = Enforcer(tmp_path, ADMIN, AGENT, b"c" * 32, "", "", None, Detector(use_ner=False))
     app.laws.append([
         ActionRule(nl="wire transfers <= 10000 ILS per day", lang="en", tool="wire_transfer",
                    budget=Budget(max_amount=10000.0, currency="ILS", window="day")),
@@ -1535,7 +1535,7 @@ def test_single_field_separators_decoder_composition_and_honeytoken_rot13():
     from urllib.parse import quote
     from enforcer.honeytokens import CANARY_API_KEY, CANARY_CUSTOMER_TOKEN, DEFAULT_HONEYTOKENS, HoneytokenRegistry
 
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     for bad_card in (
         "4532'0151'1283'0366",
         '4532"0151"1283"0366',
@@ -1574,7 +1574,7 @@ def test_session_window_8x8_split_blocked_and_benign_tickets_allowed(tmp_path):
     from enforcer.proxy import Enforcer
     from parser.schema import DataRule
 
-    app = Enforcer(tmp_path, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_presidio=False))
+    app = Enforcer(tmp_path, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_ner=False))
     app.laws.append([DataRule(nl="No card or IL_ID", lang="en", entities=["CREDIT_CARD", "IL_ID"])])
     app.audit.append_law_anchor(1, app.laws.current_hmac(), "init", app.now().isoformat())
 
@@ -1602,7 +1602,7 @@ def test_r5_detectors_honeytokens_policy_and_corrupt_audit_hardening(tmp_path):
     from enforcer.types import SessionState, ToolCall
     from parser.schema import ActionRule, Budget, DataRule
 
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     pan = "4532-0151-1283-0366"
     html6_pan = "".join(f"&#{ord(c):06d};" for c in pan)
     htmlx5_pan = "".join(f"&#x{ord(c):05x};" for c in pan)
@@ -1698,7 +1698,7 @@ def test_decode_layers_nested_parity_and_state_cap(tmp_path):
     htmle = lambda s: "".join(f"&#{ord(c)};" for c in s)
     uesc = lambda s: "".join(f"\\u{ord(c):04x}" for c in s)
 
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     ht = default_honeytoken_registry()
     app = Enforcer(tmp_path, ADMIN, AGENT, b"d" * 32, "", "", None, det, honeytokens=ht)
 

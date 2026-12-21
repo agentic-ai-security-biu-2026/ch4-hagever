@@ -22,7 +22,7 @@ def _spawn(state_dir, *, witness_path=None):
     srv = create_server(
         state_dir, ADMIN, AGENT, KEY,
         upstream_url=up.url, upstream_token="up",
-        clock=clock, detector=Detector(use_presidio=False),
+        clock=clock, detector=Detector(use_ner=False),
         witness_path=witness_path,
     )
     return srv, serve(srv), up, clock

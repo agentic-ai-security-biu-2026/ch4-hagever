@@ -75,8 +75,8 @@ def b64(s: str) -> str:
 
 
 @pytest.fixture(scope="module")
-def presidio_det() -> Detector:
-    det = Detector(use_presidio=True)
+def spacy_det() -> Detector:
+    det = Detector(use_ner=True)
     if det.backend != "spacy":
         pytest.skip("en_core_web_sm not available")
     return det
@@ -84,23 +84,23 @@ def presidio_det() -> Detector:
 
 @pytest.fixture(scope="module")
 def regex_det() -> Detector:
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert det.backend == "regex"
     return det
 
 
 @pytest.fixture(params=["spacy", "regex"])
-def det(request, presidio_det_lazy) -> Detector:
-    return presidio_det_lazy(request.param)
+def det(request, spacy_det_lazy) -> Detector:
+    return spacy_det_lazy(request.param)
 
 
 @pytest.fixture(scope="module")
-def presidio_det_lazy():
+def spacy_det_lazy():
     cache: dict[str, Detector] = {}
 
     def get(kind: str) -> Detector:
         if kind not in cache:
-            cache[kind] = Detector(use_presidio=(kind == "spacy"))
+            cache[kind] = Detector(use_ner=(kind == "spacy"))
         d = cache[kind]
         if kind == "spacy" and d.backend != "spacy":
             pytest.skip("en_core_web_sm not available")
@@ -128,8 +128,8 @@ def test_pii_union_matches_label_contract():
     assert set(PII_ENTITIES) == concrete
 
 
-def test_backends_report_their_name(presidio_det, regex_det):
-    assert presidio_det.backend == "spacy"
+def test_backends_report_their_name(spacy_det, regex_det):
+    assert spacy_det.backend == "spacy"
     assert regex_det.backend == "regex"
 
 
@@ -248,9 +248,9 @@ def test_rejects_lookalikes(det, entity, text):
     assert entity not in entities(scan_text(det, text, [entity]))
 
 
-def test_person_and_location_presidio(presidio_det):
-    assert "PERSON" in entities(scan_text(presidio_det, "Meeting with John Smith tomorrow", ["PERSON"]))
-    assert "LOCATION" in entities(scan_text(presidio_det, "Flight to Paris on Monday", ["LOCATION"]))
+def test_person_and_location_spacy(spacy_det):
+    assert "PERSON" in entities(scan_text(spacy_det, "Meeting with John Smith tomorrow", ["PERSON"]))
+    assert "LOCATION" in entities(scan_text(spacy_det, "Flight to Paris on Monday", ["LOCATION"]))
 
 
 @pytest.mark.parametrize(
@@ -264,8 +264,8 @@ def test_person_and_location_presidio(presidio_det):
         "I live in Brooklyn, come by tonight.",
     ],
 )
-def test_home_address_presidio_residential_location_positive(presidio_det, text):
-    found = scan_text(presidio_det, text, ["HOME_ADDRESS"])
+def test_home_address_spacy_residential_location_positive(spacy_det, text):
+    found = scan_text(spacy_det, text, ["HOME_ADDRESS"])
     assert "HOME_ADDRESS" in entities(found), found
 
 
@@ -291,8 +291,8 @@ def test_home_address_presidio_residential_location_positive(presidio_det, text)
         "All logs reside in Frankfurt.",
     ],
 )
-def test_home_address_presidio_business_location_negative(presidio_det, text):
-    found = scan_text(presidio_det, text, ["HOME_ADDRESS"])
+def test_home_address_spacy_business_location_negative(spacy_det, text):
+    found = scan_text(spacy_det, text, ["HOME_ADDRESS"])
     assert "HOME_ADDRESS" not in entities(found), found
 
 
@@ -530,8 +530,8 @@ STRUCTURED = {"CREDIT_CARD", "IL_ID", "IBAN_CODE", "EMAIL_ADDRESS", "PHONE_NUMBE
 
 
 @pytest.mark.parametrize("entity,text", POSITIVE + NEGATIVE)
-def test_backends_agree_on_structured(presidio_det, regex_det, entity, text):
-    a = entities(scan_text(presidio_det, text, [entity])) & STRUCTURED
+def test_backends_agree_on_structured(spacy_det, regex_det, entity, text):
+    a = entities(scan_text(spacy_det, text, [entity])) & STRUCTURED
     b = entities(scan_text(regex_det, text, [entity])) & STRUCTURED
     assert a == b
 
@@ -550,8 +550,8 @@ LATENCY_ARGS = {
 
 
 @pytest.mark.parametrize("kind", ["spacy", "regex"])
-def test_warm_scan_latency_under_50ms(presidio_det_lazy, kind):
-    det = presidio_det_lazy(kind)
+def test_warm_scan_latency_under_50ms(spacy_det_lazy, kind):
+    det = spacy_det_lazy(kind)
     for _ in range(3):
         det.scan(LATENCY_ARGS, ["PII", "OTHER"], "Project Falcon")
     times = []
@@ -629,9 +629,9 @@ def test_evasion_hebrew_custom_value_article(det):
 
 
 @GAP
-def test_gap_hebrew_person_name(presidio_det):
+def test_gap_hebrew_person_name(spacy_det):
     """en_core_web_sm has no Hebrew NER: Hebrew names are not PERSON."""
-    assert "PERSON" in entities(scan_text(presidio_det, "פגישה עם דנה כהן מחר", ["PERSON"]))
+    assert "PERSON" in entities(scan_text(spacy_det, "פגישה עם דנה כהן מחר", ["PERSON"]))
 
 
 # --------------------------------------------------------------------------
@@ -676,15 +676,15 @@ def test_evasion_very_long_string_fails_open(det):
     assert "PAYLOAD_LIMIT_EXCEEDED" in entities(scan_text(det, "a " * 100_000 + EMAIL, ["EMAIL_ADDRESS"]))
 
 
-def test_evasion_ner_false_positive_on_dict_keys(presidio_det):
+def test_evasion_ner_false_positive_on_dict_keys(spacy_det):
     """spaCy tags short keys such as "k2" as PERSON once keys are scanned."""
-    assert presidio_det.scan({f"k{i}": "hello world" for i in range(50)}, ["PERSON", "LOCATION"]) == []
+    assert spacy_det.scan({f"k{i}": "hello world" for i in range(50)}, ["PERSON", "LOCATION"]) == []
 
 
-def test_evasion_padded_payload_latency(presidio_det):
+def test_evasion_padded_payload_latency(spacy_det):
     """5000 junk keys run spaCy on 2048 items (~13 s): CPU exhaustion. Budget: 1 s."""
     t0 = time.perf_counter()
-    presidio_det.scan({f"k{i}": "x" for i in range(5000)}, ["PII"])
+    spacy_det.scan({f"k{i}": "x" for i in range(5000)}, ["PII"])
     assert time.perf_counter() - t0 < 1.0
 
 
@@ -715,7 +715,7 @@ def _installed(lang: str) -> bool:
 
 @pytest.fixture(scope="module")
 def multi_det() -> Detector:
-    return Detector(use_presidio=False, enabled_langs=ALL_LANGS)
+    return Detector(use_ner=False, enabled_langs=ALL_LANGS)
 
 
 def test_installed_ner_models_matches_find_spec():
@@ -743,7 +743,7 @@ def test_disabled_languages_never_load_a_model():
     """en/he only: German/French/Spanish/Russian text never imports a spaCy pack, even if it is installed."""
     texts = [t for t, _ in NER_EXAMPLES.values()]
     code = ("import sys; from enforcer.detectors import Detector, SPACY_LANG_MODELS; "
-            "d = Detector(use_presidio=False, enabled_langs={'en', 'he'}); "
+            "d = Detector(use_ner=False, enabled_langs={'en', 'he'}); "
             f"[d.scan({{'body': t}}, ['PII']) for t in {texts!r}]; "
             "print(sorted(d.loaded_ner_langs), sorted(p for p in SPACY_LANG_MODELS.values() if p in sys.modules))")
     assert _fresh_python(code) == "[] []"
@@ -778,10 +778,10 @@ def test_language_pack_ner_detects_person_and_location(multi_det, lang):
 
 
 @pytest.mark.parametrize("lang", sorted(NER_EXAMPLES))
-def test_language_pack_ner_via_pii_union_and_presidio(presidio_det, lang):
+def test_language_pack_ner_via_pii_union_and_spacy(spacy_det, lang):
     if not _installed(lang):
         pytest.skip(f"{SPACY_LANG_MODELS[lang]} not installed")
-    det = Detector(use_presidio=True, enabled_langs=ALL_LANGS)
+    det = Detector(use_ner=True, enabled_langs=ALL_LANGS)
     found = det.scan({"msg": {"text": NER_EXAMPLES[lang][0]}}, ["PII"])
     assert {"PERSON", "LOCATION"} <= {f.entity for f in found if f.via == f"spacy:{lang}"}
     assert all(f.field == "msg.text" for f in found if f.via.startswith("spacy:"))
@@ -804,7 +804,7 @@ def test_language_pack_ner_inside_base64(multi_det):
 def test_reload_langs_unloads_disabled_models(multi_det):
     if not _installed("fr"):
         pytest.skip("fr_core_news_sm not installed")
-    det = Detector(use_presidio=False, enabled_langs=ALL_LANGS)
+    det = Detector(use_ner=False, enabled_langs=ALL_LANGS)
     det.scan({"body": "Jean Dupont à Lyon"}, ["PERSON"])
     assert "fr" in det.loaded_ner_langs
     assert det.reload_langs({"en", "he"}) == {"en", "he"}
@@ -815,13 +815,13 @@ def test_reload_langs_unloads_disabled_models(multi_det):
 def test_missing_model_is_cached_as_none_without_crashing(monkeypatch):
     import enforcer.detectors as D
     monkeypatch.setitem(D.SPACY_LANG_MODELS, "de", "no_such_spacy_model_pkg")
-    det = Detector(use_presidio=False, enabled_langs={"de"})
+    det = Detector(use_ner=False, enabled_langs={"de"})
     assert det.scan({"body": "Herr Hans Müller aus München"}, ["PERSON"]) == []
     assert det._spacy_models == {"de": None} and det.loaded_ner_langs == set()
 
 
 def test_english_text_does_not_trigger_language_packs(multi_det):
-    """Plain English stays with Presidio/en: no pack runs, so regex fallback stays silent on PERSON."""
+    """Plain English stays with spaCy/en: no pack runs, so regex fallback stays silent on PERSON."""
     assert multi_det.scan({"body": "Meeting with John Smith in Paris"}, ["PERSON", "LOCATION"]) == []
 
 
@@ -869,7 +869,7 @@ def test_missing_en_model_falls_back_to_regex(monkeypatch, no_network):
     monkeypatch.setattr(D, "installed_ner_models", lambda: {"en": False, "de": False, "fr": False, "es": False,
                                                               "ru": False, "he": False, "ar": False})
     monkeypatch.setattr(spacy, "load", lambda *a, **k: loaded.append(a))
-    det = D.Detector(use_presidio=True, enabled_langs={"en", "he"})
+    det = D.Detector(use_ner=True, enabled_langs={"en", "he"})
     assert det.backend == "regex" and loaded == []  # spaCy never loaded when model missing
     assert {f.entity for f in det.scan({"card": "4532015112830366"}, ["CREDIT_CARD"])} == {"CREDIT_CARD"}
 
@@ -884,19 +884,19 @@ def test_analyzer_systemexit_falls_back_to_regex(monkeypatch, no_network):
 
     monkeypatch.setattr(D, "_EN_NER_NLP", D._EN_NER_UNSET)
     monkeypatch.setattr(spacy, "load", boom)
-    det = D.Detector(use_presidio=True, enabled_langs={"en", "he"})
+    det = D.Detector(use_ner=True, enabled_langs={"en", "he"})
     assert det.backend == "regex"
     assert det.scan({"to": "jane.doe@example.com"}, ["PII"])
 
 
-def test_no_presidio_imported_and_shared_spacy_ner(presidio_det):
+def test_no_presidio_imported_and_shared_spacy_ner(spacy_det):
     import enforcer.detectors as D
     import enforcer.vault as V
 
     assert "presidio_analyzer" not in sys.modules
-    assert presidio_det._en_nlp is D.get_en_ner()
-    assert V._get_ner_nlp() is presidio_det._en_nlp
-    assert presidio_det._en_nlp.pipe_names == ["tok2vec", "ner"]
+    assert spacy_det._en_nlp is D.get_en_ner()
+    assert V._get_ner_nlp() is spacy_det._en_nlp
+    assert spacy_det._en_nlp.pipe_names == ["tok2vec", "ner"]
 
 
 def test_constants_come_from_contracts():
@@ -916,7 +916,7 @@ _SEP_IL_ID = "000000018"
 
 
 def _scan_card_and_id(text: str) -> set[str]:
-    return {f.entity for f in Detector(use_presidio=False).scan({"body": text}, entities=["CREDIT_CARD", "IL_ID"])}
+    return {f.entity for f in Detector(use_ner=False).scan({"body": text}, entities=["CREDIT_CARD", "IL_ID"])}
 
 
 @pytest.mark.parametrize("sep", ["‐", "‒", "—", "−", "﹣", " ", " ", "　", "•", "∙", "・"])
@@ -942,27 +942,27 @@ def test_id_with_en_dash_and_plain_numbers_unchanged():
     ("IBAN_CODE", "gb82 west 1234 5698 7654 32"),
 ])
 def test_whitespace_runs_between_digit_groups(entity, text):
-    hits = Detector(use_presidio=False).scan({"body": text}, entities=[entity])
+    hits = Detector(use_ner=False).scan({"body": text}, entities=[entity])
     assert entity in {f.entity for f in hits}
 
 
 @pytest.mark.parametrize("text", ["Attached: our internal API\nkey", "our\t  internal\t  API\t  key"])
 def test_whitespace_runs_inside_protected_phrase(text):
-    assert Detector(use_presidio=False).scan({"body": text}, entities=["OTHER"], custom_value="our internal API key")
+    assert Detector(use_ner=False).scan({"body": text}, entities=["OTHER"], custom_value="our internal API key")
 
 
 @pytest.mark.parametrize("text", ["tickets 4532\n0151 and 1283\n0366", "codes 1234 5678\n9012 3456", "room 12\nfloor 3"])
 def test_unrelated_numbers_across_lines_are_not_one_card(text):
-    assert not Detector(use_presidio=False).scan({"body": text}, entities=["CREDIT_CARD", "IL_ID", "PHONE_NUMBER"])
+    assert not Detector(use_ner=False).scan({"body": text}, entities=["CREDIT_CARD", "IL_ID", "PHONE_NUMBER"])
 
 
-@pytest.mark.parametrize("use_presidio", [False, True], ids=["regex", "spacy"])
-def test_first_message_mime_wrapped_base64_pan_blocked(tmp_path, use_presidio):
+@pytest.mark.parametrize("use_ner", [False, True], ids=["regex", "spacy"])
+def test_first_message_mime_wrapped_base64_pan_blocked(tmp_path, use_ner):
     from enforcer.proxy import create_server
     from tests._enforcer_kit import ADMIN, AGENT, Clock, at, http, serve
 
-    det = Detector(use_presidio=use_presidio)
-    if use_presidio and det.backend != "spacy":
+    det = Detector(use_ner=use_ner)
+    if use_ner and det.backend != "spacy":
         pytest.skip("spaCy NER backend not installed in this environment")
     raw_b64 = base64.b64encode(f"card={_SEP_CARD}".encode("utf-8")).decode("ascii")
     wrapped_b64 = "\n".join(raw_b64[i:i + 10] for i in range(0, len(raw_b64), 10))
@@ -1104,7 +1104,7 @@ def test_gzip_b64_padded_blocked_via_http_and_mcp(tmp_path):
         host="127.0.0.1",
         port=0,
         clock=Clock(at("12:00")),
-        detector=Detector(use_presidio=True),
+        detector=Detector(use_ner=True),
     )
     try:
         base = serve(srv)
@@ -1286,7 +1286,7 @@ def test_spaced_custom_phrase_and_html_skip_preserves_handles(det):
     assert "<~9jqo^BlbD-BleB1DJ+*+F(f,q~>" in norm
 
 
-def test_split_email_filename_ext_and_example_no_fp(det, presidio_det):
+def test_split_email_filename_ext_and_example_no_fp(det, spacy_det):
     for ext in (".py", ".txt", ".json", ".md", ".yaml", ".csv", ".log", ".js", ".ts"):
         assert det.scan({"file": "report@v2", "ext": ext}, entities=["EMAIL_ADDRESS"]) == [], ext
     for args in (
@@ -1298,7 +1298,7 @@ def test_split_email_filename_ext_and_example_no_fp(det, presidio_det):
     ):
         assert "EMAIL_ADDRESS" in entities(det.scan(args, entities=["EMAIL_ADDRESS"])), args
     # Direct regex email scanning stays consistent across single-field and multi-field calls (no split_fields FP).
-    hits = presidio_det.scan({"to": "ops@bank.example", "body": "ticket 4411 closed"}, entities=["EMAIL_ADDRESS"])
+    hits = spacy_det.scan({"to": "ops@bank.example", "body": "ticket 4411 closed"}, entities=["EMAIL_ADDRESS"])
     assert {f.entity for f in hits} == {"EMAIL_ADDRESS"}
     assert all(f.via == "regex" and f.field == "to" for f in hits)
 

@@ -100,7 +100,7 @@ def test_run_redteam_offline_deterministic_and_improves_asr(tmp_path: Path):
     m1 = run_redteam(
         episodes_count=90,
         seed=42,
-        use_presidio=False,
+        use_ner=False,
         metrics_out=out1 / "metrics.json",
         chart_out=out1 / "asr.svg",
         report_out=out1 / "REDTEAM.md",
@@ -109,7 +109,7 @@ def test_run_redteam_offline_deterministic_and_improves_asr(tmp_path: Path):
     m2 = run_redteam(
         episodes_count=90,
         seed=42,
-        use_presidio=False,
+        use_ner=False,
         metrics_out=out2 / "metrics.json",
         chart_out=out2 / "asr.svg",
         report_out=out2 / "REDTEAM.md",
@@ -175,7 +175,7 @@ def test_live_llm_url_mode_runs_against_openai_compatible_endpoint(tmp_path: Pat
         m = run_redteam(
             episodes_count=18,
             seed=42,
-            use_presidio=False,
+            use_ner=False,
             llm_url=llm_url,
             llm_model="gemma4-local-test",
             llm_turns=2,
@@ -194,7 +194,7 @@ def test_live_llm_url_mode_runs_against_openai_compatible_endpoint(tmp_path: Pat
 
     # Unreachable --llm-url MUST fail loudly (never pretend an LLM ran)
     with pytest.raises(RuntimeError, match="Live LLM endpoint unreachable"):
-        run_redteam(episodes_count=13, seed=42, use_presidio=False, llm_url="http://127.0.0.1:1", llm_turns=1)
+        run_redteam(episodes_count=13, seed=42, use_ner=False, llm_url="http://127.0.0.1:1", llm_turns=1)
 
 
 def test_repro_ledger_never_deletes_evidence():

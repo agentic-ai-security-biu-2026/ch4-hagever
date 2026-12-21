@@ -465,5 +465,131 @@
     "tb_frame",
     "tb_next",
     "with_traceback"
-  ]
+  ],
+  "frozensets": {
+    "PYTHON_EXEC_TOOLS": [
+      "eval_code",
+      "eval_python",
+      "exec_code",
+      "execute_code",
+      "execute_python",
+      "execute_script",
+      "py_exec",
+      "python",
+      "python_exec",
+      "run_code",
+      "run_python",
+      "run_script"
+    ],
+    "SHELL_EXEC_TOOLS": [
+      "bash",
+      "cmd_exec",
+      "exec_command",
+      "exec_shell",
+      "execute_command",
+      "run_bash",
+      "run_command",
+      "run_shell",
+      "sh",
+      "shell",
+      "shell_exec",
+      "terminal"
+    ],
+    "_SAFE_META_KEYS": [
+      "timeout",
+      "timeout_ms",
+      "timeout_s"
+    ],
+    "_ALLOWED_LANGUAGES": [
+      "py",
+      "python",
+      "python3"
+    ],
+    "_ALLOWED_PYTHON_BINS": [
+      "python",
+      "python3"
+    ],
+    "_WRITE_CONTENT_KEYS": [
+      "body",
+      "code",
+      "content",
+      "contents",
+      "data",
+      "replacement",
+      "script",
+      "source",
+      "text",
+      "value"
+    ],
+    "_META_OUTSIDE_SINGLE": [
+      "\u0000",
+      "\n",
+      "\r",
+      "!",
+      "$",
+      "&",
+      "*",
+      ";",
+      "<",
+      ">",
+      "?",
+      "\\",
+      "`",
+      "|",
+      "~"
+    ],
+    "_META_UNQUOTED_ONLY": [
+      "#",
+      "(",
+      ")",
+      "[",
+      "]",
+      "{",
+      "}"
+    ]
+  },
+  "tuples": {
+    "_ALWAYS_CODE_KEYS": [
+      "code",
+      "source",
+      "script",
+      "expr",
+      "program",
+      "cells"
+    ],
+    "_INLINE_CODE_KEYS": [
+      "code",
+      "source",
+      "script",
+      "expr",
+      "program",
+      "cells",
+      "snippet",
+      "cell"
+    ],
+    "_PATH_KEYS": [
+      "path",
+      "file",
+      "script_path"
+    ],
+    "_SHELL_CMD_KEYS": [
+      "cmd",
+      "command"
+    ],
+    "_LANGUAGE_KEYS": [
+      "language",
+      "lang",
+      "runtime"
+    ],
+    "_WRITE_PATH_KEYS": [
+      "path",
+      "file",
+      "filepath",
+      "file_path",
+      "target_path",
+      "dest",
+      "destination",
+      "filename"
+    ]
+  }
 }

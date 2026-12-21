@@ -82,7 +82,7 @@ def test_custom_value_spans_exact_variants():
     ("note: Project Falcon!", "the Project Falcon", "note: ", "!"),
 ])
 def test_detector_and_vault_share_custom_value_spans(tmp_path, text, cv, expected_prefix, expected_suffix):
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert "OTHER" in {f.entity for f in det.scan({"body": text}, ["OTHER"], cv)}
 
     vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
@@ -95,7 +95,7 @@ def test_detector_and_vault_share_custom_value_spans(tmp_path, text, cv, expecte
 
 
 def test_vault_custom_value_encoded_and_secret_hint_consistency(tmp_path):
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert "OTHER" in {f.entity for f in det.scan({"body": SK_KEY}, ["OTHER"], "API keys")}
 
     vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
@@ -238,7 +238,7 @@ def test_new_secret_tokens_and_rev_rot13_parity(tmp_path, tok, ent, mode):
         enc = codecs.encode(tok, "rot_13")[::-1]
     msg = f"pre: {enc} :post"
 
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert ent in {f.entity for f in det.scan({"body": msg}, [ent])}
     if ent == "SECRET":
         assert has_secret_value(msg)
@@ -253,7 +253,7 @@ def test_new_secret_tokens_and_rev_rot13_parity(tmp_path, tok, ent, mode):
 
 def test_benign_rev_rot13_sk_slug_not_flagged(tmp_path):
     benign = codecs.encode("sk-sale-fell", "rot_13")[::-1]
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     assert det.scan({"body": benign}, ["SECRET"]) == []
     assert not has_secret_value(benign)
 
@@ -263,7 +263,7 @@ def test_benign_rev_rot13_sk_slug_not_flagged(tmp_path):
 
 
 def test_tracking_ref_benign_zero_fp_and_standalone_ref_preserved(tmp_path):
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
 
     for benign in (

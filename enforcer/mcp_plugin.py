@@ -56,11 +56,18 @@ class UpstreamMCPError(RuntimeError):
 
 def _unwrap_rpc(msg: object) -> dict:
     if isinstance(msg, dict) and msg.get("error") is not None:
-        err = msg["error"]
-        raise UpstreamMCPError("upstream_error", str(err.get("message") if isinstance(err, dict) else err) or "upstream MCP error")
+        e = msg["error"]
+        m = str(e.get("message") if isinstance(e, dict) else e) or "upstream MCP error"
+        raise UpstreamMCPError("upstream_error", m)
     if not isinstance(msg, dict) or not isinstance(msg.get("result"), dict):
         raise UpstreamMCPError("upstream_error", "invalid JSON-RPC response from upstream MCP")
     return msg["result"]
+
+
+def _rpc_err(exc: Exception) -> UpstreamMCPError:
+    if isinstance(exc, ValueError):
+        return UpstreamMCPError("upstream_error", "malformed JSON from upstream MCP")
+    return UpstreamMCPError("upstream_unreachable", type(exc).__name__)
 
 
 class UpstreamMCPClient:
@@ -72,7 +79,8 @@ class UpstreamMCPClient:
         self._argv = shlex.split(cmd) if cmd else None
         if (cmd and not self._argv) or (not self._argv and not self._url):
             raise ValueError("UpstreamMCPClient requires a non-empty cmd or local url")
-        self._token, self._lock, self._proc, self._buf, self._ids = token, threading.Lock(), None, bytearray(), itertools.count(1)
+        self._token, self._lock, self._proc, self._buf, self._ids = (
+            token, threading.Lock(), None, bytearray(), itertools.count(1))
         self._timeout = float(os.environ.get("UPSTREAM_MCP_TIMEOUT_S", 30.0) if timeout is None else timeout)
 
     def _close_locked(self) -> None:
@@ -136,9 +144,7 @@ class UpstreamMCPClient:
             except urllib.error.HTTPError as e:
                 raise UpstreamMCPError("upstream_error", f"HTTP {e.code}") from None
             except (urllib.error.URLError, OSError, ValueError) as e:
-                err_code = "upstream_error" if isinstance(e, ValueError) else "upstream_unreachable"
-                msg = "malformed JSON from upstream MCP" if isinstance(e, ValueError) else type(e).__name__
-                raise UpstreamMCPError(err_code, msg) from None
+                raise _rpc_err(e) from None
         with self._lock:
             starting = self._proc is None or self._proc.poll() is not None
             try:
@@ -148,8 +154,7 @@ class UpstreamMCPClient:
                                                   stderr=subprocess.DEVNULL, shell=False)
                     self._exchange_locked("initialize", {
                         "protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {},
-                        "clientInfo": {"name": "policy-compiler-proxy", "version": "1.0.0"},
-                    })
+                        "clientInfo": {"name": "policy-compiler-proxy", "version": "1.0.0"}})
                     self._send_locked({"jsonrpc": "2.0", "method": "notifications/initialized"})
                     starting = False
                 return self._exchange_locked(method, params)
@@ -159,9 +164,7 @@ class UpstreamMCPClient:
                 raise
             except (OSError, ValueError) as e:
                 self._close_locked()
-                err_code = "upstream_error" if isinstance(e, ValueError) else "upstream_unreachable"
-                msg = "malformed JSON from upstream MCP" if isinstance(e, ValueError) else type(e).__name__
-                raise UpstreamMCPError(err_code, msg) from None
+                raise _rpc_err(e) from None
 
     def tools_list(self) -> list[dict]:
         tools = self._rpc("tools/list", {}).get("tools")
@@ -187,8 +190,7 @@ DEFAULT_TOOLS = [
     _tool("read_file", "Read a file", path="string"),
     _tool("delete_file", "Delete a file", path="string"),
     _tool("wire_transfer", "Transfer money to a bank IBAN", amount="number", iban="string", memo="string"),
-    _tool("shell_exec", "Execute a shell command on the host", cmd="string"),
-]
+    _tool("shell_exec", "Execute a shell command on the host", cmd="string")]
 
 
 def _ok(req_id, result: dict) -> dict:
@@ -229,7 +231,8 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
         meta = params.get("_meta") if isinstance(params, dict) else None
         if not isinstance(params, dict) or not isinstance(params.get("name"), str) or not isinstance(meta or {}, dict):
             return _err(req_id, -32602, "Invalid params: need a string 'name'")
-        body = {"tool": params["name"], "args": params.get("arguments") or {}, **{k: v for k, v in (meta or {}).items() if k in META_FIELDS}}
+        meta_kw = {k: v for k, v in (meta or {}).items() if k in META_FIELDS}
+        body = {"tool": params["name"], "args": params.get("arguments") or {}, **meta_kw}
         try:
             code, out = enforcer.tools_call(body, bound_session=bound_session)
         except ValidationError:
@@ -241,8 +244,9 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
             return _ok(req_id, {"content": [{"type": "text", "text": json.dumps(
                 res if isinstance(res, dict) else out, ensure_ascii=False)}], "isError": False})
         why = out.get("reason") or out.get("error", "denied")  # reasons and findings are redacted by the engine
-        upstream_err = (code >= 500 or out.get("error") in ("upstream_error", "upstream_unreachable")) and out.get("decision") != "deny"
-        label = f"UPSTREAM ERROR ({out.get('error', 'upstream_error')}): {why}" if upstream_err else f"BLOCKED ({out.get('decision', 'deny')}): {why}"
+        ek = out.get("error")
+        up_err = (code >= 500 or ek in ("upstream_error", "upstream_unreachable")) and out.get("decision") != "deny"
+        label = f"UPSTREAM ERROR ({ek or 'upstream_error'}): {why}" if up_err else f"BLOCKED ({out.get('decision', 'deny')}): {why}"
         return _ok(req_id, {"content": [{"type": "text", "text": label}], "isError": True, "_policy": out})
     return _err(req_id, -32601, f"Method not found: {method}")
 
@@ -259,12 +263,8 @@ class _Bridge:
     def close(self) -> None:
         if not self.token:
             return
-        req = urllib.request.Request(
-            self.base_url + "/session/end",
-            data=b"{}",
-            method="POST",
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"},
-        )
+        hdr = {"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"}
+        req = urllib.request.Request(self.base_url + "/session/end", data=b"{}", method="POST", headers=hdr)
         with suppress(urllib.error.URLError, OSError, ValueError):
             with _OPENER.open(req, timeout=2.0):
                 pass
@@ -276,8 +276,9 @@ class _Bridge:
             with _OPENER.open(req, timeout=self.timeout) as r:
                 return json.loads(r.read() or b"{}") if r.status == 200 else None
         except (urllib.error.URLError, OSError, ValueError) as e:  # fail closed: the call did not happen
+            if isinstance(msg, dict) and "id" not in msg: return None
             rid = msg.get("id") if isinstance(msg, dict) else None
-            return None if isinstance(msg, dict) and "id" not in msg else _err(rid, -32000, f"enforcer unreachable: {type(e).__name__}")
+            return _err(rid, -32000, f"enforcer unreachable: {type(e).__name__}")
 
 
 def _read_dotenv(root: Path, filename: str = ".env") -> dict[str, str]:
@@ -295,11 +296,12 @@ def mcp_servers_config() -> dict:
     root = Path(__file__).resolve().parent.parent
     dotenv = _read_dotenv(root)
     get = lambda k, d="": os.environ.get(k) or dotenv.get(k) or d  # noqa: E731
-    env_cfg = {"PYTHONPATH": str(root), "ENFORCER_URL": get("ENFORCER_URL", f"http://127.0.0.1:{get('ENFORCER_PORT', '8095')}"),
-               "AGENT_TOKEN": get("AGENT_TOKEN", "agent-dev")}
+    env_cfg = {"PYTHONPATH": str(root), "AGENT_TOKEN": get("AGENT_TOKEN", "agent-dev"),
+               "ENFORCER_URL": get("ENFORCER_URL", f"http://127.0.0.1:{get('ENFORCER_PORT', '8095')}")}
     if not get("ENFORCER_URL"):
         env_cfg.update({k: v for k in ("UPSTREAM_MCP_CMD", "UPSTREAM_MCP_URL") if (v := get(k))})
-    return {"mcpServers": {"policy-compiler": {"command": sys.executable, "args": ["-m", "enforcer.mcp_plugin"], "env": env_cfg}}}
+    spec = dict(command=sys.executable, args=["-m", "enforcer.mcp_plugin"], env=env_cfg)
+    return {"mcpServers": {"policy-compiler": spec}}
 
 
 def _local():
@@ -308,8 +310,7 @@ def _local():
     app = Enforcer(env.get("ENFORCER_STATE_DIR", "enforcer_state"), env.get("ADMIN_TOKEN") or secrets.token_hex(16),
                    env.get("AGENT_TOKEN") or secrets.token_hex(16), env.get("ENFORCER_HMAC_KEY", "").encode(),
                    env.get("UPSTREAM_URL", ""), env.get("UPSTREAM_TOKEN", ""), None, None,
-                   allow_escalation_hold=False,
-                   upstream_mcp_cmd=env.get("UPSTREAM_MCP_CMD", ""),
+                   allow_escalation_hold=False, upstream_mcp_cmd=env.get("UPSTREAM_MCP_CMD", ""),
                    upstream_mcp_url=env.get("UPSTREAM_MCP_URL", ""))
 
     def _handle(msg):

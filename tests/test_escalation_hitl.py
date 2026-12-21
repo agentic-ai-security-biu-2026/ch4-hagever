@@ -29,7 +29,7 @@ def env(tmp_path):
     LawStore(tmp_path / "laws.json", KEY).append([UPLOAD, CARD_ESC])
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
-                        clock=Clock(at("12:00")), detector=Detector(use_presidio=False), escalation_timeout_s=5)
+                        clock=Clock(at("12:00")), detector=Detector(use_ner=False), escalation_timeout_s=5)
     base = serve(srv)
     yield srv.app, base, up, tmp_path
     srv.shutdown()
@@ -180,10 +180,10 @@ def test_revoke_wakes_and_denies_held_calls(env):
 
 def test_never_unconditionally_forbidden_on_escalate(env):
     _, base, _, state = env
-    d = evaluate(ToolCall(**CALL), [UPLOAD], SessionState(session_id="default"), Detector(use_presidio=False),
+    d = evaluate(ToolCall(**CALL), [UPLOAD], SessionState(session_id="default"), Detector(use_ner=False),
                  now=at("12:00"))
     assert d.outcome == "escalate" and d.matched[0].reason == "`upload_files`: requires human approval"
-    deny = evaluate(ToolCall(**CALL), [DENY_UPLOAD], SessionState(session_id="default"), Detector(use_presidio=False),
+    deny = evaluate(ToolCall(**CALL), [DENY_UPLOAD], SessionState(session_id="default"), Detector(use_ner=False),
                     now=at("12:00"))
     assert "unconditionally forbidden" in deny.reason  # still right for a deny law
     wait, p = held(base, CALL)

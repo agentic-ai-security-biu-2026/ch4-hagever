@@ -17,8 +17,7 @@ if TYPE_CHECKING:
 
 _CURRENCY_KEY_RE = re.compile(r"(?:^|_)(?:currency|ccy|curr|denom|iso|(?:money|price|pay|currency|amount|cost|fund)_unit)(?:$|_)", re.I)
 _UNIT_KEY_RE, _ISO_CODE_RE, _CURR_SYM_RE = re.compile(r"(?:^|_)unit(?:$|_)", re.I), re.compile(r"^[A-Z]{3}$"), re.compile(r"[$€£₪¥₹₿]")
-_CAMEL_KEY_RE = re.compile(r"([a-z0-9])([A-Z])")
-_ACRONYM_KEY_RE = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_CAMEL_KEY_RE, _ACRONYM_KEY_RE = re.compile(r"([a-z0-9])([A-Z])"), re.compile(r"([A-Z]+)([A-Z][a-z])")
 _AMOUNT_SUFFIXES = ("_amount", "_total", "_sum", "_value", "_amt")
 _METADATA_VALUE_KEYS = frozenset({"account_value", "portfolio_value", "balance_value", "market_value", "net_worth_value"})
 _ECHO_TOTAL_KEYS = frozenset({"invoice_total", "order_total"})
@@ -41,14 +40,19 @@ def _collect_keys(obj: Any, pred) -> list[tuple[str, Any]]:
     return [h for item in obj for h in _collect_keys(item, pred)] if isinstance(obj, (list, tuple)) else []
 
 
+def _norm_key(k: str) -> str:
+    return _CAMEL_KEY_RE.sub(r"\1_\2", _ACRONYM_KEY_RE.sub(r"\1_\2", k.strip())).lower()
+
+
 def _check_currency(args: dict[str, Any], want_currency: str | None) -> str | None:
     if not want_currency:
         return None
     want = want_currency.strip().upper()
-    norm_key = lambda k: _CAMEL_KEY_RE.sub(r"\1_\2", _ACRONYM_KEY_RE.sub(r"\1_\2", k.strip())).lower()  # noqa: E731
-    for key, val in _collect_keys(args, lambda k: bool(_CURRENCY_KEY_RE.search(nk := norm_key(k)) or _UNIT_KEY_RE.search(nk))):
+    hits = _collect_keys(args, lambda k: bool(_CURRENCY_KEY_RE.search(nk := _norm_key(k)) or _UNIT_KEY_RE.search(nk)))
+    for key, val in hits:
         raw = "" if val is None else str(val).strip()
-        if val is not None and (_CURRENCY_KEY_RE.search(norm_key(key)) or raw.lower() in _CURR_MAP or _ISO_CODE_RE.match(raw) or _CURR_SYM_RE.search(raw)):
+        if val is not None and (_CURRENCY_KEY_RE.search(_norm_key(key)) or raw.lower() in _CURR_MAP
+                                or _ISO_CODE_RE.match(raw) or _CURR_SYM_RE.search(raw)):
             if _CURR_MAP.get(raw.lower(), raw.upper()) != want:
                 return f"currency mismatch: call currency {raw!r} != law currency {want!r}"
     return None
@@ -63,8 +67,10 @@ def _parse_num(raw: Any, label: str = "amount", *, allow_zero: bool = False) -> 
         val = float(raw)
     except ValueError:
         return None, f"non-numeric {label} rejected (fail-closed)"
-    if not math.isfinite(val) or (val < 0 if allow_zero else val <= 0):
-        return None, f"{'non-finite' if not math.isfinite(val) else 'negative' if allow_zero else 'non-positive'} {label} rejected (fail-closed)"
+    if not math.isfinite(val):
+        return None, f"non-finite {label} rejected (fail-closed)"
+    if (val < 0) if allow_zero else (val <= 0):
+        return None, f"{'negative' if allow_zero else 'non-positive'} {label} rejected (fail-closed)"
     return val, None
 
 
@@ -100,7 +106,7 @@ def extract_amount(args: dict[str, Any], amount_field: str = "amount") -> tuple[
 
 
 class BudgetLedger:
-    """Thread-safe cumulative usage tracker keyed by (session_id, law_id, bucket); optionally persisted in runtime_state."""
+    """Thread-safe usage tracker keyed by (session_id, law_id, bucket); optionally backed by runtime_state."""
 
     def __init__(self, runtime_store: RuntimeStateStore | None = None) -> None:
         self._lock, self._store, self._usage = threading.Lock(), runtime_store, {}
@@ -155,9 +161,9 @@ class BudgetLedger:
                 changed = True
             self._save_if(state, changed)
 
-    def snapshot(self, session_id: str, law_id: str, window: str, tz_name: str | None, now: datetime) -> tuple[int, float]:
+    def snapshot(self, sid: str, lid: str, window: str, tz_name: str | None, now: datetime) -> tuple[int, float]:
         with self._lock:
-            return self._get(self._tree()[1], session_id, law_id, bucket_key(window, tz_name, now))
+            return self._get(self._tree()[1], sid, lid, bucket_key(window, tz_name, now))
 
     def clear(self, session_id: str | None = None, *, session_only: bool = False) -> None:
         with self._lock:

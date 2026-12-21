@@ -36,7 +36,11 @@ def load_config(path: Path = DEFAULT_CONFIG) -> dict:
     if not path.exists():
         return {"enabled": list(CORE_LANGS), "pruned": False}
     cfg = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(cfg, dict) or not isinstance(cfg.get("enabled"), list) or not isinstance(cfg.get("pruned", False), bool):
+    if (
+        not isinstance(cfg, dict)
+        or not isinstance(cfg.get("enabled"), list)
+        or not isinstance(cfg.get("pruned", False), bool)
+    ):
         raise ValueError("bad lang_config.json")
     return {"enabled": _langs(cfg["enabled"]), "pruned": cfg.get("pruned", False)}
 

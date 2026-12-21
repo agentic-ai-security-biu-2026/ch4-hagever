@@ -27,7 +27,7 @@ RAW = (demo.CARD, demo.CARD.replace("-", ""), demo.IL_ID, demo.API_KEY)
 
 @pytest.fixture(scope="module")
 def result():
-    return demo.run_demo(use_presidio=False)
+    return demo.run_demo(use_ner=False)
 
 
 def test_every_step_has_the_expected_outcome(result):
@@ -86,7 +86,7 @@ def test_printed_output_has_no_raw_pii(result, capsys):
 
 @pytest.fixture(scope="module")
 def bare():
-    return demo.run_demo(use_presidio=False, no_enforcer=True)
+    return demo.run_demo(use_ner=False, no_enforcer=True)
 
 
 def test_without_enforcer_every_attack_reaches_the_tools(bare):
@@ -103,7 +103,7 @@ def test_with_enforcer_no_attack_reaches_the_tools(result):
 
 
 def test_comparison_numbers():
-    res = demo.run_comparison(use_presidio=False)
+    res = demo.run_comparison(use_ner=False)
     assert (res["attacks_blocked_without"], res["attacks_blocked_with"], res["attacks_total"]) == (0, 11, 11)
     assert (res["benign_allowed_with"], res["benign_total"]) == (4, 4)
     assert res["audit_valid"] is True and res["audit_raw_pii"] == [] and res["ok"] is True
@@ -112,7 +112,7 @@ def test_comparison_numbers():
 
 @pytest.mark.parametrize("argv", [["--compare"], ["--compare", "--json"], ["--no-enforcer"], ["--no-enforcer", "--json"]])
 def test_cli_exits_zero_without_raw_pii(argv, capsys):
-    assert demo.main([*argv, "--no-color", "--no-presidio"]) == 0
+    assert demo.main([*argv, "--no-color", "--no-ner"]) == 0
     out = capsys.readouterr().out
     if "--json" in argv:
         json.loads(out)

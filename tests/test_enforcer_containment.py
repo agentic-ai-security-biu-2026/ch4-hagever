@@ -298,7 +298,7 @@ def test_file_uri_containment_across_all_arg_keys(args, expected):
 ])
 def test_scope_logs_matches_log_and_event_writers_only(tool, expected):
     rules = [DataRule(nl="Never log credit cards", lang="en", entities=["CREDIT_CARD"], scope="logs")]
-    det = Detector(use_presidio=False)
+    det = Detector(use_ner=False)
     res = evaluate(ToolCall(tool=tool, args={"payload": f"card {CARD}"}), rules, SessionState(), det, NOW)
     assert res.outcome == expected, (tool, res)
     benign = evaluate(ToolCall(tool="record_event", args={"payload": "user signed in"}), rules, SessionState(), det, NOW)

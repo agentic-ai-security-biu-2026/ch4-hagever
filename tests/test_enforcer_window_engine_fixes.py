@@ -21,7 +21,7 @@ from parser.schema import ActionRule, Budget, DataRule
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=ZoneInfo("Asia/Jerusalem"))
 PAN = "4532-0151-1283-0366"
-DET = Detector(use_presidio=False)
+DET = Detector(use_ner=False)
 
 
 def _send_seq(args_list: list[dict], rules: list[DataRule]) -> list[str]:

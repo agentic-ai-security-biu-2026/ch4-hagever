@@ -15,7 +15,7 @@ from enforcer.sandbox import PRESETS, SandboxClient
 
 @pytest.fixture
 def sandbox():
-    c = SandboxClient(use_presidio=False)
+    c = SandboxClient(use_ner=False)
     yield c
     c.close()
 

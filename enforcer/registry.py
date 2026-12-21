@@ -16,10 +16,8 @@ from parser.normalize import tool_name
 from parser.schema import RiskCategory
 
 _DOMAIN = b"registry:v1:"
-FORBIDDEN_DETOKENIZE_CATS = frozenset({
-    "code_execution", "outbound", "network", "destructive",
-    "persistence", "agent_delegation", "bulk_export",
-})
+FORBIDDEN_DETOKENIZE_CATS = frozenset({"code_execution", "outbound", "network", "destructive",
+                                       "persistence", "agent_delegation", "bulk_export"})
 
 
 class _Model(BaseModel):
@@ -89,9 +87,9 @@ def compute_schema_hash(tool_desc: dict[str, Any]) -> str:
 class DroppedSuggestedCategoriesError(Exception):
     """Raised when an approval omits suggested risk categories guarded by an enacted law without acknowledgement."""
 
-    def __init__(self, tool: str, suggested_categories: list[str], dropped_categories: list[str]):
-        self.tool, self.suggested_categories, self.dropped_categories = tool, list(suggested_categories), list(dropped_categories)
-        super().__init__(f"tool '{tool}' approval omits suggested categories {self.dropped_categories} without acknowledgement")
+    def __init__(self, tool: str, suggested: list[str], dropped: list[str]):
+        self.tool, self.suggested_categories, self.dropped_categories = tool, list(suggested), list(dropped)
+        super().__init__(f"tool '{tool}' approval omits suggested categories {dropped} without acknowledgement")
 
 
 class ToolRegistry:
@@ -146,12 +144,11 @@ class ToolRegistry:
                 dc_changed = prev is not None and raw_dc is not None and dc != prev.data_classes
                 if prev is None or prev.schema_hash != s_hash or dc_changed:
                     existing[name] = ToolRecord(
-                        name=name, description=str(raw_t.get("description") or ""), input_schema=schema, annotations=ann,
-                        schema_hash=s_hash, status="quarantined", categories=list(RISK_CATEGORIES),
+                        name=name, description=str(raw_t.get("description") or ""), input_schema=schema,
+                        annotations=ann, schema_hash=s_hash, status="quarantined", categories=list(RISK_CATEGORIES),
                         suggested_categories=suggest_tool_categories(raw_t),
                         data_classes=dc if (prev is None or raw_dc is not None) else list(prev.data_classes),
-                        fs_write=bool(suggest_fs_write(raw_t)), updated_at=now_iso,
-                    )
+                        fs_write=bool(suggest_fs_write(raw_t)), updated_at=now_iso)
                     (quarantined if prev is None else re_quarantined).append(name)
                 else:
                     unchanged.append(name)
@@ -159,12 +156,10 @@ class ToolRegistry:
             return {"quarantined": quarantined, "re_quarantined": re_quarantined, "unchanged": unchanged,
                     "tools": {k: v.model_dump(mode="json") for k, v in sorted(existing.items())}}
 
-    def approve(
-        self, name: str, categories: list[str], now_iso: str, *,
-        data_classes: list[str] | None = None, fs_write: bool | None = None,
-        unscrubbable_secret: bool | None = None, detokenize_sinks: dict[str, list[str]] | None = None,
-        protected_categories: set[str] | None = None, acknowledge_dropped_categories: bool = False,
-    ) -> ToolRecord:
+    def approve(self, name: str, categories: list[str], now_iso: str, *,
+                data_classes: list[str] | None = None, fs_write: bool | None = None,
+                unscrubbable_secret: bool | None = None, detokenize_sinks: dict[str, list[str]] | None = None,
+            protected_categories: set[str] | None = None, acknowledge_dropped_categories: bool = False) -> ToolRecord:
         """Admin approval with hard detokenize_sinks invariant and enacted-category drop guard."""
         cats = canonicalize_categories(categories)
         dc = canonicalize_data_classes(data_classes) if data_classes is not None else None
@@ -181,7 +176,8 @@ class ToolRegistry:
             if eff_sinks and ((set(cats) & FORBIDDEN_DETOKENIZE_CATS) or eff_fs_write):
                 raise ValueError("detokenize_sinks forbidden on dangerous or fs_write tool")
             dropped = [c for c in rec.suggested_categories if c not in cats]
-            if protected_categories and any(c in protected_categories for c in dropped) and not acknowledge_dropped_categories:
+            needs_ack = protected_categories and any(c in protected_categories for c in dropped)
+            if needs_ack and not acknowledge_dropped_categories:
                 raise DroppedSuggestedCategoriesError(name, list(rec.suggested_categories), dropped)
             upd: dict[str, Any] = {"status": "approved", "categories": cats, "updated_at": now_iso,
                                    "fs_write": eff_fs_write, "detokenize_sinks": eff_sinks}
@@ -202,8 +198,8 @@ class ToolRegistry:
         return rec if (rec := self.load().get(name)) is not None and rec.status == "approved" else None
 
     def is_approved(self, name: str) -> bool: return self._approved(name) is not None
-    def categories_for(self, name: str) -> set[str]: return set(r.categories) if (r := self._approved(name)) is not None else set(RISK_CATEGORIES)
-    def fs_write_for(self, name: str) -> bool: return bool(r.fs_write) if (r := self._approved(name)) is not None else True
+    def fs_write_for(self, name: str) -> bool: return bool(r.fs_write) if (r := self._approved(name)) else True
+    def categories_for(self, name: str) -> set[str]: return set(r.categories) if (r := self._approved(name)) else set(RISK_CATEGORIES)
 
     def data_classes_for(self, name: str) -> set[str]:
         tools = self.load()

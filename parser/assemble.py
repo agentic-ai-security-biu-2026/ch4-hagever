@@ -8,65 +8,43 @@ import posixpath
 import re
 
 from parser import normalize as N
-from parser.categories import RISK_CATEGORY_SET, extract_explicit_categories, extract_explicit_category_spans, predict_categories
+from parser.categories import (
+    RISK_CATEGORY_SET, extract_explicit_categories, extract_explicit_category_spans, predict_categories,
+)
 from parser.labels import APPLIES, HEADS
-from parser.lang_router import _LEX
+from parser.lang_router import _LEX, compile_rx
 from parser.readback import readback
 from parser.schema import MAX_TEXT, ActionRule, Budget, DataRule, ParseResult, Reject, _norm_host_entry
 
 I, THRESHOLD, QUOTES = re.I, 0.7, "\"'`“”"
+_AP: dict[str, str] = _LEX["ASM_PATTERNS"]
+_MSG: dict[str, str] = _LEX["ASM_MSGS"]
 LITERAL_ENTITY_SET = frozenset(e for e in HEADS["entity"] if e != "OTHER")
-_TOOL_INVOKE_PREFIX = re.compile(r"\b(?:call(?:ing)?|run(?:ning)?|execut(?:e|ing)|invok(?:e|ing))\s+(?:the\s+)?`?$", I)
 QUESTION: dict[str, str] = dict(_LEX["ASM_QUESTIONS"])
 LOGS = re.compile("|".join(_LEX["LOGS_ALTS"]), I)
-_GENERIC_CATCHALL = re.compile(r"\b(?:any\s+tools?|all\s+tools?|anything|every\s+tool)\b", I)
 
 # Shared path/host patterns (reused by rule_based.py to avoid regex drift)
-PORT_OPT = r"(?::(\*|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*))?"
-POSIX_PATH_RE = re.compile(r"(?<![A-Za-z0-9_:/.-])`?(/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?)`?")
-URL_HOST_RE = re.compile(r"https?://([^\s/,;'\"`<>)]+)", I)
-DOMAIN_RE = re.compile(
-    rf"(?<![A-Za-z0-9@._/*-])((?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:[a-z0-9-]+\.)*"
-    rf"(?:com|org|net|io|gov|edu|local|internal|example|dev|app|ai|co|bank|corp|cloud|il|uk|de|fr|es|ru))"
-    rf"{PORT_OPT}(?![A-Za-z0-9_])", I)
-IPV4_RE = re.compile(rf"(?<![\d.])(\d{{1,3}}(?:\.\d{{1,3}}){{3}}){PORT_OPT}(?!\d|\.\d)")
+PORT_OPT = _AP["PORT_OPT"]
+POSIX_PATH_RE = re.compile(_AP["POSIX_PATH"])
+URL_HOST_RE = re.compile(_AP["URL_HOST"], I)
+DOMAIN_RE = re.compile(_AP["DOMAIN"], I)
+IPV4_RE = re.compile(_AP["IPV4"])
 
-# Semantic Conservation Gate patterns
-_BT_SPAN = re.compile(r"`([^`]+)`")
-_QUOTED_CMD = re.compile(r"\b(?:run(?:ning)?|call(?:ing)?|execut(?:e|ing)|invok(?:e|ing))\s+[\"']([^\"']+)[\"']", I)
-_SHELL_META = re.compile(r"[;&|`$\n\r]|\$\(")
+# Semantic Conservation Gate patterns (exported/tested symbols explicit; internal compiled in _RX)
+_QUOTED_CMD = re.compile(_AP["QUOTED_CMD"], I)
 _EXC_TRIGGER = re.compile("|".join(_LEX["EXC_TRIGGER_ALTS"]), I)
 _EXC_ONLY = re.compile("|".join(_LEX["EXC_ONLY_ALTS"]), I)
-_CALENDAR_RE = re.compile("|".join(_LEX["CALENDAR_ALTS"]), I)
-_QUORUM_RE = re.compile("|".join(_LEX["QUORUM_ALTS"]), I)
-_THRESH_OP = "|".join(_LEX["THRESH_OP_ALTS"])
-_THRESH_CSUF = "|".join(_LEX["THRESH_CURR_SUF_ALTS"])
-_THRESH_RE = re.compile(
-    rf"(?:(?<=\W)|^)(?P<op>{_THRESH_OP})(?:\s+|(?<=-))"
-    rf"(?:(?P<cpre>[₪$€£])\s*)?(?P<val>\d[\d,]*(?:\.\d+)?)(?P<mag>[km]\b)?(?:\s*(?P<csuf>{_THRESH_CSUF}))?", I)
-_URL_STRIP = re.compile(r"https?://\S+", I)
-_OUTSIDE_HOST_RE = re.compile(
-    rf"\boutside(?:\s+of)?\s+@?([a-z0-9._%+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)+"
-    rf"|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)+{PORT_OPT})(?![A-Za-z0-9_])", I)
-_AP: dict[str, str] = _LEX["ASM_PATTERNS"]
-_AMT_NOUN_RE = re.compile(r"(?:\b|_)(?:amount|sum|total|value|transfer|payment|transaction)s?\b|סכום|העברה", I)
-_NON_MONEY_UNIT_RE = re.compile(_AP["NON_MONEY_UNIT"], I)
-_CONJ_SEP_RE = re.compile(_AP["CONJ_SEP"], I)
-_SECRET_ID_RE = re.compile(_AP["SECRET_ID"])
-_SHARE_VERB_RE = re.compile("|".join(_LEX["SHARE_VERB_ALTS"]), I)
-_TOOL_VERB_RE = re.compile("|".join(_LEX["TOOL_VERB_ALTS"]), I)
+_THRESH_RE = re.compile(_AP["THRESH_FULL"], I)
+_OUTSIDE_HOST_RE = re.compile(_AP["OUTSIDE_HOST"], I)
+_REVIEW_CTX = re.compile(_AP["REVIEW_CTX"], I)
+_CODE_EXEC_BEFORE_RUN = re.compile(_AP["CODE_EXEC_BEFORE_RUN"], I)
 REQ_PATTERNS: dict[str, str] = {k: "|".join(v) for k, v in _LEX["REQ_PATTERNS"].items()}
 _REQ_CUES = tuple((k, re.compile(p, I)) for k, p in REQ_PATTERNS.items())
-_STEPUP_TTL_CUE_RE = re.compile(_AP["STEPUP_TTL_CUE"], I)
-_DISJUNCTIVE_REQ_RE = re.compile(_AP["DISJUNCTIVE_REQ"], I)
-_CONJUNCTIVE_REQ_RE = re.compile(_AP["CONJUNCTIVE_REQ"], I)
-_W_TIME = re.compile(_AP["W_TIME"], I)
-_COORD_STOP = "(?:" + "|".join(_LEX["COORD_STOP_ALTS"]) + ")"
-_CONSERVED_PII = frozenset({"CREDIT_CARD", "IL_ID", "IBAN_CODE", "EMAIL_ADDRESS", "PHONE_NUMBER", "HOME_ADDRESS", "PII"})
-_SCOPED_REQUIRES = frozenset({"review_before_enable", "code_scan", "session_revoke"})
-_REVIEW_CTX = re.compile(_AP["REVIEW_CTX"], I)
-_CODE_EXEC_BEFORE_RUN = re.compile(r"\b(?:code|scripts?|snippets?)\b[^.,;!?]{0,50}\b(?:before|prior\s+to)\s+(?:execut\w*|run\w*)", I)
-_COORD_LIST_SEP = _AP["COORD_LIST_SEP"]
+_RX = compile_rx("ASM_RX")
+_COORD_STOP, _COORD_LIST_SEP = "(?:" + "|".join(_LEX["COORD_STOP_ALTS"]) + ")", _AP["COORD_LIST_SEP"]
+_SETS = _LEX["ASM_SETS"]
+_CONSERVED_PII, _SCOPED_REQUIRES = frozenset(_SETS["CONSERVED_PII"]), frozenset(_SETS["SCOPED_REQUIRES"])
+_BUDGET_EXCL_OPS = tuple(_SETS["BUDGET_EXCL_OPS"])
 
 
 def is_vague_catchall(rules) -> bool:
@@ -82,25 +60,43 @@ def _target_in_span(target: str, span: str) -> bool:
         return t in s
     if t.endswith("@"):
         return bool(re.search(rf"(?<![a-z0-9_.@-]){re.escape(t)}[a-z0-9.-]+", s))
-    return bool(re.search(rf"(?<![a-z0-9_.@-]){re.escape(t)}{r'(?![a-z0-9_.@-])' if '@' in t else r'(?![a-z0-9_.-])'}", s))
+    end_pat = r"(?![a-z0-9_.@-])" if "@" in t else r"(?![a-z0-9_.-])"
+    return bool(re.search(rf"(?<![a-z0-9_.@-]){re.escape(t)}{end_pat}", s))
 
 
 def has_shell_metachar_identifier(text: str) -> bool:
     """True if a backticked identifier or quoted command argument contains shell metacharacters."""
-    return any(_SHELL_META.search(m.group(1)) for pat in (_BT_SPAN, _QUOTED_CMD) for m in pat.finditer(text or ""))
+    pats = (_RX["BT_SPAN"], _QUOTED_CMD)
+    return any(_RX["SHELL_META"].search(m.group(1)) for pat in pats for m in pat.finditer(text or ""))
+
+
+def _oos_reject(text: str, msg: str, reason: str = "out_of_scope", low: bool = True, clars=()) -> ParseResult:
+    rej = Reject(reason=reason, nl=(text.strip() or "<empty>")[:MAX_TEXT])
+    return ParseResult(rejected=rej, low_confidence=low or bool(clars), readback=msg, clarifications=list(clars))
 
 
 def _shell_meta_reject(text: str) -> ParseResult:
-    return ParseResult(rejected=Reject(reason="out_of_scope", nl=(text.strip() or "<empty>")[:MAX_TEXT]), low_confidence=True,
-                       readback="Rejected: identifier contains shell metacharacters; specify a single plain tool name.")
+    return _oos_reject(text, _MSG["shell_meta"])
 
 
-def _neg_dur_reject(text: str, neg: str) -> ParseResult:
-    return ParseResult(
-        rejected=Reject(reason="out_of_scope", nl=(text.strip() or "<empty>")[:MAX_TEXT]),
-        low_confidence=True,
-        readback=f"Rejected: negative duration '{neg}' is invalid; specify a positive duration.",
-    )
+def _guard_reject(nl: str) -> ParseResult | None:
+    if has_shell_metachar_identifier(nl):
+        return _shell_meta_reject(nl)
+    if neg := N.has_negative_duration(nl):
+        return _oos_reject(nl, _MSG["bad_dur"].format(kind="negative", dur=neg))
+    if zero := N.has_zero_duration(nl):
+        return _oos_reject(nl, _MSG["bad_dur"].format(kind="zero", dur=zero))
+    return None
+
+
+def _broaden_target(rules: list, pred) -> bool:
+    changed = False
+    for idx, r in enumerate(rules):
+        if r.scope == "target_agent" and pred(r):
+            new_sc = "all_outbound" if r.type == "data" else "n/a"
+            rules[idx] = r.model_copy(update={"scope": new_sc, "target": None})
+            changed = True
+    return changed
 
 
 def _result(conf: dict, low: bool, questions: list[str], rules=None, rejected=None) -> ParseResult:
@@ -138,14 +134,23 @@ def _is_subword_fragment(text: str, start: int, end: int) -> bool:
         end < len(text) and is_id(text[end]) and is_id(text[end - 1]))
 
 
+def _is_bt_wrap(text: str, start: int, end: int) -> bool:
+    return "`" in text[start:end] or (start > 0 and end < len(text) and text[start - 1] == "`" and text[end] == "`")
+
+
 def _is_code_tool_span(text: str, start: int, end: int) -> bool:
     raw = text[start:end].strip()
-    return ("`" in raw or (start > 0 and end < len(text) and text[start - 1] == "`" and text[end] == "`")
-            or ("_" in raw and raw.lower() not in RISK_CATEGORY_SET))
+    return _is_bt_wrap(text, start, end) or ("_" in raw and raw.lower() not in RISK_CATEGORY_SET)
+
+
+def _other_rules(base: dict, scopes: list[dict], vals, cats: list[str] = ()) -> list[DataRule]:
+    c = list(cats)
+    return [DataRule(**base, **sc, entities=["OTHER"], custom_value=v, categories=c) for v in vals for sc in scopes]
 
 
 def _span_witnessed(span: str, rules: list, covered_hosts: set[str], covered_paths: set[str]) -> bool:
-    if _CALENDAR_RE.search(span) or any(m.group("cpre") or m.group("csuf") for m in _THRESH_RE.finditer(span.translate(N.DIGITS))):
+    has_money = any(m.group("cpre") or m.group("csuf") for m in _THRESH_RE.finditer(span.translate(N.DIGITS)))
+    if _RX["CALENDAR"].search(span) or has_money:
         return False
     reqs = {r.require for r in rules if r.type == "action"}
     witnessed = False
@@ -154,12 +159,12 @@ def _span_witnessed(span: str, rules: list, covered_hosts: set[str], covered_pat
             if req not in reqs:
                 return False
             witnessed = True
-    if _W_TIME.search(span):
+    if _RX["W_TIME"].search(span):
         if not any(r.allowed_hours is not None for r in rules):
             return False
         witnessed = True
     paths = [posixpath.normpath(m.group(1).rstrip(".,;:!?").replace("\\", "/"))
-             for m in POSIX_PATH_RE.finditer(_URL_STRIP.sub(" ", span))]
+             for m in POSIX_PATH_RE.finditer(_RX["URL_STRIP"].sub(" ", span))]
     return all(p in covered_paths for p in paths) if paths else (
         witnessed or bool(covered_hosts and any(h.split(":", 1)[0] in span.lower() for h in covered_hosts)))
 
@@ -184,7 +189,7 @@ def _check_requirements(nl: str, rules: list, has_hours: bool, clars: list[str])
             if r.type == "action" and r.require == "human_approval" and r.verdict == "deny":
                 rules[idx] = r.model_copy(update={"require": "step_up_auth", "within_s": win_s or r.within_s})
         return True
-    if len(cued) >= 2 and _CONJUNCTIVE_REQ_RE.search(masked) and not _DISJUNCTIVE_REQ_RE.search(masked):
+    if len(cued) >= 2 and _RX["CONJUNCTIVE_REQ"].search(masked) and not _RX["DISJUNCTIVE_REQ"].search(masked):
         changed = False
         primary = [r for r in action_rules if r.require == action_rules[0].require]
         seen = {(r.tool, tuple(r.categories), r.scope, r.target, r.require) for r in action_rules}
@@ -197,11 +202,10 @@ def _check_requirements(nl: str, rules: list, has_hours: bool, clars: list[str])
                     rules.append(base_r.model_copy(
                         update={"require": m_req, "within_s": win_s, "allowed_hours": None, "assumed": False}))
                     changed = True
-        clars.append(f"Multiple conjunctive requirements detected ({', '.join(sorted(cued))}); "
-                     "compiled as separate ANDed rules — confirm all apply.")
+        clars.append(_MSG["req_conj"].format(reqs=", ".join(sorted(cued))))
         return changed
     desc = ", ".join(f"{r} ('{cued_hits[r]}')" if r in cued_hits else r for r in missing)
-    clars.append(f"Requirement(s) {desc} detected in policy text are not represented in the compiled rule; split or confirm.")
+    clars.append(_MSG["req_missing"].format(desc=desc))
     return False
 
 
@@ -211,17 +215,15 @@ def _filter_hosts(raw_hosts, questions: list[str]) -> list[str]:
         try:
             valid.append(_norm_host_entry(h))
         except ValueError:
-            questions.append(f"Invalid port or host entry '{h}' (must be 1-65535); confirm the intended endpoint.")
+            questions.append(_MSG["bad_port"].format(hp=h))
     return sorted(set(valid))
 
 
 def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
-    """Verify every exception span, requirement, calendar, quorum, threshold, path, port, PII, backtick, and OTHER branch."""
+    """Verify exception spans, requirements, calendar, quorum, thresholds, paths, ports, PII, and OTHER."""
     nl = (text or "").strip()
-    if has_shell_metachar_identifier(nl) and not (res.rejected and res.rejected.reason == "loosening"):
-        return _shell_meta_reject(nl)
-    if (neg := N.has_negative_duration(nl)) and not (res.rejected and res.rejected.reason == "loosening"):
-        return _neg_dur_reject(nl, neg)
+    if not (res.rejected and res.rejected.reason == "loosening") and (rej := _guard_reject(nl)):
+        return rej
     if not res.rules:
         return res
     from parser.rule_based import _analyze_hosts, _host_conflicts, _is_read_governed, detect_entities
@@ -230,10 +232,11 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     if denied_hosts:
         kept, removed = [], []
         for r in rules:
-            bad = [h for h in r.host_allowlist if any(_host_conflicts(h, d) for d in denied_hosts)] if r.type == "action" else []
+            bad = ([h for h in r.host_allowlist if any(_host_conflicts(h, d) for d in denied_hosts)]
+                   if r.type == "action" else [])
             if bad:
                 removed.extend(bad)
-                clars.extend(f"Conflicting allow/deny directive for host '{h}' (removed from host_allowlist; fail-closed)." for h in bad)
+                clars.extend(_MSG["conflict_host"].format(h=h) for h in bad)
                 rem, rules_changed = [h for h in r.host_allowlist if h not in bad], True
                 if (not rem and r.tool in (None, "external_apis")
                         and not (r.path_prefixes or r.budget or r.categories or r.require != "none")):
@@ -241,9 +244,8 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
                 r = r.model_copy(update={"host_allowlist": rem})
             kept.append(r)
         if removed and not kept:
-            msg = f"Rejected: conflicting allow/deny directives removed ({', '.join(dict.fromkeys(removed))})."
-            return ParseResult(rejected=Reject(reason="out_of_scope", nl=nl[:MAX_TEXT]), low_confidence=True,
-                               readback=msg, clarifications=list(dict.fromkeys(clars)))
+            hosts = ", ".join(dict.fromkeys(removed))
+            return _oos_reject(nl, _MSG["conflict_rej"].format(hosts=hosts), clars=list(dict.fromkeys(clars)))
         rules = kept
     covered_paths = {p for r in rules if r.type == "action" for p in r.path_prefixes}
     covered_hosts = {h for r in rules if r.type == "action" for h in r.host_allowlist}
@@ -257,100 +259,87 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
         span = (tail[:cut.start()] if cut else tail).strip()
         if span and not _span_witnessed(span, rules, covered_hosts, covered_paths):
             prefix = f"Exception '{m.group(0)} {span}' is not fully represented in the compiled rule;"
-            if any(c.startswith(prefix) for c in clars): continue
-            inverted = False
-            for idx, r in enumerate(rules):
-                if r.type == "data" and r.scope == "target_agent" and r.target and _target_in_span(r.target, span):
-                    rules[idx] = r.model_copy(update={"scope": "all_outbound", "target": None})
-                    rules_changed = inverted = True
-            suffix = ("enforced strictly across all outbound traffic instead of only the exempt destination."
-                      if inverted else "confirm how to enforce it.")
-            clars.append(f"{prefix} {suffix}")
+            if any(c.startswith(prefix) for c in clars):
+                continue
+            inverted = _broaden_target(rules, lambda r, s=span: bool(r.target and _target_in_span(r.target, s)))
+            rules_changed = rules_changed or inverted
+            clars.append(f"{prefix} {_MSG['exc_broadened' if inverted else 'exc_confirm']}")
     rules_changed = _check_requirements(nl, rules, has_hours, clars) or rules_changed
     for idx, r in enumerate(rules):
         if r.type == "action" and r.require == "session_revoke" and r.within_s is not None and r.within_s > 3600:
-            clars.append(f"Unusually long session_revoke grace period ({r.within_s}s); confirm this delay is intentional.")
+            clars.append(_MSG["revoke_long"].format(within_s=r.within_s))
         if r.type == "action" and r.require in ("step_up_auth", "session_revoke") and r.within_s is None:
             if (recovered := N.duration_s(nl, require_explicit=True)) is not None:
                 rules[idx] = r.model_copy(update={"within_s": recovered})
                 rules_changed = True
-            elif r.require == "step_up_auth" and _STEPUP_TTL_CUE_RE.search(nl):
-                clars.append("Recency window for step_up_auth could not be parsed; specify an explicit duration (e.g. 5 minutes).")
-    clars += [f"Wildcard host '{h}' cannot be matched as a wildcard by the enforcer (it fails closed); "
-              "specify explicit hostnames to allow." for h in sorted(covered_hosts) if h.startswith("*.")]
+            elif r.require == "step_up_auth" and _RX["STEPUP_TTL_CUE"].search(nl):
+                clars.append(_MSG["stepup_ttl"])
+    clars += [_MSG["wildcard_host"].format(h=h) for h in sorted(covered_hosts) if h.startswith("*.")]
     if (not triggers and not covered_hosts and not covered_paths and not has_hours and not has_req
             and not any(getattr(r, "budget", None) is not None for r in rules)
             and not any("allowlist" in c.lower() for c in clars) and _EXC_ONLY.search(nl)):
-        broadened = False
-        for idx, r in enumerate(rules):
-            if r.type == "data" and r.scope == "target_agent" and r.verdict == "deny":
-                rules[idx] = r.model_copy(update={"scope": "all_outbound", "target": None})
-                rules_changed = broadened = True
+        broadened = _broaden_target(rules, lambda r: r.verdict == "deny")
+        rules_changed = rules_changed or broadened
         if broadened:
             rules = list({r.model_dump_json(): r for r in rules}.values())
-            clars.append("Exclusive-recipient allowlist exception cannot be expressed as a single deny rule; "
-                         "enforced strictly across all_outbound instead of blocking only the exempt target.")
-        else:
-            clars.append("Allowlist exceptions (such as 'only to <target>' or 'except ...') cannot be expressed as a single "
-                         "deny rule; confirm whether to block all matching traffic or handle the exception separately.")
+        clars.append(_MSG["excl_broadened" if broadened else "excl_confirm"])
     for m in _OUTSIDE_HOST_RE.finditer(nl):
         h = m.group(1).lower().rstrip(".")
-        for idx, r in enumerate(rules):
-            if r.type == "data" and r.scope == "target_agent" and r.target and _target_in_span(r.target.lstrip("@"), h):
-                rules[idx] = r.model_copy(update={"scope": "all_outbound", "target": None})
-                rules_changed = True
+        rules_changed = _broaden_target(
+            rules, lambda r, hh=h: bool(r.target and _target_in_span(r.target.lstrip("@"), hh))
+        ) or rules_changed
         if h in covered_hosts or h.split(":", 1)[0] in {ch.split(":", 1)[0] for ch in covered_hosts}:
             continue
         if "@" in h:
-            clars.append(f"Recipient exception 'outside {h}' cannot be stored in host_allowlist; confirm how to enforce it.")
+            clars.append(_MSG["outside_email"].format(h=h))
         elif not (acts := [i for i, r in enumerate(rules) if r.type == "action" and not r.path_prefixes]):
-            clars.append(f"Host-scope exception 'outside {h}' is not enforced on DataRule; "
-                         "enforced strictly across all outbound traffic — confirm or add a host_allowlist rule.")
+            clars.append(_MSG["outside_data"].format(h=h))
         else:
             for idx in acts:
-                is_tgt = rules[idx].scope == "target_agent" and _target_in_span((rules[idx].target or "").lstrip("@"), h)
-                drop_t = {"scope": "n/a", "target": None} if is_tgt else {}
-                rules[idx] = rules[idx].model_copy(
-                    update={"host_allowlist": sorted(set(rules[idx].host_allowlist) | {h}), **drop_t})
+                hl = sorted(set(rules[idx].host_allowlist) | {h})
+                rules[idx] = rules[idx].model_copy(update={"host_allowlist": hl})
             covered_hosts.add(h)
             rules_changed = True
-    if cal := _CALENDAR_RE.search(nl):
-        clars.append(f"Calendar/day-of-week constraint '{cal.group(0)}' is not representable in allowed_hours; "
-                     "confirm whether to enforce every day.")
-    if qm := _QUORUM_RE.search(nl):
-        clars.append(f"Multi-approver requirement '{qm.group(0)}' is not representable in a single-approval rule; "
-                     "confirm whether single approval suffices.")
-    budget_amts = {r.budget.max_amount for r in rules if r.type == "action" and r.budget and r.budget.max_amount is not None}
+    if cal := _RX["CALENDAR"].search(nl):
+        clars.append(_MSG["calendar"].format(val=cal.group(0)))
+    if qm := _RX["QUORUM"].search(nl):
+        clars.append(_MSG["quorum"].format(val=qm.group(0)))
+    budget_amts = {
+        r.budget.max_amount for r in rules if r.type == "action" and r.budget and r.budget.max_amount is not None
+    }
     for m in _THRESH_RE.finditer(nl_d := nl.translate(N.DIGITS)):
         mag = (m.group("mag") or "").lower()
         val = float(m.group("val").replace(",", "")) * (1000 if mag == "k" else 1e6 if mag == "m" else 1)
-        is_amt = (m.group("cpre") or m.group("csuf")) or (_AMT_NOUN_RE.search(nl_d) and not _NON_MONEY_UNIT_RE.match(nl_d[m.end():]))
-        covered_b = not has_req and val in budget_amts and m.group("op").lower().rstrip("-") in ("more than", "exceeding", "exceeds", "exceed", "יותר מ")
+        has_curr = bool(m.group("cpre") or m.group("csuf"))
+        is_amt = has_curr or (_RX["AMT_NOUN"].search(nl_d) and not _RX["NON_MONEY_UNIT"].match(nl_d[m.end():]))
+        covered_b = not has_req and val in budget_amts and m.group("op").lower().rstrip("-") in _BUDGET_EXCL_OPS
         if is_amt and not covered_b:
-            clars.append(f"Per-call amount threshold '{m.group(0).strip()}' is not representable as a conditional rule; "
-                         "confirm the enforcement scope.")
-    no_url = _URL_STRIP.sub(" ", nl)
-    clars += [f"Invalid port '{hp.rsplit(':', 1)[1]}' on host '{hp}' (must be 1-65535); confirm the intended endpoint." for hp in invalid_hosts]
+            clars.append(_MSG["thresh"].format(val=m.group(0).strip()))
+    no_url = _RX["URL_STRIP"].sub(" ", nl)
+    clars += [_MSG["bad_host"].format(hp=hp) for hp in invalid_hosts]
     if covered_hosts:
-        clars += [f"Denied host '{dh}' is excluded from host_allowlist (explicit host denials require separate enforcement); "
-                  "confirm how to handle it."
-                  for dh in denied_hosts if not any(dh in c or dh.split(":", 1)[0] in c for c in clars)]
+        clars += [
+            _MSG["denied_host"].format(dh=dh)
+            for dh in denied_hosts if not any(dh in c or dh.split(":", 1)[0] in c for c in clars)
+        ]
     for m in POSIX_PATH_RE.finditer(no_url):
         p, np = (s := m.group(1).rstrip(".,;:!?")), posixpath.normpath(s.replace("\\", "/"))
         if not p.startswith("//") and ".." in p.replace("\\", "/").split("/"):
-            clars.append(f"Path '{p}' contains parent-directory traversal ('..') normalized to '{np}'; "
-                         "confirm the intended path prefix.")
+            clars.append(_MSG["path_trav"].format(p=p, np=np))
         if not p.startswith("//") and np not in covered_paths:
-            why = ("read-path restrictions require separate enforcement" if _is_read_governed(no_url, m.start())
-                   else "explicit path-denial restrictions are not modeled separately from allowlists")
-            clars.append(f"Path '{np}' is not enforced by path_prefixes ({why}); confirm how to handle it.")
+            why = _MSG["path_read" if _is_read_governed(no_url, m.start()) else "path_deny"]
+            clars.append(_MSG["path_unenf"].format(np=np, why=why))
     dom_runs, prev_end = [], 0
     for m in DOMAIN_RE.finditer(no_url):
         h = m.group(1).lower().rstrip(".")
-        dom_runs[-1].append(h) if dom_runs and _CONJ_SEP_RE.fullmatch(no_url[prev_end:m.start()]) else dom_runs.append([h])
+        if dom_runs and _RX["CONJ_SEP"].fullmatch(no_url[prev_end:m.start()]):
+            dom_runs[-1].append(h)
+        else:
+            dom_runs.append([h])
         prev_end = m.end()
-        if m.group(2) and h in covered_hosts and f"{h}:{m.group(2)}" not in covered_hosts and f"{h}:*" not in covered_hosts:
-            clars.append(f"Port '{m.group(2)}' on host '{h}' was not preserved in host_allowlist; confirm the exact host:port.")
+        port = m.group(2)
+        if port and h in covered_hosts and f"{h}:{port}" not in covered_hosts and f"{h}:*" not in covered_hosts:
+            clars.append(_MSG["port_drop"].format(port=port, h=h))
     seen_dt = {(tuple(r.entities), r.custom_value, r.target.strip("`'\" @").lower())
                for r in rules if r.type == "data" and r.scope == "target_agent" and r.target}
     for r in [x for x in rules if x.type == "data" and x.scope == "target_agent" and x.target]:
@@ -361,41 +350,36 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
                 rules_changed = True
     tool_names = {r.tool for r in rules if r.type == "action" and r.tool}
     pii_nl = (re.sub(r"`([^`]+)`", lambda m: " " * len(m.group(0)) if N.tool_name(m.group(1)) in tool_names
-                     and _TOOL_INVOKE_PREFIX.search(nl[:m.start()]) else m.group(0), nl) if tool_names else nl)
+                     and _RX["TOOL_INVOKE_PREFIX"].search(nl[:m.start()]) else m.group(0), nl) if tool_names else nl)
     if missing_pii := [e for e in detect_entities(pii_nl) if e in _CONSERVED_PII and e not in covered_ents]:
-        clars.append(f"Detected PII mention ({', '.join(missing_pii)}) is not covered by a DataRule; "
-                     "verify no data protection was dropped.")
+        clars.append(_MSG["missing_pii"].format(ents=", ".join(missing_pii)))
     covered_other = " ".join((r.custom_value or "").lower() for r in rules if r.type == "data" and r.custom_value)
     covered_targets = " ".join((r.target or "").lower() for r in rules if r.target)
-    for val, label in (
-        *[(r.custom_value, "Coordinated object") for r in rules if r.type == "data" and "OTHER" in r.entities and r.custom_value],
-        *[(r.target, "Coordinated target") for r in rules if r.target],
-    ):
-        pat = re.compile(
-            re.escape(val) + rf"`?{_COORD_LIST_SEP}`?([^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*){{0,2}}?)"
-            rf"(?=\s+{_COORD_STOP}(?!\w)|[,;.!?]|$)", I)
+    coord_items = [(r.custom_value, "Coordinated object") for r in rules
+                   if r.type == "data" and "OTHER" in r.entities and r.custom_value]
+    coord_items += [(r.target, "Coordinated target") for r in rules if r.target]
+    for val, label in coord_items:
+        pat = re.compile(re.escape(val) + rf"`?{_COORD_LIST_SEP}`?([^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*){{0,2}}?)"
+                         rf"(?=\s+{_COORD_STOP}(?!\w)|[,;.!?]|$)", I)
         cm = pat.search(nl)
         if cm and (bl := cm.group(1).strip().lower()) not in covered_other and bl not in covered_targets:
             if not any(e in covered_ents for e in detect_entities(cm.group(1))):
-                clars.append(f"{label} '{cm.group(1).strip()}' alongside '{val}' is not covered by the compiled rule; split or confirm.")
-    if not has_hours and re.search(r"\b(?:after|before|until|past|since)\s+(?:\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?))\b", nl, I):
-        clars.append("Single-bound time expression (e.g. 'after 18:00') is ambiguous; "
-                     "specify both start and end hours (e.g. 'between 08:00 and 18:00').")
+                clars.append(_MSG["coord_miss"].format(label=label, found=cm.group(1).strip(), val=val))
+    if not has_hours and _RX["SINGLE_BOUND_TIME"].search(nl):
+        clars.append(_MSG["single_time"])
     dedup = list(dict.fromkeys(clars))
     if not rules_changed and dedup == res.clarifications and res.low_confidence == (res.low_confidence or bool(dedup)):
         return res
     update = {"clarifications": dedup, "low_confidence": res.low_confidence or bool(dedup)}
-    return res.model_copy(update=update | ({"rules": rules, "readback": " ".join(readback(r) for r in rules)} if rules_changed else {}))
+    if rules_changed:
+        update |= {"rules": rules, "readback": " ".join(readback(r) for r in rules)}
+    return res.model_copy(update=update)
 
 
 def _split_custom(raw: str) -> list[str]:
     s = raw.strip(QUOTES + ",;: ")
-    c = re.sub(
-        r"\s+(?:(?:or|and|nor)\s+)?(?:externally|internally|publicly|online)[.,;:!?]*$|\s+(?:or|and|nor)[.,;:!?]*$",
-        "", re.sub(r"^(?:The\s+|ה-)", "", s), flags=re.I,
-    ).strip(",;: ") or s
-    parts = [p.strip(QUOTES + ",;: ") for p in re.split(r"(?:,\s*(?:or|and|nor)\s+|,\s+|\s+(?:or|and|nor)\s+)", c, flags=re.I)
-             if p.strip(QUOTES + ",;: ")]
+    c = _RX["CUSTOM_TRAIL"].sub("", re.sub(r"^(?:The\s+|ה-)", "", s)).strip(",;: ") or s
+    parts = [p.strip(QUOTES + ",;: ") for p in _RX["CUSTOM_SPLIT"].split(c) if p.strip(QUOTES + ",;: ")]
     from parser.rule_based import _SECRET_ASSET_RE
     return parts if len(parts) > 1 and any(_SECRET_ASSET_RE.search(p) for p in parts) else ([c] if c else [])
 
@@ -422,21 +406,18 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
     first = {tag: vals[0] for tag, vals in found.items()}
     if kind == "reject":
         rsn = labels.get("reject_reason")
-        if rsn != "loosening" and has_shell_metachar_identifier(nl):
-            return _shell_meta_reject(nl)
-        if rsn != "loosening" and (neg := N.has_negative_duration(nl)):
-            return _neg_dur_reject(nl, neg)
+        if rsn != "loosening" and (rej := _guard_reject(nl)):
+            return rej
         return _reject(nl, rsn if rsn not in (None, "none") else "out_of_scope", conf, questions)
-    if has_shell_metachar_identifier(nl):
-        return _shell_meta_reject(nl)
-    if neg := N.has_negative_duration(nl):
-        return _neg_dur_reject(nl, neg)
+    if rej := _guard_reject(nl):
+        return rej
 
     times = (nl, first.get("TIME_START"), first.get("TIME_END"))
     hrs, (tz_name, unknown_tz) = N.hours(*times), N.parse_timezone(nl)
     base = {"nl": nl, "lang": N.lang(nl), "verdict": N.verdict(text, labels.get("verdict"))}
+    tz_kw = {"tz": tz_name} if tz_name else {}
     if hrs:
-        base |= {"allowed_hours": hrs[:2], "assumed": hrs[2] or bool(unknown_tz), **({"tz": tz_name} if tz_name else {})}
+        base |= {"allowed_hours": hrs[:2], "assumed": hrs[2] or bool(unknown_tz), **tz_kw}
     explicit_cats = extract_explicit_categories(nl)
 
     if kind == "data":
@@ -456,64 +437,70 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
         rules = [DataRule(**base, **sc, entities=entities, custom_value=custom if "OTHER" in entities else None,
                           categories=explicit_cats) for sc in scopes]
         if "OTHER" in entities and len(customs) > 1:
-            rules += [DataRule(**base, **sc, entities=["OTHER"], custom_value=cv, categories=explicit_cats)
-                      for cv in customs[1:] for sc in scopes]
+            rules += _other_rules(base, scopes, customs[1:], explicit_cats)
         from parser.rule_based import extract_secret_assets
         if "OTHER" not in entities and (assets := extract_secret_assets(nl)):
-            rules += [DataRule(**base, **sc, entities=["OTHER"], custom_value=a, categories=explicit_cats)
-                      for a in assets for sc in scopes]
+            rules += _other_rules(base, scopes, assets, explicit_cats)
+        eb = {"nl": nl, "lang": base["lang"], "verdict": base["verdict"]}
         if extra_pp := list(labels.get("_extra_path_prefixes") or ()):
-            rules.append(ActionRule(nl=nl, lang=base["lang"], tool="write_file", verdict=base["verdict"], path_prefixes=extra_pp))
+            rules.append(ActionRule(**eb, tool="write_file", path_prefixes=extra_pp))
         if extra_hl := _filter_hosts(labels.get("_extra_host_allowlist") or (), questions):
-            rules.append(ActionRule(nl=nl, lang=base["lang"], tool="external_apis", verdict=base["verdict"], host_allowlist=extra_hl))
+            rules.append(ActionRule(**eb, tool="external_apis", host_allowlist=extra_hl))
         if labels.get("_tool_scoped_data"):
-            questions.append("Data rules apply across all matching outbound/scoped calls "
-                             "rather than only the named tools; confirm to enforce as a data rule.")
+            questions.append(_MSG["tool_scoped_data"])
     else:
         require = labels.get("require") or "none"
         if require == "none" and hrs:
             require = "time_window"
         if require == "time_window" and not hrs:
-            base |= {"allowed_hours": N.BUSINESS_HOURS, "assumed": True, **({"tz": tz_name} if tz_name else {})}
+            base |= {"allowed_hours": N.BUSINESS_HOURS, "assumed": True, **tz_kw}
         elif require != "time_window":
             for k in ("allowed_hours", "assumed", "tz"):
                 base.pop(k, None)
         dur_raw = first.get("DURATION", "")
         if dur_raw.startswith(("-", "−")) and not N.has_negative_duration(nl):
             dur_raw = dur_raw.lstrip("-− ")  # Hebrew prefix hyphen stripped by BIO span (e.g. 'ב-5 דקות')
-        within = (N.duration_s(dur_raw) if "DURATION" in first
-                  else N.duration_s(nl, require_explicit=True) if require in ("step_up_auth", "session_revoke") else None)
+        if "DURATION" in first:
+            within = N.duration_s(dur_raw)
+        else:
+            within = N.duration_s(nl, require_explicit=True) if require in ("step_up_auth", "session_revoke") else None
         if "DURATION" in first and within is None:
-            questions.append(f"Could not parse duration '{first['DURATION']}'. Specify seconds, minutes, or hours.")
+            questions.append(_MSG["bad_dur_parse"].format(dur=first["DURATION"]))
         cat_spans, ent_tools, secret_tools, tool_spans = extract_explicit_category_spans(text), [], [], []
         for s in spans:
-            if s["tag"] == "TOOL" and not _is_subword_fragment(text, s["start"], s["end"]) and (raw_t := text[s["start"]:s["end"]].strip()):
-                is_bt = ("`" in raw_t or (s["start"] > 0 and s["end"] < len(text)
-                                          and text[s["start"] - 1] == "`" and text[s["end"]] == "`"))
-                ident = raw_t.strip("`'\" ")
-                if ident.upper() in LITERAL_ENTITY_SET and not (is_bt and _TOOL_INVOKE_PREFIX.search(text[:s["start"]])):
-                    ent_tools.append((s["start"], s["end"], raw_t))
-                elif is_bt and _SECRET_ID_RE.search(ident) and _SHARE_VERB_RE.search(nl) and not _TOOL_VERB_RE.search(nl):
-                    secret_tools.append(ident)
-                elif (_is_code_tool_span(text, s["start"], s["end"]) or any(p.search(raw_t) for p, _ in N.LOCAL_TOOLS)
-                      or not (extract_explicit_categories(raw_t) or any(s["start"] < ce and cs < s["end"] for _, cs, ce in cat_spans))):
-                    tool_spans.append((s["start"], s["end"], raw_t))
-        path_prefixes = list(labels.get("_path_prefixes") or ([labels["_path_prefix"]] if labels.get("_path_prefix") else ()))
-        raw_hl, raw_budget = list(labels.get("_host_allowlist") or ()), labels.get("_budget") or N.parse_budget(nl)
+            st, en = s["start"], s["end"]
+            if s["tag"] != "TOOL" or _is_subword_fragment(text, st, en) or not (raw_t := text[st:en].strip()):
+                continue
+            is_bt, ident = _is_bt_wrap(text, st, en), raw_t.strip("`'\" ")
+            if ident.upper() in LITERAL_ENTITY_SET and not (is_bt and _RX["TOOL_INVOKE_PREFIX"].search(text[:st])):
+                ent_tools.append((st, en, raw_t))
+            elif (is_bt and _RX["SECRET_ID"].search(ident)
+                  and _RX["SHARE_VERB"].search(nl) and not _RX["TOOL_VERB"].search(nl)):
+                secret_tools.append(ident)
+            elif (_is_code_tool_span(text, st, en) or any(p.search(raw_t) for p, _ in N.LOCAL_TOOLS)
+                  or not (extract_explicit_categories(raw_t) or any(st < ce and cs < en for _, cs, ce in cat_spans))):
+                tool_spans.append((st, en, raw_t))
+        raw_pp = labels.get("_path_prefixes") or ([labels["_path_prefix"]] if labels.get("_path_prefix") else ())
+        path_prefixes, raw_hl = list(raw_pp), list(labels.get("_host_allowlist") or ())
+        raw_budget = labels.get("_budget") or N.parse_budget(nl)
         host_allowlist = _filter_hosts(raw_hl, questions)
         budget = Budget(**raw_budget) if isinstance(raw_budget, dict) else raw_budget
-        if (ent_tools or secret_tools) and not tool_spans and require == "none" and not (path_prefixes or host_allowlist or budget or explicit_cats):
+        no_action_scope = not (path_prefixes or host_allowlist or budget or explicit_cats)
+        if (ent_tools or secret_tools) and not tool_spans and require == "none" and no_action_scope:
             from parser.rule_based import detect_entities
             dscopes = [{"scope": "all_outbound", "target": None} if (secret_tools and sc["scope"] == "n/a") else sc
                        for sc in _scopes(labels, found, "all_outbound", nl)]
-            promoted = sorted(set(detect_entities(nl)) | {rt.strip("`'\" ").upper() for _, _, rt in ent_tools}, key=HEADS["entity"].index)
+            ent_ids = set(detect_entities(nl)) | {rt.strip("`'\" ").upper() for _, _, rt in ent_tools}
+            promoted = sorted(ent_ids, key=HEADS["entity"].index)
             rules = [DataRule(**base, **sc, entities=promoted) for sc in dscopes if promoted]
-            rules += [DataRule(**base, **sc, entities=["OTHER"], custom_value=cv) for cv in dict.fromkeys(secret_tools) for sc in dscopes]
+            rules += _other_rules(base, dscopes, dict.fromkeys(secret_tools))
         else:
             raw_tools = [rt for _, _, rt in tool_spans]
-            tools = (list(dict.fromkeys(N.tool_name(t) for t in raw_tools)) or [None]) if raw_tools else [labels.get("_tool_override")]
-            questions += [f"Which tool is '{t}'? Give its exact name, as the agent calls it."
-                          for t in dict.fromkeys(raw_tools) if not N.tool_name(t).isascii()]
+            tools = ([t for t in dict.fromkeys(N.tool_name(x) for x in raw_tools)] or [None]
+                     if raw_tools else [labels.get("_tool_override")])
+            questions += [
+                _MSG["which_tool"].format(t=t) for t in dict.fromkeys(raw_tools) if not N.tool_name(t).isascii()
+            ]
             scs, extra_cats = _scopes(labels, found, "n/a"), []
             if tools != [None] and tool_spans and explicit_cats:
                 masked = list(text)
@@ -528,12 +515,12 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
                 cats = ["code_execution"]
             if (raw_hl and not host_allowlist and not (path_prefixes or budget or require != "none" or cats)
                     and tools in ([None], ["external_apis"])):
-                return ParseResult(rejected=Reject(reason="out_of_scope", nl=nl[:MAX_TEXT]), low_confidence=True,
-                                   readback=f"Rejected: invalid port in host_allowlist ({', '.join(raw_hl)}); ports must be 1-65535.",
-                                   clarifications=list(dict.fromkeys(questions)))
-            if (not cats and tools == [None] and all(sc["scope"] == "n/a" for sc in scs)
-                    and require not in _SCOPED_REQUIRES
-                    and not path_prefixes and not host_allowlist and not N.EXTERNAL_API.search(nl) and not _GENERIC_CATCHALL.search(nl)):
+                msg = _MSG["bad_host_rej"].format(hosts=", ".join(raw_hl))
+                return _oos_reject(nl, msg, clars=list(dict.fromkeys(questions)))
+            need_cat_ml = (not cats and tools == [None] and all(sc["scope"] == "n/a" for sc in scs)
+                           and require not in _SCOPED_REQUIRES and not (path_prefixes or host_allowlist)
+                           and not N.EXTERNAL_API.search(nl) and not _RX["GENERIC_CATCHALL"].search(nl))
+            if need_cat_ml:
                 try:
                     cats, _ = predict_categories(nl, threshold=0.80)
                 except Exception:
@@ -547,7 +534,7 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
             if is_vague_catchall(rules):
                 questions.append(QUESTION["catch_all"])
     if labels.get("_unspecified_host_allowlist"):
-        questions.append("Which hosts are on the allowlist? Specify the allowed hostnames (e.g., api.bank.internal).")
+        questions.append(_MSG["unspec_host"])
 
     questions += list(dict.fromkeys(q for r in rules for q in _target_question(r)))
     if rules[0].allowed_hours and rules[0].assumed:
@@ -556,6 +543,5 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
         elif not unknown_tz:
             questions.insert(0, N.hours_question("business hours", tz=rules[0].tz))
         if unknown_tz:
-            questions.insert(0, f"Unrecognized timezone '{unknown_tz}' (defaulting to {rules[0].tz}). "
-                                f"Confirm {rules[0].tz} or specify a valid timezone (e.g. UTC, America/New_York, Asia/Jerusalem).")
+            questions.insert(0, _MSG["unknown_tz"].format(unk=unknown_tz, tz=rules[0].tz))
     return audit_semantic_conservation(nl, _result(conf, False, questions, rules=rules))

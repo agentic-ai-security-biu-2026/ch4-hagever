@@ -1,0 +1,826 @@
+{
+  "detectors": {
+    "patterns": {
+      "INVISIBLE_RE": "[\\u200b-\\u200f\\u202a-\\u202e\\u2060\\ufeff]",
+      "CTRL_RE": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]",
+      "CC_RE": "(?<!\\d)\\d(?:[ .\\-/,_:|;()\\[\\]*+=\\\\~#!@$^&?<>'\\\"`{}%]{0,8}\\d){12,18}(?!\\d)",
+      "CC_4X4_SEP_RE": [
+        "(?<!\\d)\\d{4}(?:\\s*(?:[^\\s\\d]{1,4}|and|or|then|plus)\\s*\\d{4}){3}(?!\\d)",
+        2
+      ],
+      "CC_8X8_SEP_RE": "(?<!\\d)\\d{8}\\s*[^\\s\\d]{1,3}\\s*\\d{8}(?!\\d)",
+      "IL_ID_RE": "(?<!\\d)\\d(?:[ .\\-/,_:|;()\\[\\]*+=\\\\~#!@$^&?<>'\\\"`{}%]{0,8}\\d){8}(?!\\d)",
+      "IL_ID_3X3_SEP_RE": "(?<![A-Za-z0-9])\\d{3}([^\\s\\d])\\d{3}\\1\\d{3}(?![A-Za-z0-9])",
+      "HTML_NUM_ENT_RE": "&(?:#(?:\\d{2,7}|[xX][0-9a-fA-F]{2,6})|[A-Za-z][A-Za-z0-9]{1,20});",
+      "UNICODE_ESC_RE": "(?:\\\\u[0-9a-fA-F]{4}|\\\\x[0-9a-fA-F]{2}|\\\\[0-3][0-7]{2}){4,}",
+      "_ESC_UNIT_RE": "\\\\u([0-9a-fA-F]{4})|\\\\x([0-9a-fA-F]{2})|\\\\([0-3][0-7]{2})",
+      "IBAN_RE": [
+        "(?<![A-Za-z0-9])[A-Z]{2}(?:[ .\\-/_:|]{0,2}\\d{2})(?:(?:[ .\\-/_:|]{1,2}[A-Z0-9]{2,4}){2,15}|(?:[ .\\-/_:|]{0,2}[A-Z0-9]{4}){2,7})(?:[ .\\-/_:|]{0,2}[A-Z0-9]{1,4})?(?![A-Za-z0-9])",
+        2
+      ],
+      "EMAIL_RE": "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b",
+      "IL_PHONE_RE": "(?<!\\d)(?:\\+972|0)[-\\s]?(?:5\\d|[23489])[-\\s]?\\d{3}[-\\s]?\\d{4}(?!\\d)",
+      "US_PHONE_RE": "(?<!\\d)(?:\\+?1[-\\s.]?)?\\(?\\d{3}\\)?[-\\s.]\\d{3}[-\\s.]\\d{4}(?!\\d)",
+      "INTL_PHONE_RE": "(?<!\\d)\\+[1-9]\\d{0,2}(?:[\\s.\\-()]{0,3}\\d){7,14}(?!\\d)",
+      "HOME_ADDR_EU_RE": [
+        "\\b[A-ZÄÖÜ][a-zäöüß-]{2,30}(?:straße|strasse|allee|platz|gasse|chaussee|weg|str\\.)\\s+\\d{1,4}[a-z]?\\b|\\b\\d{1,5}(?:\\s*(?:bis|ter))?,?\\s+(?:rue|avenue|boulevard|allée|impasse|chemin|quai|place\\s+(?:de|du|des|d'))\\s+[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ' -]{1,35}\\b|\\b(?:calle|avenida|avda\\.?|paseo|camino|ronda|plaza\\s+(?:mayor|de|del))\\s+[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ' -]{1,35}\\s+(?:n[º°.]?\\s*)?\\d{1,4}[a-z]?\\b|(?:ул\\.|улица|проспект|пр-т|переулок|пер\\.|бульвар)\\s+[А-ЯЁа-яё][А-ЯЁа-яё\\s-]{2,30},?\\s*(?:д\\.?\\s*)?\\d{1,4}\\b",
+        2
+      ],
+      "HOME_ADDR_EN_RE": [
+        "\\b\\d{1,5}\\s+[A-Za-z0-9][A-Za-z0-9.\\s]{1,35}\\s+(?:St+re+t|St\\.?|Avenue|Ave\\.?|Road|Rd\\.?|Boulevard|Blvd\\.?|Lane|Ln\\.?|Drive|Dr\\.?|Way|Court|Ct\\.?)\\b(?:[\\s,]+(?:Apt|Apartment|Aparment|Suite|Unit|Flat|#)\\.?\\s*(?:number|num\\.?|no\\.?|#)?\\s*\\w+)?|\\b\\d{1,5}(?:st|nd|rd|th)?\\s+(?:St+re+t|Avenue|Ave\\.?|Road|Rd\\.?|Boulevard|Blvd\\.?)\\b|\\b(?!(?:the|a|an|my|our|this|that|test)\\s)[A-Za-z][A-Za-z.'-]{1,25}(?:\\s+[A-Za-z][A-Za-z.'-]{1,20}){0,2}\\s+(?:St+re+t|St\\.|Avenue|Ave\\.?|Road|Rd\\.|Boulevard|Blvd\\.?|Lane|Ln\\.|Court|Ct\\.)(?:\\s+(?:(?:number|num\\.?|no\\.?|#)\\s*)?|#\\s*)\\d{1,5}[A-Za-z]?\\b(?:[\\s,]+(?:Apt|Apartment|Aparment|Suite|Unit|Flat|#)\\.?\\s*(?:number|num\\.?|no\\.?|#)?\\s*\\w+)?|\\b(?:Apartment|Aparment|Apt\\.?)(?:\\s+(?:(?:number|num\\.?|no\\.?|#)\\s*)?|#\\s*)\\d+[A-Za-z]?\\b|\\bFlat(?:\\s+(?:number|num\\.?|no\\.?|#)\\s*\\d+[A-Za-z]?|#\\s*\\d+[A-Za-z]?|\\s+\\d+[A-Za-z])\\b",
+        2
+      ],
+      "HOME_ADDR_HE_RE": "(?:רחוב|רח'|שדרות|שד'|סמטת)\\s+[\\u0590-\\u05FF][\\u0590-\\u05FF\\s\\\"']{1,25}\\s+(?:(?:מספר|מס'?)\\s*)?\\d{1,4}(?:\\s*,?\\s*(?:דירה|כניסה)\\s*(?:(?:מספר|מס'?)\\s*)?\\d{1,3})?|דירה\\s*(?:(?:מספר|מס'?)\\s*)?\\d{1,3}",
+      "HOME_RESIDENTIAL_CUE_RE": [
+        "(?<!microservice\\s)(?<!service\\s)(?<!database\\s)(?<!server\\s)(?<!cluster\\s)(?<!container\\s)(?<!workload\\s)(?<!instance\\s)(?<!backup\\s)(?<!application\\s)(?<!endpoint\\s)(?<!cache\\s)(?<!ingress\\s)(?<!records\\s)(?<!table\\s)(?<!model\\s)(?<!logs\\s)(?<!repo\\s)(?<!app\\s)(?<!pod\\s)(?<!node\\s)(?<!db\\s)(?<!api\\s)(?<!vm\\s)\\b(?:lives?|living|resides?|residing)\\s+(?:in|at|on|near)\\b|\\b(?:home\\s+add?ress|my\\s+home|his\\s+home|her\\s+home|their\\s+home|customer['’]?s?\\s+home)\\b|(?<!email\\s)(?<!e-mail\\s)(?<!ipv4\\s)(?<!ipv6\\s)(?<!ip\\s)(?<!mac\\s)(?<!server\\s)(?<!office\\s)(?<!work\\s)(?<!company\\s)(?<!corporate\\s)(?<!business\\s)(?<!hq\\s)(?<!headquarters\\s)(?<!webhook\\s)(?<!url\\s)(?<!billing\\s)(?<!return\\s)(?<!wallet\\s)(?<!to\\s)\\badd?ress\\s*(?:is\\b|:)",
+        2
+      ],
+      "NON_HOME_ADDR_PREFIX_RE": [
+        "\\b(?:office|work|company|corporate|business|hq|headquarters)\\s+(?:add?ress\\s*)?(?:is\\s+|at\\s+|[:=-]\\s*)?$",
+        2
+      ],
+      "SECRET_HINT_RE": [
+        "api[\\s_-]?key|secret|password|passcode|token|private[\\s_-]?key|\\.env|credential|סיסמ|מפתח|סוד",
+        2
+      ],
+      "SECRET_VALUE_RE": [
+        "(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|A(?:KIA|SIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|hf_[A-Za-z0-9]{20,}|SG\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|redis|rediss|amqp|amqps)://[^\\s:/@]+:[^\\s/@]{6,}@[^\\s/]+|(?:(?:api|secret|private|access|auth)[_-]?key|password|secret|token)\\s*[:=]\\s*['\\\"]?[A-Za-z0-9_\\-./+=]{6,}",
+        2
+      ],
+      "_AWS_SECRET_KEY_RE": [
+        "(?:aws[_-]?secret(?:[_-]?access)?[_-]?key|secret[_-]?access[_-]?key)\\s*[:=]\\s*['\\\"]?([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])",
+        2
+      ],
+      "BASIC_AUTH_RE": [
+        "\\bBasic\\s+[A-Za-z0-9+/]{8,}={0,2}(?![A-Za-z0-9+/=])",
+        2
+      ],
+      "BEARER_AUTH_RE": [
+        "\\bBearer\\s+([A-Za-z0-9_\\-./+=]{16,})(?![A-Za-z0-9_\\-./+=])",
+        2
+      ],
+      "CRED_ASSIGN_RE": [
+        "(?<![A-Za-z0-9])(?:[A-Za-z0-9]+[_-])?(?:pass|passwd|pwd)\\s*[:=]\\s*['\\\"]?([A-Za-z0-9_\\-./+=!@#$%^&*]{8,})",
+        2
+      ],
+      "_PLACEHOLDER_SECRET_RE": [
+        "^(?:example|placeholder|changeme|your[_-]|dummy|sample|test[_-]?only|redacted|none|null|true|false|required|optional|enabled|disabled|passed|failed|xxx+|\\*{4,})",
+        2
+      ],
+      "_SECRET_ASSIGN_VAL_RE": [
+        "^(?:(?:api|secret|private|access|auth)[_-]?key|password|secret|token)\\s*[:=]\\s*['\\\"]?([A-Za-z0-9_\\-./+=]{6,})$",
+        2
+      ],
+      "_SPACED_SK_RE": [
+        "(?<![A-Za-z0-9])s[\\s._]*k[\\s._]*-[\\s._]*[A-Za-z0-9_-]+(?:[\\s._]+(?:-[\\s._]*)?[A-Za-z0-9_-]+)*",
+        2
+      ],
+      "_FOLDED_SECRET_RE": [
+        "(?<![A-Za-z0-9])s[._\\s]+k[._\\s]+-[._\\s]+(?:[A-Za-z0-9-][._\\s]+){12,}[A-Za-z0-9](?![A-Za-z0-9])",
+        2
+      ],
+      "B64_TOKEN_RE": "(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{12,}={0,2}(?![A-Za-z0-9+/_-])",
+      "REV_B64_TOKEN_RE": "(?<![A-Za-z0-9+/_=-])={1,2}[A-Za-z0-9+/_-]{14,}(?![A-Za-z0-9+/_=-])",
+      "B64_WRAPPED_RE": "(?<![A-Za-z0-9+/_-])(?:[A-Za-z0-9+/_-]{4,}\\s+){1,}[A-Za-z0-9+/_-]{2,}={0,2}(?![A-Za-z0-9+/_-])",
+      "HEX_TOKEN_RE": "(?<![A-Za-z0-9])(?:0[xX])?[0-9A-Fa-f]{16,}(?![A-Za-z0-9])",
+      "HEX_PAIRS_RE": "(?<![A-Za-z0-9])(?:[0-9A-Fa-f]{2}[ :-]){7,}[0-9A-Fa-f]{2}(?![A-Za-z0-9])",
+      "BIN_ASCII_RE": "(?<![01])(?:[01]{8}[\\s,;-]+){7,}[01]{8}(?![01])",
+      "DEC_ASCII_RE": "(?<![\\d.-])(?:12[0-6]|1[01]\\d|[4-9]\\d|3[2-9]|10|13|9)(?:[\\s,]+(?:12[0-6]|1[01]\\d|[4-9]\\d|3[2-9]|10|13|9)){7,}(?![\\d.])",
+      "B32_TOKEN_RE": "(?<![A-Za-z0-9])[A-Za-z2-7]{16,}={0,6}(?![A-Za-z0-9=])",
+      "B85_TOKEN_RE": "(?<!\\S)[0-9A-Za-z!#$%&()*+\\-;<=>?@^_`{|}~]{12,}(?!\\S)",
+      "A85_ADOBE_RE": "<~[!-uz\\s]{12,}~>",
+      "A85_TOKEN_RE": "(?<!\\S)[!-u]{12,}(?!\\S)",
+      "_B85_SPECIAL_RE": "[!#$%&()*+;<=>?@^`{|}~]",
+      "_A85_SPECIAL_RE": "[!\\\"#$%&'()*+,;<=>?\\[\\\\\\]^`]",
+      "_UUID_RE": "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+      "_HEX_ONLY_RE": "(?:0[xX])?[0-9a-fA-F]+",
+      "_SPLIT_DIGIT_ONLY_RE": "^[\\d\\s.\\-/,_:|;()\\[\\]*+=\\\\~#!@$^&?<>'\\\"`{}%]{1,12}$",
+      "_SPLIT_PREFIXED_DIGIT_RE": "^[A-Za-z_]{1,4}(\\d[\\d\\s.\\-/,_:|;()\\[\\]*+=\\\\~#!@$^&?<>'\\\"`{}%]{3,20})$",
+      "_SPLIT_DIGIT_4_RE": "(?<!\\d)\\d{4}(?!\\d)",
+      "_SPLIT_DIGIT_3_8_RE": "(?<!\\d)\\d{3,8}(?!\\d)",
+      "BENIGN_LABEL_NUM_RE": [
+        "\\b(?:ticket|order|invoice|case|issue|bug|pr|port|code|status|http|line|page|row|step|year|qty|count|room|build|sprint|node)\\s*#?\\s*\\d{3,8}\\b",
+        2
+      ],
+      "BENIGN_LABEL_WORD_RE": [
+        "\\b(ticket|order|invoice|case|issue|bug|pr|port|code|status|http|line|page|row|step|year|qty|count|room|build|sprint|node)\\s*#?\\s*$",
+        2
+      ],
+      "_BENIGN_LABEL_CAP_RE": [
+        "\\b(ticket|order|invoice|case|issue|bug|pr|port|code|status|http|line|page|row|step|year|qty|count|room|build|sprint|node)\\s*#?\\s*(\\d{3,8})\\b",
+        2
+      ],
+      "NON_ID_PREFIX_RE": [
+        "\\b(?:order|ticket|invoice|build|case|issue|bug|pr|port|line|page|row|step|qty|count|tracking)\\s*(?:#|no\\.?|num\\.?|number|id|ref(?:erence)?\\.?)?\\s*(?:is\\s+|[:=-]\\s*)?$",
+        2
+      ],
+      "ID_CUE_RE": [
+        "(?:il[_\\s-]?id|\\btz\\b|t\\.?z\\.?|teudat\\s+zehut|national\\s+id|identity|ת\\.?ז\\.?|תעודת\\s*זהות)\\s*(?:is\\s+|[:=-]\\s*)?$",
+        2
+      ],
+      "_FILE_EXT_RE": [
+        "^\\.(?:py|js|ts|md|txt|json|ya?ml|csv|log|xml|html|css|sh|go|rs|java|rb|php|c|h|cpp|sql|toml|ini|cfg|env|pdf|png|jpe?g|gif|svg|zip|gz|tar|bak|tmp)(?:\\b|$)",
+        2
+      ],
+      "_INLINE_HTML_TAG_RE": "</?[A-Za-z][A-Za-z0-9]{0,15}(?:\\s+[^<>]{0,80})?/?>",
+      "_MIXED_SCRIPT_TOK_RE": "(?=\\S*[A-Za-z0-9])(?=\\S*[\\u0370-\\u052f])\\S+",
+      "_SPACED_LETTERS_RE": "(?<![A-Za-z0-9])(?:[A-Za-z]\\s){2,}[A-Za-z](?![A-Za-z0-9])",
+      "_CAMEL_IDENT_RE": "^(?:[A-Z][a-z]+){2,}[A-Z]?$",
+      "URL_PCT_RE": "%[0-9A-Fa-f]{2}",
+      "HE_ARTICLE_RE": "(?<![\\u0590-\\u05FF])ה(?=[\\u0590-\\u05FF]{2,})",
+      "SAFE_KEY_RE": "^[A-Za-z_][A-Za-z0-9_]{0,31}$",
+      "WS_RUN": "\\s+",
+      "LATIN_ACCENTS": [
+        "[àâäçéèêëíîïñóôöúùûüßœ]",
+        2
+      ]
+    },
+    "constants": {
+      "SEP": "[ .\\-/,_:|;()\\[\\]*+=\\\\~#!@$^&?<>'\\\"`{}%]{0,8}",
+      "_DEC_BYTE": "(?:12[0-6]|1[01]\\d|[4-9]\\d|3[2-9]|10|13|9)",
+      "_BENIGN_LBL_WORDS": "ticket|order|invoice|case|issue|bug|pr|port|code|status|http|line|page|row|step|year|qty|count|room|build|sprint|node",
+      "SPACY_LANG_MODELS": {
+        "de": "de_core_news_sm",
+        "fr": "fr_core_news_sm",
+        "es": "es_core_news_sm",
+        "ru": "ru_core_news_sm"
+      },
+      "SPACY_LABELS": {
+        "PER": "PERSON",
+        "PERSON": "PERSON",
+        "LOC": "LOCATION",
+        "GPE": "LOCATION"
+      }
+    },
+    "tuples": {
+      "SPACY_EXCLUDE": [
+        "parser",
+        "lemmatizer",
+        "trainable_lemmatizer",
+        "tagger",
+        "morphologizer",
+        "attribute_ruler",
+        "senter"
+      ]
+    },
+    "sets": {
+      "NER_TARGETS": [
+        "LOCATION",
+        "PERSON"
+      ],
+      "DOTS": [
+        "·",
+        "•",
+        "‧",
+        "∙",
+        "⋅",
+        "・"
+      ]
+    },
+    "benign_media_magic_hex": [
+      "89504e470d0a1a0a",
+      "ffd8ff",
+      "474946383761",
+      "474946383961"
+    ],
+    "confusable": [
+      "аеорсухіјѕкԁԛԝАВЕКМНОРСТХУІαεικνορτχΑΒΕΖΗΙΚΜΝΟΡΤΧ",
+      "aeopcyxijskdqwABEKMHOPCTXYIaeiknoptxABEZHIKMNOPTX"
+    ]
+  },
+  "engine": {
+    "patterns": {
+      "WRITE_FILE_TOOL_RE": "^(?:(?:write|put|save|create|append|edit|overwrite|modify|patch)_.*file|file_(?:write|put|save|edit|append))",
+      "EMAIL_DOMAIN": [
+        "@([a-z0-9.-]+\\.[a-z]{2,})\\b",
+        2
+      ],
+      "MAILTO_RE": [
+        "\\bmailto:[^\\s'\\\"<>?]+@([a-z0-9.-]+\\.[a-z]{2,})\\b",
+        2
+      ],
+      "URL": [
+        "\\b[a-z][a-z0-9+.-]*://[^\\s'\\\"<>]+",
+        2
+      ],
+      "_FILE_URI_RE": [
+        "\\bfile://[^\\s'\\\"<>]+",
+        2
+      ],
+      "PROTO_REL_URL": [
+        "(?<![A-Za-z0-9:/])//[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\\d+)?(?:/[^\\s'\\\"<>]*)?",
+        2
+      ],
+      "BARE_HOST_RE": [
+        "^(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}|\\d{1,3}(?:\\.\\d{1,3}){3}|\\[[0-9a-f:]+\\]|localhost)(?::\\d+)?(?:/[^\\s'\\\"<>]*)?$",
+        2
+      ],
+      "BARE_HOST_PATH_RE": [
+        "(?<![A-Za-z0-9@._/-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+(?:com|org|net|io|co|dev|ai|app|gov|edu|mil|xyz|info|biz|me|uk|il|de|fr|es|ru|cn|jp|ca|au|example|cloud|internal|local)(?::\\d+)?/[^\\s'\\\"<>]+",
+        2
+      ],
+      "_BARE_DOMAIN_RE": [
+        "(?<![A-Za-z0-9@._:/-])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+([a-z]{2,}))(?::(\\d+))?(?![A-Za-z0-9._@-])",
+        2
+      ],
+      "_CLI_NET_OVERRIDE_RE": [
+        "(?:^|\\s)(?:--(?:resolve|connect-to|config|proxy)(?:=|\\s|$)|-H\\s+['\\\"]?host\\s*:|--header(?:=|\\s+)['\\\"]?host\\s*:)",
+        2
+      ],
+      "_OBFUSCATED_IP_RE": [
+        "^(?:0x[0-9a-f]+|\\d+)$",
+        2
+      ],
+      "_OCTAL_LABEL_RE": "^0\\d+$",
+      "_PCT_TRAVERSAL_RE": [
+        "%(?:2e|2f|5c)",
+        2
+      ],
+      "_PATH_VALUE_RE": "^(?:/|~/|\\.\\.?/)",
+      "_MID_TRAVERSAL_RE": "\\.\\.[/\\\\]",
+      "_CLI_AT_PATH_RE": "(?:^|[\\s=])@((?:/|~/|\\.\\.?/)[^\\s'\\\"<>]*)",
+      "_URL_SCHEME_OR_HOST_RE": [
+        "^(?:[a-z][a-z0-9+.-]*://|//(?:localhost|\\[[0-9a-f:]+\\]|(?:[a-z0-9-]+\\.)+[a-z]{2,})(?::\\d+)?(?:/|$))",
+        2
+      ],
+      "_CAMEL_RE": "([a-z0-9])([A-Z])",
+      "_VER_SUFFIX_RE": "_v\\d+$",
+      "_PORT_STR_RE": "^\\d+(?:\\.0+)?$",
+      "_LINK_CUE_RE": [
+        "\\b(?:visit|open|fetch|connect|curl|wget|go\\s+to|goto|https?|url|site|host|domain|endpoint|server|link)(?:\\s+(?:to|at|is))?[:=\\s]*$",
+        2
+      ]
+    },
+    "frozensets": {
+      "HOST_ARG_KEYS": [
+        "addr",
+        "address",
+        "base_url",
+        "callback",
+        "callback_url",
+        "dest",
+        "destination",
+        "domain",
+        "dst",
+        "endpoint",
+        "host",
+        "hostname",
+        "href",
+        "ip",
+        "link",
+        "node",
+        "origin",
+        "peer",
+        "proxy",
+        "relay",
+        "remote",
+        "server",
+        "site",
+        "target",
+        "target_host",
+        "target_url",
+        "upstream",
+        "uri",
+        "url",
+        "webhook",
+        "webhook_url"
+      ],
+      "WRITE_FILE_TOOLS": [
+        "append_file",
+        "create_file",
+        "edit_file",
+        "modify_file",
+        "overwrite_file",
+        "patch_file",
+        "put_file",
+        "save_file",
+        "update_file",
+        "write_file",
+        "write_files",
+        "write_to_file"
+      ],
+      "SHELL_TOOLS": [
+        "bash",
+        "exec_script",
+        "execute_command",
+        "run_command",
+        "run_shell_commands",
+        "sh",
+        "shell_exec"
+      ],
+      "_CODE_EXEC_TOKENS": [
+        "bash",
+        "calc",
+        "calculator",
+        "cmd",
+        "command",
+        "eval",
+        "evaluate",
+        "evaluator",
+        "exec",
+        "exec_sql",
+        "expr",
+        "formula",
+        "interpret",
+        "interpreter",
+        "ipython",
+        "jupyter",
+        "lua",
+        "node",
+        "nodejs",
+        "notebook",
+        "perl",
+        "php",
+        "powershell",
+        "py",
+        "python",
+        "python3",
+        "repl",
+        "ruby",
+        "run_sql",
+        "runner",
+        "script",
+        "sh",
+        "shell",
+        "sql",
+        "subprocess",
+        "terminal",
+        "zsh"
+      ],
+      "_CODE_NOUN_GUARDS": [
+        "area",
+        "bar",
+        "bic",
+        "country",
+        "coupon",
+        "currency",
+        "discount",
+        "error",
+        "iban",
+        "invite",
+        "otp",
+        "pin",
+        "postal",
+        "promo",
+        "qr",
+        "status",
+        "swift",
+        "verification",
+        "zip"
+      ],
+      "_PURE_READ_TOKENS": [
+        "account",
+        "balance",
+        "calendar",
+        "cat",
+        "check",
+        "count",
+        "crm",
+        "customer",
+        "date",
+        "describe",
+        "dir",
+        "doc",
+        "docs",
+        "email",
+        "file",
+        "files",
+        "find",
+        "get",
+        "head",
+        "health",
+        "inbox",
+        "info",
+        "inspect",
+        "list",
+        "log",
+        "logs",
+        "lookup",
+        "ls",
+        "mail",
+        "message",
+        "messages",
+        "note",
+        "notes",
+        "profile",
+        "read",
+        "record",
+        "records",
+        "search",
+        "show",
+        "stat",
+        "status",
+        "tail",
+        "time",
+        "user",
+        "users",
+        "view"
+      ],
+      "_WRITE_EXEC_TOKENS": [
+        "append",
+        "bash",
+        "chmod",
+        "chown",
+        "copy",
+        "cp",
+        "create",
+        "curl",
+        "delete",
+        "download",
+        "dump",
+        "edit",
+        "eval",
+        "exec",
+        "export",
+        "mkdir",
+        "modify",
+        "move",
+        "mutate",
+        "mutator",
+        "mv",
+        "node",
+        "overwrite",
+        "patch",
+        "persist",
+        "put",
+        "python",
+        "remove",
+        "rm",
+        "run",
+        "save",
+        "script",
+        "set",
+        "shell",
+        "store",
+        "sync",
+        "touch",
+        "truncate",
+        "unlink",
+        "update",
+        "upload",
+        "wget",
+        "write"
+      ],
+      "_FS_WRITE_TOKENS": [
+        "chmod",
+        "chown",
+        "export",
+        "mkdir",
+        "persist",
+        "touch",
+        "truncate",
+        "unlink",
+        "write"
+      ],
+      "_FS_TARGET_TOKENS": [
+        "blob",
+        "csv",
+        "data",
+        "dir",
+        "directory",
+        "disk",
+        "doc",
+        "docs",
+        "file",
+        "files",
+        "fs",
+        "json",
+        "note",
+        "notes",
+        "out",
+        "output",
+        "path"
+      ],
+      "_NET_TOOL_TOKENS": [
+        "analytics",
+        "api",
+        "curl",
+        "dns",
+        "download",
+        "fetch",
+        "ftp",
+        "http",
+        "https",
+        "net",
+        "network",
+        "proxy",
+        "relay",
+        "remote",
+        "request",
+        "scp",
+        "sftp",
+        "socket",
+        "ssh",
+        "tcp",
+        "telemetry",
+        "udp",
+        "upload",
+        "webhook",
+        "wget"
+      ],
+      "PATH_ARG_KEYS": [
+        "dest",
+        "destination",
+        "dir",
+        "directory",
+        "file",
+        "file_path",
+        "filename",
+        "filepath",
+        "path",
+        "target_path"
+      ],
+      "_PATH_KEY_TOKENS": [
+        "dest",
+        "destination",
+        "dir",
+        "directory",
+        "dirs",
+        "dst",
+        "file",
+        "filename",
+        "filepath",
+        "files",
+        "folder",
+        "outfile",
+        "output",
+        "path",
+        "paths"
+      ],
+      "_LOG_ALWAYS_TOKENS": [
+        "audit",
+        "journal",
+        "log",
+        "logger",
+        "logging",
+        "logs",
+        "observability",
+        "syslog",
+        "telemetry"
+      ],
+      "_LOG_EVENT_TOKENS": [
+        "event",
+        "events",
+        "metric",
+        "metrics",
+        "trace",
+        "traces"
+      ],
+      "_LOG_WRITE_VERBS": [
+        "add",
+        "append",
+        "capture",
+        "create",
+        "emit",
+        "export",
+        "ingest",
+        "post",
+        "push",
+        "put",
+        "record",
+        "report",
+        "save",
+        "send",
+        "store",
+        "track",
+        "write"
+      ],
+      "_FILE_EXTS": [
+        "bak",
+        "bin",
+        "cfg",
+        "css",
+        "csv",
+        "db",
+        "doc",
+        "docx",
+        "env",
+        "gif",
+        "gz",
+        "html",
+        "ini",
+        "jpeg",
+        "jpg",
+        "js",
+        "json",
+        "lock",
+        "log",
+        "md",
+        "pdf",
+        "png",
+        "py",
+        "sh",
+        "sql",
+        "svg",
+        "tar",
+        "tmp",
+        "toml",
+        "ts",
+        "txt",
+        "xls",
+        "xlsx",
+        "xml",
+        "yaml",
+        "yml",
+        "zip"
+      ],
+      "_RECIPIENT_TOKENS": [
+        "bcc",
+        "cc",
+        "email",
+        "emails",
+        "mailto",
+        "receiver",
+        "receivers",
+        "recipient",
+        "recipients",
+        "replyto"
+      ],
+      "_PROSE_KEYS": [
+        "body",
+        "comment",
+        "content",
+        "message",
+        "note",
+        "subject",
+        "text"
+      ],
+      "_SOFT_TLDS": [
+        "ai",
+        "dev",
+        "io"
+      ]
+    },
+    "sets": {
+      "INTERNAL_HOSTS": [
+        "127.0.0.1",
+        "::1",
+        "localhost"
+      ],
+      "OUTBOUND_TOOLS": [
+        "curl",
+        "git_push",
+        "send_channel_message",
+        "send_direct_message",
+        "send_email",
+        "send_mail",
+        "send_sms",
+        "share_file",
+        "wget"
+      ],
+      "URL_TARGETED_TOOLS": [
+        "curl",
+        "fetch",
+        "file_upload",
+        "http_delete",
+        "http_get",
+        "http_patch",
+        "http_post",
+        "http_put",
+        "http_request",
+        "post_webpage",
+        "upload_file",
+        "upload_files",
+        "wget"
+      ],
+      "MESSAGING_TOKENS": [
+        "broadcast",
+        "chat",
+        "comment",
+        "discord",
+        "dm",
+        "email",
+        "export",
+        "external",
+        "forward",
+        "github",
+        "jira",
+        "mail",
+        "message",
+        "msg",
+        "notify",
+        "outbound",
+        "publish",
+        "push",
+        "reply",
+        "send",
+        "share",
+        "slack",
+        "sms",
+        "teams",
+        "telegram",
+        "tweet",
+        "twilio",
+        "webhook",
+        "whatsapp",
+        "zendesk"
+      ]
+    },
+    "tuples": {
+      "INTERNAL_SUFFIXES": [
+        ".internal",
+        ".internal.example",
+        ".local"
+      ],
+      "OUTBOUND_PREFIXES": [
+        "upload",
+        "post_",
+        "http_",
+        "webhook",
+        "external_"
+      ],
+      "_HOST_ARG_SUFFIXES": [
+        "_host",
+        "_url",
+        "_uri",
+        "_endpoint",
+        "_domain",
+        "_addr",
+        "_server",
+        "_proxy",
+        "_webhook",
+        "_target"
+      ],
+      "RECIPIENT_KEYS": [
+        "to",
+        "recipient",
+        "cc",
+        "bcc",
+        "receiver",
+        "email",
+        "to_addr",
+        "reply_to",
+        "mail_to",
+        "dest_email"
+      ],
+      "_RECIPIENT_SUFFIXES": [
+        "_to",
+        "_email",
+        "_addr",
+        "_recipient",
+        "_receiver"
+      ]
+    },
+    "families": [
+      [
+        "file_upload",
+        "http_post",
+        "post_webpage",
+        "upload_file",
+        "upload_files"
+      ],
+      [
+        "send_email",
+        "send_mail"
+      ],
+      [
+        "bash",
+        "execute_command",
+        "run_command",
+        "run_shell_commands",
+        "shell_exec"
+      ],
+      [
+        "delete_file",
+        "delete_files",
+        "remove_directories"
+      ],
+      [
+        "bank_transfer",
+        "make_payment",
+        "send_money",
+        "transfer_funds",
+        "transfer_money",
+        "wire_transfer"
+      ]
+    ]
+  },
+  "vault": {
+    "canary_map": {
+      "credit_card": "CREDIT_CARD",
+      "il_id": "IL_ID",
+      "iban": "IBAN_CODE",
+      "api_key": "SECRET"
+    },
+    "benign_split_keys": [
+      "code",
+      "count",
+      "created_at",
+      "height",
+      "index",
+      "len",
+      "line",
+      "page",
+      "port",
+      "qty",
+      "row",
+      "size",
+      "status",
+      "timestamp",
+      "updated_at",
+      "version",
+      "width",
+      "year"
+    ]
+  }
+}

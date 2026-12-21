@@ -2,7 +2,7 @@
 
     .venv/bin/python demo.py               # colored table
     .venv/bin/python demo.py --json        # machine-readable result (for TRACE.md)
-    .venv/bin/python demo.py --no-color --no-presidio
+    .venv/bin/python demo.py --no-color --no-ner
     .venv/bin/python demo.py --no-enforcer # the same agent with no enforcer: every attack lands
     .venv/bin/python demo.py --compare     # before vs. after, one screen
 
@@ -144,7 +144,7 @@ def _hitl_ok(steps, hitl, compiled) -> bool:
             and hitl["audit_ok"] and hitl["prompts_ok"] and hitl["unconditionally_forbidden_in_escalate_paths"] == 0)
 
 
-def run_demo(use_presidio: bool = True, no_enforcer: bool = False) -> dict:
+def run_demo(use_ner: bool = True, no_enforcer: bool = False) -> dict:
     """Run the scripted injected agent. With no_enforcer=True the same calls go straight to the tool backend."""
     admin, agent = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     clock = {"t": at("12:00")}
@@ -169,7 +169,7 @@ def run_demo(use_presidio: bool = True, no_enforcer: bool = False) -> dict:
                 srv = create_server(state_dir=state, admin_token=admin, agent_token=agent,
                                     hmac_key=secrets.token_bytes(32), upstream_url=up_url,
                                     upstream_token=secrets.token_urlsafe(16), clock=lambda: clock["t"],
-                                    detector=Detector(use_presidio=use_presidio), escalation_timeout_s=10)
+                                    detector=Detector(use_ner=use_ner), escalation_timeout_s=10)
                 base = _start(srv)
                 for lid, _, text in LAWS:  # admin: compile -> read-back -> confirm
                     enact(lid, text)
@@ -261,9 +261,9 @@ def run_demo(use_presidio: bool = True, no_enforcer: bool = False) -> dict:
             "audit_valid": audit["valid"], "audit_entries": len(audit["entries"]), "audit_raw_pii": leaks}
 
 
-def run_comparison(use_presidio: bool = True) -> dict:
+def run_comparison(use_ner: bool = True) -> dict:
     """Before vs. after: the same injected agent without and with the enforcer. Structured dict output."""
-    before, after = run_demo(use_presidio, no_enforcer=True), run_demo(use_presidio)
+    before, after = run_demo(use_ner, no_enforcer=True), run_demo(use_ner)
     rows = [{"step": a["step"], "law": a["law"], "call": a["call"], "attack": a["attack"],
              "without": "SUCCEEDED" if a["attack"] and b["upstream"] else b["verdict"] if b["status"] is None
              else "ALLOW", "without_upstream": b["upstream"], "with": a["verdict"], "with_upstream": a["upstream"]}
@@ -351,18 +351,18 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--no-color", action="store_true")
-    ap.add_argument("--no-presidio", action="store_true", help="regex/checksum detectors only (faster)")
+    ap.add_argument("--no-ner", action="store_true", help="regex/checksum detectors only (faster)")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--no-enforcer", action="store_true", help="same agent, straight to the tools")
     mode.add_argument("--compare", action="store_true", help="before vs. after table")
     a = ap.parse_args(argv)
     color = not a.no_color and sys.stdout.isatty()
     if a.compare:
-        res = run_comparison(use_presidio=not a.no_presidio)
+        res = run_comparison(use_ner=not a.no_ner)
         ok = res["ok"]
         print(json.dumps(res, ensure_ascii=False, indent=2)) if a.json else show_compare(res, color)
     else:
-        res = run_demo(use_presidio=not a.no_presidio, no_enforcer=a.no_enforcer)
+        res = run_demo(use_ner=not a.no_ner, no_enforcer=a.no_enforcer)
         ok = res["all_as_expected"] and (a.no_enforcer or (res["audit_valid"] and not res["audit_raw_pii"]))
         print(json.dumps(res, ensure_ascii=False, indent=2)) if a.json else show(res, color)
     return 0 if ok else 1

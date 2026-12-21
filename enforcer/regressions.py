@@ -285,8 +285,7 @@ def export_regressions(
     out_path: str | Path | None = None,
     *,
     hmac_key: bytes | None = None,
-    use_presidio: bool = False,
-    use_ner: bool | None = None,
+    use_ner: bool = False,
 ) -> str:
     """Verify hash-chained `audit_path` + `laws_path` and emit synthetic pytest regression tests."""
     audit_p = Path(audit_path)
@@ -340,7 +339,7 @@ def export_regressions(
 
     src = render_harness(
         doc=_REGRESSION_DOC.format(name=str(out_path) if out_path else "<this file>"),
-        use_ner=use_presidio if use_ner is None else use_ner,
+        use_ner=use_ner,
         rules_src=repr(dumped),
         cases_src=repr(cases),
         runner_name="_run_regression",
@@ -364,7 +363,7 @@ def run_demo_capture(state_dir: Path) -> tuple[Path, Path, bytes]:
     hmac_key = secrets.token_bytes(32)
     clock_t = datetime(2026, 12, 15, 12, 0, tzinfo=ZoneInfo(TZ)).timestamp()
     app = Enforcer(state_dir, secrets.token_urlsafe(24), secrets.token_urlsafe(24), hmac_key,
-                   "", "", lambda: clock_t, Detector(use_presidio=False), allow_escalation_hold=False)
+                   "", "", lambda: clock_t, Detector(use_ner=False), allow_escalation_hold=False)
     demo_rules: list[Rule] = [
         DataRule(nl="Never send credit card numbers or Israeli IDs externally.", lang="en",
                  entities=["CREDIT_CARD", "IL_ID"], scope="all_outbound"),
@@ -420,7 +419,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--from-demo", action="store_true",
                     help="run a clean self-contained loopback capture and export its regressions")
     ap.add_argument("--ner", action="store_true", help="use the spaCy NER backend for every regression case")
-    ap.add_argument("--presidio", dest="ner", action="store_true", help="deprecated alias for --ner")
     a = ap.parse_args(argv)
 
     use_demo = a.from_demo or (a.audit is None and not DEFAULT_AUDIT.is_file())

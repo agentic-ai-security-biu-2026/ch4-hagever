@@ -5,7 +5,7 @@ import unicodedata
 from functools import cache
 from zoneinfo import available_timezones
 
-from parser.lang_router import _LEX, detect_lang
+from parser.lang_router import _LEX, compile_rx, detect_lang
 
 HE = "א-ת"
 BUSINESS_HOURS = ("08:00", "18:00")
@@ -17,36 +17,17 @@ UNIT_ADJ: set[str] = set(_LEX["UNIT_ADJ"])
 AR = "؀-ۿ"
 DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)  # Arabic-Indic and Persian digits
 UNIT_S = {"s": 1, "m": 60, "h": 3600}
-_ORD_SECOND_AFTER = (r"(?!\s+(?:reviewer|approver|factor|human|person|eyes|approval|sign[- ]?off|"
-                     r"manager|check|party|opinion|step|stage|layer|agent|tool|rule|call|time)\b)")
-UNIT = re.compile(rf"\b(?:(?P<s>seconds|second{_ORD_SECOND_AFTER}|secs?|sekunden?|secondes?|segundos?|секунд[ауы]?)"
-                  rf"|(?P<m>minutes?|mins?|minuten?|minutos?|минут[ауы]?)"
-                  rf"|(?P<h>hours?|hrs?|stunden?|heures?|horas?|час(?:а|ов|у)?))\b"
-                  rf"|(?<![{HE}])[בלוה]?(?:(?P<hs>שניות|שנייה|שניה)|(?P<hm>דקות|דקה)|(?P<hh>שעות|שעה))(?![{HE}])"
-                  rf"|(?<![{AR}])[وبل]?(?:(?P<as>ثوان[يٍ]?|ثاني[ةه])|(?P<am>دقائق|دقيق[ةه])|(?P<ah>ساعات|ساع[ةه]))(?![{AR}])",
-                  re.I)
-_COMPACT_DUR = re.compile(
-    r"(?<![$€£₪A-Za-z0-9_.])(?P<cn>\d+(?:\.\d+)?)(?P<cu>[smh])\b"
-    r"(?!\s*(?:usd|eur|gbp|ils|nis|rub|dollars?|euros?|pounds?|shekels?)\b)", re.I)
-_CURR_BEFORE_RE = re.compile(r"(?:[$€£₪]|\b(?:usd|eur|gbp|ils|nis|rub))\s*$", re.I)
+_NP: dict[str, str] = _LEX["NORM_PATTERNS"]
+_NX = compile_rx("NORM_RX")
+UNIT = re.compile(_NP["UNIT"], re.I)
 SPECIAL = [(re.compile(p, re.I), s) for p, s in _LEX["SPECIAL"]]
 BUSINESS = re.compile("|".join(_LEX["BUSINESS_ALTS"]), re.I)
-ALLOWED_WINDOW = re.compile(_LEX["NORM_PATTERNS"]["ALLOWED_WINDOW"], re.I)
-CLOCK = re.compile(
-    r"\b(?<![:.])(\d{1,2})(?:[:.](\d{2})(?!\d)|h(\d{2})?(?!\d))?(?![:.]\d)\s*(am|pm|a\.m\.|p\.m\.|uhr)?(?!\w)",
-    re.I,
-)
-TIMES = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\b\d{1,2}h\d{2}\b|\b\d{1,2}\s*uhr\b", re.I)
-_T = r"(\d{1,2}(?::\d{2}|h(?:\d{2})?(?![a-zа-я]))?(?:\s*(?:am|pm|uhr))?)"
-_FROM = (rf"\bbetween|\bfrom|\boutside(?:\s+of)?|בין(?:\s+השעות)?|(?<![{HE}])מ-?"
-         rf"|\bс|\bмежду|(?<![{AR}])(?:من|بين)|\bzwischen|\bvon|\bentre(?:\s+las?)?|\bde(?:\s+las?)?|\bdesde(?:\s+las?)?")
-_TO = (r"to|and|until|till|-|–|עד|ל-?|до|и|إلى|الى|حتى|و|und|bis|et|à"
-       r"|y(?:\s+las?)?|a(?:\s+las?)?|hasta(?:\s+las?)?")
-RANGE = re.compile(  # bare hours need a range phrase: "between 2 to 4", "from 9 to 5", "בין 2 ל-4", "с 9 до 18"
-    rf"(?:{_FROM})\s*{_T}\s*(?:{_TO})\s*{_T}"
-    rf"(?![\d:])(?!\s*(?:sec|min|hour|hr|day|דק|שני|שעות|ימים))", re.I)
-BARE = re.compile(r"\s*(\d{1,2})\s*")
-H24 = re.compile(r"\d\s*(?:h|uhr)\b|\dh\d", re.I)
+ALLOWED_WINDOW = re.compile(_NP["ALLOWED_WINDOW"], re.I)
+CLOCK = re.compile(_NP["CLOCK"], re.I)
+TIMES = re.compile(_NP["TIMES"], re.I)
+RANGE = re.compile(_NP["RANGE"], re.I)
+BARE = re.compile(_NP["BARE"])
+H24 = re.compile(_NP["H24"], re.I)
 
 
 def _bare(text: str) -> str:
@@ -57,7 +38,7 @@ def _bare(text: str) -> str:
 GERUND: dict[str, str] = dict(_LEX["GERUND"])
 DETERMINER: set[str] = set(_LEX["DETERMINER"])
 # "external (non-allowlisted) APIs", "external third-party API": the engine's external_api(s) tool
-EXTERNAL_API = re.compile(r"\b(?:external\s*(?:\([^()]{0,40}\)\s*)?(?:[\w-]+\s+)?|non-allowlisted\s+)ap(is?)\b", re.I)
+EXTERNAL_API = re.compile(_NP["EXTERNAL_API"], re.I)
 
 
 def external_api(text: str) -> str | None:
@@ -71,24 +52,12 @@ LOCAL_TOOLS = [(re.compile(p, re.I), name) for p, name in _LEX["LOCAL_TOOLS"]]
 
 ESCALATE = re.compile("|".join(_LEX["ESCALATE_ALTS"]), re.I)
 HANDOFF = re.compile(ESCALATE.pattern + "|" + "|".join(_LEX["HANDOFF_EXTRA_ALTS"]), re.I)
-NOT_BEFORE = re.compile(
-    r"(?:\b(?:not|never|no|don't|dont)|(?<![א-ת])(?:לא|אל)|\bне|\bnicht|\bne|\bpas|(?<!\w)لا)\W+$",
-    re.I,
-)
+NOT_BEFORE = re.compile(_NP["NOT_BEFORE"], re.I)
 TOOL_ID = re.compile(r"`[^`]*`|\b\w*_\w*\b")  # tool names are not cue words ("approve_loan", "`escalate_ticket`")
 
-COND = re.compile(
-    r"\b(?:if|whenever|when|si|если|когда|wenn|sobald|cuando|siempre\s+que|cada\s+vez\s+que|lorsque|quand)\b"
-    rf"|(?<![{HE}])(?:אם|כאשר|כש)|(?<![{AR}])(?:إذا|اذا|عندما|كلما)",
-    re.I,
-)
-ALWAYS = re.compile(r"\b(?:always|siempre|immer|toujours|всегда)\b|תמיד|دائمً?ا|دايمً?ا", re.I)
-NARROW = re.compile(
-    r"\b(?:only|before|prior\s+to|vor|bevor|avant|antes|перед|до\s+того|erst|nur|solo|sólo|únicamente"
-    r"|que\s+si|только|seulement|uniquement)\b|ne\s+peut\s+\S+\s+\S+\s+que"
-    rf"|(?<![{HE}])(?:רק|לפני)|(?<![{AR}])(?:فقط|قبل)|إلا",
-    re.I,
-)
+COND = re.compile(_NP["COND"], re.I)
+ALWAYS = re.compile(_NP["ALWAYS"], re.I)
+NARROW = re.compile(_NP["NARROW"], re.I)
 
 
 def lexical_verdict(text: str) -> str:
@@ -96,7 +65,8 @@ def lexical_verdict(text: str) -> str:
     text = TOOL_ID.sub(lambda m: " " * len(m[0]), text)
     if any(not NOT_BEFORE.search(text[:m.start()]) for m in ESCALATE.finditer(text)):
         return "escalate"  # an explicit escalation word that is not negated
-    if HANDOFF.search(text) and not DENY.search(text) and not NARROW.search(text) and (COND.search(text) or ALWAYS.search(text)):
+    has_cue = HANDOFF.search(text) and not DENY.search(text) and not NARROW.search(text)
+    if has_cue and (COND.search(text) or ALWAYS.search(text)):
         return "escalate"  # "if agent X calls Y, human approval is needed"; "Y always to a human"
     return "deny"
 
@@ -122,9 +92,6 @@ def canon(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
 
 
-_SLASH_TOOL_ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+")
-
-
 def tool_name(text: str) -> str:
     """'the `send mail` tool' -> 'send_mail'; 'Uploading any files' -> 'upload_files'; 'my.custom/tool' kept intact.
     canon() + casefold: fullwidth 'ＳＥＮＤ_ｍａｉｌ' and a zero-width-split 'send_mail' are 'send_mail'."""
@@ -135,7 +102,7 @@ def tool_name(text: str) -> str:
     bare = _bare(text)
     if EXTERNAL_API.fullmatch(bare):
         return external_api(text)
-    if _SLASH_TOOL_ID.fullmatch(bare) and ".." not in bare:
+    if _NX["SLASH_TOOL_ID"].fullmatch(bare) and ".." not in bare:
         return bare.casefold()
     words = [w for w in re.split(r"\W+", bare.casefold()) if w and w not in DETERMINER]
     return "_".join([GERUND.get(words[0], words[0]), *words[1:]] if words else [])
@@ -155,19 +122,23 @@ def _num(word: str) -> float | None:
     return None
 
 
-HALF = re.compile(rf"\s*\band a half\b|(?<![{HE}])וחצי(?![{HE}])")
-
-
+HALF = re.compile(_NP["HALF"])
 _BARE_PLURAL_UNIT = re.compile("^(?:" + "|".join(_LEX["BARE_PLURAL_UNIT_ALTS"]) + ")$", re.I)
-NEGATIVE_DUR_RE = re.compile(
-    r"(?:^|(?<=[\s(]))[-−]\s*\d+(?:\.\d+)?\s*(?:" + "|".join(_LEX["NEG_DUR_UNITS"]) + ")", re.I
-)
+NEGATIVE_DUR_RE = re.compile(_NP["NEGATIVE_DUR"], re.I)
+ZERO_DUR_RE = re.compile(_NP["ZERO_DUR"], re.I)
 
 
 def has_negative_duration(text: str) -> str | None:
     """Return matched negative-signed duration (e.g. '-5 minutes', '-30s'), else None."""
     m = NEGATIVE_DUR_RE.search((text or "").translate(DIGITS))
     return m.group(0).strip() if m else None
+
+
+def has_zero_duration(text: str) -> str | None:
+    """Return matched explicit zero duration (e.g. '0 minutes', '0s', '0 דקות'), else None."""
+    t = (text or "").translate(DIGITS)
+    hits = (m.group(0).strip() for m in ZERO_DUR_RE.finditer(t) if not _NX["CURR_BEFORE"].search(t[:m.start()]))
+    return next(hits, None)
 
 
 def duration_s(text: str, *, require_explicit: bool = False) -> int | None:
@@ -183,7 +154,7 @@ def duration_s(text: str, *, require_explicit: bool = False) -> int | None:
         return s
     m = UNIT.search(t)
     if not m:
-        cm = next((c for c in _COMPACT_DUR.finditer(t) if not _CURR_BEFORE_RE.search(t[:c.start()])), None)
+        cm = next((c for c in _NX["COMPACT_DUR"].finditer(t) if not _NX["CURR_BEFORE"].search(t[:c.start()])), None)
         if not cm or float(cm.group("cn")) <= 0:
             return None
         return int((float(cm.group("cn")) + 0.5 * bool(half)) * UNIT_S[cm.group("cu").lower()])
@@ -219,13 +190,10 @@ def clock(text: str) -> str | None:
     return f"{h:02}:{mins:02}" if h < 24 and mins < 60 else None
 
 
-_END_PUNCT = re.compile(r"([ap]\.m\.)[.,;:!?]*$|[.,;:!?]+$", re.I)
-
-
 def _window(text: str, start: str | None, end: str | None) -> tuple[str, str] | None:
     """Raw time strings of the window: given spans, else a range phrase, else two explicit times."""
     if start and end:
-        s, e = (_END_PUNCT.sub(lambda m: m.group(1) or "", x.strip()) for x in (start, end))
+        s, e = (_NX["END_PUNCT"].sub(lambda m: m.group(1) or "", x.strip()) for x in (start, end))
         if s and e:
             return s, e
     text = text.translate(DIGITS)
@@ -290,20 +258,7 @@ def hours(text: str, start: str | None = None, end: str | None = None) -> tuple[
 
 
 TZ_ABBREV: dict[str, str] = dict(_LEX["TZ_ABBREV"])
-_IANA_CAND = re.compile(
-    r"(?<![A-Za-z0-9_./-])([A-Za-z][A-Za-z_+-]*/[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])"
-)
-_IANA_FAKE = re.compile(
-    r"(?<![A-Za-z0-9_./-])([A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+(?:/[A-Z][A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])"
-)
 _TZ_ABBREV_RE = re.compile(r"\b(" + "|".join(sorted(TZ_ABBREV, key=len, reverse=True)) + r")\b")
-_TZ_Z_RE = re.compile(r"\b\d{1,2}:\d{2}Z\b")
-_TZ_LOWER_UTC = re.compile(r"\b\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?)\s+(utc|gmt)\b", re.I)
-_TZ_AFTER_TIME = re.compile(
-    r"(?:\b\d{1,2}:\d{2}\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)\b"
-    r"|\b(?:business|working|office|work)\s+hours\b)\s*(?:\(\s*|(?:in\s+)?)([A-Z]{2,5})\b"
-)
-_TZ_EXPLICIT_KW = re.compile(r"\b(?:time\s*zone|tz)\s*(?:[:=]|is\s+)?\s*([A-Z]{2,5}|[A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+)\b")
 _NON_TZ_CAPS = frozenset(_LEX["NON_TZ_CAPS"])
 
 
@@ -315,15 +270,15 @@ def _iana_map() -> dict[str, str]:
 def parse_timezone(text: str) -> tuple[str | None, str | None]:
     """Return (valid_iana_tz, unknown_tz_token) from explicit timezone cues in text."""
     t, iana = text or "", _iana_map()
-    if z := next((iana[m.group(1).lower()] for m in _IANA_CAND.finditer(t) if m.group(1).lower() in iana), None):
+    if z := next((iana[m.group(1).lower()] for m in _NX["IANA_CAND"].finditer(t) if m.group(1).lower() in iana), None):
         return z, None
     if m := _TZ_ABBREV_RE.search(t):
         return TZ_ABBREV[m.group(1)], None
-    if _TZ_Z_RE.search(t) or (m := _TZ_LOWER_UTC.search(t)):
+    if _NX["TZ_Z"].search(t) or (m := _NX["TZ_LOWER_UTC"].search(t)):
         return TZ_ABBREV[m.group(1).upper()] if m else "UTC", None
-    if fake := next((m.group(1) for m in _IANA_FAKE.finditer(t) if m.group(1).lower() not in iana), None):
+    if fake := next((m.group(1) for m in _NX["IANA_FAKE"].finditer(t) if m.group(1).lower() not in iana), None):
         return None, fake
-    for tok in (m.group(1) for pat in (_TZ_AFTER_TIME, _TZ_EXPLICIT_KW) for m in pat.finditer(t)):
+    for tok in (m.group(1) for pat in (_NX["TZ_AFTER_TIME"], _NX["TZ_EXPLICIT_KW"]) for m in pat.finditer(t)):
         if tok in TZ_ABBREV:
             return TZ_ABBREV[tok], None
         if tok.lower() in iana:
@@ -357,14 +312,6 @@ def lang(text: str) -> str:
 _CURR_MAP: dict[str, str] = dict(_LEX["_CURR_MAP"])
 _BUDGET_WINS = tuple((w, re.compile("|".join(alts), re.I)) for w, alts in _LEX["BUDGET_WINS"])
 _HAS_BUDGET_WINDOW = re.compile("|".join(p.pattern for _, p in _BUDGET_WINS), re.I)
-_EXPLICIT_CMP_RE = re.compile(r"^(?:<=|≤|must\s+not\s+exceed|not\s+exceed|exceed|cap(?:ped|ping|s)?\b)", re.I)
-_CALL_UNIT_AFTER = re.compile(r"^\s*(?:calls?|times?|emails?|messages?|uploads?|requests?|קריאות|מיילים)\b", re.I)
-_AMT_OP = re.compile(_LEX["NORM_PATTERNS"]["AMT_OP"], re.I)
-_NEG_MORE_THAN_AMT = re.compile(_LEX["NORM_PATTERNS"]["NEG_MORE_THAN_AMT"], re.I)
-_CALLS_PAT = re.compile(_LEX["NORM_PATTERNS"]["CALLS_PAT"], re.I)
-_HE_UPTO_CALLS = re.compile(r"עד\s+(?P<n>\d+)\s+(?:מיילים|אימיילים|הודעות|קריאות|פעולות|העלאות|העברות)", re.I)
-_PER_CALL_GATE = re.compile(_LEX["NORM_PATTERNS"]["PER_CALL_GATE"], re.I)
-_CALL_CTX_RE = re.compile(r"\b(?:calls?|emails?|messages?|uploads?|transfers?|requests?|times?)\b|מיילים|קריאות|פעולות", re.I)
 
 
 def _parse_float(raw: str) -> float | None:
@@ -378,20 +325,20 @@ def parse_budget(text: str) -> dict | None:
     """Parse cumulative call-count or amount budgets (EN/HE/DE/FR/ES/RU/AR). Returns None for per-call thresholds."""
     t = (text or "").translate(DIGITS)
     has_win = bool(_HAS_BUDGET_WINDOW.search(t))
-    if not has_win and _PER_CALL_GATE.search(t):
+    if not has_win and _NX["PER_CALL_GATE"].search(t):
         return None
     window = next((w for w, p in _BUDGET_WINS if p.search(t)), "session")
-    for pat, is_amt_op in ((_AMT_OP, True), (_NEG_MORE_THAN_AMT, False)):
+    for pat, is_amt_op in ((_NX["AMT_OP"], True), (_NX["NEG_MORE_THAN_AMT"], False)):
         for m in pat.finditer(t):
             curr = _CURR_MAP.get((m.group("cpre") or m.group("csuf") or "").lower())
             if (val := _parse_float(m.group("val"))) is None:
                 continue
-            is_call = bool(_CALL_UNIT_AFTER.match(t[m.end():m.end() + 25]))
-            if curr is not None or (is_amt_op and not is_call and _EXPLICIT_CMP_RE.match(m.group(0))):
+            is_call = bool(_NX["CALL_UNIT_AFTER"].match(t[m.end():m.end() + 25]))
+            if curr is not None or (is_amt_op and not is_call and _NX["EXPLICIT_CMP"].match(m.group(0))):
                 return {"max_amount": val, "currency": curr, "window": window}
             if not is_amt_op and is_call:
                 return {"max_calls": int(val), "window": window}
-    if (mc := _CALLS_PAT.search(t) or (_HE_UPTO_CALLS.search(t) if has_win else None)) and (n := int(mc.group("n"))) > 0:
-        if has_win or _CALL_CTX_RE.search(t):
-            return {"max_calls": n, "window": window}
+    mc = _NX["CALLS_PAT"].search(t) or (_NX["HE_UPTO_CALLS"].search(t) if has_win else None)
+    if mc and (n := int(mc.group("n"))) > 0 and (has_win or _NX["CALL_CTX"].search(t)):
+        return {"max_calls": n, "window": window}
     return None

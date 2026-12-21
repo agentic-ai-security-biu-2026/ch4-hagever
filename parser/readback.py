@@ -1,27 +1,11 @@
 """Fixed English templates: rule JSON -> one sentence the user confirms. No model involved."""
+from parser.lang_router import _LEX
 from parser.normalize import BUSINESS_HOURS
 from parser.schema import ActionRule, DataRule, Reject
 
-ENTITY = {
-    "CREDIT_CARD": "credit card numbers", "PHONE_NUMBER": "phone numbers", "EMAIL_ADDRESS": "email addresses",
-    "PERSON": "people's names", "LOCATION": "locations", "HOME_ADDRESS": "home addresses",
-    "IL_ID": "Israeli ID numbers", "IBAN_CODE": "IBAN codes", "PII": "personal data (PII)",
-}
-REJECT = {
-    "loosening": "Rejected: laws may only tighten the rules, and this would loosen them.",
-    "out_of_scope": "Rejected: this is not a rule the policy proxy can enforce.",
-    "nonsense": "Rejected: this could not be understood as a rule.",
-}
-REQUIRE = {
-    "none": "",
-    "human_approval": " unless a human approved it in this session",
-    "step_up_auth": " unless step-up authentication was completed",
-    "approval_flag": " unless the session has an explicit approval flag",
-    "review_before_enable": " until a reviewer has recorded provenance",
-    "code_scan": " unless agent-generated code passed security scanning",
-    "session_revoke": " after session end",
-    "time_window": "",
-}
+_RB = _LEX["READBACK"]
+ENTITY, REJECT, REQUIRE = _RB["ENTITY"], _RB["REJECT"], _RB["REQUIRE"]
+WHERE, ACTION_WHERE = _RB["WHERE"], _RB["ACTION_WHERE"]
 
 
 def _join(items: list[str]) -> str:
@@ -40,10 +24,6 @@ def _hours(r) -> str:
     guess = ("" if not r.assumed else ", business hours assumed" if {a, b} == set(BUSINESS_HOURS)
              else ", AM/PM assumed" if a.endswith(":00") and b.endswith(":00") else ", timezone assumed")
     return f" {'outside ' + a + '-' + b if a < b else 'between ' + b + ' and ' + a} ({r.tz}{guess})"
-
-
-WHERE = {"all_outbound": " in any outbound message", "logs": " in logs", "n/a": ""}
-ACTION_WHERE = {"all_outbound": " to external or third-party destinations", "logs": " in logs", "n/a": ""}
 
 
 def _budget(r) -> str:

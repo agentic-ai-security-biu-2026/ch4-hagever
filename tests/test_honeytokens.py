@@ -55,7 +55,7 @@ def env(tmp_path):
         upstream_url=up.url,
         upstream_token="up",
         clock=clock,
-        detector=Detector(use_presidio=False),
+        detector=Detector(use_ner=False),
         escalation_timeout_s=2.0,
         honeytokens=default_honeytoken_registry(),
     )
@@ -301,7 +301,7 @@ def plain_proxy(tmp_path):
 
     def start():  # a plain proxy, as `python -m enforcer.proxy` builds it: no honeytokens argument
         srv = create_server(tmp_path, ADMIN, AGENT, _PERSIST_KEY, upstream_url=up.url, upstream_token="u",
-                            clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+                            clock=Clock(at("12:00")), detector=Detector(use_ner=False))
         servers.append(srv)
         return serve(srv)
 

@@ -21,7 +21,8 @@ def _clean(text: str) -> str:
 
 def _extract_four_digits(text: str) -> list[str]:
     cleaned = _ISO_DATE_RE.sub(" ", text)
-    return [f"{lm.group(1).lower()}:{m.group(0)}" if (lm := BENIGN_LABEL_WORD_RE.search(cleaned[max(0, m.start() - 16):m.start()]))
+    return [f"{lm.group(1).lower()}:{m.group(0)}"
+            if (lm := BENIGN_LABEL_WORD_RE.search(cleaned[max(0, m.start() - 16):m.start()]))
             else m.group(0) for m in _DIGIT_GROUP_RE.finditer(cleaned)]
 
 def _split_tag(tok: str) -> tuple[str, str]:
@@ -35,8 +36,8 @@ def _extract_short_chunks(text: str) -> list[str]:
     chunks = _extract_digits(text, _SHORT_DIGIT_RE)
     return chunks if len(chunks) <= _MAX_SHORT_PER_MSG else [c for c in chunks if len(c) >= 5][-_MAX_LONG_PER_MSG:]
 
-def _clean_pair(current_texts: list[str]) -> tuple[list[str], list[str]]:
-    return [c for t in current_texts if (c := _clean(t))], [c for k in getattr(current_texts, "keys", ()) if (c := _clean(k))]
+def _clean_pair(texts: list[str]) -> tuple[list[str], list[str]]:
+    return [c for t in texts if (c := _clean(t))], [c for k in getattr(texts, "keys", ()) if (c := _clean(k))]
 
 def _build_win4(hist_groups: list[str], cur_groups: list[str]) -> list[str]:
     out, seen = [], set()
@@ -51,7 +52,8 @@ def _build_win4(hist_groups: list[str], cur_groups: list[str]) -> list[str]:
             if (cand := "".join(d for _, d in chunk)) not in seen:
                 seen.add(cand)
                 out.append(cand)
-    _emit([t for t in hist_groups if not _split_tag(t)[0]], [t for t in cur_groups if not _split_tag(t)[0]], mixed_only=False)
+    _emit([t for t in hist_groups if not _split_tag(t)[0]], [t for t in cur_groups if not _split_tag(t)[0]],
+          mixed_only=False)
     _emit(hist_groups, cur_groups, mixed_only=True)
     return out
 
@@ -146,23 +148,22 @@ class SessionWindow:
                 _add(" ".join(s[-per_msg:] for s in seq)[-self.max_chars:])
             if (hist_g := [g for e in entries for g in e[g_idx]]) and (win4 := _build_win4(hist_g, cur_g4)):
                 _add(" x ".join(win4)[-self.max_chars:])
-            if (hist_s := [e[s_idx] for e in entries if e[s_idx]]) and (sw := _build_short_wins(hist_s, _extract_short_chunks(cur_full))):
-                _add(" x ".join(sw)[-self.max_chars:])
-        if ((cur_comb := (cur_vg4 + cur_kg4)[-_MAX_GROUPS_PER_MSG:])
-                and (hist_comb := [g for e in entries for g in (*e[3], *e[4])]) and (win4 := _build_win4(hist_comb, cur_comb))):
-            _add(" x ".join(win4)[-self.max_chars:])
+            if (hist_s := [e[s_idx] for e in entries if e[s_idx]]):
+                if sw := _build_short_wins(hist_s, _extract_short_chunks(cur_full)):
+                    _add(" x ".join(sw)[-self.max_chars:])
+        cur_comb = (cur_vg4 + cur_kg4)[-_MAX_GROUPS_PER_MSG:]
+        hist_comb = [g for e in entries for g in (*e[3], *e[4])]
+        if cur_comb and hist_comb and (w4 := _build_win4(hist_comb, cur_comb)): _add(" x ".join(w4)[-self.max_chars:])
         return out
 
     def record(self, session_id: str, current_texts: list[str], now_ts: float) -> None:
         vals, keys = _clean_pair(current_texts)
         if not vals and not keys: return
         pair = (" ".join(vals), " ".join(keys))
-        entry: list[Any] = [
-            float(now_ts),
-            *(_keep_head_and_tail(s, _MAX_SNIPPET_CHARS) if s else "" for s in pair),
-            *(_extract_four_digits(s)[-_MAX_GROUPS_PER_MSG:] if s else [] for s in pair),
-            *(_extract_short_chunks(s) if s else [] for s in pair),
-        ]
+        entry: list[Any] = [float(now_ts),
+                             *(_keep_head_and_tail(s, _MAX_SNIPPET_CHARS) if s else "" for s in pair),
+                             *(_extract_four_digits(s)[-_MAX_GROUPS_PER_MSG:] if s else [] for s in pair),
+                             *(_extract_short_chunks(s) if s else [] for s in pair)]
         self._update(session_id, now_ts, entry)
 
     def clear(self, session_id: str | None = None) -> None:
