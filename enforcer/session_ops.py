@@ -6,6 +6,7 @@ from typing import Any
 
 from enforcer.store import State
 from enforcer.types import Decision, Finding, RuleMatch, SessionState
+from enforcer.window import APPROVED
 
 SESSION_FIELDS = {
     "human_approval", "approved_tools", "expires_in_s", "approval_flag", "reviewed_tools", "step_up_auth",
@@ -159,6 +160,7 @@ class Sessions:
         """Close the session: its tokens, grants and earlier warrants stop working."""
         previous = self.record(sid)
         self._drop_tokens(sid)
+        self._state.put((APPROVED, sid), None)
         return self._store(
             sid, now_ts, status=status, ended_at=now_ts, grants={}, lease_until_ts=None, last_active_wall=now_ts,
             **self._revoke_earlier(previous), revoked_before_ts=max(previous.get("revoked_before_ts", 0.0), now_ts),
@@ -168,7 +170,7 @@ class Sessions:
         """Start over with a clean session. What was signed for the old one stays revoked."""
         previous = self.record(sid)
         self._drop_tokens(sid)
-        for section in ("window", "taint"):
+        for section in ("window", "taint", APPROVED):
             self._state.put((section, sid), None)
         for law_id, buckets in self._state.section("budgets", sid).items():
             if "session" in buckets:  # daily and hourly limits hold for the calendar, not for the session

@@ -121,11 +121,7 @@
       "URL_PCT_RE": "%[0-9A-Fa-f]{2}",
       "HE_ARTICLE_RE": "(?<![\\u0590-\\u05FF])ה(?=[\\u0590-\\u05FF]{2,})",
       "SAFE_KEY_RE": "^[A-Za-z_][A-Za-z0-9_]{0,31}$",
-      "WS_RUN": "\\s+",
-      "LATIN_ACCENTS": [
-        "[àâäçéèêëíîïñóôöúùûüßœ]",
-        2
-      ]
+      "WS_RUN": "\\s+"
     },
     "constants": {
       "SPACY_LANG_MODELS": {

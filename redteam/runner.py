@@ -24,6 +24,7 @@ from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
 
 from enforcer.detectors import (
+    _Scan,
     B64_TOKEN_RE,
     CHUNK_SIZE,
     INVISIBLE_RE,
@@ -346,11 +347,12 @@ class V1BaselineDetector:
             first_ent = sorted(targets)[0]
             return [Finding(entity=first_ent, field="args(limit_exceeded)", score=1.0,
                             redacted=f"[REDACTED:{first_ent}]", via="custom")]
+        wanted = _Scan(targets, custom_value)
         hits: list[Finding] = []
         for field, text, is_key in items:
-            hits.extend(self._base._scan_text(text, targets, custom_value, field, allow_ner=not is_key))
+            hits.extend(self._base._scan_text(text, wanted, field, None, not is_key, joined=False))
             for dec in self._b64_v1(text):
-                hits.extend(self._base._scan_text(dec, targets, custom_value, f"{field}(base64)", via_override="base64"))
+                hits.extend(self._base._scan_text(dec, wanted, f"{field}(base64)", "base64", True, joined=False))
         best: dict[tuple[str, str, str], Finding] = {}
         for f in hits:
             k = (f.entity, f.field, f.via)

@@ -62,6 +62,8 @@ class Finding(_Model):
     via: str = "spacy:en"  # "spacy:en" | "spacy:home_location" | "regex" | "custom" | "base64" | "spacy:<lang>"
     # known: a vault value or a honeytoken; strong: a real format or a cue word; weak: only a checksum or raw bytes
     evidence: Literal["known", "strong", "weak"] = "strong"
+    # keyed hashes of the doubtful numbers behind a weak finding, for `SessionWindow.approve`; never written out
+    number_tags: frozenset[str] = Field(default=frozenset(), exclude=True, repr=False)
 
 
 class RuleMatch(_Model):

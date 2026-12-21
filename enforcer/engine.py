@@ -1041,7 +1041,9 @@ def _hours_open(rule: DataRule, now: datetime, *, clock_invalid: bool = False) -
     return bool(rule.allowed_hours and _in_allowed_hours(rule.allowed_hours, rule.tz, now))
 
 
-def _data_match(rule: DataRule, call: ToolCall, det, tool_dc: set[str], win_cands: list[str] | None):
+def _data_match(
+    rule: DataRule, call: ToolCall, det, tool_dc: set[str], win_cands: list[str] | None, **options: Any,
+):
     ents = list(rule.entities)
     cv = rule.custom_value
     findings: list[Finding] = []
@@ -1050,12 +1052,14 @@ def _data_match(rule: DataRule, call: ToolCall, det, tool_dc: set[str], win_cand
             Finding(entity=dc, field="tool.data_classes", score=1.0, redacted=f"[REDACTED:{dc}]", via="data_classes")
             for dc in _data_class_overlap(rule, tool_dc)
         )
-    findings.extend(det.scan(call.args, entities=ents, custom_value=cv))
+    findings.extend(det.scan(call.args, entities=ents, custom_value=cv, **options))
     if call.target_agent:
-        findings.extend(det.scan({"target_agent": call.target_agent}, entities=ents, custom_value=cv))
+        findings.extend(det.scan({"target_agent": call.target_agent}, entities=ents, custom_value=cv, **options))
     if win_cands:
         findings.extend(
-            det.scan_texts(win_cands, entities=ents, custom_value=cv, field="session_window", via="split_window")
+            det.scan_texts(
+                win_cands, entities=ents, custom_value=cv, field="session_window", via="split_window", **options
+            )
         )
     if not findings:
         return None
@@ -1163,7 +1167,8 @@ def evaluate(
             use_win = window is not None and is_out and rule.scope != "logs" and hasattr(detector, "scan_texts")
             if use_win and win_cands is None:
                 win_cands = _window_candidates(window, call, now)
-            rule_match = _data_match(rule, call, detector, tool_dc, win_cands if use_win else None)
+            options = {"number_tag": window.number_tag(call.session_id)} if use_win else {}
+            rule_match = _data_match(rule, call, detector, tool_dc, win_cands if use_win else None, **options)
             if rule_match is not None:
                 matched.append(rule_match)
     verdicts = {m.verdict for m in matched}

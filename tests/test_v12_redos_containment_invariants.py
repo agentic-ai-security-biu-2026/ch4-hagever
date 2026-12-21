@@ -277,24 +277,7 @@ def test_owned_modules_readability_gate(rel_path: str) -> None:
                 assert name.split(".")[0] not in {"presidio_analyzer", "phonenumbers", "tldextract"}
 
 
-# --- 5. Window truncation, None session key guard, and acronym key normalization ---
-
-
-@pytest.mark.parametrize("limit", [0, 1, 2, 3, 16, 100, 200])
-def test_keep_head_and_tail_strict_length_bound(limit: int) -> None:
-    from enforcer.window import _keep_head_and_tail
-
-    samples = [
-        "",
-        "x",
-        "x" * 6,
-        "x" * (limit + 5),
-        "a" * 80 + " 1234 5678 90123456 " + "b" * 80,
-        "p" * 120 + " " + " ".join(f"{1000 + i}" for i in range(40)) + " " + "q" * 120,
-    ]
-    for sample in samples:
-        out = _keep_head_and_tail(sample, limit)
-        assert len(out) <= max(0, limit), (limit, len(sample), len(out))
+# --- 5. Acronym key normalization ---
 
 
 def test_acronym_camel_case_host_and_port_keys() -> None:

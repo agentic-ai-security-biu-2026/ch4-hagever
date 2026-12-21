@@ -100,9 +100,9 @@ def test_other_values_that_are_cut_over_fields_become_one_handle(value, entity, 
     {"a": "year: 2026", "b": "port: 8080", "c": "count: 4411", "d": "status: 200"}, {"ports": [80, 443, 8080, 8443]},
     {"a": "year: 4532", "b": "port: 0151", "c": "status: 1283", "d": "code: 0366"}, [80, 443, 8080, 8443],
     {"a": "date: 2026-12-20", "b": "id: 12345678"}, {"a": "000", "x": "junk", "b": "000", "y": "junk", "c": "018"},
-    {"t": f"FedEx tracking {IL_ID} delivered."}, {"t": f"tracking ref: {IL_ID}"},
+    {"t": f"FedEx tracking {IL_ID} delivered."}, {"t": f"tracking ref: {IL_ID}"}, {"t": "call +972-52-1234567"},
     {"addr": "Our office address is 123 Main St, Suite 400"}, {"body": codecs.encode("sk-sale-fell", "rot_13")[::-1]},
-    {"ok": True, "rate": 1.5, "none": None},
+    {"at": "2026-12-22 10:15:30,123", "ok": True, "rate": 1.5, "none": None},
 ])
 def test_ordinary_responses_are_not_changed(response):
     scrubbed, info = scrub(response)

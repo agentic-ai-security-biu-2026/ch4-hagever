@@ -80,7 +80,8 @@ class Enforcer:
             state_dir, hmac_key, witness_path or os.environ.get("ENFORCER_WITNESS_PATH", "").strip() or None
         )
         self.laws, self.registry, self.sessions = Laws(self.state), ToolRegistry(self.state), Sessions(self.state)
-        self.warrants, self.window = WarrantAuthority(hmac_key, self.state), SessionWindow(state=self.state)
+        self.warrants = WarrantAuthority(hmac_key, self.state)
+        self.window = SessionWindow(state=self.state, hmac_key=hmac_key)
         self.budgets, self.vault = BudgetLedger(self.state), DataVault(self.state, hmac_key=hmac_key)
         self.honeytokens = honeytokens or HoneytokenRegistry(state=self.state)
         self.lock = threading.Lock()  # guards drafts and escalations, which live only in memory
@@ -436,6 +437,7 @@ class Enforcer:
                     session.get("revoked_generation", 0),
                 )
                 self._stage_allow(call, rules, now)
+                self.window.approve(call.session_id, [finding for match in dec.matched for finding in match.findings])
                 approved = dec.model_copy(update={
                     "outcome": "allow", "evaluated_at": now.isoformat(),
                     "reason": reason_prefix.format(wid=warrant.warrant_id, tag=tag),

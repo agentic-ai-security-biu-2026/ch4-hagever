@@ -18,9 +18,10 @@ import threading
 import unicodedata
 import zlib
 from collections import Counter, deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from functools import partial
 from itertools import groupby
 from pathlib import Path
@@ -78,6 +79,10 @@ _ASCII_ALNUM_RE = re.compile(r"[A-Za-z0-9]")
 _ISSUER_PREFIX_RE = re.compile(
     r"4|5[1-5]|2(?:22[1-9]|2[3-9]|[3-6]|7[01]|720)|6(?:011|4[4-9]|5|2)|35(?:2[89]|[3-8])|3[47]|3(?:0[0-5]|[689])"
 )
+# A card in its usual shape. It is found next to another number too: "1. 4532 0151 1283 0366 12/27".
+_CARD_SHAPE_RE = re.compile(
+    r"(?<!\d)(?:\d{13,19}|\d{4}([ .\-/_]{1,3})\d{4}\1\d{4}\1\d{4}|\d{4}([ .\-/_]{1,3})\d{6}\2\d{5})(?!\d)"
+)
 _HASH_RE = re.compile(
     r"(?<![0-9A-Za-z])(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{40}|[0-9a-f]{32})(?![0-9A-Za-z])"
 )
@@ -89,6 +94,12 @@ _ID_NEAR_RE = re.compile(
     re.IGNORECASE,
 )
 _ID_CUE_BEFORE, _ID_CUE_AFTER = 40, 24
+_LONGEST_NUMBER = 48
+_DATE_OR_TIME_RE = re.compile(
+    r"(?<!\d)(?:(?:19|20)\d\d([-/.])(?:0?[1-9]|1[0-2])\1(?:0?[1-9]|[12]\d|3[01])"
+    r"|(?:0?[1-9]|[12]\d|3[01])([-/.])(?:0?[1-9]|1[0-2])\2(?:19|20)\d\d"
+    r"|(?<!:)(?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d(?:[.,]\d{1,9})?(?!:))(?!\d)"
+)
 _MAX_NEST_DEPTH = 64
 _MAX_INT_BITS = 14000
 _ROT13_TRANS = str.maketrans(
@@ -203,16 +214,48 @@ def _is_cred_assign(matched: str) -> bool:
     return bool(match) and len(match.group(1)) >= 8 and not _RX["_PLACEHOLDER_SECRET_RE"].search(match.group(1))
 
 
-def _is_benign_il_id(text: str, start: int) -> bool:
+def _id_has_cue(text: str, start: int, end: int, field: str) -> bool:
+    around = f"{text[max(0, start - _ID_CUE_BEFORE):start]} | {text[end:end + _ID_CUE_AFTER]}"
+    return bool(_ID_NEAR_RE.search(around) or _ID_NEAR_RE.search(re.split(r"[.(]", field)[-1]))
+
+
+def _digit_count(text: str) -> int:
+    return sum(map(str.isdigit, text))
+
+
+def _is_foreign_phone(raw: str) -> bool:
+    """A phone number of a country without its own pattern. After +972 only a real Israeli number counts."""
+    return not raw.startswith("+972") and valid_intl_phone(raw)
+
+
+def _is_part_of_other_number(text: str, start: int, end: int) -> bool:
+    """True when the digits are a part of a longer phone number or IBAN, or share digits with a date or a time."""
+    around = max(0, start - _LONGEST_NUMBER), end + _LONGEST_NUMBER
+    size = _digit_count(text[start:end])  # a landline such as 048149843 is as long as an ID, so it explains nothing
+    longer = ((_RX["IL_PHONE_RE"], None), (_RX["INTL_PHONE_RE"], _is_foreign_phone), (IBAN_RE, valid_iban))
+    return any(
+        match.start() <= start and end <= match.end() and _digit_count(match.group(0)) > size
+        and (check is None or check(match.group(0)))
+        for pattern, check in longer for match in pattern.finditer(text, *around)
+    ) or any(match.start() < end and start < match.end() for match in _DATE_OR_TIME_RE.finditer(text, *around))
+
+
+def _is_benign_il_id(text: str, start: int, end: int, field: str) -> bool:
     prefix = text[max(0, start - 32):start]
-    return bool(NON_ID_PREFIX_RE.search(prefix) and not ID_CUE_RE.search(prefix))
+    if NON_ID_PREFIX_RE.search(prefix) and not ID_CUE_RE.search(prefix):
+        return True
+    return _is_part_of_other_number(text, start, end) and not _id_has_cue(text, start, end, field)
 
 
-def _is_benign_home_addr(text: str, start: int) -> bool:
+def _is_benign_card(text: str, start: int, end: int, _field: str) -> bool:
+    return not valid_card_number(_card_digits(text[start:end])) and _is_part_of_other_number(text, start, end)
+
+
+def _is_benign_home_addr(text: str, start: int, _end: int, _field: str) -> bool:
     return bool(NON_HOME_ADDR_PREFIX_RE.search(text[max(0, start - 40):start]))
 
 
-_CTX_REJECT = {"IL_ID": _is_benign_il_id, "HOME_ADDRESS": _is_benign_home_addr}
+_CTX_REJECT = {"CREDIT_CARD": _is_benign_card, "IL_ID": _is_benign_il_id, "HOME_ADDRESS": _is_benign_home_addr}
 _SECRET_RULES = (
     ((SECRET_VALUE_RE,), _is_secret_value),
     ((_AWS_SECRET_KEY_RE,), None),
@@ -223,7 +266,7 @@ _SECRET_RULES = (
 )
 SPAN_ENTITY_RULES = (
     *(("SECRET", 1, pats, check) for pats, check in _SECRET_RULES),
-    ("CREDIT_CARD", 2, (_RX["CC_RE"], _RX["CC_4X4_SEP_RE"], _RX["CC_8X8_SEP_RE"]), _card_ok),
+    ("CREDIT_CARD", 2, (_RX["CC_RE"], _RX["CC_4X4_SEP_RE"], _RX["CC_8X8_SEP_RE"], _CARD_SHAPE_RE), _card_ok),
     ("IBAN_CODE", 3, (IBAN_RE,), valid_iban),
     ("IL_ID", 4, (_RX["IL_ID_RE"], _RX["IL_ID_3X3_SEP_RE"]), valid_il_id),
     ("EMAIL_ADDRESS", 5, (_RX["EMAIL_RE"],), None),
@@ -233,11 +276,13 @@ SPAN_ENTITY_RULES = (
 )
 
 
-def _rule_match_spans(text: str, ent: str, pats: tuple[re.Pattern[str], ...], check: Any) -> Iterator[tuple[int, int]]:
+def _rule_match_spans(
+    text: str, ent: str, pats: tuple[re.Pattern[str], ...], check: Any, field: str = ""
+) -> Iterator[tuple[int, int]]:
     reject = _CTX_REJECT.get(ent)
     for pat in pats:
         for match in pat.finditer(text):
-            if (not check or check(match.group(0))) and (reject is None or not reject(text, match.start())):
+            if (not check or check(match.group(0))) and (reject is None or not reject(text, *match.span(), field)):
                 yield match.span()
 
 
@@ -301,35 +346,27 @@ def _strip_html_tags(text: str) -> str:
     return "".join(text[bounds[i]:bounds[i + 1]] for i in range(0, len(bounds), 2))
 
 
-def _advance_range(ranges: list[tuple[int, int]], idx: int, pos: int) -> tuple[int, bool]:
-    while idx < len(ranges) and ranges[idx][1] <= pos:
-        idx += 1
-    return idx, idx < len(ranges) and ranges[idx][0] <= pos
-
-
 def canonicalize_with_map(
     text: str, *, strip_html: bool = False, fold_homoglyphs: bool = True, collapse_ws: bool = False
 ) -> tuple[str, list[int]]:
     """NFKC + Unicode Nd digit folding + invisible/control stripping + separator/homoglyph folding + raw index map."""
     if not text:
         return "", []
-    html_ranges = _html_tag_ranges(text) if strip_html else []
+    in_html = {i for span in (_html_tag_ranges(text) if strip_html else ()) for i in range(*span)}
     has_mix = fold_homoglyphs and not text.isascii() and _GREEK_CYR_RE.search(text)
-    mix_ranges = [m.span() for m in _RX["_MIXED_SCRIPT_TOK_RE"].finditer(text)] if has_mix else []
-    html_idx = mix_idx = 0
+    mixed = _RX["_MIXED_SCRIPT_TOK_RE"].finditer(text) if has_mix else ()
+    in_mixed_script = {i for match in mixed for i in range(*match.span())}
     out: list[str] = []
     idx_map: list[int] = []
     prev_ws = False
     dots = _SET["DOTS"]
     for i, ch in enumerate(text):
-        html_idx, in_html = _advance_range(html_ranges, html_idx, i)
-        if in_html:
+        if i in in_html:
             continue
-        mix_idx, in_mix = _advance_range(mix_ranges, mix_idx, i)
         cat = unicodedata.category(ch)
         if cat in ("Cf", "Mn", "Me") or (cat == "Cc" and ch not in "\t\n\r"):
             continue
-        if in_mix:
+        if i in in_mixed_script:
             ch = ch.translate(_DETECTOR_CONFUSABLE)
         for fc in (ch if ch.isascii() else _fold_non_ascii_char(ch, cat, dots)):
             is_ws = collapse_ws and fc.isspace()
@@ -354,6 +391,16 @@ _clean_text = canonicalize_text
 
 def _safe_key_segment(key: str, idx: int) -> str:
     return key if _RX["SAFE_KEY_RE"].fullmatch(key) and sum(c.isdigit() for c in key) < 6 else f"<key#{idx}>"
+
+
+@dataclass(frozen=True)
+class _Scan:
+    """What one scan looks for. `seen` holds the texts that were already searched."""
+
+    targets: set[str]
+    custom_value: str | None = None
+    number_tag: Callable[[str], str | None] | None = None
+    seen: set[tuple[str, bool, bool]] = dataclass_field(default_factory=set)
 
 
 def _finding(entity: str, field: str, score: float, via: str, evidence: str = "strong") -> Finding:
@@ -699,10 +746,15 @@ def _has_deeper_layer(text: str, seen: set[str], meta: DecodeMeta) -> bool:
     return any(c and c not in seen for _, fn in _DECODE_STEPS for c in fn(text, meta, False))
 
 
-def _decode_layers(
-    text: str, meta: DecodeMeta, max_depth: int, max_states: int, allow_opaque_binary: bool
+def decode_layers(
+    text: str, *, max_depth: int = 8, max_states: int = 40, meta: DecodeMeta | None = None,
+    allow_opaque_binary: bool = False,
 ) -> list[tuple[str, str]]:
-    """Breadth-first search over the decoders. Return (text, outermost decoder) pairs."""
+    """Every text found by decoding HTML, escapes, URL, Base64 with compression, hex and Base32, layer by layer.
+
+    Return (text, outermost decoder) pairs. `meta` tells what could not be decoded.
+    """
+    meta = meta or DecodeMeta()
     out: list[tuple[str, str]] = []
     seen: set[str] = {text}
     queue: deque[tuple[str, str, int]] = deque([(text, "", 0)])
@@ -724,11 +776,6 @@ def _decode_layers(
     return out
 
 
-def decode_layers(text: str, *, max_depth: int = 8, max_states: int = 40) -> list[tuple[str, str]]:
-    """Every text found by decoding HTML/tags/escapes, URL, Base64 (+compression), hex and Base32, layer by layer."""
-    return _decode_layers(text, DecodeMeta(), max_depth, max_states, False)
-
-
 def iter_decoded_texts(
     raw: str, *, allow_opaque_binary: bool = True, meta: DecodeMeta | None = None,
     max_depth: int = 8, max_states: int = 40,
@@ -743,7 +790,9 @@ def iter_decoded_texts(
     for chunk in chunks:
         yield chunk, "exact", False
     for source in [cleaned] if len(cleaned) <= GZIP_MAX_BYTES else chunks:
-        for decoded, via in _decode_layers(source, meta, max_depth, max_states, allow_opaque_binary):
+        for decoded, via in decode_layers(
+            source, max_depth=max_depth, max_states=max_states, meta=meta, allow_opaque_binary=allow_opaque_binary
+        ):
             decoded_chunks, cut = _chunk_text(decoded)
             meta.oversize = meta.oversize or cut
             for chunk in decoded_chunks:
@@ -802,93 +851,83 @@ def _card_is_strong(match: str, joined: bool) -> bool:
     return valid_card_number(_card_digits(match)) and not (joined and match.isdigit())
 
 
-def _id_has_cue(text: str, start: int, end: int, field: str) -> bool:
-    around = f"{text[max(0, start - _ID_CUE_BEFORE):start]} | {text[end:end + _ID_CUE_AFTER]}"
-    return bool(_ID_NEAR_RE.search(around) or _ID_NEAR_RE.search(re.split(r"[.(]", field)[-1]))
+def _number_finding(
+    text: str, ent: str, pats: tuple[re.Pattern[str], ...], check: Any, field: str, via: str, scan: _Scan, joined: bool
+) -> Finding | None:
+    """The best evidence for a card or an ID in `text`. One random number in ten passes either checksum.
 
-
-def _number_evidence(text: str, ent: str, pats: tuple[re.Pattern[str], ...], check: Any, field: str, joined: bool):
-    """Best evidence for a card or an ID in `text`, or None. One random number in ten passes either checksum."""
-    best = None
-    for start, end in _rule_match_spans(text, ent, pats, check):
-        is_card = ent == "CREDIT_CARD"
+    A weak number that a human already approved in this session is skipped. A strong one never is.
+    """
+    is_card = ent == "CREDIT_CARD"
+    tags: set[str] = set()
+    is_weak = False
+    for start, end in _rule_match_spans(text, ent, pats, check, field):
         if _card_is_strong(text[start:end], joined) if is_card else _id_has_cue(text, start, end, field):
-            return "strong"
-        best = "weak"
-    return best
-
-
-def _regex_scan(text: str, targets: set[str], field: str, via: str, joined: bool = False) -> list[Finding]:
-    checked: set[str] = set()
-    hits: list[Finding] = []
-    for ent, _, pats, check in SPAN_ENTITY_RULES:
-        if ent not in targets or ent in checked:
+            return _finding(ent, field, _ENTITY_SCORES[ent], via)
+        if scan.number_tag is None:
+            is_weak = True
             continue
+        tag = scan.number_tag(_card_digits(text[start:end]))
+        if tag is not None:
+            tags.add(tag)
+    if not (is_weak or tags):
+        return None
+    return _finding(ent, field, _ENTITY_SCORES[ent], via, "weak").model_copy(update={"number_tags": frozenset(tags)})
+
+
+def _regex_scan(text: str, targets: set[str], field: str, via: str, scan: _Scan, joined: bool) -> list[Finding]:
+    hits: dict[str, Finding | None] = {}
+    for ent, _, pats, check in SPAN_ENTITY_RULES:
+        if ent not in targets or hits.get(ent) or (ent == "SECRET" and ent in hits):
+            continue  # one look at a text covers every rule for a secret
         if ent in ("CREDIT_CARD", "IL_ID"):
-            evidence = _number_evidence(text, ent, pats, check, field, joined)
+            hit = _number_finding(text, ent, pats, check, field, via, scan, joined)
         else:
-            matched = any(view_spans(text, IBAN_RE, valid_iban)) if ent == "IBAN_CODE" else _rule_hits_text(text, ent, pats, check)
-            evidence = "strong" if matched else None
-        if ent in ("SECRET", "IBAN_CODE") or evidence:
-            checked.add(ent)
-        if evidence:
-            hits.append(_finding(ent, field, _ENTITY_SCORES.get(ent, 0.85), via, evidence))
-    return hits
+            is_iban = ent == "IBAN_CODE"
+            matched = any(view_spans(text, IBAN_RE, valid_iban)) if is_iban else _rule_hits_text(text, ent, pats, check)
+            hit = _finding(ent, field, _ENTITY_SCORES.get(ent, 0.85), via) if matched else None
+        hits[ent] = hit
+    return [hit for hit in hits.values() if hit is not None]
 
 
-def _find_substr_spans(
-    hay: str, sub: str, spans: list[tuple[int, int]], *,
-    imap: list[int] | None = None, he_drop: set[int] | None = None, base_map: list[int] | None = None,
-) -> None:
-    pos = 0
-    while sub:
-        idx = hay.find(sub, pos)
-        if idx == -1:
-            break
-        start = imap[idx] if imap is not None else idx
-        end = imap[idx + len(sub) - 1] + 1 if imap is not None else idx + len(sub)
-        if he_drop and start > 0 and start - 1 in he_drop:
-            start -= 1
-        spans.append((base_map[start], base_map[end - 1] + 1) if base_map is not None else (start, end))
-        pos = idx + len(sub)
+def _find_without(text: str, skipped: Collection[int], needle: str) -> Iterator[tuple[int, int]]:
+    """Where `needle` is in `text`, when the characters at the places `skipped` are left out."""
+    kept = [i for i in range(len(text)) if i not in skipped]
+    view = "".join(text[i] for i in kept)
+    start = view.find(needle) if needle else -1
+    while start != -1:
+        end = start + len(needle)
+        yield kept[start], kept[end - 1] + 1
+        start = view.find(needle, end)
+
+
+def _lower(text: str) -> str:
+    """Lower case, one character for each character, so that places in the text stay the same."""
+    return "".join(low if len(low) == 1 else char for char, low in ((char, char.lower()) for char in text))
 
 
 def custom_value_spans(text: str, custom_value: str) -> list[tuple[int, int]]:
-    """Exact `(start, end)` spans matching `custom_value` (direct, Hebrew ה-article, spaced, rev, ROT13, rev+ROT13)."""
-    raw_cv = custom_value.strip()
-    needle = re.sub(r"^(?:my|our|the)\s+", "", raw_cv, flags=re.IGNORECASE).strip()
+    """Where `text` holds the value: as it is, reversed, in ROT13, with spaced letters, or with a Hebrew article."""
+    full = _lower(custom_value.strip())
+    needle = re.sub(r"^(?:my|our|the)\s+", "", full).strip()
     if not text or not needle:
         return []
-    lt, ln, lr = text.lower(), needle.lower(), raw_cv.lower()
-    base_map = None if len(lt) == len(text) else [i for i, ch in enumerate(text) for _ in ch.lower()]
+    low = _lower(text)
     spans: list[tuple[int, int]] = []
-    vals = tuple(dict.fromkeys((ln, lr)))
-    for val in vals:
-        _find_substr_spans(lt, val, spans, base_map=base_map)
-        if len(val) >= 6:
-            _find_substr_spans(lt, val[::-1], spans, base_map=base_map)
-            if any("a" <= c <= "z" for c in val):
-                rot = val.translate(_ROT13_TRANS)
-                _find_substr_spans(lt, rot, spans, base_map=base_map)
-                _find_substr_spans(lt, rot[::-1], spans, base_map=base_map)
-    he_re = _RX["HE_ARTICLE_RE"]
-    he_ln = he_re.sub("", ln)
-    if he_ln and (he_ln != ln or he_re.search(lt)):
-        he_drop = {m.start() for m in he_re.finditer(lt)}
-        hmap = [i for i in range(len(lt)) if i not in he_drop] if he_drop else None
-        he_hay = "".join(lt[i] for i in hmap) if hmap is not None else lt
-        _find_substr_spans(he_hay, he_ln, spans, imap=hmap, he_drop=he_drop, base_map=base_map)
-    sp_re = _RX["_SPACED_LETTERS_RE"]
-    if sp_re.search(lt):
-        sp_drop = {i for m in sp_re.finditer(lt) for i in range(m.start(), m.end()) if lt[i].isspace()}
-        cmap = [i for i in range(len(lt)) if i not in sp_drop]
-        collapsed = "".join(lt[i] for i in cmap)
-        for val in vals:
-            _find_substr_spans(collapsed, val, spans, imap=cmap, base_map=base_map)
-        ln_ns = re.sub(r"\s+", "", ln)
-        if len(ln_ns) >= 6:
-            nmap = [i for i in range(len(lt)) if not lt[i].isspace()]
-            _find_substr_spans("".join(lt[i] for i in nmap), ln_ns, spans, imap=nmap, base_map=base_map)
+    for value in {needle, full}:
+        mirrored = (view for _, view, _ in text_views(value)) if len(value) >= 6 else (value,)
+        spans += (span for form in mirrored for span in _find_without(low, (), form))
+    article = _RX["HE_ARTICLE_RE"]
+    articles = {match.start() for match in article.finditer(low)}
+    for start, end in _find_without(low, articles, article.sub("", needle)):
+        spans.append((start - 1 if start - 1 in articles else start, end))
+    spaced_letters = [match.span() for match in _RX["_SPACED_LETTERS_RE"].finditer(low)]
+    if spaced_letters:
+        spaces = {i for i, char in enumerate(low) if char.isspace()}
+        between_letters = {i for span in spaced_letters for i in range(*span)} & spaces
+        spans += (span for value in {needle, full} for span in _find_without(low, between_letters, value))
+        squeezed = re.sub(r"\s+", "", needle)
+        spans += _find_without(low, spaces, squeezed) if len(squeezed) >= 6 else ()
     return _merge_spans(spans)
 
 
@@ -968,8 +1007,10 @@ def _dedup(findings: list[Finding]) -> list[Finding]:
     best: dict[tuple[str, str, str, str], Finding] = {}
     for finding in findings:
         key = (finding.entity, finding.field, finding.via, finding.evidence)
-        if key not in best or finding.score > best[key].score:
-            best[key] = finding
+        same = best.get(key, finding)
+        tags = same.number_tags | finding.number_tags  # a human approves every number behind a finding
+        better = finding if finding.score > same.score else same
+        best[key] = better if tags == better.number_tags else better.model_copy(update={"number_tags": tags})
     return list(best.values())
 
 
@@ -1058,6 +1099,10 @@ def _near_home_cue(text: str, ent_start: int, cues: list[re.Match[str]]) -> bool
     return False
 
 
+def _expand_targets(entities: list[str]) -> set[str]:
+    return ((set(entities) - {"PII"}) | set(PII_ENTITIES)) if "PII" in entities else set(entities)
+
+
 class Detector:
     """Offline PII & custom-asset scanner backed by spaCy NER (+ regex fallback) and multilingual packs."""
 
@@ -1097,27 +1142,15 @@ class Detector:
                     self._spacy_models[lang] = spacy.load(SPACY_LANG_MODELS[lang], exclude=_EXCL)
             return self._spacy_models[lang]
 
-    def _spacy_scan(self, text: str, targets: set[str], field: str, via_override: str | None) -> list[Finding]:
+    def _spacy_scan(self, text: str, targets: set[str], field: str, via: str | None) -> list[Finding]:
         from parser.lang_router import detect_lang
 
         lang = detect_lang(text)
-        if lang in self.enabled_langs:
-            langs = [lang]
-        elif lang in SPACY_LANG_MODELS:
-            langs = []
-        elif lang == "en" and _RX["LATIN_ACCENTS"].search(text):
-            langs = [code for code in ("de", "fr", "es") if code in self.enabled_langs]
-        else:
-            langs = []
-        hits: list[Finding] = []
-        for code in langs:
-            nlp = self._spacy_model(code)
-            if nlp is not None:
-                hits.extend(
-                    _finding(SPACY_LABELS[e.label_], field, 0.85, via_override or f"spacy:{code}")
-                    for e in nlp(text).ents if SPACY_LABELS.get(e.label_) in targets
-                )
-        return hits
+        nlp = self._spacy_model(lang)
+        return [] if nlp is None else [
+            _finding(SPACY_LABELS[ent.label_], field, 0.85, via or f"spacy:{lang}")
+            for ent in nlp(text).ents if SPACY_LABELS.get(ent.label_) in targets
+        ]
 
     def _en_ner_scan(self, text: str, eff: set[str], has_home: bool, field: str, via_override: str | None):
         want_ner = eff & NER_TARGETS
@@ -1136,123 +1169,95 @@ class Detector:
             hits.append(_finding("HOME_ADDRESS", field, 0.85, via_override or "spacy:home_location"))
         return hits
 
-    def _scan_text(
-        self, text: str, targets: set[str], custom_value: str | None, field: str,
-        via_override: str | None = None, allow_ner: bool = True, joined: bool = False,
-    ) -> list[Finding]:
-        hits: list[Finding] = []
-        eff = targets if allow_ner else targets - NER_TARGETS
-        struct_targets = eff - {"OTHER"} - NER_TARGETS
-        if struct_targets:
-            hits.extend(_regex_scan(text, struct_targets, field, via_override or "regex", joined))
-        if allow_ner:
-            if self._en_nlp is not None and self.score_threshold <= 0.85:
-                has_home = any(h.entity == "HOME_ADDRESS" for h in hits)
-                hits.extend(self._en_ner_scan(text, eff, has_home, field, via_override))
-            ner_targets = eff & NER_TARGETS
-            if ner_targets:
-                hits.extend(self._spacy_scan(text, ner_targets, field, via_override))
-        if "OTHER" in eff and custom_value:
-            sec_hit = any(h.entity == "SECRET" for h in hits) if "SECRET" in struct_targets else None
-            hits.extend(_custom_scan(text, custom_value, field, via_override or "custom", secret_hit=sec_hit))
+    def _scan_text(self, text: str, scan: _Scan, field: str, via: str | None, allow_ner: bool, joined: bool):
+        """Search one decoded text. `via` replaces the description of how a value was found."""
+        targets = scan.targets if allow_ner else scan.targets - NER_TARGETS
+        hits = _regex_scan(text, targets - {"OTHER"} - NER_TARGETS, field, via or "regex", scan, joined)
+        if allow_ner and self._en_nlp is not None and self.score_threshold <= 0.85:
+            has_home = any(hit.entity == "HOME_ADDRESS" for hit in hits)
+            hits += self._en_ner_scan(text, targets, has_home, field, via)
+        if targets & NER_TARGETS:
+            hits += self._spacy_scan(text, targets & NER_TARGETS, field, via)
+        if "OTHER" in targets and scan.custom_value:
+            has_secret = any(hit.entity == "SECRET" for hit in hits) if "SECRET" in targets else None
+            hits += _custom_scan(text, scan.custom_value, field, via or "custom", secret_hit=has_secret)
         return hits
-
-    @staticmethod
-    def _expand_targets(entities: list[str]) -> set[str]:
-        return ((set(entities) - {"PII"}) | set(PII_ENTITIES)) if "PII" in entities else set(entities)
 
     def _scan_decoded(
-        self, raw: str, targets: set[str], custom_value: str | None, field: str, *,
-        via_override: str | None, allow_opaque: bool, allow_ner: bool, is_split: bool = False,
-        seen_chunks: set[tuple[str, bool, bool]] | None = None,
+        self, raw: str, scan: _Scan, field: str, *, via: str | None = None, allow_opaque: bool, allow_ner: bool,
     ) -> list[Finding]:
+        """Search `raw` and everything it decodes to. A set `via` means that `raw` was joined from several pieces."""
         meta = DecodeMeta()
         hits: list[Finding] = []
-        for chunk, dvia, is_dec in iter_decoded_texts(raw, allow_opaque_binary=allow_opaque, meta=meta):
-            eff = (targets if is_dec else targets - {"EMAIL_ADDRESS"}) if is_split else targets
-            if not eff:
+        is_split = via == "split_fields"
+        for chunk, decoder, is_decoded in iter_decoded_texts(raw, allow_opaque_binary=allow_opaque, meta=meta):
+            use_ner = allow_ner and (not is_decoded or decoder in ("base64", "url"))
+            if (chunk, is_decoded, use_ner) in scan.seen:
                 continue
-            hit_field = field if is_split else (f"{field}({dvia})" if is_dec else field)
-            hit_via = via_override or (dvia if is_dec else None)
-            chunk_ner = allow_ner and (not is_dec or dvia in ("base64", "url"))
-            if seen_chunks is not None:
-                ckey = (chunk, is_dec, chunk_ner)
-                if ckey in seen_chunks:
-                    continue
-                seen_chunks.add(ckey)
-            hits.extend(
-                self._scan_text(
-                    chunk, eff, custom_value, hit_field, via_override=hit_via, allow_ner=chunk_ner,
-                    joined=via_override is not None and not is_dec,
-                )
+            scan.seen.add((chunk, is_decoded, use_ner))
+            # Joined fields give false e-mail addresses; `_has_split_email` looks for the real ones.
+            now = replace(scan, targets=scan.targets - {"EMAIL_ADDRESS"}) if is_split and not is_decoded else scan
+            place = f"{field}({decoder})" if is_decoded and not is_split else field
+            hits += self._scan_text(
+                chunk, now, place, via or (decoder if is_decoded else None), use_ner,
+                joined=via is not None and not is_decoded,
             )
-        hits.extend(_meta_findings(meta, field, allow_opaque=allow_opaque))
-        return hits
+        return hits + _meta_findings(meta, field, allow_opaque=allow_opaque)
 
     def scan_texts(
         self, texts: list[str], entities: list[str], custom_value: str | None = None,
         field: str = "session_window", via: str = "split_window", allow_ner: bool = False,
+        number_tag: Callable[[str], str | None] | None = None,
     ) -> list[Finding]:
-        targets = self._expand_targets(entities)
-        if not targets:
-            return []
-        hits: list[Finding] = []
-        for raw in texts:
-            hits.extend(
-                self._scan_decoded(
-                    raw, targets, custom_value, field,
-                    via_override=via, allow_opaque=(via != "split_window"), allow_ner=allow_ner,
-                )
-            )
-        return _dedup(hits)
+        """Find `entities` in texts that were joined from several messages."""
+        scan = _Scan(_expand_targets(entities), custom_value, number_tag)
+        allow_opaque = via != "split_window"
+        return _dedup([
+            hit for text in (texts if scan.targets else ())
+            for hit in self._scan_decoded(text, scan, field, via=via, allow_opaque=allow_opaque, allow_ner=allow_ner)
+        ])
 
-    def _scan_joined(
-        self, items: list[tuple[str, str, bool]], targets: set[str], custom_value: str | None,
-        seen_chunks: set[tuple[str, bool, bool]],
-    ) -> list[Finding]:
+    def _scan_joined(self, items: list[tuple[str, str, bool]], scan: _Scan) -> list[Finding]:
         """Look for values that were split over several arguments of one call."""
         groups = [[(field, text) for field, text, is_key in items if is_key is want] for want in (False, True)]
         texts = [[text for _, text in group] if len({field for field, _ in group}) >= 2 else [] for group in groups]
-        joined = [text for group in texts for text in _joined_texts(group, "CREDIT_CARD" in targets)]
+        joined = [text for group in texts for text in _joined_texts(group, "CREDIT_CARD" in scan.targets)]
         fragments = [frag for frag in (_digit_fragment(text, is_key) for _, text, is_key in items) if frag]
         if len(fragments) >= 2:
             joined.append("".join(fragments))
         hits: list[Finding] = []
-        if "EMAIL_ADDRESS" in targets and _has_split_email(*texts):
+        if "EMAIL_ADDRESS" in scan.targets and _has_split_email(*texts):
             hits.append(_finding("EMAIL_ADDRESS", "args(split_fields)", 0.95, "split_fields"))
         chunked = [_chunk_text(text) for text in dict.fromkeys(joined) if text]
         if any(cut for _, cut in chunked):
             hits.append(_finding("PAYLOAD_LIMIT_EXCEEDED", "args(limit_exceeded)", 1.0, "custom"))
         for chunk in dict.fromkeys(chunk for chunks, _ in chunked for chunk in chunks):
-            hits.extend(
-                self._scan_decoded(
-                    chunk, targets, custom_value, "args(split_fields)", via_override="split_fields",
-                    allow_opaque=False, allow_ner=False, is_split=True, seen_chunks=seen_chunks,
-                )
+            hits += self._scan_decoded(
+                chunk, scan, "args(split_fields)", via="split_fields", allow_opaque=False, allow_ner=False
             )
         return hits
 
-    def scan(self, args: dict[str, Any], entities: list[str], custom_value: str | None = None) -> list[Finding]:
-        """Find `entities` in every key and value of a call, in any encoding, and across its fields."""
-        targets = self._expand_targets(entities)
-        if not targets:
+    def scan(
+        self, args: dict[str, Any], entities: list[str], custom_value: str | None = None,
+        number_tag: Callable[[str], str | None] | None = None,
+    ) -> list[Finding]:
+        """Find `entities` in every key and value of a call, in any encoding, and across its fields.
+
+        `number_tag` gives the keyed hash of a doubtful number, or None when a human already approved it.
+        """
+        scan = _Scan(_expand_targets(entities), custom_value, number_tag)
+        if not scan.targets:
             return []
         items, truncated = _extract_strings(args)
         if truncated:
             return [_finding("PAYLOAD_LIMIT_EXCEEDED", "args(limit_exceeded)", 1.0, "custom")]
         hits: list[Finding] = []
-        seen_chunks: set[tuple[str, bool, bool]] = set()
         first_seen: dict[tuple[str, bool], str] = {}
         for field, text, is_key in items:
             first_seen.setdefault((text, is_key), field)
         for (text, is_key), field in first_seen.items():
-            hits.extend(
-                self._scan_decoded(
-                    text, targets, custom_value, field,
-                    via_override=None, allow_opaque=True, allow_ner=not is_key, seen_chunks=seen_chunks,
-                )
-            )
-        remaining = targets - {finding.entity for finding in hits if finding.evidence != "weak"}
+            hits += self._scan_decoded(text, scan, field, allow_opaque=True, allow_ner=not is_key)
+        remaining = scan.targets - {hit.entity for hit in hits if hit.evidence != "weak"}
         if remaining:
-            hits.extend(self._scan_joined(items, remaining, custom_value, seen_chunks))
+            hits += self._scan_joined(items, replace(scan, targets=remaining))
         return _dedup(hits)
