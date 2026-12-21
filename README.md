@@ -36,7 +36,7 @@ The runtime policy core is compact and separated from the verification suite (`t
 | File | Core Security Invariant Proved |
 |---|---|
 | `parser/schema.py` & `parser/assemble.py` | Closed Pydantic v2 IR (no `allow` verdict, multi-path `path_prefixes`, `:port` `host_allowlist`) + 8-check witness-based Semantic Conservation Gate. |
-| `parser/infer.py` & `parser/lang_router.py` | Single-pass offline CPU ONNX + SHA-256-verified LoRA execution, Closed-World Allowlist Language Gate, `0.90` confidence gating, `TooLong` fail-closed, and 7-language loosening veto. |
+| `parser/infer.py` & `parser/lang_router.py` | Single-pass offline CPU ONNX + SHA-256-verified LoRA execution, Closed-World Allowlist Language Gate, runtime temperature-calibrated `0.80` confidence gating, `TooLong` fail-closed, and 7-language loosening veto. |
 | `enforcer/engine.py` | Deny-beats-escalate-beats-allow, zero-Bash fail-closed `code_execution` containment, pure-read inverted `path_prefixes`, port-preserving `host_allowlist`, and `evaluate_response()`. |
 | `enforcer/vault.py` | Handle-isolated upstream response vaulting (`<<REF:ENTITY:16hex>>`, RAM-only secrets), zero implicit detokenization, canary handle tripwires, and data-driven taint. |
 | `enforcer/store.py` | Unified `SignedDocument` across 4 stores (`laws`, `registry`, `honeytokens`, `runtime_state`), single `state_root`, `WitnessHead` anti-wipe/anti-truncation, and `StateManager.verify_all()` driving `/tools/call` + `/healthz`. |
@@ -45,9 +45,9 @@ The runtime policy core is compact and separated from the verification suite (`t
 
 | Layer | Paths | Approx. SLOC |
 |---|---|---:|
-| Runtime enforcement & compiler core | `parser/` + core `enforcer/` (excl. `testgen`/`regressions`/`sandbox`) | **~6.4k** *(7,315 raw lines)* |
-| Admin CLI, demo, and test-export tooling | `chat_ui.py`, `demo.py`, `enforcer/{testgen,regressions,sandbox}.py` | ~2.3k |
-| Verification & red-team suites | `redteam/`, `tests/` | ~13.3k |
+| Runtime enforcement & compiler core | `parser/` + core `enforcer/` (excl. `testgen`/`regressions`/`sandbox`) | **~7.2k** *(8,238 raw lines)* |
+| Admin CLI, demo, and test-export tooling | `chat_ui.py`, `demo.py`, `enforcer/{testgen,regressions,sandbox}.py` | ~2.3k *(2,575 raw lines)* |
+| Verification & red-team suites | `redteam/`, `tests/` | ~16.6k *(20,660 raw lines)* |
 
 ---
 

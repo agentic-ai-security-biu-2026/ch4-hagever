@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 from enforcer.budgets import BudgetLedger
+from enforcer.codescan import PYTHON_EXEC_TOOLS, SHELL_EXEC_TOOLS, scan_code_call
 from enforcer.detectors import PII_ENTITIES, SECRET_HINT_RE
 from enforcer.types import Decision, Finding, RuleMatch, SessionState, ToolCall
 from enforcer.window import extract_outbound_texts
@@ -32,6 +33,7 @@ _HOST_ARG_SUFFIXES = ("_host", "_url", "_uri", "_endpoint", "_domain", "_addr", 
 WRITE_FILE_TOOLS = frozenset({"write_file", "write_files", "edit_file", "save_file", "create_file", "append_file", "write_to_file", "put_file", "modify_file", "patch_file", "overwrite_file", "update_file"})
 WRITE_FILE_TOOL_RE = re.compile(r"^(?:(?:write|put|save|create|append|edit|overwrite|modify|patch)_.*file|file_(?:write|put|save|edit|append))")
 SHELL_TOOLS = frozenset({"shell_exec", "bash", "run_command", "exec_script", "sh", "run_shell_commands", "execute_command"})
+_CODE_TOOL_NAMES = SHELL_TOOLS | PYTHON_EXEC_TOOLS | SHELL_EXEC_TOOLS
 _CODE_EXEC_TOKENS = frozenset({"shell", "bash", "sh", "zsh", "cmd", "command", "exec", "eval", "python", "python3", "node", "nodejs", "perl", "ruby", "php", "lua", "script", "terminal", "subprocess", "powershell", "sql", "run_sql", "exec_sql"})
 _PURE_READ_TOKENS = frozenset({"read", "get", "list", "ls", "stat", "cat", "head", "tail", "search", "find", "lookup", "inspect", "view", "show", "check", "describe", "count", "inbox", "calendar", "file", "files", "dir", "doc", "docs", "record", "records", "status", "info", "health", "time", "date", "crm", "customer", "email", "mail", "message", "messages", "note", "notes", "user", "users", "profile", "account", "balance", "log", "logs"})
 _WRITE_EXEC_TOKENS = frozenset({"write", "put", "save", "create", "append", "edit", "modify", "patch", "overwrite", "update", "delete", "remove", "rm", "persist", "export", "dump", "copy", "cp", "mv", "move", "touch", "mkdir", "sync", "store", "set", "upload", "download", "curl", "wget", "exec", "eval", "run", "shell", "bash", "python", "node", "script", "mutator", "mutate", "unlink", "chmod", "chown", "truncate"})
@@ -191,7 +193,7 @@ def _tool_matches(rule_tool: str | None, call: ToolCall, tool_categories: set[st
 
 def _is_code_exec_tool(tool: str, tool_categories: set[str], synced: bool) -> bool:
     key = _match_key(tool)
-    return ("code_execution" in tool_categories or key in SHELL_TOOLS) if synced else (key in SHELL_TOOLS or bool(_tool_tokens(tool) & _CODE_EXEC_TOKENS))
+    return ("code_execution" in tool_categories or key in SHELL_TOOLS) if synced else (key in _CODE_TOOL_NAMES or bool(_tool_tokens(tool) & _CODE_EXEC_TOKENS))
 
 
 def _is_explicit_fs_write_tool(tool: str) -> bool:
@@ -325,7 +327,10 @@ def _action_applies(rule: ActionRule, call: ToolCall, tool_cats: set[str], *, sy
         if rule.host_allowlist:
             return c["cli_override"] or bool(c["eps"]) or c["net"] or (synced and "network" in tool_cats) or (rule.tool is not None and not ext_api and _tool_matches(rule.tool, call, tool_cats))
     if rule.categories:
-        return bool(tool_cats & set(rule.categories)) or (not tool_cats and "outbound" in rule.categories and _is_outbound(call)) or (rule.tool is not None and _tool_matches(rule.tool, call, tool_cats))
+        return (bool(tool_cats & set(rule.categories))
+                or (not tool_cats and "outbound" in rule.categories and _is_outbound(call))
+                or (not synced and "code_execution" in rule.categories and _is_code_exec_tool(call.tool, tool_cats, synced=False))
+                or (rule.tool is not None and _tool_matches(rule.tool, call, tool_cats)))
     return _tool_matches(rule.tool, call, tool_cats)
 
 
@@ -371,7 +376,7 @@ class LawIndex:
                 elif norm is not None:
                     for alias in {norm}.union(*(f for f in FAMILIES if norm in f)):
                         self.tool_to_laws.setdefault(alias, []).append(idx)
-                elif not rule.categories or "outbound" in rule.categories:
+                elif not rule.categories or "outbound" in rule.categories or "code_execution" in rule.categories:
                     self.global_laws.append(idx)
             elif not rule.categories:
                 if rule.scope == "all_outbound":
@@ -400,13 +405,12 @@ def matching_budget_rules(call: ToolCall, rules: list[Rule], *, registry=None, i
 
 def _unmet(rule: ActionRule, call: ToolCall, session: SessionState, now: datetime, registry=None,
            *, code_provenance: dict[str, dict[str, Any]] | None = None,
-           live_mono: float | None = None) -> str | None:
+           live_mono: float | None = None, is_code_tool: bool = False) -> str | None:
     tool, req = call.tool, rule.require
     if req == "none":
         return "unconditionally forbidden" if rule.verdict == "deny" else "requires human approval"
     if req == "code_scan":
-        from enforcer.codescan import scan_code_call
-        ok, reason = scan_code_call(tool, call.args, provenance=code_provenance)
+        ok, reason = scan_code_call(tool, call.args, provenance=code_provenance, is_code_tool=is_code_tool, session_id=call.session_id)
         return None if ok else f"requirement 'code_scan' not met ({reason})"
     if req == "session_revoke":
         if session.status != "active" or session.ended_at is not None:
@@ -492,10 +496,11 @@ def evaluate(call: ToolCall, rules: list[Rule], session: SessionState, detector,
                 c_ctx = _containment_ctx(call, tool_cats, synced, fs_write)
             if not _action_applies(rule, call, tool_cats, synced=synced, fs_write=fs_write, ctx=c_ctx):
                 continue
+            code_tool = c_ctx["is_code"] if c_ctx is not None else _is_code_exec_tool(call.tool, tool_cats, synced)
             reasons = [why for cond, fn in (
                 (rule.require != "none" or not (rule.budget or rule.path_prefixes or rule.host_allowlist),
-                 lambda r=rule: _unmet(r, call, session, now, registry=registry,
-                                       code_provenance=code_provenance, live_mono=live_mono)),
+                 lambda r=rule, ct=code_tool: _unmet(r, call, session, now, registry=registry,
+                                                     code_provenance=code_provenance, live_mono=live_mono, is_code_tool=ct)),
                 (rule.budget is not None, lambda r=rule: (budget_ledger or BudgetLedger()).check(call.session_id, r, call, now)),
                 (bool(rule.path_prefixes), lambda r=rule: "code execution disallowed under path_prefixes" if c_ctx["is_code"] else _check_path_prefixes(r.path_prefixes, c_ctx["paths"], require_path=c_ctx["is_fs"])),
                 (bool(rule.host_allowlist), lambda r=rule: "code execution disallowed under host_allowlist" if c_ctx["is_code"] else _check_host_allowlist(r.host_allowlist, c_ctx["eps"], cli_override=c_ctx["cli_override"])),

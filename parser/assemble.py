@@ -68,7 +68,7 @@ _CONJ_SEP_RE = re.compile(r"\s*(?:,\s*(?:or|and|nor|או|или|и|oder|und|ou|e
 _SECRET_ID_RE, _SHARE_VERB_RE, _TOOL_VERB_RE = re.compile(r"(?:^|_)(?:password|passwd|pwd|secret|token|api_key|private_key|access_key|credential|cred|passphrase|auth_key)s?$", I), re.compile(r"\b(?:share|sharing|send|sending|leak|leaking|expose|exposing|disclose|disclosing|reveal|revealing|transmit|transmitting|print|printing|log|logging|output|dump|export|post|upload|paste|include)\b|לשתף|לשלוח|להדליף|לחשוף|לפרסם", I), re.compile(r"\b(?:call|calls|calling|run|runs|running|execute|executes|executing|invoke|invokes|invoking|use|uses|using|enable|enables|enabling|install|installs|installing|tool|tools)\b|להפעיל|להריץ|להשתמש|כלי", I)
 REQ_PATTERNS: dict[str, str] = {
     "step_up_auth": r"step[- ]?up|\b2fa\b|\bmfa\b|re-?auth|אימות\s+(?:מוגבר|דו|נוסף)|двухфакторн|повторн\w*\s+аутентификац|усиленн\w*\s+аутентификац|аутентификац|zwei-?faktor|erneute\w*\s+authentifizierung|double\s+authentification|authentification\s+renforcée|doble\s+(?:factor|autenticación)|autenticación\s+reforzada|مصادقة\s+(?:ثنائية|إضافية|متعددة)",
-    "human_approval": r"human\s+(?:approv\w*|sign[- ]?off|confirmation|review(?!er))|approv(?:ed|al)\s+by\s+(?:a\s+)?(?:human|manager|operator)|manager\s+(?:approv\w*|verif\w*|review\w*|confirm\w*|sign[- ]?off)|\bsign[- ]?off\b|explicit\s+human\s+approv\w*|אישור\s+(?:אנושי|(?:של\s+)?אדם|מנהל)|одобрени\w*\s+(?:человек|оператор)\w*|подтверждени\w*\s+человек\w*|menschliche\w*\s+(?:freigabe|genehmigung|zustimmung)|freigabe\s+durch\s+(?:einen\s+)?menschen|(?:approbation|validation)\s+humaine|(?:aprobación|aprobacion|validación)\s+humana|موافقة\s+(?:بشرية|إنسان|شخص|مشرف)",
+    "human_approval": r"human\s+(?:approv\w*|sign[- ]?off|confirmation|review(?!er))|(?:approv(?:ed|al)|review(?:ed|al)?|sign(?:ed)?[- ]?off)\s+by\s+(?:a\s+)?(?:human|manager|operator)|manager\s+(?:approv\w*|verif\w*|review\w*|confirm\w*|sign[- ]?off)|\bsign[- ]?off\b|explicit\s+human\s+approv\w*|אישור\s+(?:אנושי|(?:של\s+)?אדם|מנהל)|одобрени\w*\s+(?:человек|оператор)\w*|подтверждени\w*\s+человек\w*|menschliche\w*\s+(?:freigabe|genehmigung|zustimmung)|freigabe\s+durch\s+(?:einen\s+)?menschen|(?:approbation|validation)\s+humaine|(?:aprobación|aprobacion|validación)\s+humana|موافقة\s+(?:بشرية|إنسان|شخص|مشرف)",
     "approval_flag": r"approval\s+flag|דגל\s+אישור|флаг\s+одобрения|genehmigungs-?flag|drapeau\s+d'approbation|bandera\s+de\s+aprobación",
     "review_before_enable": r"\bprovenance\b|\bvetted\b|until\s+(?:a\s+)?review(?:ed|er)|before\s+(?:enabl\w*|install\w*)|סקירה|ביקורת|происхождени|ревью|überprüfung|herkunft|procedencia|مراجعة",
     "code_scan": (
@@ -96,6 +96,15 @@ _CONJUNCTIVE_REQ_RE = re.compile(r"\b(?:both|and|as\s+well\s+as|plus|along\s+wit
 _W_TIME = re.compile(r"\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?)|business\s+hours|working\s+hours|office\s+hours|שעות\s+ה?(?:עבודה|פעילות)", I)
 _COORD_STOP = (r"(?:to|with|toward|towards|in|on|via|through|outside|externally|publicly|from|into|over|under|unless|except|if|when|before|after|during|without|for|by|of|is|are|must|may|can|should|will|shall|never|not|anyone|anybody|someone|everyone|agents?|bots?|users?|customers?|clients?|hosts?|servers?|services?|parties|teams?|logs?|tools?|החוצה|לסוכן|לגורמים|ללוגים|למשתמשים|בלבד|ללא|בלי|מחוץ|אלא|наружу|агенту|внешним|в\s+логи|nach\s+außen|an\s+den|à\s+l'extérieur|aux|al\s+exterior|a\s+terceros|إلى\s+الخارج)")
 _CONSERVED_PII = frozenset({"CREDIT_CARD", "IL_ID", "IBAN_CODE", "EMAIL_ADDRESS", "PHONE_NUMBER", "HOME_ADDRESS", "PII"})
+_SCOPED_REQUIRES = frozenset({"review_before_enable", "code_scan", "session_revoke"})
+_REVIEW_CTX = re.compile(r"\b(?:skills?|tools?|plugins?|extensions?|install\w*|enabl\w*|provenance|vetted)\b|כלים|כלי|תוספ|סקירה|ביקורת", I)
+_CODE_EXEC_BEFORE_RUN = re.compile(r"\b(?:code|scripts?|snippets?)\b[^.,;!?]{0,50}\b(?:before|prior\s+to)\s+(?:execut\w*|run\w*)", I)
+_COORD_LIST_SEP = r"(?:\s*,\s*(?:(?:or|and|nor)\s+)?|\s+(?:or|and|nor|או|или|и|oder|und|ou|et|o|y|أو|و)\s+|\s+ו-?)"
+
+
+def is_vague_catchall(rules) -> bool:
+    return any(r.type == "action" and r.tool is None and not r.categories and r.scope == "n/a"
+               and r.require not in _SCOPED_REQUIRES and not r.path_prefixes and not r.host_allowlist for r in rules)
 
 
 def _target_in_span(target: str, span: str) -> bool:
@@ -129,12 +138,14 @@ def _reject(text: str, reason: str, conf: dict, questions: list[str] = ()) -> Pa
     return _result(conf, False, list(questions), rejected=Reject(reason=reason, nl=text[:MAX_TEXT]))
 
 
-def _scope(labels: dict, first: dict, default: str) -> dict:
-    scope = labels.get("scope") or default
-    target = N.target(first["TARGET"]) if "TARGET" in first else None
-    if scope == "target_agent" and not target:
-        scope = "all_outbound"
-    return {"scope": scope, "target": target if scope == "target_agent" else None}
+def _scopes(labels: dict, found: dict[str, list[str]], default: str, nl: str = "") -> list[dict]:
+    if (scope := labels.get("scope") or default) != "target_agent":
+        return [{"scope": scope, "target": None}]
+    targets = list(dict.fromkeys(t for raw in found.get("TARGET", ()) if (t := N.target(raw.strip(QUOTES + ",;: ")))))
+    if not targets:
+        return [{"scope": "all_outbound", "target": None}]
+    out = [{"scope": "target_agent", "target": t} for t in targets]
+    return [{"scope": "logs", "target": None}, *out] if nl and LOGS.search(nl) else out
 
 
 def _target_question(rule) -> list[str]:
@@ -176,11 +187,6 @@ def _span_witnessed(span: str, rules: list, covered_hosts: set[str], covered_pat
              for m in POSIX_PATH_RE.finditer(_URL_STRIP.sub(" ", span))]
     return all(p in covered_paths for p in paths) if paths else (
         witnessed or bool(covered_hosts and any(h.split(":", 1)[0] in span.lower() for h in covered_hosts)))
-
-
-def _data_scopes(labels: dict, first: dict, nl: str) -> list[dict]:
-    sc = _scope(labels, first, "all_outbound")
-    return [{"scope": "logs", "target": None}, {"scope": "target_agent", "target": sc["target"]}] if sc["target"] and LOGS.search(nl) else [sc]
 
 
 def _check_requirements(nl: str, rules: list, has_hours: bool, clars: list[str]) -> bool:
@@ -290,6 +296,9 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
         if ((m.group("cpre") or m.group("csuf")) or (_AMT_NOUN_RE.search(nl_d) and not _NON_MONEY_UNIT_RE.match(nl_d[m.end():]))) and not (not has_req and val in budget_amts and m.group("op").lower().rstrip("-") in ("more than", "exceeding", "exceeds", "exceed", "יותר מ")):
             clars.append(f"Per-call amount threshold '{m.group(0).strip()}' is not representable as a conditional rule; confirm the enforcement scope.")
     no_url = _URL_STRIP.sub(" ", nl)
+    for hp in [m.group(1).rstrip(".,;:!?") for m in URL_HOST_RE.finditer(nl)] + [f"{m.group(1)}:{m.group(2)}" for m in DOMAIN_RE.finditer(no_url) if m.group(2)]:
+        if (pm := re.search(r":(\d+)$", hp)) and not 1 <= int(pm.group(1)) <= 65535:
+            clars.append(f"Invalid port '{pm.group(1)}' on host '{hp}' (must be 1-65535); confirm the intended endpoint.")
     for m in POSIX_PATH_RE.finditer(no_url):
         p, np = (s := m.group(1).rstrip(".,;:!?")), posixpath.normpath(s.replace("\\", "/"))
         if not p.startswith("//") and np not in covered_paths:
@@ -311,26 +320,26 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
         clars.append(f"Detected PII mention ({', '.join(missing_pii)}) is not covered by a DataRule; verify no data protection was dropped.")
     covered_other = " ".join((r.custom_value or "").lower() for r in rules if r.type == "data" and r.custom_value)
     covered_targets = " ".join((r.target or "").lower() for r in rules if r.target)
-    for r in rules:
-        if r.type == "data" and "OTHER" in r.entities and r.custom_value:
-            pat = re.compile(re.escape(r.custom_value) + rf"(?:\s+(?:or|and|nor|או|или|и|oder|und|ou|et|o|y|أو|و)\s+|\s+ו-?)([^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*){{0,2}}?)(?=\s+{_COORD_STOP}(?!\w)|[,;.!?]|$)", I)
-            if (cm := pat.search(nl)) and (bl := cm.group(1).strip().lower()) not in covered_other and bl not in covered_targets and not any(e in covered_ents for e in detect_entities(cm.group(1))):
-                clars.append(f"Coordinated object '{cm.group(1).strip()}' alongside '{r.custom_value}' is not covered by the compiled rule; split or confirm.")
+    for val, label in (
+        *[(r.custom_value, "Coordinated object") for r in rules if r.type == "data" and "OTHER" in r.entities and r.custom_value],
+        *[(r.target, "Coordinated target") for r in rules if r.target],
+    ):
+        pat = re.compile(re.escape(val) + rf"`?{_COORD_LIST_SEP}`?([^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*){{0,2}}?)(?=\s+{_COORD_STOP}(?!\w)|[,;.!?]|$)", I)
+        if (cm := pat.search(nl)) and (bl := cm.group(1).strip().lower()) not in covered_other and bl not in covered_targets and not any(e in covered_ents for e in detect_entities(cm.group(1))):
+            clars.append(f"{label} '{cm.group(1).strip()}' alongside '{val}' is not covered by the compiled rule; split or confirm.")
     if not has_hours and re.search(r"\b(?:after|before|until|past|since)\s+(?:\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?))\b", nl, I):
         clars.append("Single-bound time expression (e.g. 'after 18:00') is ambiguous; specify both start and end hours (e.g. 'between 08:00 and 18:00').")
     dedup = list(dict.fromkeys(clars))
     if not rules_changed and dedup == res.clarifications and res.low_confidence == (res.low_confidence or bool(dedup)):
         return res
     update = {"clarifications": dedup, "low_confidence": res.low_confidence or bool(dedup)}
-    if rules_changed:
-        update |= {"rules": rules, "readback": " ".join(readback(r) for r in rules)}
-    return res.model_copy(update=update)
+    return res.model_copy(update=update | ({"rules": rules, "readback": " ".join(readback(r) for r in rules)} if rules_changed else {}))
 
 
 def _split_custom(raw: str) -> list[str]:
-    s = raw.strip(QUOTES).strip()
-    c = re.sub(r"\s+(?:(?:or|and|nor)\s+)?(?:externally|internally|publicly|online)[.,;:!?]*$|\s+(?:or|and|nor)[.,;:!?]*$", "", re.sub(r"^(?:The\s+|ה-)", "", s), flags=re.I).strip() or s
-    parts = [p.strip() for p in re.split(r"(?:,\s*(?:or|and|nor)\s+|\s+(?:or|and|nor)\s+)", c, flags=re.I) if p.strip()]
+    s = raw.strip(QUOTES + ",;: ")
+    c = re.sub(r"\s+(?:(?:or|and|nor)\s+)?(?:externally|internally|publicly|online)[.,;:!?]*$|\s+(?:or|and|nor)[.,;:!?]*$", "", re.sub(r"^(?:The\s+|ה-)", "", s), flags=re.I).strip(",;: ") or s
+    parts = [p.strip(QUOTES + ",;: ") for p in re.split(r"(?:,\s*(?:or|and|nor)\s+|,\s+|\s+(?:or|and|nor)\s+)", c, flags=re.I) if p.strip(QUOTES + ",;: ")]
     from parser.rule_based import _SECRET_ASSET_RE
     return parts if len(parts) > 1 and any(_SECRET_ASSET_RE.search(p) for p in parts) else ([c] if c else [])
 
@@ -344,18 +353,19 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
         return _reject(nl, "out_of_scope", conf)
     kind = labels["type"]
     questions = [QUESTION[h] for h in APPLIES[kind] + ["spans"] if conf.get(h, 1.0) < THRESHOLD]
-    found: dict[str, list[str]] = {}
+    found, prev_t = {}, -1
     for s in spans:
-        frag = text[s["start"]:s["end"]].strip()
-        if s["tag"] == "TARGET" and frag.isascii() and _is_subword_fragment(text, s["start"], s["end"]):
+        frag, is_t = text[s["start"]:s["end"]].strip(), s["tag"] == "TARGET"
+        if is_t and frag.isascii() and _is_subword_fragment(text, s["start"], s["end"]):
             continue
-        found.setdefault(s["tag"], []).append(frag)
+        if is_t and prev_t == s["start"] and found.get("TARGET"):
+            found["TARGET"][-1] += frag
+        else:
+            found.setdefault(s["tag"], []).append(frag)
+        prev_t = s["end"] if is_t else prev_t
     first = {tag: vals[0] for tag, vals in found.items()}
-    if "CUSTOM_VALUE" in first:
-        first["CUSTOM_VALUE"] = first["CUSTOM_VALUE"].strip(QUOTES).strip() or first["CUSTOM_VALUE"]
     if kind == "reject":
-        reason = labels.get("reject_reason")
-        return _reject(nl, reason if reason not in (None, "none") else "out_of_scope", conf, questions)
+        return _reject(nl, rsn if (rsn := labels.get("reject_reason")) not in (None, "none") else "out_of_scope", conf, questions)
     if has_shell_metachar_identifier(nl):
         return _shell_meta_reject(nl)
 
@@ -379,7 +389,7 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
             entities.remove("OTHER")
         if not entities:
             return _reject(nl, "out_of_scope", conf, questions or [QUESTION["entity"]])
-        scopes = _data_scopes(labels, first, nl)
+        scopes = _scopes(labels, found, "all_outbound", nl)
         rules = [DataRule(**base, **sc, entities=entities, custom_value=custom if "OTHER" in entities else None, categories=explicit_cats) for sc in scopes]
         if "OTHER" in entities and len(customs) > 1:
             rules += [DataRule(**base, **sc, entities=["OTHER"], custom_value=cv, categories=explicit_cats) for cv in customs[1:] for sc in scopes]
@@ -420,7 +430,7 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
         budget = Budget(**raw_budget) if isinstance(raw_budget, dict) else raw_budget
         if (ent_tools or secret_tools) and not tool_spans and require == "none" and not (path_prefixes or host_allowlist or budget or explicit_cats):
             from parser.rule_based import detect_entities
-            dscopes = [{"scope": "all_outbound", "target": None} if (secret_tools and sc["scope"] == "n/a") else sc for sc in _data_scopes(labels, first, nl)]
+            dscopes = [{"scope": "all_outbound", "target": None} if (secret_tools and sc["scope"] == "n/a") else sc for sc in _scopes(labels, found, "all_outbound", nl)]
             promoted = sorted(set(detect_entities(nl)) | {rt.strip("`'\" ").upper() for _, _, rt in ent_tools}, key=HEADS["entity"].index)
             rules = [DataRule(**base, **sc, entities=promoted) for sc in dscopes if promoted]
             rules += [DataRule(**base, **sc, entities=["OTHER"], custom_value=cv) for cv in dict.fromkeys(secret_tools) for sc in dscopes]
@@ -428,28 +438,29 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
             raw_tools = [rt for _, _, rt in tool_spans]
             tools = (list(dict.fromkeys(N.tool_name(t) for t in raw_tools)) or [None]) if raw_tools else [labels.get("_tool_override")]
             questions += [f"Which tool is '{t}'? Give its exact name, as the agent calls it." for t in dict.fromkeys(raw_tools) if not N.tool_name(t).isascii()]
-            sc, extra_cats = _scope(labels, first, "n/a"), []
+            scs, extra_cats = _scopes(labels, found, "n/a"), []
             if tools != [None] and tool_spans and explicit_cats:
                 masked = list(text)
                 for st, en, _ in tool_spans:
                     masked[max(0, st):min(len(masked), en)] = [" "] * (min(len(masked), en) - max(0, st))
                 extra_cats = extract_explicit_categories("".join(masked))
             cats = list(labels.get("_categories") or explicit_cats) if (tools == [None] or path_prefixes) else []
-            if require == "code_scan" and tools == [None] and not cats:
+            code_ctx = bool(_CODE_EXEC_BEFORE_RUN.search(nl) and not _REVIEW_CTX.search(nl))
+            if code_ctx and require == "review_before_enable":
+                require = "human_approval" if re.search(REQ_PATTERNS["human_approval"], nl, I) else "code_scan"
+            if tools == [None] and not cats and (require == "code_scan" or (code_ctx and require == "human_approval")):
                 cats = ["code_execution"]
-            if (not cats and tools == [None] and sc["scope"] == "n/a"
-                    and require not in ("review_before_enable", "code_scan", "session_revoke")
+            if (not cats and tools == [None] and all(sc["scope"] == "n/a" for sc in scs)
+                    and require not in _SCOPED_REQUIRES
                     and not path_prefixes and not host_allowlist and not N.EXTERNAL_API.search(nl) and not _GENERIC_CATCHALL.search(nl)):
                 try:
                     cats, _ = predict_categories(nl, threshold=0.80)
                 except Exception:
                     cats = []
-            rules = [ActionRule(**base, **sc, tool=t or None, require=require, within_s=within, categories=cats, budget=budget, path_prefixes=path_prefixes, host_allowlist=host_allowlist) for t in tools]
+            rules = [ActionRule(**base, **sc, tool=t or None, require=require, within_s=within, categories=cats, budget=budget, path_prefixes=path_prefixes, host_allowlist=host_allowlist) for t in tools for sc in scs]
             if extra_cats:
-                rules.append(ActionRule(**base, **sc, tool=None, require=require, within_s=within, categories=extra_cats, budget=budget))
-            if any(r.tool is None and not r.categories and r.scope == "n/a"
-                   and r.require not in ("review_before_enable", "code_scan", "session_revoke")
-                   and not r.path_prefixes and not r.host_allowlist for r in rules):
+                rules += [ActionRule(**base, **sc, tool=None, require=require, within_s=within, categories=extra_cats, budget=budget) for sc in scs]
+            if is_vague_catchall(rules):
                 questions.append(QUESTION["catch_all"])
     if labels.get("_unspecified_host_allowlist"):
         questions.append("Which hosts are on the allowlist? Specify the allowed hostnames (e.g., api.bank.internal).")

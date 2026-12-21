@@ -61,12 +61,11 @@ def _dump(obj, indent: int = 0) -> list[str]:
 
 
 def _budget_dict(b) -> dict:
+    has_amt = b.max_amount is not None
     pairs = (
-        ("max_calls", b.max_calls),
-        ("max_amount", b.max_amount),
-        ("amount_field", b.amount_field if b.max_amount is not None else None),
-        ("currency", b.currency if b.max_amount is not None else None),
-        ("window", b.window),
+        ("max_calls", b.max_calls), ("max_amount", b.max_amount),
+        ("amount_field", b.amount_field if has_amt else None),
+        ("currency", b.currency if has_amt else None), ("window", b.window),
     )
     return {k: v for k, v in pairs if v is not None}
 
@@ -74,19 +73,15 @@ def _budget_dict(b) -> dict:
 def _entry(r: Rule) -> dict:
     if isinstance(r, ActionRule):
         opts = (
-            ("tool", r.tool or ANY_TOOL),
-            ("categories", list(r.categories) or None),
+            ("tool", r.tool or ANY_TOOL), ("categories", list(r.categories) or None),
             ("within_s", r.within_s),
             ("budget", _budget_dict(r.budget) if r.budget is not None else None),
             ("path_prefixes", list(r.path_prefixes) or None),
             ("host_allowlist", list(r.host_allowlist) or None),
         )
     else:
-        opts = (
-            ("entities", list(r.entities)),
-            ("custom_value", r.custom_value),
-            ("categories", list(r.categories) or None),
-        )
+        opts = (("entities", list(r.entities)), ("custom_value", r.custom_value),
+                ("categories", list(r.categories) or None))
     e = {"law_id": r.id, **{k: v for k, v in opts if v is not None}, "scope": r.scope}
     if r.target is not None:
         e["target"] = r.target
@@ -96,31 +91,33 @@ def _entry(r: Rule) -> dict:
 
 
 def build(rules: list[Rule]) -> dict:
-    """Place each rule in exactly one section."""
+    """Project rules orthogonally into every applicable sandbox section."""
     approvals = {name: [] for name in GATES.values()} | {"escalate_tools": []}
     deny, windows, budgets, egress, fs_write, guards = [], [], [], [], [], []
     code_scan_rules, session_revoke_rules = [], []
     for r in rules:
+        e = _entry(r)
         if isinstance(r, DataRule):
-            guards.append(_entry(r))
-        elif r.require in GATES:
-            approvals[GATES[r.require]].append(_entry(r))
-        elif r.require == "code_scan":
-            code_scan_rules.append(_entry(r))
-        elif r.require == "session_revoke":
-            session_revoke_rules.append(_entry(r))
-        elif r.budget is not None:
-            budgets.append(_entry(r))
-        elif r.scope in OUTBOUND or r.tool in ("external_api", "external_apis") or r.host_allowlist:
-            egress.append(_entry(r))
-        elif r.path_prefixes:
-            fs_write.append(_entry(r))
-        elif r.verdict == "escalate":
-            approvals["escalate_tools"].append(_entry(r))
-        elif r.require == "time_window":
-            windows.append(_entry(r))
-        else:
-            deny.append(_entry(r))
+            guards.append(e)
+            continue
+        hits = [sec for cond, sec in (
+            (r.require in GATES, approvals.get(GATES.get(r.require))),
+            (r.require == "code_scan", code_scan_rules),
+            (r.require == "session_revoke", session_revoke_rules),
+            (r.budget is not None, budgets),
+            (bool(r.path_prefixes), fs_write),
+            (bool(r.host_allowlist), egress),
+        ) if cond]
+        if r.require == "time_window" and hits:
+            hits.append(windows)
+        if not hits:
+            hits.append(
+                egress if (r.scope in OUTBOUND or r.tool in ("external_api", "external_apis")) else
+                approvals["escalate_tools"] if r.verdict == "escalate" else
+                windows if r.require == "time_window" else deny
+            )
+        for sec in hits:
+            sec.append(e)
     blanket = any(e["tool"] in (ANY_TOOL, "external_api", "external_apis") and "allowed_hours" not in e
                   and "categories" not in e and "budget" not in e and "host_allowlist" not in e
                   and e["verdict"] == "deny" for e in egress)

@@ -476,8 +476,14 @@ class StateManager:
         with self.tx_lock:
             root = self.state_root() if advance_root else None
             entry = writer(root)
-            if advance_root and self.witness is not None and root is not None:
-                self.witness.advance(entry.seq, entry.entry_hash, root)
+            if self.witness is not None:
+                if advance_root and root is not None:
+                    self.witness.advance(entry.seq, entry.entry_hash, root)
+                elif not advance_root and self.audit.verify_chain():
+                    cur_w = self.witness.load()
+                    frozen_root = cur_w["state_root"] if cur_w is not None else self.audit.latest_state_root()
+                    if frozen_root is not None:
+                        self.witness.advance(entry.seq, entry.entry_hash, frozen_root)
             return entry
 
     def _check_anchored(self, store, anchor: tuple[int, str] | None, label: str) -> tuple[int, str | None, str | None]:

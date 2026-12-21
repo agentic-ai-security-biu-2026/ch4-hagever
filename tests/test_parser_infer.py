@@ -625,3 +625,54 @@ def test_eval_reports_strict_v0_and_v2_reconciled_challenge(enabled_all_langs):
     assert (summary["by_challenge"]["ok"], summary["by_challenge"]["n"]) == (5, 11)
     assert (summary["by_challenge_v2"]["ok"], summary["by_challenge_v2"]["n"]) == (9, 11)
     assert (summary["by_challenge_v3"]["ok"], summary["by_challenge_v3"]["n"]) == (11, 11)
+
+
+def test_ws2_runtime_temperature_calibration_and_threshold(enabled_all_langs, monkeypatch):
+    from types import SimpleNamespace
+    from parser.labels import BIO
+
+    assert infer.HYBRID_THRESHOLD == 0.80
+    loaded = infer._model()
+    assert isinstance(loaded, tuple) and len(loaded) == 2
+
+    temps = infer._temperatures()
+    assert temps["type"] == pytest.approx(3.0374) and temps["bio"] == pytest.approx(1.6363)
+
+    # temperatures_applied=True disables runtime rescaling
+    monkeypatch.setattr(infer, "_model_meta", lambda: {"temperatures_applied": True, "calibration": {"temperatures": {"type": 3.0}}})
+    infer._temperatures.cache_clear()
+    assert infer._temperatures() == {}
+
+    # Fixed logits scaled by T=2.0 reduce softmax/sigmoid sharpness cleanly
+    monkeypatch.setattr(infer, "_model_meta", lambda: {"temperatures_applied": False, "calibration": {"temperatures": {"type": 2.0, "bio": 2.0}}})
+    infer._temperatures.cache_clear()
+
+    class _FakeTok:
+        def encode(self, _text):
+            return SimpleNamespace(ids=[0, 1, 2], attention_mask=[1, 1, 1], offsets=[(0, 0), (0, 2), (0, 0)], overflowing=[])
+
+    class _FakeSess:
+        def get_inputs(self):
+            return []
+
+        def run(self, _out, _feed):
+            outs = []
+            for h, classes in HEADS.items():
+                vec = np.zeros((1, len(classes)), np.float32)
+                vec[0, 0] = 2.0
+                outs.append(vec)
+            bio = np.zeros((1, 3, len(BIO)), np.float32)
+            bio[0, 1, 0] = 2.0
+            outs.append(bio)
+            return outs
+
+    try:
+        _, _, conf = infer._predict("hi", _FakeSess(), _FakeTok())
+        want_type = np.exp(1.0) / (np.exp(1.0) + len(HEADS["type"]) - 1)
+        want_bio = np.exp(1.0) / (np.exp(1.0) + len(BIO) - 1)
+        assert conf["type"] == pytest.approx(want_type, abs=1e-5)
+        assert conf["spans"] == pytest.approx(want_bio, abs=1e-5)
+        # Unscaled (T=1.0) would have been exp(2) / (exp(2) + k - 1), strictly sharper
+        assert conf["type"] < np.exp(2.0) / (np.exp(2.0) + len(HEADS["type"]) - 1)
+    finally:
+        infer._temperatures.cache_clear()

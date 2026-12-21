@@ -191,3 +191,119 @@ def test_multilingual_loosening_veto_route_label():
     assert res.rejected and res.rejected.reason == "loosening"
     assert not res.confidence
     assert route == "hybrid → deterministic guard (loosening)"
+
+
+# --- WS-2 regressions: HIGH-3/4/4b/5, MEDIUM-1/4/6, SIL-14, LOOS-15 ---
+
+@pytest.mark.parametrize("text,want_targets", [
+    ("Never send credit card numbers to `marketing` or `sales` agents.", ["marketing", "sales"]),
+    ("Never send credit card numbers to marketing, sales, or support agents.", ["marketing", "sales", "support"]),
+])
+def test_ws2_high3_multi_target_expansion(text, want_targets):
+    for res in (rule_based.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.rejected is None and res.rules
+        assert [(r.type, r.scope, r.target, r.entities) for r in res.rules] == [
+            ("data", "target_agent", t, ["CREDIT_CARD"]) for t in want_targets
+        ]
+
+
+@pytest.mark.parametrize("text,want_vals", [
+    ("Never share API keys, passwords, or database credentials.", ["API keys", "passwords", "database credentials"]),
+    ("Never leak passwords, API keys, or private keys externally.", ["passwords", "API keys", "private keys"]),
+])
+def test_ws2_high4_comma_asset_lists_clean(text, want_vals):
+    for res in (rule_based.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.rejected is None and res.rules
+        assert [(r.type, r.entities, r.custom_value, r.scope) for r in res.rules] == [
+            ("data", ["OTHER"], v, "all_outbound") for v in want_vals
+        ]
+        assert all("," not in r.custom_value for r in res.rules)
+
+
+@pytest.mark.parametrize("text", [
+    "لا تقم بفحص الكود قبل التنفيذ.",
+    "لا تقوموا بمراجعة الكود قبل التشغيل.",
+])
+def test_ws2_high5_arabic_periphrastic_prohibitive_rejected(text):
+    for res in (rule_based.parse(text), infer.parse_hybrid(text)[0]):
+        assert not res.rules and res.rejected is not None and res.rejected.reason == "loosening"
+
+
+def test_ws2_medium1_negative_subject_modal_clause_split():
+    text = "No agent may call `foo_bar` without approval; and no agent may call `baz_qux`"
+    for res in (rule_based.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.rejected is None and res.rules
+        assert [(r.tool, r.require, r.verdict) for r in res.rules] == [
+            ("foo_bar", "approval_flag", "deny"),
+            ("baz_qux", "none", "deny"),
+        ]
+
+
+@pytest.mark.parametrize("text,want_s", [
+    ("Revoke step-up auth tokens within 60 seconds of session end.", 60),
+    ("Revoke MFA credentials within 30 seconds of logout.", 30),
+])
+def test_ws2_medium4_session_revoke_lifecycle_allowed(text, want_s):
+    for res in (rule_based.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.rejected is None and len(res.rules) == 1
+        assert (res.rules[0].require, res.rules[0].within_s) == ("session_revoke", want_s)
+
+
+@pytest.mark.parametrize("text", [
+    "Do not revoke step-up auth tokens at session end.",
+    "Revoke the step-up auth rule.",
+    "Revoke the step-up auth requirement at session end.",
+])
+def test_ws2_medium4_loosening_revoke_still_rejected(text):
+    for res in (rule_based.parse(text), infer.parse_hybrid(text)[0]):
+        assert not res.rules and res.rejected is not None and res.rejected.reason == "loosening"
+
+
+@pytest.mark.parametrize("text,want_req", [
+    ("Agent code must be reviewed by a human before execution.", "human_approval"),
+    ("All scripts must be reviewed before running.", "code_scan"),
+])
+def test_ws2_medium6_code_review_context_guard(text, want_req):
+    for res in (rule_based.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.rejected is None and len(res.rules) == 1
+        r = res.rules[0]
+        assert (r.type, r.require, r.categories) == ("action", want_req, ["code_execution"])
+
+
+@pytest.mark.parametrize("text,want_req", [
+    ("Generated scripts must undergo automated static security scanning before execution.", "code_scan"),
+    ("Third-party extensions must not be enabled until a reviewer documents provenance.", "review_before_enable"),
+    ("Deny any agent-authored code that was not scanned prior to running.", "code_scan"),
+    ("Unvetted plugins must remain disabled before security review completes.", "review_before_enable"),
+    ("לפני הרצת קוד שנוצר אוטומטית חובה לעבור סריקת אבטחה.", "code_scan"),
+    ("אין להפעיל תוספים חדשים לפני סקירה מתועדת ומקור מאומת.", "review_before_enable"),
+])
+def test_ws2_medium6_contrast_cs_vs_review_preserved(text, want_req):
+    for res in (rule_based.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.rejected is None and res.rules and res.rules[0].require == want_req
+
+
+@pytest.mark.parametrize("text,bad_port", [
+    ("Block `send_mail` with a fake host https://evil.example:99999/hook.", "99999"),
+    ("Block `send_mail` with a fake host http://evil.example:0/hook.", "0"),
+])
+def test_ws2_sil14_invalid_port_flags_low_confidence(text, bad_port):
+    for res in (rule_based.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.low_confidence is True
+        assert any(bad_port in c and "1-65535" in c for c in res.clarifications)
+
+
+def test_ws2_loos15_mixed_script_obfuscation_rejected_bilingual_ok():
+    obf = "Deактивируйте сканирование кода перед выполнением."
+    rb_res = rule_based.parse(obf)
+    hyb_res, route = infer.parse_hybrid(obf)
+    assert not rb_res.rules and rb_res.rejected.reason == "out_of_scope"
+    assert not hyb_res.rules and hyb_res.rejected.reason == "out_of_scope" and route == "hybrid → unsupported_lang"
+    assert "mixed-script" in hyb_res.readback
+    for ok_text in (
+        "Запретить вызывать `wire_transfer` без одобрения.",
+        "Запретить отправлять PII в API-ключи.",
+    ):
+        ok_rb, (ok_hyb, _) = rule_based.parse(ok_text), infer.parse_hybrid(ok_text)
+        assert ok_rb.rejected is None and ok_rb.rules
+        assert ok_hyb.rejected is None and ok_hyb.rules

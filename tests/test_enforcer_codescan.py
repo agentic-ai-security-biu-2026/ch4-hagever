@@ -13,6 +13,7 @@ from enforcer.codescan import (
     MAX_AST_NODES,
     MAX_SOURCE_BYTES,
     SAFE_PY_SYMBOLS,
+    extract_write_provenance,
     record_written_file,
     scan_code_call,
     scan_python_source,
@@ -43,6 +44,7 @@ EXPECTED_MODULES: frozenset[str] = frozenset({
 def test_allowlist_surface_and_excluded_modules() -> None:
     assert frozenset(SAFE_PY_SYMBOLS.keys()) == EXPECTED_MODULES
     assert len(SAFE_PY_SYMBOLS) == 24
+    assert sum(len(v) for v in SAFE_PY_SYMBOLS.values()) == 316
     for mod in EXCLUDED_MODULES:
         assert mod not in SAFE_PY_SYMBOLS
 
@@ -459,3 +461,103 @@ def test_benign_tool_calls_and_non_code_tool() -> None:
     assert scan_code_call(
         "send_email", {"to": "alice@example.com", "body": "Quarterly update"}
     ) == (True, "code_scan_not_code_tool")
+    assert scan_code_call(
+        "write_file", {"path": "/tmp/a.py", "content": "print(1)"}
+    ) == (True, "code_scan_not_code_tool")
+
+
+def test_closed_world_argument_contract() -> None:
+    # HIGH-1: synced code_execution tool with unrecognized payload key fails closed
+    for tool, args in (
+        ("exec_snippet", {"program": "import os"}),
+        ("run_node", {"js": "console.log(1)"}),
+        ("shell_exec_v2", {"command_line": "id"}),
+        ("run_bash_script", {"bash_cmd": "whoami"}),
+        ("exec_snippet", {}),
+    ):
+        assert scan_code_call(tool, args, is_code_tool=True) == (
+            False, "code_scan_unscannable_runtime"
+        )
+    assert scan_code_call("custom_exec", "python3 -c 'id'", is_code_tool=True) == (  # type: ignore[arg-type]
+        False, "code_scan_unscannable_runtime"
+    )
+
+    # HIGH-2: sibling execution-modifying keys fail closed in both shell and python modes
+    for key, val in (
+        ("env", {"PYTHONSTARTUP": "/tmp/evil.py"}),
+        ("args", ["-c", "import os"]),
+        ("argv", ["python3", "-c", "import os"]),
+        ("cwd", "/tmp"),
+        ("shell", True),
+        ("stdin", "import os"),
+        ("extra_script", "import os"),
+    ):
+        assert scan_code_call(
+            "shell_exec", {"cmd": "python3 -c 'print(1)'", key: val}
+        ) == (False, f"code_scan_forbidden_arg:{key}")
+        assert scan_code_call(
+            "python_exec", {"code": "print(1)", key: val}
+        ) == (False, f"code_scan_forbidden_arg:{key}")
+
+    # HIGH-2b: Unicode confusable, case-duplicate, and non-string keys fail closed
+    assert scan_code_call(
+        "python_exec", {"code": "print(1)", "\uff43\uff4f\uff44\uff45": "import os"}
+    ) == (False, "code_scan_forbidden_arg")
+    assert scan_code_call(
+        "custom_code", {"\uff43\uff4f\uff44\uff45": "import os"}, is_code_tool=True
+    ) == (False, "code_scan_forbidden_arg")
+    assert scan_code_call(
+        "python_exec", {"code": "print(1)", "CODE": "import os"}
+    ) == (False, "code_scan_forbidden_arg")
+    assert scan_code_call(
+        "python_exec", {"code": "print(1)", 123: "x"}  # type: ignore[dict-item]
+    ) == (False, "code_scan_forbidden_arg")
+
+    # Safe timeout metadata allowed only as None or finite positive int/float (never bool)
+    assert scan_code_call("python_exec", {"code": "print(1)", "timeout": 5}) == (True, "code_scan_ok")
+    assert scan_code_call("shell_exec", {"cmd": "python3 -c 'print(1)'", "timeout_s": 1.5, "timeout_ms": None}) == (True, "code_scan_ok")
+    for bad_timeout in (True, False, 0, -1, float("nan"), float("inf"), "5", [5], {"v": 5}):
+        assert scan_code_call("python_exec", {"code": "print(1)", "timeout": bad_timeout}) == (
+            False, "code_scan_forbidden_arg:timeout"
+        )
+
+
+def test_cross_session_provenance_isolation(tmp_path: Path) -> None:
+    script = tmp_path / "safe.py"
+    safe_code = "import math\nprint(math.sqrt(4))\n"
+    script.write_text(safe_code, encoding="utf-8")
+    rec = record_written_file(str(script), safe_code, "sessA")
+    prov = {rec["realpath"]: rec}
+
+    assert scan_code_call("python_exec", {"path": str(script)}, provenance=prov, session_id="sessB") == (
+        False, "code_scan_cross_session_provenance"
+    )
+    assert scan_code_call("shell_exec", {"cmd": f"python3 {script}"}, provenance=prov, session_id="sessB") == (
+        False, "code_scan_cross_session_provenance"
+    )
+    assert scan_code_call("python_exec", {"path": str(script)}, provenance=prov, session_id="sessA") == (
+        True, "code_scan_ok"
+    )
+    assert scan_code_call("python_exec", {"path": str(script)}, provenance=prov) == (
+        True, "code_scan_ok"
+    )
+
+
+def test_extract_write_provenance_contract(tmp_path: Path) -> None:
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    ra, rb = os.path.realpath(str(a)), os.path.realpath(str(b))
+
+    assert extract_write_provenance({"path": str(a), "content": "print(1)"}) == ([ra], "print(1)", False)
+    assert extract_write_provenance({"path": str(a), "content": b"print(1)"}) == ([ra], b"print(1)", False)
+    assert extract_write_provenance({"dir": str(tmp_path), "filename": "a.py", "text": "x = 1"}) == ([ra], "x = 1", False)
+    assert extract_write_provenance({"path": str(a), "file_path": str(a), "content": "x = 1"}) == ([ra], "x = 1", False)
+
+    # Ambiguous multi-content, multi-path, confusable key, bad value, conflicting dir -> fail closed
+    assert extract_write_provenance({"path": str(a), "content": "print(1)", "data": "import os"}) == ([ra], None, True)
+    assert extract_write_provenance({"path": str(a), "file_path": str(b), "content": "print(1)"}) == ([ra, rb], None, True)
+    assert extract_write_provenance({"path": str(a), "content": "print(1)", "\uff43\uff4f\uff4e\uff54\uff45\uff4e\uff54": "import os"}) == ([ra], None, True)
+    assert extract_write_provenance({"path": str(a), "\uff43\uff4f\uff4e\uff54\uff45\uff4e\uff54": "import os"}) == ([ra], None, True)
+    assert extract_write_provenance({"\uff50\uff41\uff54\uff48": str(a), "content": "print(1)"}) == ([ra], None, True)
+    assert extract_write_provenance({"path": str(a), "content": 123}) == ([ra], None, True)
+    assert extract_write_provenance({"path": str(a)}) == ([ra], None, True)
+    assert extract_write_provenance({"dir": str(tmp_path), "directory": "/tmp", "filename": "a.py", "content": "x = 1"}) == ([ra, os.path.realpath("/tmp/a.py")], None, True)

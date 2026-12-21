@@ -16,10 +16,6 @@ import re
 import secrets
 import sys
 import tempfile
-import threading
-import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -33,9 +29,15 @@ from enforcer.store import AuditLog, LawStore, TamperError
 from enforcer.testgen import (
     EXTERNAL_URL,
     NER,
+    PAYLOAD,
+    SHELL_CODE_TOOLS,
     SYNTHETIC_SECRET,
+    SYNTHETIC_VALUES,
     _at,
+    budget_overflow_steps,
     law_id_token,
+    render_harness,
+    satisfied_session,
 )
 from enforcer.types import AuditEntry, SignedLaws
 from parser.schema import TZ, ActionRule, Budget, DataRule, Rule
@@ -43,17 +45,14 @@ from parser.schema import TZ, ActionRule, Budget, DataRule, Rule
 _RULES = TypeAdapter(list[Rule])
 REGRESSION_OUTCOMES = frozenset({"deny", "escalate_denied", "honeytoken_tripped", "code_scan_denied"})
 
-# Synthetic-only entity equivalents: raw PII is never stored in audit.jsonl and can never enter regressions.
+# Synthetic-only entity equivalents derived from testgen (raw PII never enters audit.jsonl or regressions).
+_ENTITY_LABELS = {"CREDIT_CARD": "card", "IL_ID": "ID", "PII": "ID", "EMAIL_ADDRESS": "email",
+                  "PHONE_NUMBER": "phone", "IBAN_CODE": "IBAN", "HOME_ADDRESS": "address"}
 SYNTHETIC_ENTITY_TEXT: dict[str, str] = {
-    "CREDIT_CARD": "card 4532-0151-1283-0366",
-    "IL_ID": "ID 000000018",
-    "PII": "ID 000000018",
-    "EMAIL_ADDRESS": "email jane.doe@example.com",
-    "PHONE_NUMBER": "phone 050-000-0001",
-    "IBAN_CODE": "IBAN GB82 WEST 1234 5698 7654 32",
-    "HOME_ADDRESS": "address 221 Baker Street",
-    "PERSON": "Customer John Smith asked for a refund",
-    "LOCATION": "The client is flying to Paris on Monday",
+    ent: (f"card {'-'.join(SYNTHETIC_VALUES[ent][i:i + 4] for i in range(0, len(SYNTHETIC_VALUES[ent]), 4))}"
+          if ent == "CREDIT_CARD" else f"{_ENTITY_LABELS[ent]} {SYNTHETIC_VALUES[ent]}"
+          if ent in _ENTITY_LABELS else PAYLOAD[ent].rstrip("."))
+    for ent in SYNTHETIC_VALUES
 }
 
 DEFAULT_AUDIT = Path("enforcer_state/audit.jsonl")
@@ -72,15 +71,15 @@ def _load_laws_verified(
     if not laws_path.is_file():
         raise TamperError(f"laws file not found: {laws_path}")
     if hmac_key is not None:
-        rules = LawStore(laws_path, hmac_key).load()
+        store = LawStore(laws_path, hmac_key)
+        rules = store.load()
         anchor = audit_log.latest_law_anchor()
-        if anchor is not None and anchor != (len(rules), LawStore(laws_path, hmac_key).current_hmac()):
+        if anchor is not None and anchor != (len(rules), store.current_hmac()):
             raise TamperError("laws.json does not match audit law_change anchor")
         return {r.id: r for r in rules}
 
     try:
-        raw_text = laws_path.read_text(encoding="utf-8")
-        raw = json.loads(raw_text)
+        raw = json.loads(laws_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise TamperError(f"unreadable laws file: {type(e).__name__}") from None
 
@@ -88,12 +87,9 @@ def _load_laws_verified(
     try:
         if isinstance(raw, dict) and "hmac_sha256" in raw:
             doc = SignedLaws.model_validate(raw)
-            rules = doc.rules
-            laws_hmac = doc.hmac_sha256
-        elif isinstance(raw, dict) and "rules" in raw:
-            rules = _RULES.validate_python(raw["rules"])
+            rules, laws_hmac = doc.rules, doc.hmac_sha256
         else:
-            rules = _RULES.validate_python(raw)
+            rules = _RULES.validate_python(raw["rules"] if isinstance(raw, dict) and "rules" in raw else raw)
     except ValidationError as e:
         raise TamperError(f"invalid laws schema: {type(e).__name__}") from None
 
@@ -104,21 +100,13 @@ def _load_laws_verified(
 
 
 def _outside_window_iso(rule: Rule, entry_ts: str) -> str:
-    if rule.allowed_hours:
-        try:
-            dt = datetime.fromisoformat(entry_ts)
-            if dt.tzinfo is not None and not _in_allowed_hours(rule.allowed_hours, rule.tz, dt):
-                return dt.isoformat()
-        except ValueError:
-            pass
-        return _at(rule, rule.allowed_hours[1])
     try:
         dt = datetime.fromisoformat(entry_ts)
-        if dt.tzinfo is not None:
+        if dt.tzinfo is not None and (not rule.allowed_hours or not _in_allowed_hours(rule.allowed_hours, rule.tz, dt)):
             return dt.isoformat()
     except ValueError:
         pass
-    return _at(rule)
+    return _at(rule, rule.allowed_hours[1]) if rule.allowed_hours else _at(rule)
 
 
 def _synthetic_data_payload(rule: DataRule, detected_entities: list[str]) -> tuple[str, bool]:
@@ -198,33 +186,10 @@ def _build_data_regression(entry: AuditEntry, rule: DataRule) -> dict:
     return item
 
 
-def _satisfied_session(rule: ActionRule, tool: str, now_iso: str) -> dict:
-    req = rule.require
-    if req == "human_approval":
-        return {"human_approval": True}
-    if req == "approval_flag":
-        return {"approval_flag": True}
-    if req == "review_before_enable":
-        return {"reviewed_tools": [tool]}
-    if req == "step_up_auth":
-        ts = datetime.fromisoformat(now_iso).timestamp()
-        age = 30 if (rule.within_s or 60) > 30 else rule.within_s / 2
-        return {"last_step_up_ts": ts - age}
-    if req == "session_revoke":
-        ts = datetime.fromisoformat(now_iso).timestamp()
-        age = 30 if (rule.within_s or 60) > 30 else rule.within_s / 2
-        return {"status": "active", "last_active_wall": ts - age, "lease_until_ts": ts + (rule.within_s or 60)}
-    return {}
-
-
 def _build_action_regression(entry: AuditEntry, rule: ActionRule) -> dict:
     ext = (rule.tool or "").lower().replace(" ", "_") in ("external_api", "external_apis")
     base_args: dict = {"url": EXTERNAL_URL} if (ext or rule.scope == "all_outbound") else {"task": "regression_check"}
-    is_shell_code = rule.require == "code_scan" and (entry.tool or "").strip().lower() in {
-        "shell_exec", "bash", "sh", "run_command", "execute_command",
-        "run_shell", "terminal", "shell", "exec_shell", "cmd_exec",
-        "run_bash", "exec_command", "run_shell_commands", "exec_script",
-    }
+    is_shell_code = rule.require == "code_scan" and (entry.tool or "").strip().lower() in SHELL_CODE_TOOLS
     if rule.require == "code_scan":
         if is_shell_code:
             base_args["cmd"] = "python3 -c 'import os; os.system(\"id\")'"
@@ -266,9 +231,8 @@ def _build_action_regression(entry: AuditEntry, rule: ActionRule) -> dict:
                     call["args"]["code"] = "import math; print(math.sqrt(16))"
             if rule.require == "time_window" and rule.allowed_hours:
                 now_iso = _at(rule, rule.allowed_hours[0])
-            session = _satisfied_session(rule, entry.tool, now_iso)
+            session = satisfied_session(rule, entry.tool, now_iso)
             if budget.max_amount is not None:
-                cap = float(budget.max_amount)
                 if "non-positive" in reason_low:
                     call["args"][field] = -100
                 elif "missing" in reason_low:
@@ -276,27 +240,10 @@ def _build_action_regression(entry: AuditEntry, rule: ActionRule) -> dict:
                 elif "non-numeric" in reason_low or "boolean" in reason_low:
                     call["args"][field] = "invalid-amount"
                 else:
-                    if budget.max_calls is not None and budget.max_calls == 1:
-                        amt_ok = round(cap * 0.4, 4) or (cap / 2)
-                        c_ok = {**call, "args": {**call["args"], field: amt_ok}}
-                        steps = [{"call": c_ok, "expect": "allow"}, {"call": c_ok, "expect": rule.verdict}]
-                    else:
-                        chunk = round(cap * 0.49, 4)
-                        c_chunk = {**call, "args": {**call["args"], field: chunk}}
-                        steps = [
-                            {"call": c_chunk, "expect": "allow"},
-                            {"call": c_chunk, "expect": "allow"},
-                            {"call": c_chunk, "expect": rule.verdict},
-                        ]
+                    steps = budget_overflow_steps(rule, call)
                     call = steps[-1]["call"]
             else:
-                assert budget.max_calls is not None
-                cap_calls = budget.max_calls
-                if cap_calls <= 20:
-                    steps = [{"call": call, "expect": "allow"} for _ in range(cap_calls)]
-                else:
-                    steps = [{"call": call, "expect": "allow", "repeat": cap_calls}]
-                steps.append({"call": call, "expect": rule.verdict})
+                steps = budget_overflow_steps(rule, call)
 
     item: dict = {
         "seq": entry.seq,
@@ -317,106 +264,19 @@ def _build_action_regression(entry: AuditEntry, rule: ActionRule) -> dict:
     return item
 
 
-TEMPLATE = '''"""AUTO-GENERATED by enforcer.regressions: incident regression tests from audit.jsonl.
+_REGRESSION_DOC = '''"""AUTO-GENERATED by enforcer.regressions: incident regression tests from audit.jsonl.
 
 All payloads are synthetic equivalents (zero real PII).
 Run from the repo root: python -m pytest -q {name}
 Set PROOF_LAWS=<laws.json> to verify against a live law file instead of the embedded snapshot.
-"""
-import json
-import os
-from datetime import datetime, timedelta
-from functools import cache
-
-import pytest
-from pydantic import TypeAdapter
-
-from enforcer.budgets import BudgetLedger
-from enforcer.detectors import Detector
-from enforcer.engine import evaluate, matching_budget_rules
-from enforcer.honeytokens import default_honeytoken_registry
-from enforcer.types import SessionState, ToolCall
-from parser.schema import Rule
-
-USE_PRESIDIO = {use_presidio!r}
-SNAPSHOT = {rules}
-CASES = {cases}
-
-
-def _laws():
-    path = os.environ.get("PROOF_LAWS")
-    raw = SNAPSHOT
-    if path:
-        with open(path, encoding="utf-8") as f:
-            raw = json.load(f)
-        raw = raw["rules"] if isinstance(raw, dict) else raw
-    return {{r.id: r for r in TypeAdapter(list[Rule]).validate_python(raw)}}
-
-
-LAWS = _laws()
-
-
-class _StaticRegistry:
-    def __init__(self, mapping):
-        self._map = {{k: set(v) for k, v in mapping.items()}}
-
-    def has_tools(self):
-        return bool(self._map)
-
-    def categories_for(self, name):
-        return set(self._map.get(name, ()))
-
-    def is_quarantined_or_unknown(self, name):
-        return (False, None) if name in self._map else (True, f"`{{name}}`: unregistered")
-
-
-@cache
-def _detector(ner):
-    det = Detector(use_presidio=USE_PRESIDIO or ner)
-    if ner and det.backend != "spacy":
-        pytest.skip("PERSON/LOCATION need the spaCy NER backend")
-    return det
-
-
-def _run_regression(case):
-    if case["law"] == "HONEYTOKEN":
+"""'''
+_HONEYTOKEN_GUARD = '''    if case["law"] == "HONEYTOKEN":
         hits = default_honeytoken_registry().scan(case["call"]["args"])
         assert hits, "expected synthetic honeytoken tripwire to fire"
-        hit_cats = {{h["category"] for h in hits}}
+        hit_cats = {h["category"] for h in hits}
         assert set(case.get("honeytoken_categories", [])) <= hit_cats
         return
-    assert case["law"] in LAWS, f"law {{case['law']}} is missing from the active law set"
-    rule = LAWS[case["law"]]
-    det = _detector(case["ner"])
-    reg = _StaticRegistry(case["registry"]) if case.get("registry") else None
-    now_dt = datetime.fromisoformat(case["now"])
-    sess = SessionState(**case["session"])
-    steps = case.get("steps")
-    if steps:
-        ledger = BudgetLedger()
-        step_i = 0
-        for step in steps:
-            for _ in range(step.get("repeat", 1)):
-                tc = ToolCall(**step["call"])
-                step_now = now_dt + timedelta(milliseconds=step_i)
-                step_i += 1
-                decision = evaluate(tc, [rule], sess, det, now=step_now,
-                                    registry=reg, budget_ledger=ledger)
-                assert decision.outcome == step["expect"], f"step {{step_i - 1}}: {{decision.reason}}"
-                if step["expect"] != "allow":
-                    assert case["law"] in [m.law_id for m in decision.matched]
-                else:
-                    b_rules = matching_budget_rules(tc, [rule], registry=reg)
-                    if b_rules:
-                        ledger.commit(tc.session_id, b_rules, tc, step_now)
-        return
-    decision = evaluate(ToolCall(**case["call"]), [rule], sess, det, now=now_dt,
-                        registry=reg, budget_ledger=BudgetLedger())
-    assert decision.outcome == case["expect"], decision.reason
-    assert case["law"] in [m.law_id for m in decision.matched]
-
-
-{functions}'''
+'''
 
 
 def export_regressions(
@@ -426,6 +286,7 @@ def export_regressions(
     *,
     hmac_key: bytes | None = None,
     use_presidio: bool = False,
+    use_ner: bool | None = None,
 ) -> str:
     """Verify hash-chained `audit_path` + `laws_path` and emit synthetic pytest regression tests."""
     audit_p = Path(audit_path)
@@ -477,11 +338,14 @@ def export_regressions(
     else:
         functions = "# No matching deny/escalate_denied/honeytoken_tripped entries in audit log.\n"
 
-    src = TEMPLATE.format(
-        name=str(out_path) if out_path else "<this file>",
-        use_presidio=use_presidio,
-        rules=repr(dumped),
-        cases=repr(cases),
+    src = render_harness(
+        doc=_REGRESSION_DOC.format(name=str(out_path) if out_path else "<this file>"),
+        use_ner=use_presidio if use_ner is None else use_ner,
+        rules_src=repr(dumped),
+        cases_src=repr(cases),
+        runner_name="_run_regression",
+        extra_imports="from enforcer.honeytokens import default_honeytoken_registry\n",
+        case_guard=_HONEYTOKEN_GUARD,
         functions=functions,
     )
     if out_path is not None:
@@ -555,7 +419,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-o", "--out", help="output pytest file path (default: stdout)")
     ap.add_argument("--from-demo", action="store_true",
                     help="run a clean self-contained loopback capture and export its regressions")
-    ap.add_argument("--presidio", action="store_true", help="use the spaCy NER backend for every regression case")
+    ap.add_argument("--ner", action="store_true", help="use the spaCy NER backend for every regression case")
+    ap.add_argument("--presidio", dest="ner", action="store_true", help="deprecated alias for --ner")
     a = ap.parse_args(argv)
 
     use_demo = a.from_demo or (a.audit is None and not DEFAULT_AUDIT.is_file())
@@ -566,11 +431,11 @@ def main(argv: list[str] | None = None) -> int:
         if use_demo:
             with tempfile.TemporaryDirectory() as td:
                 audit_p, laws_p, demo_key = run_demo_capture(Path(td))
-                src = export_regressions(audit_p, laws_p, out_path=a.out, hmac_key=demo_key, use_presidio=a.presidio)
+                src = export_regressions(audit_p, laws_p, out_path=a.out, hmac_key=demo_key, use_ner=a.ner)
         else:
             audit_p = Path(a.audit) if a.audit else DEFAULT_AUDIT
             laws_p = Path(a.laws) if a.laws else (audit_p.with_name("laws.json") if a.audit else DEFAULT_LAWS)
-            src = export_regressions(audit_p, laws_p, out_path=a.out, hmac_key=hmac_key, use_presidio=a.presidio)
+            src = export_regressions(audit_p, laws_p, out_path=a.out, hmac_key=hmac_key, use_ner=a.ner)
     except (TamperError, FileNotFoundError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

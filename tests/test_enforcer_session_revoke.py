@@ -535,3 +535,80 @@ def test_testgen_and_regressions_support_code_scan_and_session_revoke(tmp_path):
         cwd=str(Path(__file__).resolve().parent.parent),
     )
     assert run.returncode == 0, run.stdout + "\n" + run.stderr
+
+
+def test_post_restart_clock_rollback_blocked(tmp_path):
+    """MEDIUM-2: persisted last_active_wall detects -30s and -36000s rollbacks across restarts."""
+    state_dir = tmp_path / "state"
+    witness = tmp_path / "witness.json"
+    t0 = at("12:00")
+    clock = Clock(t0)
+    rule = ActionRule(nl="revoke 60s", lang="en", tool=None, require="session_revoke", within_s=60)
+
+    # Server 1: mint token (persists last_active_wall=t0), then checkpoint at t0+35 (persists t0+35)
+    srv1, base1, up1 = _spawn(state_dir, clock, witness_path=witness)
+    try:
+        _enact_rules(srv1, [rule])
+        tok = http(base1, "POST", "/admin/sessions/mallory/token", ADMIN, {})[1]["token"]
+        assert _rt(state_dir)["sessions"]["mallory"]["last_active_wall"] == t0
+        clock.t = t0 + 35.0
+        assert http(base1, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
+        assert _rt(state_dir)["sessions"]["mallory"]["last_active_wall"] == t0 + 35.0
+    finally:
+        _stop(srv1, up1)
+
+    for delta in (-30.0, -36000.0):
+        rb_clock = Clock(t0 + 35.0 + delta)
+        srv2, base2, up2 = _spawn(state_dir, rb_clock, witness_path=witness)
+        try:
+            c, b = http(base2, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})
+            assert c == 403 and b["error"] == "session_clock_rollback", (delta, c, b)
+            assert up2.calls == []
+        finally:
+            _stop(srv2, up2)
+
+
+def test_multi_key_write_evicts_code_provenance(tmp_path):
+    """MEDIUM-3: ambiguous multi-content, NFKC-confusable, or multi-path writes evict provenance."""
+    state_dir = tmp_path / "state"
+    script_path = tmp_path / "calc.py"
+    other_path = tmp_path / "other.py"
+    clock = Clock(at("12:00"))
+    safe_src = "import math\nprint(math.sqrt(9))\n"
+    script_path.write_text(safe_src, encoding="utf-8")
+    other_path.write_text(safe_src, encoding="utf-8")
+    rp_main = os.path.realpath(str(script_path))
+    rp_other = os.path.realpath(str(other_path))
+
+    srv, base, up = _spawn(state_dir, clock)
+    try:
+        _enact_rules(srv, [ActionRule(nl="scan code", lang="en", tool=None, require="code_scan")])
+        for bad_write_args in (
+            {"path": str(script_path), "content": "print(1)", "data": "import os"},
+            {"path": str(script_path), "content": "print(1)", "\uff43\uff4f\uff4e\uff54\uff45\uff4e\uff54": "import os"},
+            {"path": str(script_path), "file_path": str(other_path), "content": safe_src},
+        ):
+            # Seed clean provenance on both files first
+            for p in (script_path, other_path):
+                assert http(base, "POST", "/tools/call", AGENT, {
+                    "tool": "write_file", "args": {"path": str(p), "content": safe_src},
+                })[0] == 200
+            assert rp_main in _rt(state_dir)["code_provenance"]
+            assert http(base, "POST", "/tools/call", AGENT, {
+                "tool": "python_exec", "args": {"path": str(script_path)},
+            })[0] == 200
+
+            # Ambiguous write MUST evict provenance for every referenced path
+            assert http(base, "POST", "/tools/call", AGENT, {
+                "tool": "write_file", "args": bad_write_args,
+            })[0] == 200
+            assert rp_main not in _rt(state_dir)["code_provenance"], bad_write_args
+            if "file_path" in bad_write_args:
+                assert rp_other not in _rt(state_dir)["code_provenance"], bad_write_args
+            dc, db = http(base, "POST", "/tools/call", AGENT, {
+                "tool": "python_exec", "args": {"path": str(script_path)},
+            })
+            assert dc == 403 and db["error"] == "code_scan_denied", (bad_write_args, dc, db)
+        assert http(base, "GET", "/healthz", "")[0] == 200
+    finally:
+        _stop(srv, up)

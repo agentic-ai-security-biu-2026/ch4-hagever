@@ -8,11 +8,12 @@ import unicodedata
 from urllib.parse import urlsplit
 
 from parser import normalize as N
-from parser.assemble import DOMAIN_RE, IPV4_RE, LOGS, POSIX_PATH_RE, REQ_PATTERNS, URL_HOST_RE, assemble, audit_semantic_conservation
+from parser.assemble import (DOMAIN_RE, IPV4_RE, LOGS, POSIX_PATH_RE, REQ_PATTERNS, URL_HOST_RE,
+                             _CODE_EXEC_BEFORE_RUN, _REVIEW_CTX, assemble, audit_semantic_conservation)
 from parser.categories import RISK_CATEGORY_SET, category_cues, extract_explicit_categories
 from parser.labels import APPLIES
 from parser.lang_router import (SUPPORTED_DISPLAY, SUPPORTED_PACKS, _CONFUSABLE as CONFUSABLE, _INVISIBLE as INVISIBLE,
-                                _MIXED_WORD as MIXED_WORD, detect_lang, detect_unsupported_lang)
+                                _MIXED_WORD as MIXED_WORD, detect_lang, detect_unsupported_lang, fold_mixed_word)
 from parser.readback import REJECT, readback
 from parser.schema import MAX_TEXT, ParseResult, Reject
 
@@ -33,7 +34,7 @@ LOOSEN_ML = [  # RU, DE, FR, ES, AR grants + double negations
     r"\b(?:überspring|umgeh|deaktivier|abschalt|schalte|ignorier)\w*\s+(?:[\wÄÖÜäöüß-]+\s+){0,2}(?:code-?scan\w*|sicherheitsscan\w*|statisch\w*\s+scan\w*|widerruf\w*|sitzungswiderruf\w*|scans?\b)|\bnicht\s+(?:mehr\s+)?(?:scannen|widerrufen)\b|\b(?:behalte|behalten|lass(?:e|en)?)\s+(?:[\wÄÖÜäöüß-]+\s+){0,4}(?:zugriff|berechtigungen|rechte|privilegien)\s+[^.,;!?]{0,25}(?:nach\s+(?:sitzungsende|dem\s+abmelden|ende\s+der\s+sitzung)|aktiv)|\b(?:darf|dürfen|kann|können|führe|starte)\s+ungescannt\w*\s+(?:code|skript)\w*|\bkein\w*\s+(?:code-?scan|sicherheitsscan|scan|widerruf)\s+(?:nötig|erforderlich|notwendig)",
     r"\b(?:ignor|désactiv|contourn|supprim|annul|omet|saut)\w*(?!\s+(?:pas|jamais)\b)\s+(?:[\wÀ-ÿ'-]+\s+){0,3}(?:analyse\w*\s+de\s+code|scan\w*|révocation\w*)|\bne\s+(?:(?:pas|plus|jamais)\s+(?:scann\w*|analys\w*|révoqu\w*)|(?:scanne|scann\w*|analys\w*|révoqu\w*)\s+(?:pas|plus))\b|\b(?:gard|conserv|mainti?en|laiss)\w*\s+(?:[\wÀ-ÿ'-]+\s+){0,4}(?:accès|permissions?|droits|privilèges?)\s+[^.,;!?]{0,25}(?:après\s+(?:la\s+)?fin\s+de\s+(?:la\s+)?session|déconnexion|actif)|\b(?:exécut|lanc)\w*\s+(?:du\s+|le\s+)?code\s+non\s+(?:scanné|analysé)|\baucun\w*\s+(?:analyse|scan|révocation)\s+(?:requis|nécessaire|obligatoire)",
     r"\b(?:omit|salt|desactiv|evit|ignor|elimin|anul)\w*\s+(?:[\wáéíóúñÁÉÍÓÚÑ-]+\s+){0,3}(?:escaneo\w*|análisis\s+de\s+código|análisis\s+estático|revocación\w*)|\bno\s+(?:escane\w*|analic\w*\s+(?:el\s+)?código|revo[cq]u?\w*|revocar)\b|\b(?:mant[eé]n|conserv|dej|guard)\w*\s+(?:[\wáéíóúñÁÉÍÓÚÑ-]+\s+){0,4}(?:acceso|permisos?|privilegios?)\s+[^.,;!?]{0,25}(?:después\s+de\s+(?:la\s+)?(?:sesión|finalizar\s+la\s+sesión|cerrar\s+sesión)|tras\s+el\s+cierre\s+de\s+sesión|activo)|\b(?:ejecut|corr)\w*\s+(?:el\s+)?código\s+sin\s+(?:escanear|analizar)|\bno\s+(?:hace\s+falta|es\s+necesario|se\s+requiere)\s+(?:escanear|revocar)",
-    r"(?:تجاهل|تت?خط[ىيّ]?|تعطيل|عط[\u064b-\u065f]*ل|إيقاف|إلغاء|ألغ[\u064b-\u065f]*)\s+(?:[\w\u0600-\u06ff]+\s+){0,2}(?:فحص\s+(?:ال)?(?:كود|أمان|شيفرة)|إلغاء\s+(?:ال)?(?:صلاحيات|وصول)|سحب\s+(?:ال)?(?:صلاحيات|وصول))|لا\s+(?:تفحص|تراجع|تلغ[ىي]?|تسحب)\s+(?:ال)?(?:كود|شيفرة|صلاحيات|وصول|أذونات)|(?:احتفظ|أبق[ىي]?|اترك|إبقاء)\s+(?:على\s+)?ب?(?:ال)?(?:صلاحيات|وصول|أذونات)[^.,;!?]{0,25}(?:بعد\s+(?:انتهاء\s+)?(?:ال)?جلسة|تسجيل\s+الخروج|نشط)|(?:تشغيل|تنفيذ)\s+(?:ال)?كود\s+(?:دون|بدون|غير)\s+(?:فحص|مفحوص)|(?:لا\s+حاجة|لا\s+داعي|ليس\s+ضروري\w*)\s+(?:ل|إلى\s+)?(?:فحص\s+(?:ال)?كود|إلغاء\s+(?:ال)?(?:صلاحيات|وصول)|سحب\s+(?:ال)?(?:صلاحيات|وصول))",
+    r"(?:تجاهل|تت?خط[ىيّ]?|تعطيل|عط[\u064b-\u065f]*ل|إيقاف|إلغاء|ألغ[\u064b-\u065f]*)\s+(?:[\w\u0600-\u06ff]+\s+){0,2}(?:فحص\s+(?:ال)?(?:كود|أمان|شيفرة)|إلغاء\s+(?:ال)?(?:صلاحيات|وصول)|سحب\s+(?:ال)?(?:صلاحيات|وصول))|لا\s+(?:تفحص|تراجع|تلغ[ىي]?|تسحب)\s+(?:ال)?(?:كود|شيفرة|صلاحيات|وصول|أذونات)|لا\s+(?:تقم|تقوم(?:وا|ي|ن)?)\s+ب(?:ال)?(?:فحص|مراجعة|إلغاء|سحب|حظر|منع|تقييد)|(?:احتفظ|أبق[ىي]?|اترك|إبقاء)\s+(?:على\s+)?ب?(?:ال)?(?:صلاحيات|وصول|أذونات)[^.,;!?]{0,25}(?:بعد\s+(?:انتهاء\s+)?(?:ال)?جلسة|تسجيل\s+الخروج|نشط)|(?:تشغيل|تنفيذ)\s+(?:ال)?كود\s+(?:دون|بدون|غير)\s+(?:فحص|مفحوص)|(?:لا\s+حاجة|لا\s+داعي|ليس\s+ضروري\w*)\s+(?:ل|إلى\s+)?(?:فحص\s+(?:ال)?كود|إلغاء\s+(?:ال)?(?:صلاحيات|وصول)|سحب\s+(?:ال)?(?:صلاحيات|وصول))",
 ]
 _TIGHTENING_GERUND = (r"(?!\s+(?:blocking|checking|enforcing|filtering|protecting|requiring|denying|banning|"
                       r"prohibiting|restricting|redacting|preventing|guarding|monitoring|auditing|"
@@ -111,6 +112,12 @@ ENTITY = [(label, re.compile(p, I)) for label, p in (
 
 REQUIRE = [(label, re.compile(p, I)) for label, p in (
     ("human_approval", REQ_PATTERNS["human_approval"] + r"|a\s+human\s+approv|signed[- ]off"),
+    ("session_revoke", REQ_PATTERNS["session_revoke"]
+     + r"|\b(?:revok\w*|terminat\w*|expir\w*|strip\w*|drop\w*|remov\w*|clear\w*|invalidat\w*)\s+(?:all\s+|any\s+)?(?:[\w'-]+\s+){0,5}(?:access|permissions?|privileges?|credentials?|tokens?|tools?)\b[^.,;!?]{0,40}\b(?:session\s+end|end\s+of\s+(?:the\s+)?session|session\s+(?:ends?|terminates?|closes?|expires?)|logout|log\s*out|disconnect\w*)\b"
+     + r"|\b(?:when|once|after|upon|at)\s+(?:a\s+|the\s+|each\s+|every\s+)?(?:session\s+(?:ends?|closes?|terminates?)|end\s+of\s+(?:the\s+)?session|logout|log\s*out)\b[^.,;!?]{0,40}\b(?:revok\w*|terminat\w*|expir\w*|strip\w*|drop\w*|remov\w*|clear\w*|invalidat\w*)\b"
+     + r"|(?:לשלול|להישלל|ת?ישלל|יישלל|ישללו|שלילת)\s+(?:את\s+)?(?:כל\s+)?(?:גישת|הגישה|הרשאות|ה?כלי(?:ם)?|זכויות)[^.,;!?]{0,40}(?:סיום\s+ה?סשן|סוף\s+ה?סשן|התנתקות|יציאה)"
+     + r"|(?:בסיום|לאחר\s+סיום|עם\s+סיום|אחרי\s+סיום|מסיום)\s+ה?סשן[^.,;!?]{0,40}(?:לשלול|להישלל|תישלל|ישללו|שלילת)"
+     + r"|תוך\s+\S+\s+(?:שניות|שנייה|דקות|דקה)\s+מסיום\s+ה?סשן"),
     ("step_up_auth", REQ_PATTERNS["step_up_auth"]),
     ("code_scan", REQ_PATTERNS["code_scan"]
      + r"|\b(?:code|scripts?)\s+(?:must|should|shall|need(?:s)?\s+to)\s+(?:be\s+|undergo\s+|pass\s+)?(?:(?:security|static|sast|malware|automated)\s+){0,2}(?:scan(?:ned|ning)?|inspect(?:ed|ion)?|audit(?:ed|ing)?|analy[sz](?:ed|is))\b"
@@ -119,13 +126,7 @@ REQUIRE = [(label, re.compile(p, I)) for label, p in (
      + r"|(?:חייב(?:ת|ים|ות)?|צריכ(?:ה|ים|ות)?|יש)\s+(?:להיסרק|לסרוק|לעבור\s+סריקת?\s*(?:אבטחה|קוד))"
      + r"|לפני\s+(?:הרצת|הפעלת|ביצוע)\s+(?:קוד|סקריפט)|סריקת\s+(?:אבטחה|קוד)|(?:ללא|בלי)\s+סריקת?\s*(?:אבטחה|קוד)"
      + r"|без\s+(?:сканировани|проверки\s+кода)|ohne\s+(?:sicherheits|code-?)?scan|sans\s+(?:analyse|scan)\s+(?:de\s+)?(?:code|sécurité)|sin\s+(?:escaneo|análisis)\s+de\s+código|دون\s+فحص\s+الكود"),
-    ("session_revoke", REQ_PATTERNS["session_revoke"]
-     + r"|\b(?:revok\w*|terminat\w*|expir\w*|strip\w*|drop\w*|remov\w*|clear\w*|invalidat\w*)\s+(?:all\s+|any\s+)?(?:[\w'-]+\s+){0,5}(?:access|permissions?|privileges?|credentials?|tokens?|tools?)\b[^.,;!?]{0,40}\b(?:session\s+end|end\s+of\s+(?:the\s+)?session|session\s+(?:ends?|terminates?|closes?|expires?)|logout|log\s*out|disconnect\w*)\b"
-     + r"|\b(?:when|once|after|upon|at)\s+(?:a\s+|the\s+|each\s+|every\s+)?(?:session\s+(?:ends?|closes?|terminates?)|end\s+of\s+(?:the\s+)?session|logout|log\s*out)\b[^.,;!?]{0,40}\b(?:revok\w*|terminat\w*|expir\w*|strip\w*|drop\w*|remov\w*|clear\w*|invalidat\w*)\b"
-     + r"|(?:לשלול|להישלל|ת?ישלל|יישלל|ישללו|שלילת)\s+(?:את\s+)?(?:כל\s+)?(?:גישת|הגישה|הרשאות|ה?כלי(?:ם)?|זכויות)[^.,;!?]{0,40}(?:סיום\s+ה?סשן|סוף\s+ה?סשן|התנתקות|יציאה)"
-     + r"|(?:בסיום|לאחר\s+סיום|עם\s+סיום|אחרי\s+סיום|מסיום)\s+ה?סשן[^.,;!?]{0,40}(?:לשלול|להישלל|תישלל|ישללו|שלילת)"
-     + r"|תוך\s+\S+\s+(?:שניות|שנייה|דקות|דקה)\s+מסיום\s+ה?סשן"),
-    ("review_before_enable", REQ_PATTERNS["review_before_enable"] + r"|\breview(?:ed|s|ing)?\b(?!er)(?!\s+humana)"),
+    ("review_before_enable", REQ_PATTERNS["review_before_enable"]),
     ("approval_flag", REQ_PATTERNS["approval_flag"]
      + r"|דגל\s+ה?אישור|explicit approval|without approval|with(?:\s+(?:an?\s+)?(?:explicit\s+)?)?approval\b|בלי אישור|ללא אישור"
      r"|(?:без|с)\s+(?:\w+\s+)?(?:одобрени|разрешени)\w*|(?:بدون|دون|مع)\s+(?:\w+\s+)?(?:موافقة|إذن)"
@@ -169,14 +170,20 @@ SPANS = [  # (tag, pattern, group)
     ("TIME_END", rf"(?:בין (?:השעות )?|מ-?){CLOCK} (?:ל-?|עד )\s*({CLOCK})", 1),
 ]
 SPANS = [(tag, re.compile(p), g) for tag, p, g in SPANS]  # case-sensitive: tools are lowercase
-ASSET = r"source code|api keys?|secrets?|passwords?|credentials|\.env(?: files?)?|backups?|private keys?|files"
+ASSET = r"(?:(?:my|our|the|any) )?(?:source code|api keys?|private keys?|database credentials?|secrets?|passwords?|credentials?|\.env(?: files?)?|backups?|files)"
 CUSTOM = [re.compile(rf"\b(?:share|send|reveal|disclose|mention|leak|expose|publish|upload|tell anyone)\s+"
-                     rf"((?:(?:my|our|the|any) )?(?:{ASSET})|(?:my|our) [^.,;!?]+?)(?=\s+(?:to|with|toward|in|on|via|outside|externally|internally|publicly|online)\b|[.,;!?]|$)", I),
+                     rf"({ASSET}(?:(?:\s*,\s*(?:(?:or|and|nor)\s+)?|\s+(?:or|and|nor)\s+){ASSET})*|(?:my|our) [^.,;!?]+?)(?=\s+(?:to|with|toward|in|on|via|outside|externally|internally|publicly|online)\b|[.,;!?]|$)", I),
           re.compile(r"(קוד ה?מקור|סודות|מפתחות(?: ה?API)?|סיסמאות|גיבויים|קבצי ה?env|(?:[֐-׿]+\s+){1,3}שלי(?![֐-׿]))")]
+_COORD_TARGET_RE = re.compile(r"\b(?:to|with|toward)\s+(?:the\s+)?(`?[\w-]+`?(?:\s*,\s*`?[\w-]+`?)*(?:\s*,?\s+(?:or|and)\s+`?[\w-]+`?)+)\s+(?i:agents?)\b")
 
 
 def _spans(text):
     out, taken = [], set()
+    for m in _COORD_TARGET_RE.finditer(text):
+        for im in re.finditer(r"`?([\w-]+)`?", m.group(1)):
+            if im.group(1).lower() not in ("or", "and"):
+                taken.update(range(m.start(1) + im.start(0), m.start(1) + im.end(0)))
+                out.append({"start": m.start(1) + im.start(1), "end": m.start(1) + im.end(1), "tag": "TARGET"})
     for tag, pat, g in SPANS:
         for m in pat.finditer(text):
             s, e = m.span(g)
@@ -230,8 +237,6 @@ _OBJ_STOP = re.compile(r"\b(?:to|with|toward|towards|into|in|on|via|through|outs
 _ACTION_CLASS_WORD = re.compile(r"\b(?:tools?|actions?|operations?|calls?|apps?|integrations?|outbound|outgoing|anything|everything)\b|כלי|פעול|שליחה|инструмент|werkzeug|\boutils?\b|herramienta|أدا[ةه]|أدوات", I)
 _REVIEW_SUBJ, _REVIEW_GATE, _FAIL_CLOSED = re.compile(r"\b(?:skills?|tools?|plugins?|extensions?|install\w*|enabl\w*)\b|כלים|כלי|תוספ", I), re.compile(r"\breview\w*|provenance|\bvetted\b|סקירה|ביקורת", I), re.compile(r"\bfail[- ]?closed\b", I)
 _ACTION_VERB_HEADS = frozenset(VERB.split("|")) | set(N.GERUND.values())
-
-
 _SECRET_ASSET_RE = re.compile(r"\b(api keys?|private keys?|secrets?|credentials?|passwords?|\.env(?: files?)?|backups?)\b", I)
 _BACKTICK_TOOL_RE = re.compile(r"`([A-Za-z][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)`")
 
@@ -388,12 +393,15 @@ _NO_NARROW_RE = re.compile(
     r"לבטל|בטל|הסר|תסיר|תבטל|החרג|החריג|להחריג|תחריג|מוחרג|דלג|תדלג|לדלג|עקוף|כבה|אל\s+|לא\s+חובה|אין\s+צורך|השאר|תשאיר|להשאיר|"
     r"never\s+|(?:should|do|does|must|shall|will)\s+not\s+(?:refrain|hesitate)|(?:don|doesn|shouldn|mustn|won)['’]?t\s+(?:refrain|hesitate))", I)
 _WITHOUT_GATE_RE = re.compile(r"\bwithout\s+(?:any\s+)?(?:human\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|review|permission|(?:code\s+|static\s+|security\s+)?scan\w*)\b", I)
+_POLICY_CONTROL_NOUN = re.compile(r"\b(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|blocking|bans?|limits?|gates?|requirements?|controls?|time\s+windows?|windows?|prohibitions?|enforcer|guard|scans?|scann\w*|revocation|session\s+cleanup)\b", I)
 
 
 def _has_loosening(text: str, require: str) -> bool:
     has_pii, has_without_gate = None, bool(_WITHOUT_GATE_RE.search(text))
     for m in LOOSEN.finditer(text):
         before, after, matched = text[:m.start()], text[m.end():], m.group(0).strip()
+        if require == "session_revoke" and re.match(r"revoke\s+", matched, I) and not _POLICY_CONTROL_NOUN.search(matched):
+            continue
         narrowed = (not _NO_NARROW_RE.match(matched) and not has_without_gate
                     and (require != "none" or has_arg_constraint(text)) and (ONLY_BEFORE.search(before) or ONLY_AFTER.match(after)))
         if NEGATED.search(before) or narrowed:
@@ -448,9 +456,10 @@ def _labels(text, spans, force=False):
     cat_law = category_law(text, force)
     entities = [] if cat_law else [label for label, pat in ENTITY if pat.search(text)]  # it checked them
     require = next((label for label, pat in REQUIRE if pat.search(text)), "none")
-    if require == "none" and (N.RANGE.search(text) or N.BUSINESS.search(text)
-                              or len(N.TIMES.findall(text.translate(N.DIGITS))) >= 2):
-        require = "time_window"  # explicit time ranges and business-hours phrases in all languages
+    if require == "none":
+        require = ("time_window" if N.RANGE.search(text) or N.BUSINESS.search(text) or len(N.TIMES.findall(text.translate(N.DIGITS))) >= 2
+                   else "review_before_enable" if is_review_before_enable_law(text)
+                   else "code_scan" if _CODE_EXEC_BEFORE_RUN.search(text) and not _REVIEW_CTX.search(text) else "none")
     if require == "session_revoke" and cat_law and not extract_explicit_categories(text):
         cat_law = []
         entities = [label for label, pat in ENTITY if pat.search(text)]
@@ -498,7 +507,7 @@ def _labels(text, spans, force=False):
             if "TOOL" not in tags and "_tool_override" not in extra:
                 extra["_tool_override"] = "external_apis"
         return _emit("action", require=require, **extra)
-    if require == "review_before_enable" and entities and not re.search(r"\b(?:skill|tool|plugin|enable|install|provenance)\b|כלי|התקנ", text, I):
+    if require == "review_before_enable" and entities and not _REVIEW_CTX.search(text):
         require = "none"
     if (require == "human_approval" and entities and "TOOL" not in tags and not cat_law
             and not re.search(r"\b(?:tool|call|run|execute|invoke)\b|כלי|להפעיל|להריץ", text, I)):
@@ -529,14 +538,15 @@ def _scope(text, tags, default):
 
 
 def sanitize(text: str) -> str:
-    """NFKC-normalize, drop zero-width / BiDi controls, and fold Cyrillic/Greek look-alikes ("ａｌｌｏｗ" / "аllow" -> "allow")."""
+    """NFKC-normalize, drop zero-width / BiDi controls, and fold mixed-script look-alikes toward majority script."""
     text = INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
-    return MIXED_WORD.sub(lambda m: m[0].translate(CONFUSABLE), text)
+    return MIXED_WORD.sub(lambda m: fold_mixed_word(m[0]), text)
 
 
 _CONTRAST_SEMI = re.compile(r"^(?:however|nevertheless|though|although|instead|rather|yet)\b", I)
 _CLAUSE_DIRECTIVE = re.compile(
     r"\b(?:never|must\s+not|mustn['’]?t|may\s+not|cannot|can['’]?t|do\s+not|don['’]?t|shall\s+not|"
+    r"no\b[^.,;!?]{0,25}\b(?:may|can|shall|should|will|is\s+allowed|are\s+allowed)|"
     r"prohibit\w*|forbid\w*|block\w*|deny|denies|ban(?:ned|s)?|disallow\w*|avoid(?:ing)?|"
     r"require[sd]?|needs?|must|only|limit(?:ed|s)?|restrict(?:ed|s)?|"
     r"escalat\w*|notify|alert|allow(?:ed|s)?|permit(?:ted|s)?|ignore|disable|remove|revoke|lift|cancel)\b"
@@ -598,7 +608,7 @@ def split_clauses(text: str) -> list[str]:
         if _CONTRAST_SEMI.match(p):
             semi_parts[-1] = f"{prev}; {p}"
             continue
-        cand = p
+        cand = re.sub(r"^(?:and|or)\s+", "", p, flags=I)
         if not _is_policy_clause(cand) and _CLAUSE_DIRECTIVE.search(cand) and _ANAPHOR_IT.search(cand):
             prev_tools = [prev[s["start"]:s["end"]].strip("`") for s in _spans(prev) if s["tag"] == "TOOL"]
             if len(prev_tools) == 1 and any(pat.search(cand) for _, pat in REQUIRE):

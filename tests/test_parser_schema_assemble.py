@@ -199,6 +199,21 @@ def test_target_scope_without_span_falls_back_to_all_outbound():
     assert r.rules[0].scope == "all_outbound" and r.rules[0].target is None
 
 
+def test_ws2_adjacent_target_spans_merge_and_comma_witness():
+    em_text = "Never send credit cards to billing@levtech.example."
+    res = assemble(em_text, DATA | {"entity": ["CREDIT_CARD"], "scope": "target_agent"},
+                   [_sp(em_text, "billing@", "TARGET"), _sp(em_text, "levtech.example", "TARGET")])
+    assert [(r.scope, r.target) for r in res.rules] == [("target_agent", "billing@levtech.example")]
+
+    t = "Never send credit cards to marketing, sales, or support agents."
+    dropped = assemble(t, DATA | {"entity": ["CREDIT_CARD"], "scope": "target_agent"}, [_sp(t, "marketing", "TARGET")])
+    assert dropped.low_confidence is True
+    assert any("Coordinated target 'sales'" in c for c in dropped.clarifications)
+    all_ok = assemble(t, DATA | {"entity": ["CREDIT_CARD"], "scope": "target_agent"},
+                      [_sp(t, "marketing", "TARGET"), _sp(t, "sales", "TARGET"), _sp(t, "support", "TARGET")])
+    assert [r.target for r in all_ok.rules] == ["marketing", "sales", "support"] and not all_ok.clarifications
+
+
 def test_data_without_entity_is_rejected_low_confidence():
     res = assemble("never share it", DATA | {"entity": [], "scope": "all_outbound"}, [])
     assert res.rejected.reason == "out_of_scope" and res.low_confidence

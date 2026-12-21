@@ -30,12 +30,11 @@ _HTML_ENT_SPAN_RE = re.compile(r"(?:&#(?:\d{2,7}|x[0-9a-fA-F]{2,6});[\s\-_]*){4,
 _ENCODED_RES = (A85_ADOBE_RE, _HTML_ENT_SPAN_RE, UNICODE_ESC_RE, _URL_ENC_SPAN_RE, REV_B64_TOKEN_RE, B64_TOKEN_RE, B64_WRAPPED_RE, HEX_TOKEN_RE, HEX_PAIRS_RE, B32_TOKEN_RE, B85_TOKEN_RE)
 _HANDLE_SEP = r"[\s\-_/.:,|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{0,4}"
 _BARE_HEX16_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{16}(?![0-9a-fA-F])")
+_HEX_SEP_RE = re.compile(r"[\s\-_.:/|]+")
 _SPLIT_KV_DIGIT_RE = re.compile(r"^(?:([A-Za-z_][A-Za-z0-9_\-]{0,11})\s*[:=#]\s*|#\s*)?([\d\s.\-/,_:|]+)$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?$")
-_BENIGN_SPLIT_KEYS = frozenset({
-    "year", "port", "status", "code", "count", "qty", "line", "page", "row",
-    "version", "timestamp", "created_at", "updated_at", "width", "height", "size", "len", "index",
-})
+_BENIGN_SPLIT_KEYS = frozenset({"year", "port", "status", "code", "count", "qty", "line", "page", "row",
+                                "version", "timestamp", "created_at", "updated_at", "width", "height", "size", "len", "index"})
 _get_ner_nlp = get_en_ner
 
 def _canary_entity(cat: str) -> str:
@@ -323,17 +322,26 @@ class DataVault:
                     found.setdefault(m.group(2), m.group(1))
                     non_exact = True
                 for m in _BARE_HEX16_RE.finditer(txt) if meta else ():
-                    if (h := m.group(0).lower()) in meta:
-                        found.setdefault(h, meta[h]["entity"])
-                        non_exact = True
+                    if (h := m.group(0).lower()) in meta: found.setdefault(h, meta[h]["entity"]); non_exact = True
+                if meta and egress and (c := _HEX_SEP_RE.sub("", txt).lower()) != txt.lower() and len(c) >= 16:
+                    for h in meta:
+                        if h in c: found.setdefault(h, meta[h]["entity"]); non_exact = True
             items: list[tuple[str | None, str, bool]] = []
             for k, v in call.args.items():
-                items.append((None, str(k), False))
-                if isinstance(v, str) and HANDLE_RE.fullmatch(v): items.append((str(k), v, True))
+                items.append((None, ks := str(k), False))
+                if isinstance(v, str) and HANDLE_RE.fullmatch(v): items.append((ks, v, True))
                 else:
                     if isinstance(v, str) and v: items.append((None, v, False))
                     items.extend((None, txt, False) for _, txt, _ in _extract_strings(v, max_items=8192)[0])
             if call.target_agent: items.append((None, call.target_agent, False))
+            if meta and egress:
+                src = {**call.args, "__target_agent__": call.target_agent} if call.target_agent else call.args
+                ext = _extract_strings(src, max_items=8192)[0]
+                for flag in (False, True):
+                    frags = [c for _, txt, ik in ext if ik == flag and 2 <= len(c := _HEX_SEP_RE.sub("", txt).lower()) <= 15 and all(ch in "0123456789abcdef" for ch in c)]
+                    for i in range(len(frags)):
+                        for j in range(i + 2, min(i + 9, len(frags) + 1)):
+                            if len(h := "".join(frags[i:j])) == 16 and h in meta: found.setdefault(h, meta[h]["entity"]); non_exact = True
             for top_key, raw_txt, is_top_exact in items:
                 _scan(raw_txt, is_top_exact, top_key)
                 views = [raw_txt] + ([d for d, _, is_d in iter_decoded_texts(raw_txt, allow_opaque_binary=False) if is_d] if not is_top_exact else [])

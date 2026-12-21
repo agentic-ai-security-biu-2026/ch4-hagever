@@ -682,3 +682,47 @@ def test_export_regressions_includes_honeytoken_tripped_with_synthetic_canary(tm
     proc = _run_pytest_verbose(out_py)
     assert proc.returncode == 0, proc.stdout[-3000:]
     assert "1 passed" in proc.stdout
+
+
+def test_use_ner_template_and_backward_compat_aliases(tmp_path):
+    r = DataRule(id="L-001", nl="No cards out.", lang="en", entities=["CREDIT_CARD"], scope="all_outbound")
+    for src in (generate_pytest([r], use_ner=True), generate_pytest([r], use_presidio=True)):
+        assert "USE_NER = True" in src and "USE_PRESIDIO" not in src
+        assert "Detector(use_ner=USE_NER or ner)" in src
+    assert "USE_NER = False" in generate_pytest([r])
+
+    audit_p, laws_p = _seed_enforcer_incidents(tmp_path / "state")
+    for kw in ({"use_ner": True}, {"use_presidio": True}):
+        r_src = export_regressions(audit_p, laws_p, hmac_key=_REG_KEY, **kw)
+        assert "USE_NER = True" in r_src and "USE_PRESIDIO" not in r_src
+        assert "Detector(use_ner=USE_NER or ner)" in r_src
+    assert "USE_NER = False" in export_regressions(audit_p, laws_p, hmac_key=_REG_KEY)
+
+    laws_file = tmp_path / "laws.json"
+    laws_file.write_text(json.dumps({"rules": [r.model_dump(mode="json")]}), encoding="utf-8")
+    for flag in ("--ner", "--presidio"):
+        out = tmp_path / f"cli_{flag.lstrip('-')}.py"
+        p = subprocess.run([sys.executable, "-m", "enforcer.testgen", str(laws_file), flag, "-o", str(out)],
+                           cwd=REPO, capture_output=True, text=True, timeout=60)
+        assert p.returncode == 0, p.stderr
+        assert "USE_NER = True" in out.read_text(encoding="utf-8")
+        r_out = tmp_path / f"reg_{flag.lstrip('-')}.py"
+        rp = subprocess.run([sys.executable, "-m", "enforcer.regressions", "--audit", str(audit_p),
+                             "--laws", str(laws_p), flag, "-o", str(r_out)],
+                            cwd=REPO, capture_output=True, text=True, timeout=60)
+        assert rp.returncode == 0, rp.stderr
+        assert "USE_NER = True" in r_out.read_text(encoding="utf-8")
+
+
+def test_shared_testgen_helpers_contract():
+    from enforcer.testgen import SHELL_CODE_TOOLS, budget_overflow_steps, satisfied_session
+
+    assert len(SHELL_CODE_TOOLS) == 14
+    assert {"shell_exec", "bash", "run_shell_commands", "exec_script"} <= SHELL_CODE_TOOLS
+    r_su = ActionRule(id="L-1", nl="wire", lang="en", tool="wire", require="step_up_auth", within_s=20)
+    assert "last_step_up_ts" in satisfied_session(r_su, "wire", "2026-01-05T12:00:00+00:00")
+    r_b = ActionRule(id="L-2", nl="wire", lang="en", tool="wire",
+                     budget=Budget(max_amount=100.0, window="day"))
+    steps = budget_overflow_steps(r_b, {"tool": "wire", "args": {}})
+    assert [s["expect"] for s in steps] == ["allow", "allow", "deny"]
+

@@ -12,7 +12,13 @@ WORD = re.compile(r"[a-zà-öø-ÿœß]+(?:'[a-zà-öø-ÿ]+)?")
 _PROSE_TOKEN = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿœß]+(?:'[A-Za-zÀ-ÖØ-öø-ÿ]+)?")
 _INVISIBLE = re.compile(r"[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
 _CONFUSABLE = str.maketrans("аеорсухіјѕкԁԛԝАВЕКМНОРСТХУІαεικνορτχΑΒΕΖΗΙΚΜΝΟΡΤΧ", "aeopcyxijskdqwABEKMHOPCTXYIaeiknoptxABEZHIKMNOPTX")
+_LATIN_TO_CYR = str.maketrans("aeopcyxABEKMHOPCTXY", "аеорсухАВЕКМНОРСТХУ")
 _MIXED_WORD = re.compile(r"\w*[A-Za-z]\w*")
+
+
+def fold_mixed_word(word: str) -> str:
+    """Fold Cyrillic/Greek/Latin homoglyphs toward the word's majority script."""
+    return word.translate(_LATIN_TO_CYR if len(CYRILLIC.findall(word)) > len(LATIN.findall(word)) else _CONFUSABLE)
 TOOL_ID = re.compile(r"`[^`]*`|\b\w*_\w*\b")
 _NON_PROSE = re.compile(r"`[^`]*`|https?://\S+|\S+@\S+|(?<![A-Za-z0-9:])/[A-Za-z0-9._/-]+|\b\w*_\w*\b|\b\w*\d\w*\b")
 _ALLOWED_LATIN_EXTRA = frozenset("äöüßàâçéèêëîïôùûüœæáéíóúñ¿¡ÄÖÜẞÀÂÇÉÈÊËÎÏÔÙÛÜŒÆÁÉÍÓÚÑ")
@@ -140,7 +146,9 @@ def _check_non_latin_unsup(clean: str, cyr: int, arab: int) -> str | None:
 
 def detect_unsupported_lang(text: str) -> str | None:
     """Closed-world allowlist language gate over {en, he, ru, ar, de, fr, es}."""
-    clean = _MIXED_WORD.sub(lambda m: m[0].translate(_CONFUSABLE), _NON_PROSE.sub(" ", _INVISIBLE.sub("", text or "")))
+    clean = _MIXED_WORD.sub(lambda m: fold_mixed_word(m[0]), _NON_PROSE.sub(" ", _INVISIBLE.sub("", text or "")))
+    if any(LATIN.search(tok) and CYRILLIC.search(tok) for tok in re.findall(r"[^\W_]+", clean)):
+        return "mixed-script obfuscation"
     bad, latin, heb, cyr, arab = _script_profile(clean)
     if bad:
         return bad

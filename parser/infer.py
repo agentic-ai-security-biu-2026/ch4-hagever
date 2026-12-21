@@ -10,7 +10,7 @@ from typing import Literal
 import numpy as np
 
 from parser import lang_packs, normalize as N, rule_based
-from parser.assemble import _shell_meta_reject, assemble, audit_semantic_conservation, has_shell_metachar_identifier
+from parser.assemble import _shell_meta_reject, assemble, audit_semantic_conservation, has_shell_metachar_identifier, is_vague_catchall
 from parser.labels import APPLIES, HEADS, IGNORE_INDEX, MULTI_LABEL, bio_spans
 from parser.lang_router import SUPPORTED_DISPLAY, SUPPORTED_PACKS, detect_lang, detect_unsupported_lang, route_adapter
 from parser.schema import MAX_TEXT, ActionRule, Budget, ParseResult, Reject
@@ -22,7 +22,7 @@ CORE_DIR = os.environ.get("PARSER_CORE", "checkpoints/core")
 PACKS_DIR = os.environ.get("PARSER_PACKS", "checkpoints/packs")
 LANG_CONFIG = os.environ.get("PARSER_LANG_CONFIG", "checkpoints/lang_config.json")
 LORA_INPUTS = ("lora_A", "lora_B", "heads_delta", "bio_delta")
-HYBRID_THRESHOLD = 0.90
+HYBRID_THRESHOLD = 0.80
 
 Provenance = Literal[
     "hard_veto:loosening", "hard_veto:affirmative_directive", "hard_veto:shell_metachar", "hard_veto:unsupported_lang",
@@ -56,10 +56,24 @@ def _model_path() -> tuple[str, str] | None:
     return next(((d, f) for d, f in order if os.path.isfile(os.path.join(d, f))), None)
 
 @cache
+def _model_meta() -> dict:
+    found = _model_path()
+    if found is None or not os.path.isfile(mp := os.path.join(found[0], "meta.json")):
+        return {}
+    with open(mp, encoding="utf-8") as f:
+        return json.load(f)
+
+@cache
+def _temperatures() -> dict[str, float]:
+    meta = _model_meta()
+    raw = {} if meta.get("temperatures_applied", False) else meta.get("calibration", {}).get("temperatures", {})
+    return {k: float(v) for k, v in raw.items() if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0}
+
+@cache
 def _model():
     """Return (session, tokenizer), or None if missing/broken; raise PackTamperError on SHA-256 mismatch."""
     found = _model_path()
-    if found is None or not os.path.isfile(meta_path := os.path.join(found[0], "meta.json")):
+    if found is None or not os.path.isfile(os.path.join(found[0], "meta.json")):
         return None
     try:
         import onnxruntime as ort
@@ -67,9 +81,7 @@ def _model():
     except ImportError:
         return None
     try:
-        with open(meta_path, encoding="utf-8") as f:
-            meta = json.load(f)
-        path = os.path.join(*found)
+        meta, path = _model_meta(), os.path.join(*found)
         want = meta.get("core_sha256" if found[1] == CORE_FILE else "model_sha256")
         if not isinstance(want, str) or not want.strip() or lang_packs._sha256(path) != want:
             raise lang_packs.PackTamperError("ONNX model sha256 missing or mismatch")
@@ -88,16 +100,12 @@ def _model():
 def _packs() -> tuple[lang_packs.PackManager, frozenset]:
     env = os.environ.get("PARSER_ENABLED_LANGS")
     enabled = [c.strip() for c in env.split(",") if c.strip()] if env is not None else lang_packs.load_config(LANG_CONFIG)["enabled"]
-    found, core_sha = _model_path(), None
-    if found and os.path.isfile(mp := os.path.join(found[0], "meta.json")):
-        with open(mp, encoding="utf-8") as f:
-            core_sha = json.load(f).get("core_sha256")
-    pm = lang_packs.PackManager(PACKS_DIR, enabled, core_sha256=core_sha)
+    pm = lang_packs.PackManager(PACKS_DIR, enabled, core_sha256=_model_meta().get("core_sha256"))
     return pm, frozenset(pm.enabled & set(SUPPORTED_PACKS))
 
 def reload() -> None:
-    _model.cache_clear()
-    _packs.cache_clear()
+    for fn in (_model, _model_meta, _temperatures, _packs):
+        fn.cache_clear()
 
 def _adapter(text: str, sess) -> tuple[str | None, dict]:
     shapes = {i.name: tuple(i.shape) for i in sess.get_inputs() if i.name in LORA_INPUTS}
@@ -128,16 +136,17 @@ def _predict(text: str, sess, tok) -> tuple[dict, list[dict], dict]:
     if "lora_A" in {i.name for i in sess.get_inputs()}:
         feed.update(_adapter(text, sess)[1])
     out = dict(zip([*HEADS, "bio"], (o[0] for o in sess.run(None, feed))))
-    labels, conf = {}, {}
+    temps, labels, conf = _temperatures(), {}, {}
     for h, classes in HEADS.items():
+        logits = out[h] / float(temps.get(h, 1.0))
         if h in MULTI_LABEL:
-            p = 1 / (1 + np.exp(-out[h]))
+            p = 1 / (1 + np.exp(-logits))
             labels[h] = [c for c, on in zip(classes, p > 0.5) if on]
             conf[h] = float(np.maximum(p, 1 - p).min())
         else:
-            p = _softmax(out[h])
+            p = _softmax(logits)
             labels[h], conf[h] = classes[int(p.argmax())], float(p.max())
-    p = _softmax(out["bio"])
+    p = _softmax(out["bio"] / float(temps.get("bio", 1.0)))
     real = np.array([s != e for s, e in enc.offsets])
     tags = np.where(real, p.argmax(-1), IGNORE_INDEX).tolist()
     conf["spans"] = float(p.max(-1)[real].min()) if real.any() else 1.0
@@ -167,13 +176,6 @@ def _strict_langs_enabled() -> bool:
 def _min_conf(res: ParseResult) -> float:
     kind = "reject" if res.rejected else res.rules[0].type
     return min((res.confidence[h] for h in APPLIES[kind] + ["spans"] if h in res.confidence), default=1.0)
-
-def _is_vague_catchall(rules) -> bool:
-    return any(
-        r.type == "action" and r.tool is None and not r.categories and r.scope == "n/a"
-        and r.require != "review_before_enable" and not r.path_prefixes and not r.host_allowlist
-        for r in rules
-    )
 
 def _reconcile_model_result(text: str, res: ParseResult) -> tuple[ParseResult, bool]:
     """Reconcile ONNX output with deterministic extractors; return (result, replaced_by_rule_based)."""
@@ -281,7 +283,7 @@ def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseR
         rb = rule_based.parse(text)
         if rb.rejected and rb.rejected.reason == "loosening":
             return rb, "hybrid → rule_based (loosening veto)"
-        if rb.rules and not _is_vague_catchall(rb.rules):
+        if rb.rules and not is_vague_catchall(rb.rules):
             return rb, "hybrid → rule_based (pseudo_tool recovery)"
         return res, "hybrid → onnx reject (pseudo_tool)"
     min_conf = _min_conf(res)

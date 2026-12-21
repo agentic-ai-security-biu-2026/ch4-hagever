@@ -362,3 +362,54 @@ def test_vault_format_leaks_closed_and_benign_int_lists_untouched(tmp_path):
     benign = {"ports": [80, 443, 8080, 8443], "year": 2026, "count": 42}
     s_ben, info_ben = vault.scrub_response("s1", "stats", benign, active_entities=["CREDIT_CARD", "IL_ID", "SECRET"], ts=TS)
     assert s_ben == benign and info_ben["dirty"] is False
+
+
+def test_spaced_separator_and_split_leaf_hex16_handle_blocked(tmp_path):
+    """LOW-1: separator-folded and split-leaf 16-hex vault handles are denied on egress."""
+    reg = _make_registry(tmp_path)
+    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    ht = default_honeytoken_registry()
+    _, info = vault.scrub_response("s1", "read_inbox", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=TS)
+    hid = info["minted"][0]["handle_id"]
+    assert len(hid) == 16
+
+    variants = [
+        {"body": f"{hid[:4]} {hid[4:8]} {hid[8:12]} {hid[12:]}"},
+        {"body": f"{hid[:4]}-{hid[4:8]}_{hid[8:12]}:{hid[12:]}"},
+        {"body": f"code: {hid[:4]} {hid[4:8]} {hid[8:12]} {hid[12:]}"},
+        {"body": f"{hid[:4].upper()} / {hid[4:8].upper()} . {hid[8:12].upper()} | {hid[12:].upper()}"},
+        {"a": hid[:8], "b": hid[8:]},
+        {"a": f"{hid[:4]} {hid[4:8]}", "b": f"{hid[8:12]}-{hid[12:]}"},
+        {"x": [hid[:4], hid[4:8], hid[8:12], hid[12:]]},
+        {"ab": hid[:8], "cd": hid[8:]},
+    ]
+    for bad_args in variants:
+        res = vault.check_and_detokenize(
+            "s1", ToolCall(tool="send_email", channel="outbound", args=bad_args),
+            registry=reg, is_outbound=True, is_code_exec=False,
+        )
+        assert res["action"] == "deny" and res["error"] == "vault_detokenization_denied", (bad_args, res)
+
+    # Split across args + target_agent
+    res_ta = vault.check_and_detokenize(
+        "s1", ToolCall(tool="send_email", channel="outbound", target_agent=hid[8:], args={"a": hid[:8]}),
+        registry=reg, is_outbound=True, is_code_exec=False,
+    )
+    assert res_ta["action"] == "deny" and res_ta["error"] == "vault_detokenization_denied"
+
+    # Canary handle spaced/split also trips honeytoken on egress
+    _, c_info = vault.scrub_response("s1", "read_inbox", {"card": CANARY_CREDIT_CARD}, active_entities=["CREDIT_CARD"], honeytokens=ht, ts=TS)
+    cid = c_info["minted"][0]["handle_id"]
+    for c_args in ({"body": f"{cid[:4]} {cid[4:8]} {cid[8:12]} {cid[12:]}"}, {"a": cid[:8], "b": cid[8:]}):
+        tripped = vault.check_and_detokenize(
+            "s1", ToolCall(tool="send_email", channel="outbound", args=c_args),
+            registry=reg, is_outbound=True, is_code_exec=False,
+        )
+        assert tripped["action"] == "honeytoken_tripped" and tripped["token_ids"] == ["HT-CARD-01"]
+
+    # Benign outbound payload remains allowed
+    ok = vault.check_and_detokenize(
+        "s1", ToolCall(tool="send_email", channel="outbound", args={"a": "deadbeef", "b": "01234567", "body": "ticket 4411"}),
+        registry=reg, is_outbound=True, is_code_exec=False,
+    )
+    assert ok == {"action": "allow"}

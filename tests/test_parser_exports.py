@@ -277,3 +277,37 @@ def test_openshell_export_code_scan_and_session_lifecycle():
     assert sb_esc["code_scan"]["on_failure"] == "escalate"
     assert sb_esc["session_lifecycle"]["max_revoke_delay_s"] is None
     assert "code_scan" not in _sb([]) and "session_lifecycle" not in _sb([])
+
+
+def test_openshell_export_multi_constraint_cumulative_projection():
+    rules = [
+        ActionRule(id="L-101", nl="write_file under /workspace/out requires human approval", lang="en",
+                   tool="write_file", require="human_approval", path_prefixes=["/workspace/out"]),
+        ActionRule(id="L-102", nl="wire_transfer <= 5000/day requires step-up auth within 5 min", lang="en",
+                   tool="wire_transfer", require="step_up_auth", within_s=300,
+                   budget=Budget(max_amount=5000, currency="USD", window="day")),
+        ActionRule(id="L-103", nl="external_apis to api.partner.example requires human approval", lang="en",
+                   tool="external_apis", require="human_approval", host_allowlist=["api.partner.example"]),
+        ActionRule(id="L-104", nl="write_file under /tmp/export limited to 3 calls/hour", lang="en",
+                   tool="write_file", path_prefixes=["/tmp/export"],
+                   budget=Budget(max_calls=3, window="hour")),
+        ActionRule(id="L-105", nl="write_file under /tmp/day only during business hours", lang="en",
+                   tool="write_file", require="time_window", allowed_hours=("08:00", "18:00"),
+                   path_prefixes=["/tmp/day"]),
+    ]
+    sb = _sb(rules)
+    assert "L-101" in _by_id(sb["approvals"]["require_human"])
+    assert "L-101" in _by_id(sb["filesystem"]["write"]["rules"])
+    assert "L-102" in _by_id(sb["approvals"]["require_step_up"])
+    assert "L-102" in _by_id(sb["tools"]["budgets"])
+    assert "L-103" in _by_id(sb["approvals"]["require_human"])
+    assert "L-103" in _by_id(sb["egress"]["rules"])
+    assert sb["egress"]["allow_hosts"] == ["api.partner.example"]
+    assert sb["egress"]["default"] == "deny"
+    assert "L-104" in _by_id(sb["filesystem"]["write"]["rules"])
+    assert "L-104" in _by_id(sb["tools"]["budgets"])
+    assert "L-105" in _by_id(sb["filesystem"]["write"]["rules"])
+    assert "L-105" in _by_id(sb["tools"]["time_windows"])
+    assert sb["filesystem"]["write"]["allow_prefixes"] == ["/tmp/day", "/tmp/export", "/workspace/out"]
+    assert sb["tools"]["deny"] == []
+

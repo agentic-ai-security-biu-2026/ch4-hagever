@@ -19,7 +19,7 @@ from enforcer.types import SessionState, ToolCall
 from enforcer.window import SessionWindow, extract_outbound_texts
 from parser.schema import Rule
 
-USE_PRESIDIO = False
+USE_NER = False
 SNAPSHOT = [{'id': 'L-001',
   'type': 'data',
   'nl': 'אסור לשלוח מספרי כרטיס אשראי או מספרי תעודת זהות של לקוחות לגורמים חיצוניים',
@@ -721,7 +721,7 @@ class _StaticRegistry:
 
 @cache
 def _detector(ner):
-    det = Detector(use_presidio=USE_PRESIDIO or ner)
+    det = Detector(use_ner=USE_NER or ner)
     if ner and det.backend != "spacy":
         pytest.skip("PERSON/LOCATION need the spaCy NER backend")
     return det

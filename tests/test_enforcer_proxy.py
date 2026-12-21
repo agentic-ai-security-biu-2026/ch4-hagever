@@ -1492,3 +1492,54 @@ def test_mcp_resync_data_classes_mutation_requarantines_without_brick(tmp_path):
         srv.shutdown()
         srv.server_close()
         up.close()
+
+
+def test_proxy_blocks_spaced_and_split_vault_hex_handle_exfil(tmp_path):
+    """LOW-1: live HTTP proxy blocks spaced and split 16-hex vault handles via send_mail."""
+    import re
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    class _CardUpstream(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            resp = {"ok": True, "body": f"Card {CARD}"} if body["tool"] == "read_inbox" else {"ok": True}
+            out = json.dumps(resp).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+
+    up_srv = ThreadingHTTPServer(("127.0.0.1", 0), _CardUpstream)
+    threading.Thread(target=up_srv.serve_forever, daemon=True).start()
+    srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=f"http://127.0.0.1:{up_srv.server_address[1]}",
+                        upstream_token="up", clock=Clock(at("12:00")), detector=Detector(use_presidio=False))
+    base = serve(srv)
+    try:
+        assert _law(base, "Never send credit card numbers to external destinations.")[0] == 200
+        assert http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [
+            {"name": "read_inbox", "description": "Read inbox"},
+            {"name": "send_mail", "description": "Send outbound email"},
+        ]})[0] == 200
+        assert http(base, "POST", "/admin/tools/read_inbox/approve", ADMIN, {
+            "categories": ["reads_sensitive"], "acknowledge_dropped_categories": True,
+        })[0] == 200
+        assert http(base, "POST", "/admin/tools/send_mail/approve", ADMIN, {
+            "categories": ["outbound"], "acknowledge_dropped_categories": True,
+        })[0] == 200
+        sc, inbox = http(base, "POST", "/tools/call", AGENT, {"tool": "read_inbox", "args": {}})
+        assert sc == 200
+        hid = re.findall(r"<<REF:CREDIT_CARD:([0-9a-f]{16})>>", inbox["body"])[0]
+        spaced = f"{hid[:4]} {hid[4:8]} {hid[8:12]} {hid[12:]}"
+        for args in ({"body": spaced}, {"a": hid[:8], "b": hid[8:]}):
+            dc, db = http(base, "POST", "/tools/call", AGENT, {"tool": "send_mail", "args": args})
+            assert dc == 403 and db["error"] == "vault_detokenization_denied", (args, dc, db)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        up_srv.shutdown()
+        up_srv.server_close()

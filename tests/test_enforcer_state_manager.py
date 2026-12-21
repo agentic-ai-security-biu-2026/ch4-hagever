@@ -332,3 +332,56 @@ def test_budget_denies_money_unit_currency_mismatch(tmp_path):
         assert code_ok == 200 and len(up.calls) == 1
     finally:
         _stop(srv, up)
+
+
+def test_witness_catches_truncated_advance_root_false_error_entry(tmp_path):
+    """MEDIUM-7: advance_root=False error entry advances WitnessHead seq/hash with frozen state_root."""
+    state_dir = tmp_path / "state"
+    witness_path = tmp_path / "witness" / "head.json"
+    srv, base, up, _ = _spawn(state_dir, witness_path=witness_path)
+    try:
+        _enact_direct(srv, [DataRule(nl="no cards", lang="en", entities=["CREDIT_CARD"])])
+        assert http(base, "POST", "/admin/sessions/alice/token", ADMIN, {})[0] == 200
+        assert http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
+
+        rt_path = state_dir / "runtime_state.json"
+        audit_path = state_dir / "audit.jsonl"
+        rt_orig = rt_path.read_bytes()
+        w_before = json.loads(witness_path.read_text(encoding="utf-8"))
+        lines_before = audit_path.read_text(encoding="utf-8").splitlines()
+        assert len(lines_before) == w_before["seq"]
+
+        # Tamper runtime_state.json, then probe read_file -> appends error entry with state_root=None
+        tampered = bytearray(rt_orig)
+        tampered[len(tampered) // 2] ^= 0x01
+        rt_path.write_bytes(bytes(tampered))
+        pc, pb = http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {"path": "a"}})
+        assert pc == 403 and pb["error"] == "state_tampered"
+
+        lines_after = audit_path.read_text(encoding="utf-8").splitlines()
+        assert len(lines_after) == w_before["seq"] + 1
+        err_entry = json.loads(lines_after[-1])
+        assert err_entry["outcome"] == "error" and "state_root" not in err_entry
+
+        # WitnessHead advanced seq & tail_hash while keeping state_root frozen at R_before
+        w_after = json.loads(witness_path.read_text(encoding="utf-8"))
+        assert w_after["seq"] == err_entry["seq"]
+        assert w_after["tail_hash"] == err_entry["entry_hash"]
+        assert w_after["state_root"] == w_before["state_root"]
+
+        # Restoring runtime_state.json AND deleting the probe line MUST fail closed (audit_wiped)
+        rt_path.write_bytes(rt_orig)
+        audit_path.write_text("\n".join(lines_before) + "\n", encoding="utf-8")
+        hz_c, hz = http(base, "GET", "/healthz")
+        assert hz_c == 503 and hz["ok"] is False and hz["witness_valid"] is False
+        tc, tb = http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {"path": "a"}})
+        assert tc == 403 and tb["error"] == "audit_wiped"
+
+        # Keeping the error entry line restores health while permanently preserving tamper evidence
+        audit_path.write_text("\n".join(lines_after) + "\n", encoding="utf-8")
+        hz_ok_c, hz_ok = http(base, "GET", "/healthz")
+        assert hz_ok_c == 200 and hz_ok["ok"] is True and hz_ok["witness_valid"] is True
+        entries = http(base, "GET", "/admin/audit", ADMIN)[1]["entries"]
+        assert entries[-1]["seq"] == err_entry["seq"] and entries[-1]["outcome"] == "error"
+    finally:
+        _stop(srv, up)
