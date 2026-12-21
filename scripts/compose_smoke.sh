@@ -125,6 +125,30 @@ code="$(http_request "${TMP_DIR}/deny.json" -X POST "${PROXY_URL}/tools/call" \
 [[ "$code" == "403" ]] || { echo "ERROR: PAN exfil expected HTTP 403, got ${code}: $(cat "${TMP_DIR}/deny.json")" >&2; exit 1; }
 echo "[OK] Synthetic PAN exfiltration denied (HTTP 403)"
 
+code="$(http_request "${TMP_DIR}/compile_code.json" -X POST "${PROXY_URL}/admin/laws/compile" \
+  -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"Agent-generated code must be scanned before execution."}')"
+[[ "$code" == "200" ]] || { echo "ERROR: code law compile returned HTTP ${code}" >&2; exit 1; }
+draft_id="$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1]))["draft_id"])' \
+  "${TMP_DIR}/compile_code.json")"
+code="$(http_request "${TMP_DIR}/confirm_code.json" -X POST "${PROXY_URL}/admin/laws/confirm" \
+  -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d "{\"draft_id\":\"${draft_id}\"}")"
+[[ "$code" == "200" ]] || { echo "ERROR: code law confirm returned HTTP ${code}" >&2; exit 1; }
+code="$(http_request "${TMP_DIR}/code.json" -X POST "${PROXY_URL}/tools/call" \
+  -H "Authorization: Bearer ${AGENT_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"tool":"python_exec","args":{"code":"print(6 * 7)"}}')"
+"$PYTHON_BIN" - "$code" "${TMP_DIR}/code.json" <<'PY'
+import json, sys
+reply = json.load(open(sys.argv[2], encoding="utf-8"))
+ran = sys.argv[1] == "200" and reply.get("executed") == "sandbox" and reply["result"]["stdout"] == "42\n"
+assert ran, f"agent code did not run in the runner service: HTTP {sys.argv[1]} {reply}"
+print("[OK] Agent code ran in the runner service (HTTP 200)")
+PY
+
 code="$(http_request "${TMP_DIR}/audit.json" "${PROXY_URL}/admin/audit" \
   -H "Authorization: Bearer ${ADMIN_TOKEN}")"
 [[ "$code" == "200" ]] || { echo "ERROR: /admin/audit returned HTTP ${code}" >&2; exit 1; }

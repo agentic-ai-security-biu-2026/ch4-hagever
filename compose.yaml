@@ -22,12 +22,16 @@
 #   - police-proxy binds host port strictly to 127.0.0.1:8095.
 #   - When enabled, mcp-gateway is NOT published to the host;
 #     it is reachable only on the internal compose network so clients cannot bypass enforcement.
+#   - runner executes agent code that passed the gate. It has no network, no privileges and no secrets,
+#     and shares only a socket volume with police-proxy. Without it, code execution is denied.
 
 services:
   police-proxy:
     build:
       context: .
       dockerfile: Containerfile
+    depends_on:
+      - runner
     mem_limit: 2g
     pids_limit: 256
     stop_signal: SIGINT
@@ -37,11 +41,13 @@ services:
     volumes:
       - enforcer-state:/var/lib/enforcer
       - enforcer-witness:/var/lib/enforcer-witness
+      - runner-socket:/var/lib/enforcer-runner
     environment:
       ENFORCER_HOST: "0.0.0.0"
       ENFORCER_PORT: "8095"
       ENFORCER_STATE_DIR: /var/lib/enforcer
       ENFORCER_WITNESS_PATH: /var/lib/enforcer-witness/head.json
+      ENFORCER_RUNNER_SOCKET: /var/lib/enforcer-runner/run.sock
       # Dev defaults for clean-clone evaluation; override via .env or environment in production.
       # Explicit opt-in for local compose (published strictly on 127.0.0.1:8095); direct
       # non-loopback 0.0.0.0 runs refuse dev default tokens unless explicitly opted in.
@@ -59,6 +65,36 @@ services:
       start_period: 15s
     networks:
       - policy-net
+
+  runner:
+    build:
+      context: .
+      dockerfile: Containerfile
+    command: ["python", "-m", "enforcer.runner"]
+    stop_signal: SIGINT
+    stop_grace_period: 3s
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    mem_limit: 768m
+    memswap_limit: 768m
+    pids_limit: 32
+    # Root-owned and not writable, so nothing passes from one run to the next.
+    tmpfs:
+      - /tmp:size=1m,mode=0555
+      - /var/tmp:size=1m,mode=0555
+      - /run:size=1m,mode=0555
+      - /dev/shm:size=1m,mode=0555
+    volumes:
+      - runner-socket:/var/lib/enforcer-runner
+      - /dev/null:/etc/passwd:ro
+    environment:
+      ENFORCER_RUNNER_SOCKET: /var/lib/enforcer-runner/run.sock
 
   mcp-gateway:
     profiles: ["gateway"]
@@ -79,3 +115,4 @@ networks:
 volumes:
   enforcer-state:
   enforcer-witness:
+  runner-socket:

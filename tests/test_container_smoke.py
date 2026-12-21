@@ -230,6 +230,21 @@ def test_compose_yaml_security_and_clean_clone_invariants():
     assert not any("./checkpoints/best" in v for v in vols)
 
 
+def test_compose_runner_is_locked_down_and_shares_only_a_socket():
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    runner, proxy = compose["services"]["runner"], compose["services"]["police-proxy"]
+    assert runner["network_mode"] == "none" and "networks" not in runner and "ports" not in runner
+    assert runner["read_only"] is True and runner["cap_drop"] == ["ALL"] and "cap_add" not in runner
+    assert "no-new-privileges" in runner["security_opt"] and not runner["user"].startswith("0")
+    assert runner["mem_limit"] == runner["memswap_limit"] and runner["pids_limit"] <= 32
+    assert all("mode=0555" in mount for mount in runner["tmpfs"])
+    assert set(runner["volumes"]) - set(proxy["volumes"]) == {"/dev/null:/etc/passwd:ro"}
+    assert set(runner["volumes"]) & set(proxy["volumes"]) == {"runner-socket:/var/lib/enforcer-runner"}
+    assert list(runner["environment"]) == ["ENFORCER_RUNNER_SOCKET"], "the runner must not receive any secret"
+    assert proxy["environment"]["ENFORCER_RUNNER_SOCKET"] == runner["environment"]["ENFORCER_RUNNER_SOCKET"]
+    assert "runner" in proxy["depends_on"]
+
+
 def test_compose_healthcheck_rejects_unhealthy_and_503():
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer

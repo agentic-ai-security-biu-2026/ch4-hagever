@@ -1,4 +1,5 @@
 # Minimal, non-root, offline-at-runtime container for Policy Compiler (Law Parser + Police Proxy).
+# compose.yaml also runs this image as the network-less `runner` service (python -m enforcer.runner).
 # No torch, no transformers, no GUI libs. Optionally mount ./checkpoints via compose.checkpoints.yaml.
 FROM docker.io/library/python:3.12-slim
 
@@ -23,8 +24,8 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt \
 # Non-root user (UID/GID 10001) with writable state directory only; /app remains root-owned (read-only).
 RUN groupadd --gid 10001 appuser \
     && useradd --uid 10001 --gid 10001 --create-home appuser \
-    && mkdir -p /var/lib/enforcer /var/lib/enforcer-witness /app/checkpoints/core /app/checkpoints/packs \
-    && chown -R 10001:10001 /var/lib/enforcer /var/lib/enforcer-witness
+    && mkdir -p /var/lib/enforcer /var/lib/enforcer-witness /var/lib/enforcer-runner /app/checkpoints/core /app/checkpoints/packs \
+    && chown -R 10001:10001 /var/lib/enforcer /var/lib/enforcer-witness /var/lib/enforcer-runner
 
 COPY parser/ /app/parser/
 COPY enforcer/ /app/enforcer/
