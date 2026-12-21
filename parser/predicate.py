@@ -14,7 +14,7 @@ _I = re.IGNORECASE
 
 def words(key: str) -> str:
     """The word list `key` in all languages, as whole words. Hebrew and Arabic write "and" as the first letter."""
-    return r"(?<!\w)[\u05d5\u0648\u0641]?(?:" + "|".join(_P[key]) + r")(?!\w)"
+    return r"(?<!\w)[\u05d5\u0648\u0641]?(?:" + "|".join(_P[key]) + r")(?!(?<=\w)\w)"
 
 
 _FIRST = rf"(?:^|[,:;\u060c\u061b\u2013\u2014]|(?<=\s)-\s|{words('START')})\s*"
