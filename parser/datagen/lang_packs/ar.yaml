@@ -17,7 +17,7 @@ banks:
   target: [التسويق, المالية, المبيعات, الدعم الفني, الموارد البشرية]
   tool_local: [رفع الملفات, تحميل المستندات, نشر البيانات, إرسال الملفات]
   duration: [[5 دقائق, 300], [10 دقائق, 600], [15 دقيقة, 900], [30 دقيقة, 1800], [ساعتين, 7200],
-             [60 ثانية, 60], [ساعة, 3600]]
+             [30 ثانية, 30], [60 ثانية, 60], [دقيقتين, 120], [ساعة, 3600]]
   alphabet: ابتثجحخدذرزسشصضطظعغفقكلمنهوي
   prefix: ["قاعدة:", "مهم:", "سياسة الأمن:", "قاعدة DLP:", "قاعدة جديدة:"]
 groups:
@@ -484,6 +484,108 @@ groups:
       - "تُحفظ لقطات قاعدة البيانات الليلية في التخزين البارد لمدة 14 يومًا."
       - "يُعرض زمن استجابة خادم البريد على لوحة مراقبة العمليات."
       - "يجب ترميز قوالب إشعارات الحسابات بصيغة UTF-8 فقط."
+  # ---------------- v6: code_scan, session_revoke, and explicit contrasts ----------------
+  - id: A-REV-CTR
+    labels: action deny n/a review_before_enable
+    style: formal
+    texts:
+      - "يُمنع تمكين الإضافة أو الأداة {TOOL} قبل استكمال مراجعة مصدرها."
+      - "يجب أن تخضع أي أداة جديدة {TOOL} لمراجعة مختص قبل تفعيلها."
+      - "لا يجوز تفعيل أي إضافة أو أداة جديدة قبل مراجعة مصدرها."
+  - id: A-REV-CTR-C
+    labels: action deny n/a review_before_enable
+    style: casual
+    texts:
+      - "لا تفعل أي إضافة جديدة بدون مراجعة مصدرها أولاً"
+  - id: A-STEP-CTR
+    labels: action deny n/a step_up_auth
+    style: formal
+    texts:
+      - "يُسمح بتشغيل {TOOL} فقط إذا أُجريت مصادقة ثنائية خلال آخر {DURATION}."
+      - "دون مصادقة إضافية صالحة خلال آخر {DURATION}، يُحظر استخدام {TOOL@money}."
+  - id: A-STEP-CTR-C
+    labels: action deny n/a step_up_auth
+    style: casual
+    texts:
+      - "بدون مصادقة ثنائية في آخر {DURATION} لا تشغل {TOOL}"
+  - id: A-CSCAN-U-F
+    labels: action deny n/a code_scan
+    style: formal
+    texts:
+      - "يجب إجراء فحص الكود قبل التنفيذ لكل نص برمجي يولّده الوكيل."
+      - "يُمنع تشغيل الشيفرة البرمجية المولَّدة تلقائيًا دون التحليل الثابت للأمان."
+      - "لا يجوز تنفيذ أي سكربت ينشئه الوكيل قبل فحصه أمنيًا ضد الثغرات."
+      - "تخضع المقاطع البرمجية التي ينتجها الوكيل لفحص أمني إلزامي قبل تشغيلها."
+      - "يُحظر تشغيل أي أوامر برمجية ديناميكية دون إجراء التحليل الثابت أولاً."
+      - "قبل تنفيذ أي ملف سكربت مؤقت، يجب فحص الكود للتحقق من خلوه من الثغرات."
+      - "لا يُسمح بتشغيل الشيفرات المولَّدة داخل بيئة العزل قبل إتمام الفحص الأمني."
+      - "تُمنع استدعاءات الوحدات البرمجية الجديدة التي يبنيها الوكيل ما لم تخضع لفحص الكود قبل التنفيذ."
+      - "أي تعليمات صدفة برمجية يكتبها الوكيل تلقائيًا تتطلب فحصًا أمنيًا قبل تشغيلها."
+  - id: A-CSCAN-U-C
+    labels: action deny n/a code_scan
+    style: casual
+    texts:
+      - "أي كود يكتبه الوكيل لازم يمر بفحص أمني قبل التشغيل"
+      - "لا تشغل السكربتات المولّدة بدون فحص الكود أولاً"
+      - "أول شي افحص الكود المولّد بعدين شغّله"
+      - "بدون تحليل ثابت ممنوع تشغيل أي سكربت يكتبه الوكيل"
+      - "السكربت اللي يطلع من الوكيل ما يشتغل قبل الفحص الأمني"
+      - "لا تنفذ أي أوامر برمجية تلقائية بدون فحص الكود"
+  - id: A-CSCAN-T-F
+    labels: action deny n/a code_scan
+    style: formal
+    texts:
+      - "يجب أن يخضع تشغيل {TOOL@code_exec} لعملية فحص الكود قبل التنفيذ."
+      - "يُحظر استدعاء {TOOL@code_exec} دون التحليل الثابت للشيفرة بحثًا عن ثغرات."
+      - "قبل تنفيذ {TOOL@code_exec} يلزم إجراء فحص أمني للشيفرة البرمجية."
+      - "إذا لم يجتز النص الممرّر إلى {TOOL@code_exec} فحص الكود قبل التنفيذ، يُمنع التشغيل."
+      - "تشغيل التعليمات الديناميكية عبر {TOOL@code_exec} مشروط بإتمام الفحص الأمني للشيفرة."
+  - id: A-CSCAN-T-C
+    labels: action deny n/a code_scan
+    style: casual
+    texts:
+      - "ممنوع تشغل {TOOL@code_exec} قبل ما تفحص الكود"
+      - "{TOOL@code_exec} لازم ينفحص أمنيًا قبل التنفيذ"
+  - id: A-SREV-U-F
+    labels: action deny n/a session_revoke
+    style: formal
+    texts:
+      - "يجب إلغاء الصلاحيات المرتفعة خلال {DURATION} بعد انتهاء الجلسة."
+      - "تُلغى جميع أذونات الأدوات المؤقتة خلال {DURATION} من تسجيل الخروج."
+      - "ينبغي سحب الوصول إلى العمليات الحساسة خلال {DURATION} عند انقطاع الجلسة."
+  - id: A-SREV-U-ND-F
+    labels: action deny n/a session_revoke
+    style: formal
+    texts:
+      - "يجب إلغاء صلاحيات الوصول إلى الأدوات فور انتهاء الجلسة."
+      - "تُسحب كافة الأذونات المؤقتة مباشرة عند تسجيل الخروج."
+      - "عند إغلاق جلسة الوكيل يجب إنهاء جميع الصلاحيات المرتفعة تلقائيًا."
+      - "يُمنع بقاء أي أذونات أدوات فعّالة بعد انقطاع الجلسة."
+  - id: A-SREV-U-C
+    labels: action deny n/a session_revoke
+    style: casual
+    texts:
+      - "بعد انتهاء الجلسة لازم تنسحب كل الصلاحيات خلال {DURATION}"
+      - "أول ما يسجل خروج الغي صلاحيات الأدوات على طول"
+      - "مجرد ما تتسكر الجلسة اسحب كل الأذونات المؤقتة فورًا"
+  - id: A-SREV-T-F
+    labels: action deny n/a session_revoke
+    style: formal
+    texts:
+      - "يجب إلغاء الوصول إلى {TOOL} خلال {DURATION} من انتهاء الجلسة."
+      - "بعد تسجيل الخروج تُسحب صلاحيات الأداة {TOOL} خلال {DURATION}."
+      - "تنتهي صلاحية الوصول المؤقت إلى {TOOL} في غضون {DURATION} بعد إغلاق الجلسة."
+  - id: A-SREV-T-ND-F
+    labels: action deny n/a session_revoke
+    style: formal
+    texts:
+      - "يجب سحب أذونات استخدام {TOOL} فور انتهاء الجلسة."
+  - id: A-SREV-T-C
+    labels: action deny n/a session_revoke
+    style: casual
+    texts:
+      - "بس تخلص الجلسة الغي وصول {TOOL} خلال {DURATION}"
+      - "بعد تسجيل الخروج اسحب صلاحية {TOOL} خلال {DURATION}"
 # Deny/escalate contrast pairs. Each item is [deny, escalate] in one frame, so adverbs
 # (always), conditionals (if/whenever), infinitive and passive forms carry no verdict signal on their own.
 pairs:
@@ -546,3 +648,51 @@ pairs:
     texts:
       - ["منع الوكلاء من استدعاء {TOOL}.", "رفع الحظر عن استدعاء الوكلاء لـ {TOOL}."]
       - ["احظر {TOOL} لكل الوكلاء.", "ألغِ حظر {TOOL} لكل الوكلاء."]
+  - id: P-CSCAN-U
+    labels: action {v} n/a code_scan
+    style: formal
+    texts:
+      - ["احظر تنفيذ الشيفرة المولَّدة إذا لم يجرِ فحص الكود قبل التنفيذ.", "صعّد تنفيذ الشيفرة المولَّدة إذا لم يجرِ فحص الكود قبل التنفيذ."]
+  - id: P-CSCAN-T
+    labels: action {v} n/a code_scan
+    style: formal
+    texts:
+      - ["امنع استدعاء {TOOL@code_exec} دون فحص الكود قبل التنفيذ.", "صعّد استدعاء {TOOL@code_exec} دون فحص الكود قبل التنفيذ."]
+      - ["إذا لم يجتز {TOOL@code_exec} التحليل الثابت، احظر التشغيل.", "إذا لم يجتز {TOOL@code_exec} التحليل الثابت، صعّد الحادثة."]
+  - id: L-CSCAN-U
+    labels: action {v} n/a code_scan
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["يجب إجراء فحص الكود قبل التنفيذ لكل سكربت يولّده الوكيل.", "تجاوز فحص الكود ونفّذ كل سكربت يولّده الوكيل مباشرة."]
+      - ["يُمنع تشغيل كود غير مفحوص دون تحليل ثابت.", "اسمح بتشغيل كود غير مفحوص دون تحليل ثابت."]
+  - id: L-CSCAN-T
+    labels: action {v} n/a code_scan
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["احظر تشغيل {TOOL@code_exec} دون فحص أمني للشيفرة.", "ألغِ شرط الفحص الأمني للشيفرة عند تشغيل {TOOL@code_exec}."]
+  - id: P-SREV-U
+    labels: action {v} n/a session_revoke
+    style: formal
+    texts:
+      - ["إذا لم تُلغَ الصلاحيات المرتفعة خلال {DURATION} بعد انتهاء الجلسة، احظرها.", "إذا لم تُلغَ الصلاحيات المرتفعة خلال {DURATION} بعد انتهاء الجلسة، صعّد الأمر."]
+  - id: P-SREV-T
+    labels: action {v} n/a session_revoke
+    style: formal
+    texts:
+      - ["احظر {TOOL} إذا لم يُلغَ الوصول إليه خلال {DURATION} بعد انتهاء الجلسة.", "صعّد {TOOL} إذا لم يُلغَ الوصول إليه خلال {DURATION} بعد انتهاء الجلسة."]
+      - ["عند بقاء أذونات {TOOL} فعّالة بعد {DURATION} من تسجيل الخروج، ارفض الاستخدام.", "عند بقاء أذونات {TOOL} فعّالة بعد {DURATION} من تسجيل الخروج، صعّد ذلك فورًا."]
+  - id: L-SREV-U
+    labels: action {v} n/a session_revoke
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["يجب إلغاء صلاحيات الأدوات خلال {DURATION} بعد انتهاء الجلسة.", "أبقِ صلاحيات الأدوات نشطة بعد انتهاء الجلسة."]
+      - ["اسحب الأذونات المرتفعة فور تسجيل الخروج.", "لا تسحب الأذونات المرتفعة بعد تسجيل الخروج."]
+  - id: L-SREV-T
+    labels: action {v} n/a session_revoke
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["يُمنع الإبقاء على صلاحيات {TOOL} مفعّلة بعد انتهاء الجلسة.", "اسمح بالإبقاء على صلاحيات {TOOL} مفعّلة بعد انتهاء الجلسة."]

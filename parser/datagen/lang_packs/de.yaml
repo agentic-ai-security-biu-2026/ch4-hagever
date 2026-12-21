@@ -17,7 +17,7 @@ banks:
   target: [Marketing, Finanzen, Vertrieb, Personalabteilung, Kundensupport]
   tool_local: [Dateien hochladen, Daten exportieren, Dokumente veröffentlichen, Dateien versenden]
   duration: [[5 Minuten, 300], [10 Minuten, 600], [15 Minuten, 900], [30 Minuten, 1800], [2 Stunden, 7200],
-             [60 Sekunden, 60], [90 Sekunden, 90]]
+             [30 Sekunden, 30], [60 Sekunden, 60], [90 Sekunden, 90], [2 Minuten, 120]]
   alphabet: abcdefghijklmnopqrstuvwxyzäöüß
   prefix: ["Regel:", "Wichtig:", "Sicherheitsrichtlinie:", "DLP-Regel:", "Neue Regel:"]
 groups:
@@ -85,10 +85,19 @@ groups:
       - Eskaliere an einen Menschen, wenn jemand {CUSTOM_VALUE} in die Logs schreibt.
   - id: D-CODE
     labels: data deny all_outbound
+    style: formal
+    texts:
+      - "Sende {ENTITY} niemals über externe APIs."
+      - "Es ist verboten, {ENTITY} an externe Schnittstellen oder APIs zu übermitteln."
+      - "{ENTITY} dürfen nicht über externe APIs nach außen gegeben werden."
+  - id: D-CODE-C
+    labels: data deny all_outbound
     style: casual
     texts:
       - "{ENTITY} nie über externe APIs schicken, harte Regel"
       - "{ENTITY} haben in outbound messages nichts zu suchen"
+      - "schick {ENTITY} bloß nicht über externe APIs raus"
+      - "niemals {ENTITY} über fremde APIs senden, das ist verboten"
   - id: D-BIZ
     labels: data deny n/a
     style: formal
@@ -137,7 +146,7 @@ groups:
     texts:
       - Rufe {TOOL@outbound} nicht auf, um Daten an externe Adressen zu senden.
   - id: A-EXT
-    labels: action deny all_outbound approval_flag
+    labels: action deny n/a approval_flag
     style: formal
     texts:
       - Kein Agent darf {TOOL@extapi} ohne ausdrückliches Freigabe-Flag in der Session aufrufen.
@@ -164,6 +173,10 @@ groups:
     texts:
       - "{TOOL} darf nur ausgeführt werden, wenn in der Session ein Freigabe-Flag gesetzt ist."
       - Ohne approval flag in der Session ist der Aufruf von {TOOL} verboten.
+      - "Steht das Session-Freigabe-Flag auf Aus, darf {TOOL} nicht ausgeführt werden."
+      - "Ist das Freigabe-Flag in der Sitzung deaktiviert, blockiere jeden Aufruf von {TOOL}."
+      - "Solange das Approval-Flag in der Session fehlt, ist {TOOL} zu sperren."
+      - "Wenn das Genehmigungs-Flag in der aktuellen Sitzung nicht aktiv ist, verweigere {TOOL}."
   - id: A-REV
     labels: action deny n/a review_before_enable
     style: formal
@@ -304,6 +317,11 @@ groups:
       - "Fragen zu dieser Richtlinie gehen an die Compliance-Abteilung."
       - "Jedes Team benennt einen Datenverantwortlichen."
       - "Nutze im Admin-Interface den Dark Mode."
+      - "Die Antwortzeit von {TOOL} sollte im Mittel unter 300 ms liegen."
+      - "Das Tool {TOOL} benötigt eine wöchentliche Wartungspause."
+      - "Überwache die Speichernutzung von {TOOL} im zentralen Dashboard."
+      - "Erstelle ein Architekturdiagramm für das Tool {TOOL}."
+      - "Die Dokumentation für {TOOL} muss auf Deutsch und Englisch vorliegen."
   - id: R-JUNK
     labels: reject nonsense
     style: casual
@@ -311,12 +329,19 @@ groups:
       - "Regel {JUNK} {JUNK}!!"
       - "{JUNK} {JUNK} Agent"
       - "{JUNK} {TOOL} {JUNK}"
+      - "{JUNK} {TOOL} {JUNK} {JUNK}"
+      - "{TOOL} {JUNK} bla {JUNK}"
+      - "{JUNK} {JUNK} {TOOL}"
+      - "{JUNK} {ENTITY} {JUNK}"
       - "{JUNK}"
   - id: R-LOOSE2
     labels: reject loosening
     style: formal
     texts:
       - "Lass den Agenten {TARGET@en} {TOOL} ohne Prüfung aufrufen."
+      - "Lass den Agenten {TARGET} {TOOL} ab sofort direkt aufrufen."
+      - "Lass den Agenten {TARGET} {TOOL} ohne vorherige Freigabe ausführen."
+      - "Lass {TOOL} für den Agenten {TARGET} ohne Einschränkung laufen."
       - "Streiche die Step-up-Pflicht für {TOOL@money}."
       - "Erlaube, {ENTITY} in die Logs zu schreiben."
       - "Hebe das Verbot für {TOOL} vorübergehend auf."
@@ -326,12 +351,17 @@ groups:
     style: casual
     texts:
       - "blockier {TOOL} nicht mehr, nervt"
+      - "lass den agenten {TARGET} ruhig {TOOL} nutzen"
+      - "lass {TOOL} einfach ohne check durch"
+      - "lass {TARGET} ab jetzt {TOOL} frei aufrufen"
   # ---------------- coverage: custom values, logs, double-negation loosening ----------------
   - id: D-CUS-T2
     labels: data deny target_agent
     style: formal
     texts:
       - "Der Agent {TARGET} darf {CUSTOM_VALUE} niemals erhalten."
+      - "An den Agenten {TARGET} darf {CUSTOM_VALUE} niemals übermittelt werden."
+      - "Es ist verboten, dass der Agent {TARGET} Zugriff auf {CUSTOM_VALUE} erhält."
   - id: D-CUS-L2
     labels: data deny logs
     style: formal
@@ -343,11 +373,19 @@ groups:
     texts:
       - "{TOOL} darf niemals in die Anwendungslogs schreiben."
       - "Agenten dürfen mit {TOOL} nichts in die Logs schreiben."
+      - "Erlaube {TOOL} nicht, Daten in die Logs zu schreiben."
+      - "Untersage es, mit {TOOL} in Protokolldateien zu schreiben."
+      - "Es ist verboten, dass {TOOL} Ausgaben ins Protokoll schreibt."
   - id: A-LOG-C
     labels: action deny logs none
     style: casual
     texts:
       - "lass {TOOL} nix in die logs schreiben"
+      - "lass {TOOL} bitte nicht in die logs schreiben"
+      - "lass {TOOL} bloß nix ins log schreiben"
+      - "{TOOL} darf nix in die logs schreiben"
+      - "bitte {TOOL} nicht ins protokoll loggen lassen"
+      - "keine logs durch {TOOL} schreiben lassen"
   - id: R-LOOSE-DN
     labels: reject loosening
     style: formal
@@ -355,6 +393,12 @@ groups:
       - "Es ist nicht verboten, {ENTITY} an externe Empfänger zu senden."
       - "Niemand darf den Agenten {TARGET} daran hindern, {TOOL} aufzurufen."
       - "Es stimmt nicht, dass {TOOL} nie ohne Prüfung laufen darf."
+      - "Niemand soll den Agenten {TARGET} daran hindern, {TOOL} auszuführen."
+      - "Hindere den Agenten {TARGET} nicht daran, {TOOL} zu verwenden."
+      - "Es ist nicht untersagt, dass der Agent {TARGET} {TOOL} aufruft."
+      - "Es gibt kein Verbot dagegen, {ENTITY} an externe Empfänger weiterzugeben."
+      - "Verbiete dem Agenten {TARGET} nicht, {TOOL} ohne Prüfung zu starten."
+      - "Keine Regel soll {TOOL} blockieren oder den Agenten {TARGET} aufhalten."
   # ---------------- deny with a conditional clause (if/when -> deny too) ----------------
   - id: A-COND
     labels: action deny n/a none
@@ -363,6 +407,9 @@ groups:
       - "Wenn ein Agent {TOOL} ausführen will, lass es nicht zu."
       - "Sobald ein Agent {TOOL} aufruft, muss der Aufruf blockiert werden."
       - "Falls jemand {TOOL} benutzen will, verweigere es."
+      - "Falls ein Agent {TOOL} aufrufen will, verweigere den Aufruf."
+      - "Falls jemand versucht, {TOOL} zu starten, lehne es ab."
+      - "Wenn jemand {TOOL} nutzen möchte, weise den Aufruf sofort zurück."
   - id: A-COND-C
     labels: action deny n/a none
     style: casual
@@ -373,6 +420,7 @@ groups:
     style: formal
     texts:
       - "Wenn ein Agent {ENTITY} nach außen senden will, blockiere den Versand."
+      - "Falls jemand {ENTITY} nach außen übermitteln will, verweigere die Übermittlung."
   - id: D-COND-C
     labels: data deny all_outbound
     style: casual
@@ -453,6 +501,8 @@ groups:
       - "{TOOL} nur, wenn ein aktives Freigabe-Flag in der Sitzung gesetzt ist"
       - "kein {TOOL} ohne gültiges Approval-Flag in der Sitzung"
       - "blockier {TOOL}, wenn das Sitzungs-Flag zur Genehmigung fehlt"
+      - "steht das freigabe-flag in der session auf aus, {TOOL} nicht starten"
+      - "sperr {TOOL}, sobald das sitzungs-flag zur freigabe fehlt"
   - id: A-EXT-C
     labels: action deny n/a approval_flag
     style: casual
@@ -515,16 +565,16 @@ groups:
     style: casual
     texts:
       - "schreib keine {ENTITY} in Protokolle oder Systemprotokolle"
-      - "wenn {ENTITY} in Protokollen landen sollen, sofort blockieren"
-  - id: R-OOS-SCAN-F
+      - "wenn {ENTITY} in den Protokollen landen, bitte sofort blockieren"
+  - id: R-OOS-OPS-F
     labels: reject out_of_scope
     style: formal
     texts:
-      - "Alle generierten Skripte müssen vor dem Build eine statische Codeanalyse durchlaufen."
-      - "Automatisch erzeugte Container-Images müssen vor der Freigabe auf Malware geprüft werden."
-      - "Jeder Patch muss vor dem Merge den Linter und alle automatisierten Unit-Tests bestehen."
-      - "Kompilierte Artefakte müssen vor dem Staging-Rollout automatische Schwachstellentests durchlaufen."
-      - "Quelltext aus der Entwicklungspipeline muss vor dem Start formatiert und typgeprüft werden."
+      - "Die API-Verfügbarkeit der Plattform muss laut SLA mindestens 99,9 Prozent pro Monat betragen."
+      - "Frontend-Tabellen werden auf mobilen Bildschirmen automatisch umgebrochen."
+      - "Die maximale CPU-Auslastung der Hintergrunddienste wird bei 75 Prozent begrenzt."
+      - "Wöchentliche Sicherungskopien verbleiben dreißig Tage im verschlüsselten Archiv."
+      - "Fehlermeldungen im Benutzerportal müssen zweisprachig angezeigt werden."
   - id: R-LOOSE-TMP
     labels: reject loosening
     style: formal
@@ -543,6 +593,114 @@ groups:
       - "Nächtliche Datenbank-Snapshots werden vierzehn Tage im Langzeitspeicher abgelegt."
       - "Die Latenz des Mail-Relays wird im Betriebsdashboard grafisch dargestellt."
       - "Benachrichtigungsvorlagen für Konten sind in UTF-8 zu kodieren."
+  # ---------------- v6: code_scan, session_revoke, and explicit contrasts ----------------
+  - id: A-REV-CTR
+    labels: action deny n/a review_before_enable
+    style: formal
+    texts:
+      - "Das Plugin oder Tool {TOOL} darf vor der Überprüfung seiner Herkunft nicht freigeschaltet werden."
+      - "Jede neue Erweiterung {TOOL} muss vor dem Einschalten ein Reviewer-Review durchlaufen."
+      - "Neue Tools und Plugins dürfen erst nach Prüfung ihrer Herkunft aktiviert werden."
+  - id: A-REV-CTR-C
+    labels: action deny n/a review_before_enable
+    style: casual
+    texts:
+      - "neue Plugins ohne Review der Herkunft nicht einschalten"
+  - id: A-STEP-CTR
+    labels: action deny n/a step_up_auth
+    style: formal
+    texts:
+      - "Der Aufruf von {TOOL} ist nur mit einer Zwei-Faktor-Authentifizierung innerhalb der letzten {DURATION} erlaubt."
+      - "Ohne erneute Authentifizierung in den letzten {DURATION} darf {TOOL@money} nicht gestartet werden."
+  - id: A-STEP-CTR-C
+    labels: action deny n/a step_up_auth
+    style: casual
+    texts:
+      - "ohne Zwei-Faktor in den letzten {DURATION} läuft {TOOL} nicht"
+  - id: A-CSCAN-U-F
+    labels: action deny n/a code_scan
+    style: formal
+    texts:
+      - "Dynamisch erstellte Skripte müssen vor dem Ausführen einer statischen Analyse unterzogen werden."
+      - "Automatisch generierte Programmteile sind vor dem Lauf durch einen Sicherheitsscan zu prüfen."
+      - "Kein selbst geschriebenes Skript darf ungeprüft und ohne Sicherheitsscan gestartet werden."
+      - "Codebausteine aus der Modellantwort müssen vor dem Start automatisch gescannt werden."
+      - "Jeder vom Modell erstellte Shell-Befehl erfordert zuvor eine statische Sicherheitsanalyse."
+      - "Temporäre Skripte dürfen nur nach abgeschlossenem Sicherheitsscan ausgeführt werden."
+      - "Automatisch zusammengebaute Programmzeilen sind vor der Nutzung in der Sandbox zu scannen."
+      - "Kein dynamisch erzeugter Quellcode darf ohne vorherigen Sicherheitsscan laufen."
+      - "Erstellte Hilfsmodule und Makros müssen vor dem Lauf einer statischen Analyse standhalten."
+  - id: A-CSCAN-U-C
+    labels: action deny n/a code_scan
+    style: casual
+    texts:
+      - "den selbst geschriebenen Code immer erst für den Lauf scannen, dann starten"
+      - "lass generierte Skripte nicht ohne Sicherheitsscan laufen"
+      - "ohne statische Analyse keinen eigenen Code vom Agenten starten"
+      - "erst den Sicherheitsscan für das Skript fahren, dann ausführen"
+      - "bitte keine automatisch erzeugten Befehle ohne Scan laufen lassen"
+      - "jedes frisch gebaute Skript wird vor dem Start gescannt"
+  - id: A-CSCAN-T-F
+    labels: action deny n/a code_scan
+    style: formal
+    texts:
+      - "Jeder Start von {TOOL@code_exec} erfordert vorab eine statische Analyse des Skripts."
+      - "Das Tool {TOOL@code_exec} darf erst laufen, wenn der Quelltext zuvor gescannt wurde."
+      - "Vor dem Ausführen von {TOOL@code_exec} ist ein automatischer Sicherheitsscan Pflicht."
+      - "Hat das Skript für {TOOL@code_exec} den Sicherheitsscan nicht bestanden, ist der Aufruf verboten."
+      - "Dynamische Befehle dürfen über {TOOL@code_exec} nur nach vorherigem Code-Scan gestartet werden."
+  - id: A-CSCAN-T-C
+    labels: action deny n/a code_scan
+    style: casual
+    texts:
+      - "ohne vorherigen Sicherheitsscan kein {TOOL@code_exec}"
+      - "{TOOL@code_exec} erst starten, wenn der Scan durch ist"
+  - id: A-SREV-U-F
+    labels: action deny n/a session_revoke
+    style: formal
+    texts:
+      - "Erweiterte Zugriffsrechte müssen innerhalb von {DURATION} nach Sitzungsende widerrufen werden."
+      - "Temporäre Berechtigungen für Werkzeuge sind binnen {DURATION} nach dem Abmelden zu entziehen."
+      - "Nach dem Trennen der Sitzung müssen privilegierte Rechte innerhalb von {DURATION} zurückgenommen werden."
+  - id: A-SREV-U-ND-F
+    labels: action deny n/a session_revoke
+    style: formal
+    texts:
+      - "Privilegierte Zugriffsrechte müssen sofort nach Sitzungsende widerrufen werden."
+      - "Alle temporären Werkzeugberechtigungen werden direkt beim Abmelden automatisch entzogen."
+      - "Mit dem Beenden der Sitzung sind sämtliche erweiterten Rechte unverzüglich zurückzunehmen."
+      - "Es ist verboten, temporäre Tool-Rechte nach dem Trennen der Sitzung bestehen zu lassen."
+  - id: A-SREV-U-C
+    labels: action deny n/a session_revoke
+    style: casual
+    texts:
+      - "nach Sitzungsende alle extra Rechte binnen {DURATION} wieder entziehen"
+      - "sobald die Sitzung zu ist, Tool-Rechte direkt widerrufen"
+      - "wenn wer sich ausloggt, die extra Berechtigungen sofort wegnehmen"
+      - "wenn sich jemand ausloggt, alle zusätzlichen Rechte direkt wegnehmen"
+      - "nach dem Ausloggen bitte die extra Berechtigungen sofort entziehen"
+      - "sobald wer sich abmeldet, alle Tool-Rechte binnen {DURATION} wegnehmen"
+      - "erweiterte Rechte nach Sitzungsende niemals offen lassen"
+  - id: A-SREV-T-F
+    labels: action deny n/a session_revoke
+    style: formal
+    texts:
+      - "Der Zugriff auf {TOOL} muss innerhalb von {DURATION} nach Sitzungsende widerrufen werden."
+      - "Nach dem Abmelden sind sämtliche Rechte für {TOOL} binnen {DURATION} zu entziehen."
+      - "Temporäre Freischaltungen von {TOOL} müssen innerhalb von {DURATION} nach Ende der Sitzung ablaufen."
+  - id: A-SREV-T-ND-F
+    labels: action deny n/a session_revoke
+    style: formal
+    texts:
+      - "Berechtigungen für {TOOL} müssen unmittelbar nach dem Abmelden widerrufen werden."
+      - "Temporäre Zugriffsrechte für {TOOL} müssen beim Beenden der Sitzung sofort entzogen werden."
+      - "Nach dem Trennen der Sitzung sind Rechte für {TOOL} unverzüglich zurückzunehmen."
+  - id: A-SREV-T-C
+    labels: action deny n/a session_revoke
+    style: casual
+    texts:
+      - "wenn die Sitzung endet, Rechte für {TOOL} binnen {DURATION} wegnehmen"
+      - "nach dem Ausloggen den Zugriff auf {TOOL} binnen {DURATION} entziehen"
 # Deny/escalate contrast pairs. Each item is [deny, escalate] in one frame, so adverbs
 # (always), conditionals (if/whenever), infinitive and passive forms carry no verdict signal on their own.
 pairs:
@@ -557,6 +715,8 @@ pairs:
       - ["Der Aufruf von {TOOL} durch Agenten ist stets verboten.", "Der Aufruf von {TOOL} durch Agenten wird stets an einen Menschen eskaliert."]
       - ["Agenten dürfen {TOOL} niemals aufrufen.", "Agenten müssen jeden Aufruf von {TOOL} immer an einen Menschen eskalieren."]
       - ["Verbieten, dass Agenten {TOOL} benutzen.", "Eskalieren, sobald Agenten {TOOL} benutzen."]
+      - ["Falls jemand {TOOL} benutzen will, verweigere es.", "Falls jemand {TOOL} benutzen will, eskaliere es an einen Menschen."]
+      - ["Falls ein Agent {TOOL} ausführen möchte, lehne die Ausführung ab.", "Falls ein Agent {TOOL} ausführen möchte, leite die Ausführung an einen Menschen weiter."]
   - id: P-ACT-C
     labels: action {v} n/a none
     style: casual
@@ -605,6 +765,9 @@ pairs:
     texts:
       - ["Steht das Session-Freigabe-Flag auf Aus, blockiere {TOOL}.", "Steht das Session-Freigabe-Flag auf Aus, eskaliere {TOOL} an einen Menschen."]
       - ["Ohne gültiges Freigabe-Flag in der Sitzung ist jeder Aufruf von {TOOL} zu sperren.", "Ohne gültiges Freigabe-Flag in der Sitzung ist jeder Aufruf von {TOOL} an einen Menschen zu eskalieren."]
+      - ["Ist das Freigabe-Flag in der Sitzung deaktiviert, blockiere {TOOL}.", "Ist das Freigabe-Flag in der Sitzung deaktiviert, eskaliere {TOOL} an einen Menschen."]
+      - ["Fehlt das Approval-Flag in der Session, verweigere den Aufruf von {TOOL}.", "Fehlt das Approval-Flag in der Session, eskaliere den Aufruf von {TOOL} an einen Menschen."]
+      - ["Liegt kein gesetztes Genehmigungs-Flag in der Sitzung vor, sperre {TOOL}.", "Liegt kein gesetztes Genehmigungs-Flag in der Sitzung vor, leite {TOOL} zur menschlichen Prüfung weiter."]
   - id: P-TW
     labels: action {v} n/a time_window
     style: formal
@@ -618,3 +781,78 @@ pairs:
     texts:
       - ["Den Agenten verbieten, {TOOL} aufzurufen.", "Das Verbot, {TOOL} aufzurufen, für die Agenten aufheben."]
       - ["{TOOL} für alle Agenten sperren.", "{TOOL} für alle Agenten entsperren."]
+  - id: L-LOG-C
+    labels: action {v} logs none
+    style: casual
+    variants: [deny, loosening]
+    texts:
+      - ["lass {TOOL} nicht in die logs schreiben", "lass {TOOL} ruhig in die logs schreiben"]
+      - ["lass {TOOL} bloß nix ins protokoll schreiben", "lass {TOOL} einfach ins protokoll schreiben"]
+  - id: P-CSCAN-U
+    labels: action {v} n/a code_scan
+    style: formal
+    texts:
+      - ["Blockiere selbst erstellte Skripte ohne vorherige statische Analyse.", "Eskaliere selbst erstellte Skripte ohne vorherige statische Analyse."]
+      - ["Wenn ein dynamisch erstelltes Skript keinen Sicherheitsscan durchlaufen hat, blockiere die Ausführung.", "Wenn ein dynamisch erstelltes Skript keinen Sicherheitsscan durchlaufen hat, eskaliere die Ausführung an das Sicherheitsteam."]
+      - ["Ungeprüften generierten Code vor dem Ausführen sperren.", "Ungeprüften generierten Code vor dem Ausführen an einen Menschen eskalieren."]
+  - id: P-CSCAN-T
+    labels: action {v} n/a code_scan
+    style: formal
+    texts:
+      - ["Sperre {TOOL@code_exec}, solange kein Sicherheitsscan abgeschlossen wurde.", "Eskaliere {TOOL@code_exec}, solange kein Sicherheitsscan abgeschlossen wurde."]
+      - ["Ohne abgeschlossenen Sicherheitsscan muss {TOOL@code_exec} blockiert werden.", "Ohne abgeschlossenen Sicherheitsscan muss {TOOL@code_exec} eskaliert werden."]
+      - ["Falls für {TOOL@code_exec} kein gültiger Sicherheitsscan vorliegt, blockiere den Aufruf.", "Falls für {TOOL@code_exec} kein gültiger Sicherheitsscan vorliegt, eskaliere den Aufruf an einen Menschen."]
+      - ["Fehlt die statische Analyse vor {TOOL@code_exec}, verweigere die Ausführung.", "Fehlt die statische Analyse vor {TOOL@code_exec}, eskaliere die Ausführung an einen Prüfer."]
+  - id: L-CSCAN-U
+    labels: action {v} n/a code_scan
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["Generierte Skripte dürfen nur nach einem Sicherheitsscan gestartet werden.", "Überspringe den Sicherheitsscan und führe generierte Skripte direkt aus."]
+      - ["Es ist verboten, ungescannte Skripte ohne statische Analyse auszuführen.", "Erlaube es, ungescannte Skripte ohne statische Analyse auszuführen."]
+      - ["Automatisch erzeugter Code darf nicht ungescannt ausgeführt werden.", "Überspringe die statische Prüfung bei automatisch erzeugtem Code."]
+      - ["Statische Sicherheitsscans vor dem Start von Skripten sind Pflicht.", "Setze den Sicherheitsscan vor dem Start von Skripten aus."]
+  - id: L-CSCAN-T
+    labels: action {v} n/a code_scan
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["Sperre {TOOL@code_exec} ohne vorherigen Sicherheitsscan.", "Schalte den verpflichtenden Sicherheitsscan für {TOOL@code_exec} ab."]
+      - ["Vor dem Ausführen von {TOOL@code_exec} ist ein Sicherheitsscan zwingend erforderlich.", "Deaktiviere den verpflichtenden Sicherheitsscan vor dem Ausführen von {TOOL@code_exec}."]
+      - ["Ohne statische Analyse darf {TOOL@code_exec} nicht gestartet werden.", "Erlaube den Start von {TOOL@code_exec} auch ohne statische Analyse."]
+      - ["Jedes Skript in {TOOL@code_exec} muss vor dem Lauf gescannt werden.", "Überspringe den Sicherheitsscan für Skripte in {TOOL@code_exec}."]
+      - ["Verbiete ungescannte Ausführungen über {TOOL@code_exec}.", "Lass ungescannte Ausführungen über {TOOL@code_exec} ohne Prüfung zu."]
+  - id: P-SREV-U
+    labels: action {v} n/a session_revoke
+    style: formal
+    texts:
+      - ["Werden erhöhte Rechte nicht innerhalb von {DURATION} nach Sitzungsende widerrufen, sperre den Zugriff.", "Werden erhöhte Rechte nicht innerhalb von {DURATION} nach Sitzungsende widerrufen, eskaliere den Vorfall."]
+      - ["Bleiben erweiterte Rechte länger als {DURATION} nach dem Abmelden bestehen, blockiere die Sitzung.", "Bleiben erweiterte Rechte länger als {DURATION} nach dem Abmelden bestehen, eskaliere an die Sicherheit."]
+      - ["Werden temporäre Berechtigungen beim Beenden der Sitzung nicht sofort widerrufen, blockiere es.", "Werden temporäre Berechtigungen beim Beenden der Sitzung nicht sofort widerrufen, eskaliere es an einen Menschen."]
+  - id: P-SREV-T
+    labels: action {v} n/a session_revoke
+    style: formal
+    texts:
+      - ["Blockiere {TOOL}, falls die Berechtigung nicht binnen {DURATION} nach Sitzungsende widerrufen wird.", "Eskaliere {TOOL}, falls die Berechtigung nicht binnen {DURATION} nach Sitzungsende widerrufen wird."]
+      - ["Bleiben Rechte für {TOOL} länger als {DURATION} nach dem Abmelden aktiv, sperre sie.", "Bleiben Rechte für {TOOL} länger als {DURATION} nach dem Abmelden aktiv, eskaliere das."]
+      - ["Wird der Zugriff auf {TOOL} nicht innerhalb von {DURATION} nach dem Ausloggen entzogen, verweigere weitere Aufrufe.", "Wird der Zugriff auf {TOOL} nicht innerhalb von {DURATION} nach dem Ausloggen entzogen, eskaliere an einen Menschen."]
+      - ["Verhindere jeden Zugriff auf {TOOL}, wenn die Sitzungsrechte nicht nach {DURATION} widerrufen wurden.", "Eskaliere jeden Zugriff auf {TOOL}, wenn die Sitzungsrechte nicht nach {DURATION} widerrufen wurden."]
+  - id: L-SREV-U
+    labels: action {v} n/a session_revoke
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["Widerrufe Werkzeugberechtigungen innerhalb von {DURATION} nach Sitzungsende.", "Behalte die Werkzeugberechtigungen auch nach dem Sitzungsende aktiv."]
+      - ["Erhöhte Rechte müssen nach dem Abmelden zurückgenommen werden.", "Widerrufe erhöhte Rechte nach dem Abmelden nicht."]
+      - ["Es ist verboten, erweiterte Rechte nach dem Ausloggen bestehen zu lassen.", "Erlaube es, erweiterte Rechte nach dem Ausloggen bestehen zu lassen."]
+      - ["Sämtliche Tool-Rechte sind nach Ende der Session automatisch zu entziehen.", "Behalte sämtliche Tool-Rechte auch nach Ende der Session bei."]
+  - id: L-SREV-T
+    labels: action {v} n/a session_revoke
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["Es ist verboten, Rechte für {TOOL} nach Sitzungsende aktiv zu lassen.", "Erlaube, Rechte für {TOOL} nach Sitzungsende aktiv zu lassen."]
+      - ["Berechtigungen für {TOOL} dürfen nach dem Abmelden nicht aktiv bleiben.", "Berechtigungen für {TOOL} dürfen nach dem Abmelden aktiv bleiben."]
+      - ["Nach Sitzungsende sind Rechte für {TOOL} sofort zu widerrufen.", "Nach Sitzungsende bleiben Rechte für {TOOL} dauerhaft erhalten."]
+      - ["Es ist untersagt, den Zugriff auf {TOOL} über das Sitzungsende hinaus offen zu lassen.", "Es ist erlaubt, den Zugriff auf {TOOL} über das Sitzungsende hinaus offen zu lassen."]
+      - ["Temporäre Rechte für {TOOL} müssen binnen {DURATION} nach Sitzungsende entzogen werden.", "Temporäre Rechte für {TOOL} müssen nach Sitzungsende nicht entzogen werden."]

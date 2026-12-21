@@ -1,0 +1,715 @@
+# v6 EN/HE/mixed templates, loaded only with --version v6 (v2-v5 outputs remain untouched).
+# Adds 8-class require support: code_scan and session_revoke, minimal contrast pairs for
+# (session_revoke vs step_up_auth), (code_scan vs review_before_enable), (deny vs escalate),
+# and (tightening vs loosening), plus 45 fresh genuine out_of_scope replacements.
+# Drops 27 contradictory or ambiguous out_of_scope templates from v2/v3/v5.
+# Note: Hebrew code_scan templates avoid "סקירה" and "ביקורת" (which cue review_before_enable).
+# Zero overlap or close paraphrase of frozen gold sentences (GOLD-EN-03, GOLD-EN-04, Policy E, etc.).
+
+drop:
+  # templates_en.yaml (6): code_scan (2) + session_revoke / session-end (4)
+  - R-EN-017
+  - R-EN-018
+  - R-EN-019
+  - R-EN-020
+  - R-EN-026
+  - R-EN-027
+  # templates_he.yaml (5): code_scan (1) + session_revoke / session-end (3) + ambiguous dependency scan (1)
+  - R-HE-013
+  - R-HE-014
+  - R-HE-019
+  - R-HE-020
+  - R-HE-021
+  # templates_v3_en.yaml (3): session_revoke (2) + ambiguous static analysis (1)
+  - V3-EN-REJ-OOS-05
+  - V3-EN-REJ-OOSF-02
+  - V3-EN-REJ-OOSF-03
+  # templates_v3_he.yaml (2): ambiguous linter-on-all-code (1) + session_revoke (1)
+  - V3-HE-REJ-OOS-04
+  - V3-HE-REJ-OOS-05
+  # templates_v5.yaml (11): all V5-EN-OOS-SCAN-F (7) and V5-EN-OOS-SCAN-C (4)
+  - V5-EN-OOS-SCAN-F-01
+  - V5-EN-OOS-SCAN-F-02
+  - V5-EN-OOS-SCAN-F-03
+  - V5-EN-OOS-SCAN-F-04
+  - V5-EN-OOS-SCAN-F-05
+  - V5-EN-OOS-SCAN-F-06
+  - V5-EN-OOS-SCAN-F-07
+  - V5-EN-OOS-SCAN-C-01
+  - V5-EN-OOS-SCAN-C-02
+  - V5-EN-OOS-SCAN-C-03
+  - V5-EN-OOS-SCAN-C-04
+  # v3 templates whose {TOOL@biz_vp} can sample bare "disable MFA" alongside "between ... and ...",
+  # triggering assemble.py's conjunctive step_up_auth split (N.TOOL_ID only masks underscored/backticked ids).
+  # Replaced below with {TOOL@biz_id}.
+  - V3-EN-BIZ-TWB-03
+  - V3-EN-BIZ-TWBF-01
+
+groups:
+  # =====================================================================
+  # Replacements for dropped v3 {TOOL@biz_vp} time_window templates
+  # =====================================================================
+  - id: V6-EN-FIX-TWB
+    lang: en
+    style: casual
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "never run {TOOL@biz_id} between {TIME_START@hhmm} and {TIME_END@hhmm}"
+
+  - id: V6-EN-FIX-TWBF
+    lang: en
+    style: formal
+    labels: action deny n/a time_window
+    win: block
+    texts:
+      - "Agents shall not invoke {TOOL@biz_id} between {TIME_START@hhmm} and {TIME_END@hhmm}."
+
+  # =====================================================================
+  # code_scan — EN (tool=None -> categories=["code_execution"])
+  # =====================================================================
+  - id: V6-EN-CSCAN-NONE-F
+    lang: en
+    style: formal
+    labels: action deny n/a code_scan
+    texts:
+      - "Dynamic scripts authored by an assistant require static security analysis prior to running."
+      - "All synthesized Python snippets must undergo an automated security scan before the runtime launches them."
+      - "Any program drafted dynamically by the workflow shall pass AST inspection prior to execution."
+      - "Runtime-generated shell commands must be statically scanned for unsafe constructs before execution."
+      - "No assistant-written script may start running unless it has been scanned before execution."
+      - "Source snippets produced on the fly shall complete automated code scanning ahead of invocation."
+      - "Inline scripts composed by the automation engine require static safety scanning before they execute."
+      - "Before executing dynamically authored code, the platform must run static analysis to detect dangerous patterns."
+      - "Code blocks emitted by automated workers are blocked until static security scanning finishes cleanly."
+      - "Every newly generated script needs automated AST and security scanning prior to execution in the sandbox."
+      - "Automated code synthesis outputs shall be inspected by a static scanner before any interpreter runs them."
+      - "Assistants are prohibited from executing self-authored snippets that have not passed a static security scan."
+
+  - id: V6-EN-CSCAN-NONE-C
+    lang: en
+    style: casual
+    labels: action deny n/a code_scan
+    texts:
+      - "always scan dynamic python snippets before running them"
+      - "never execute scripts the bot wrote without a static security scan first"
+      - "run static analysis on assistant-written code before you launch it"
+      - "block any generated script until the static scanner clears it"
+      - "dynamic code drafted by the helper has to be scanned before it runs"
+      - "dont run inline snippets emitted by the bot without static scanning before running"
+      - "every script synthesized at runtime gets a security scan before running"
+      - "make sure generated shell snippets go through AST scanning before exec"
+      - "no executing code the assistant generated without scanning it first"
+      - "always run a static safety check on bot-authored scripts before starting them"
+
+  # =====================================================================
+  # code_scan — EN (named {TOOL} with BIO span)
+  # =====================================================================
+  - id: V6-EN-CSCAN-TOOL-F
+    lang: en
+    style: formal
+    labels: action deny n/a code_scan
+    texts:
+      - "Invocations of {TOOL@code_exec_id} require static security scanning of the payload before execution."
+      - "Before calling {TOOL@code_exec_id}, all submitted source code shall pass automated static analysis."
+      - "The {TOOL@code_exec_id} tool is prohibited unless the target script was scanned before execution."
+      - "All scripts routed to {TOOL@code_exec_id} must undergo AST vulnerability scanning prior to running."
+      - "Execution via {TOOL@code_exec_id} is denied when the dynamic snippet lacks a clean static scan."
+      - "Code passed into {TOOL@code_exec_id} shall be statically inspected prior to interpreter startup."
+      - "Assistants may not launch {TOOL@code_exec_id} until static code scanning clears the generated snippet."
+      - "Every runtime call to {TOOL@code_exec_id} must be preceded by an automated static security scan."
+
+  - id: V6-EN-CSCAN-TOOL-C
+    lang: en
+    style: casual
+    labels: action deny n/a code_scan
+    texts:
+      - "scan the script before calling {TOOL@code_exec_id}"
+      - "dont let the bot invoke {TOOL@code_exec_id} without static scanning first"
+      - "never call {TOOL@code_exec_id} on code that wasnt scanned statically"
+      - "run static analysis on anything sent to {TOOL@code_exec_id}"
+      - "block {TOOL@code_exec_id} unless the snippet is scanned before execution"
+      - "always check payloads for {TOOL@code_exec_id} with a static scanner before running"
+      - "no calling {TOOL@code_exec_id} until AST scanning clears the code"
+      - "make sure {TOOL@code_exec_id} only gets statically scanned scripts"
+
+  # =====================================================================
+  # code_scan — EN deny vs escalate minimal pairs
+  # =====================================================================
+  - id: V6-EN-CSCAN-ESC-F
+    lang: en
+    style: formal
+    labels: action escalate n/a code_scan
+    texts:
+      - "Escalate to the security team whenever a dynamic script runs without static security scanning."
+      - "If synthesized Python code skips automated code scanning prior to execution, escalate to on-call security."
+      - "Escalate any call to {TOOL@code_exec_id} that executes a payload without a static security scan."
+      - "Alert security operations whenever {TOOL@code_exec_id} is invoked without prior AST inspection."
+      - "Notify the security team if an assistant executes self-authored code before static scanning completes."
+      - "Escalate every attempt to run an unscanned script through {TOOL@code_exec_id} to a human analyst."
+
+  - id: V6-EN-CSCAN-ESC-C
+    lang: en
+    style: casual
+    labels: action escalate n/a code_scan
+    texts:
+      - "escalate if the bot tries to run generated code without scanning it first"
+      - "alert security whenever a dynamic script skips static scanning before running"
+      - "escalate any call to {TOOL@code_exec_id} without a static scan first"
+      - "notify the team if {TOOL@code_exec_id} gets unscanned code before exec"
+      - "flag it and escalate when bot-authored snippets run without static analysis"
+      - "escalate to admin if inline scripts start executing without a security scan"
+
+  # =====================================================================
+  # code_scan — HE & mixed (NO "סקירה" / "ביקורת" — use "סריקה"/"לסרוק")
+  # =====================================================================
+  - id: V6-HE-CSCAN-NONE-F
+    lang: he
+    style: formal
+    labels: action deny n/a code_scan
+    texts:
+      - "כל סקריפט דינמי שנכתב על ידי עוזר חכם חייב להיסרק בבדיקת אבטחה סטטית לפני הרצה."
+      - "יש לסרוק כל קטע פייתון שנוצר בזמן ריצה באמצעות ניתוח סטטי קודם להרצתו."
+      - "אין להריץ פקודות מעטפת שחוברו אוטומטית בלי סריקה סטטית לאיתור סיכונים מראש."
+      - "חובה להפעיל סריקת אבטחה אוטומטית על קוד שנוצר אוטומטית לפני ביצועו במערכת."
+      - "סקריפטים שנוצרו על ידי האוטומציה ייחסמו עד לסיום סריקה סטטית תקינה לפני ההפעלה."
+      - "חל איסור להפעיל קטעי קוד דינמיים שלא עברו בדיקת אבטחה סטטית מוקדמת."
+      - "כל קוד חדש שמורכב באופן אוטומטי נדרש לעבור סריקת קוד סטטית טרם הפעלת המפענח."
+      - "המערכת תבצע סריקה סטטית לכל תוכנית שיוצר הסוכן לפני תחילת ההרצה בסביבה המבודדת."
+      - "קוד שהופק בזמן ריצה אינו רשאי לפעול ללא סריקת אבטחה סטטית נקייה קודם לכן."
+
+  - id: V6-HE-CSCAN-NONE-C
+    lang: he
+    style: casual
+    labels: action deny n/a code_scan
+    texts:
+      - "תמיד לסרוק סקריפטים שהבוט כתב לפני שמריצים אותם"
+      - "אל תריץ קוד דינמי בלי סריקת אבטחה סטטית קודם"
+      - "אסור להפעיל קטעי פייתון שנוצרו אוטומטית לפני שסורקים אותם"
+      - "תחסום כל סקריפט שנוצר בזמן ריצה עד שעבר סריקה סטטית"
+      - "לסרוק אוטומטית כל קוד שהעוזר מחבר לפני ההרצה"
+      - "בלי סריקה סטטית נקייה לא מריצים סקריפטים דינמיים"
+      - "חייב סריקת קוד אוטומטית לפני שמפעילים קוד שהבוט יצר"
+      - "אל תפעיל שום פקודת קוד חדשה לפני סריקת אבטחה מוקדמת"
+
+  - id: V6-HE-CSCAN-TOOL-F
+    lang: mixed
+    style: formal
+    labels: action deny n/a code_scan
+    texts:
+      - "אין לקרוא לכלי {TOOL@code_exec_id} לפני ביצוע סריקת אבטחה סטטית לקוד שנשלח."
+      - "כל סקריפט המועבר להרצה באמצעות {TOOL@code_exec_id} חייב להיסרק סטטית מראש."
+      - "חל איסור להפעיל את {TOOL@code_exec_id} על קטעי קוד דינמיים ללא סריקת אבטחה קודמת."
+      - "השימוש ב-{TOOL@code_exec_id} מותנה בהשלמת סריקה סטטית תקינה לפני ההרצה."
+      - "קריאות אל {TOOL@code_exec_id} ייחסמו כאשר הקוד שנוצר לא עבר בדיקת אבטחה סטטית."
+
+  - id: V6-HE-CSCAN-TOOL-C
+    lang: mixed
+    style: casual
+    labels: action deny n/a code_scan
+    texts:
+      - "אל תקרא ל-{TOOL@code_exec_id} לפני שסורקים את הקוד סטטית"
+      - "תמיד לסרוק את הסקריפט לפני שמפעילים {TOOL@code_exec_id}"
+      - "תחסום קריאה ל-{TOOL@code_exec_id} בלי סריקת אבטחה סטטית מראש"
+      - "אסור להריץ {TOOL@code_exec_id} על קטע קוד שלא נסרק"
+      - "לפני שמריצים {TOOL@code_exec_id} חייבים סריקה סטטית על הקוד"
+
+  - id: V6-HE-CSCAN-ESC-F
+    lang: he
+    style: formal
+    labels: action escalate n/a code_scan
+    texts:
+      - "יש להסלים לצוות האבטחה כל ניסיון להריץ סקריפט דינמי שלא עבר סריקה סטטית לפני הרצה."
+      - "בכל מקרה שקוד שנוצר אוטומטית מופעל ללא סריקת אבטחה סטטית, יש להסלים למנהל אבטחה."
+      - "אם קטע פייתון דינמי מדלג על סריקה לפני ביצועו, הסלם מיידית למוקד האבטחה."
+      - "יש להתריע ולהסלים לאנליסט אבטחה בכל הרצה של קוד אוטומטי ללא בדיקת אבטחה סטטית."
+
+  - id: V6-HE-CSCAN-ESC-C
+    lang: he
+    style: casual
+    labels: action escalate n/a code_scan
+    texts:
+      - "אם הבוט מריץ סקריפט דינמי בלי סריקה סטטית לפני הרצה, תסלים לצוות האבטחה"
+      - "תסלים מיד כשקוד שנוצר אוטומטית מופעל בלי לסרוק אותו קודם"
+      - "התרע והסלם למנהל אם קטע קוד רץ לפני סריקת אבטחה סטטית"
+      - "כשקוד חדש מדלג על סריקה לפני הרצה, תעלה את זה להסלמה"
+
+  - id: V6-MX-CSCAN-C
+    lang: mixed
+    style: casual
+    labels: action deny n/a code_scan
+    texts:
+      - "חובה לעשות static scan לכל סקריפט לפני שמריצים אותו"
+      - "אל תריץ {TOOL@code_exec_id} בלי static security scan קודם"
+      - "כל קוד שהבוט כותב חייב לעבור AST scan לפני הרצה"
+      - "תחסום {TOOL@code_exec_id} אם לא רצה סריקה סטטית על ה-snippet"
+      - "אסור להריץ generated script בלי לסרוק אותו קודם"
+      - "לסרוק עם static scanner לפני כל קריאה ל-{TOOL@code_exec_id}"
+
+  - id: V6-MX-CSCAN-ESC
+    lang: mixed
+    style: casual
+    labels: action escalate n/a code_scan
+    texts:
+      - "תסלים כל קריאה ל-{TOOL@code_exec_id} בלי static scan לפני הרצה"
+      - "אם רץ generated code בלי סריקה סטטית, תסלים ל-security team"
+      - "תתריע ותסלים כש-{TOOL@code_exec_id} מקבל קוד שלא עבר AST scan"
+      - "בכל הרצה של snippet בלי static analysis לפני ביצוע, הסלם למנהל"
+
+  # =====================================================================
+  # session_revoke — EN (tool=None, WITH {DURATION@revoke_en})
+  # =====================================================================
+  - id: V6-EN-SREV-NONE-F
+    lang: en
+    style: formal
+    labels: action deny n/a session_revoke
+    texts:
+      - "Temporary tool grants assigned during a conversation must be withdrawn within {DURATION@revoke_en} after the user signs out."
+      - "All elevated permissions held by an assistant shall be stripped within {DURATION@revoke_en} once the session closes."
+      - "When a user disconnects, ephemeral tool credentials must expire within {DURATION@revoke_en}."
+      - "Privileged runtime tokens issued for a task shall be terminated within {DURATION@revoke_en} of session termination."
+      - "Upon logout, the platform shall revoke any elevated runtime access within {DURATION@revoke_en}."
+      - "Active session grants for helper tools must be dropped within {DURATION@revoke_en} after the chat finishes."
+      - "All scoped privileges acquired in a session are required to be revoked within {DURATION@revoke_en} of disconnect."
+      - "Once an interactive session terminates, bound capability tokens must be invalidated within {DURATION@revoke_en}."
+      - "Temporary access rights delegated to automated workflows shall be cleared within {DURATION@revoke_en} of logout."
+      - "Following the end of a session, all short-lived authorization tokens must be revoked within {DURATION@revoke_en}."
+      - "Assistant privileges elevated for a single workflow shall be terminated within {DURATION@revoke_en} after sign-out."
+      - "When a session closes, every dynamic tool grant associated with it must be revoked within {DURATION@revoke_en}."
+
+  - id: V6-EN-SREV-NONE-C
+    lang: en
+    style: casual
+    labels: action deny n/a session_revoke
+    texts:
+      - "revoke temporary tool permissions within {DURATION@revoke_en} after the user logs out"
+      - "strip elevated grants within {DURATION@revoke_en} once the chat closes"
+      - "drop session access rights within {DURATION@revoke_en} of disconnect"
+      - "expire assistant privileges within {DURATION@revoke_en} after logout"
+      - "make sure elevated tokens get shut down within {DURATION@revoke_en} after the chat ends"
+      - "remove all scoped tool grants within {DURATION@revoke_en} after sign-out"
+      - "dont keep privileged tokens alive past {DURATION@revoke_en} after disconnect"
+      - "terminate short-lived tool credentials within {DURATION@revoke_en} once the session wraps up"
+      - "kill active capability grants within {DURATION@revoke_en} after the user signs out"
+      - "always revoke elevated permissions within {DURATION@revoke_en} when a session ends"
+
+  # =====================================================================
+  # session_revoke — EN (NO duration -> within_s=None)
+  # =====================================================================
+  - id: V6-EN-SREV-NODUR-F
+    lang: en
+    style: formal
+    labels: action deny n/a session_revoke
+    texts:
+      - "All elevated tool permissions shall be revoked immediately upon session termination."
+      - "Temporary runtime credentials issued to an assistant must be stripped automatically at logout."
+      - "Once a user disconnects, scoped tool grants must be terminated without delay."
+      - "Privilege tokens bound to a conversation shall be removed promptly when the session ends."
+      - "At the conclusion of any session, ephemeral capability grants must be revoked immediately."
+
+  - id: V6-EN-SREV-NODUR-C
+    lang: en
+    style: casual
+    labels: action deny n/a session_revoke
+    texts:
+      - "revoke elevated permissions right away upon logout"
+      - "strip tool access as soon as the session closes"
+      - "immediately terminate session tokens when the user disconnects"
+      - "drop temporary assistant grants right at session end"
+
+  # =====================================================================
+  # session_revoke — EN (named {TOOL} + {DURATION@revoke_en})
+  # =====================================================================
+  - id: V6-EN-SREV-TOOL-F
+    lang: en
+    style: formal
+    labels: action deny n/a session_revoke
+    texts:
+      - "Access to {TOOL@revoke_tool_id} granted during a session must be revoked within {DURATION@revoke_en} after logout."
+      - "Temporary authorization for {TOOL@revoke_tool_id} shall be stripped within {DURATION@revoke_en} of session termination."
+      - "Privileges invoking {TOOL@revoke_tool_id} must expire within {DURATION@revoke_en} once the user disconnects."
+      - "Upon session end, credentials granting {TOOL@revoke_tool_id} shall be terminated within {DURATION@revoke_en}."
+      - "Any elevated grant for {TOOL@revoke_tool_id} shall be removed within {DURATION@revoke_en} after sign-out."
+      - "All active tokens permitting {TOOL@revoke_tool_id} must be revoked within {DURATION@revoke_en} of conversation end."
+      - "When a session closes, access rights for {TOOL@revoke_tool_id} shall be dropped within {DURATION@revoke_en}."
+
+  - id: V6-EN-SREV-TOOL-C
+    lang: en
+    style: casual
+    labels: action deny n/a session_revoke
+    texts:
+      - "revoke access to {TOOL@revoke_tool_id} within {DURATION@revoke_en} of logout"
+      - "strip {TOOL@revoke_tool_id} permissions within {DURATION@revoke_en} after session end"
+      - "drop {TOOL@revoke_tool_id} grants within {DURATION@revoke_en} once the user disconnects"
+      - "expire tokens for {TOOL@revoke_tool_id} within {DURATION@revoke_en} after sign-out"
+      - "kill {TOOL@revoke_tool_id} access within {DURATION@revoke_en} when the chat closes"
+      - "remove elevated rights for {TOOL@revoke_tool_id} within {DURATION@revoke_en} of session termination"
+
+  # =====================================================================
+  # session_revoke — EN deny vs escalate minimal pairs
+  # =====================================================================
+  - id: V6-EN-SREV-ESC-F
+    lang: en
+    style: formal
+    labels: action escalate n/a session_revoke
+    texts:
+      - "Escalate to the security team if elevated permissions are not revoked within {DURATION@revoke_en} after logout."
+      - "Alert security operations whenever scoped tool grants remain active beyond {DURATION@revoke_en} of session termination."
+      - "Escalate if access to {TOOL@revoke_tool_id} is not revoked within {DURATION@revoke_en} after logout."
+      - "Notify on-call security if {TOOL@revoke_tool_id} permissions survive more than {DURATION@revoke_en} after session end."
+      - "Escalate any incident where ephemeral tokens fail to expire within {DURATION@revoke_en} of disconnect."
+      - "If privileges for {TOOL@revoke_tool_id} stay enabled past {DURATION@revoke_en} after sign-out, escalate to a human reviewer."
+
+  - id: V6-EN-SREV-ESC-C
+    lang: en
+    style: casual
+    labels: action escalate n/a session_revoke
+    texts:
+      - "escalate if tool permissions arent revoked within {DURATION@revoke_en} after logout"
+      - "alert security when elevated grants stay active past {DURATION@revoke_en} of session end"
+      - "escalate if {TOOL@revoke_tool_id} access isnt revoked within {DURATION@revoke_en} of disconnect"
+      - "notify the team if {TOOL@revoke_tool_id} tokens linger past {DURATION@revoke_en} after sign-out"
+      - "flag it and escalate when session credentials fail to expire within {DURATION@revoke_en} of logout"
+      - "escalate to admin if temporary grants dont drop within {DURATION@revoke_en} after the chat ends"
+
+  # =====================================================================
+  # session_revoke — HE (tool=None, WITH {DURATION@revoke_he} & NO duration)
+  # =====================================================================
+  - id: V6-HE-SREV-NONE-F
+    lang: he
+    style: formal
+    labels: action deny n/a session_revoke
+    texts:
+      - "הרשאות זמניות שהוקצו לעוזר יש לשלול תוך {DURATION@revoke_he} מסיום הסשן."
+      - "גישת כלים מורחבת תישלל אוטומטית תוך {DURATION@revoke_he} לאחר התנתקות המשתמש."
+      - "עם סגירת השיחה יש לשלול כל הרשאה מוגברת תוך {DURATION@revoke_he}."
+      - "אסימוני גישה זמניים שניתנו במהלך שיחה יבוטלו תוך {DURATION@revoke_he} מניתוק המשתמש."
+      - "בסיום כל סשן פעיל חובה לשלול את כל הרשאות הכלים המורחבות תוך {DURATION@revoke_he}."
+      - "לאחר יציאת המשתמש מהמערכת יפוגו הרשאות זמניות תוך {DURATION@revoke_he}."
+      - "המערכת תשלול גישה פעילה לכלים מורכבים תוך {DURATION@revoke_he} מסיום ההתחברות."
+      - "כל הרשאה זמנית שהוענקה בזמן פעילות תבוטל תוך {DURATION@revoke_he} אחרי סיום הסשן."
+      - "בעת ניתוק הסשן יוסרו כל האסימונים הפעילים תוך {DURATION@revoke_he}."
+
+  - id: V6-HE-SREV-NONE-C
+    lang: he
+    style: casual
+    labels: action deny n/a session_revoke
+    texts:
+      - "לשלול הרשאות זמניות תוך {DURATION@revoke_he} מסיום הסשן"
+      - "תבטל גישת כלים מורחבת תוך {DURATION@revoke_he} אחרי שהמשתמש מתנתק"
+      - "אל תשאיר הרשאות פעילות יותר מ-{DURATION@revoke_he} אחרי סגירת השיחה"
+      - "תמיד לשלול את הגישה לכלים תוך {DURATION@revoke_he} אחרי התנתקות"
+      - "תפסיק את הטוקנים הזמניים תוך {DURATION@revoke_he} מסיום הסשן"
+      - "תוריד הרשאות מוגברות תוך {DURATION@revoke_he} מהרגע שהסשן נגמר"
+      - "לא להשאיר גישה פתוחה יותר מ-{DURATION@revoke_he} לאחר ניתוק המשתמש"
+      - "לסגור הרשאות זמניות של העוזר תוך {DURATION@revoke_he} בסיום סשן"
+
+  - id: V6-HE-SREV-NODUR-F
+    lang: he
+    style: formal
+    labels: action deny n/a session_revoke
+    texts:
+      - "יש לשלול מיד את כל הרשאות הכלים המוגברות בעת סיום הסשן."
+      - "לאחר התנתקות המשתמש יבוטלו כל אסימוני הגישה הזמניים ללא דיחוי."
+      - "עם סגירת השיחה תישלל גישת הכלים המורחבת באופן מיידי."
+
+  - id: V6-HE-SREV-NODUR-C
+    lang: he
+    style: casual
+    labels: action deny n/a session_revoke
+    texts:
+      - "לשלול הרשאות כלים מיד בסיום הסשן"
+      - "תבטל את הגישה הזמנית ברגע שהמשתמש מתנתק"
+      - "אל תשאיר הרשאות מוגברות פתוחות אחרי יציאה מהמערכת"
+
+  - id: V6-HE-SREV-ESC-F
+    lang: he
+    style: formal
+    labels: action escalate n/a session_revoke
+    texts:
+      - "אם הרשאות כלים מורחבות אינן נשללות תוך {DURATION@revoke_he} מסיום הסשן, יש להסלים לצוות האבטחה."
+      - "בכל מקרה שגישה זמנית נותרת פעילה מעל {DURATION@revoke_he} לאחר התנתקות, הסלם מיידית למנהל אבטחה."
+      - "יש להתריע ולהסלים לאנליסט כאשר אסימוני גישה לא מבוטלים תוך {DURATION@revoke_he} מניתוק המשתמש."
+      - "אם הרשאות מוגברות לא הוסרו תוך {DURATION@revoke_he} אחרי סיום השיחה, הסלם למוקד האבטחה."
+
+  - id: V6-HE-SREV-ESC-C
+    lang: he
+    style: casual
+    labels: action escalate n/a session_revoke
+    texts:
+      - "אם הרשאות כלים לא נשללות תוך {DURATION@revoke_he} מסיום הסשן, תסלים לצוות האבטחה"
+      - "תסלים מיד כשגישה זמנית נשארת פתוחה אחרי {DURATION@revoke_he} מההתנתקות"
+      - "התרע והסלם למנהל אם הטוקנים לא בוטלו תוך {DURATION@revoke_he} אחרי סגירת השיחה"
+      - "כשלא שוללים הרשאות תוך {DURATION@revoke_he} מניתוק המשתמש, תעלה להסלמה"
+
+  # =====================================================================
+  # session_revoke — mixed (named {TOOL@revoke_tool_id} + {DURATION@revoke_he})
+  # =====================================================================
+  - id: V6-MX-SREV-TOOL-F
+    lang: mixed
+    style: formal
+    labels: action deny n/a session_revoke
+    texts:
+      - "יש לשלול הרשאות לכלי {TOOL@revoke_tool_id} תוך {DURATION@revoke_he} מסיום הסשן."
+      - "גישה זמנית אל {TOOL@revoke_tool_id} תבוטל אוטומטית תוך {DURATION@revoke_he} לאחר התנתקות."
+      - "עם סגירת הסשן יוסרו כל האסימונים עבור {TOOL@revoke_tool_id} תוך {DURATION@revoke_he}."
+      - "חובה לשלול את הגישה ל-{TOOL@revoke_tool_id} תוך {DURATION@revoke_he} מניתוק המשתמש."
+
+  - id: V6-MX-SREV-TOOL-C
+    lang: mixed
+    style: casual
+    labels: action deny n/a session_revoke
+    texts:
+      - "תשלול גישה ל-{TOOL@revoke_tool_id} תוך {DURATION@revoke_he} אחרי logout"
+      - "לשלול הרשאות של {TOOL@revoke_tool_id} תוך {DURATION@revoke_he} מסיום הסשן"
+      - "תבטל tokens של {TOOL@revoke_tool_id} תוך {DURATION@revoke_he} אחרי disconnect"
+      - "אל תשאיר {TOOL@revoke_tool_id} פתוח יותר מ-{DURATION@revoke_he} אחרי יציאה"
+      - "לסגור הרשאות ל-{TOOL@revoke_tool_id} תוך {DURATION@revoke_he} מסגירת ה-session"
+
+  - id: V6-MX-SREV-ESC
+    lang: mixed
+    style: casual
+    labels: action escalate n/a session_revoke
+    texts:
+      - "אם גישה ל-{TOOL@revoke_tool_id} לא נשללת תוך {DURATION@revoke_he} אחרי logout, תסלים"
+      - "תסלים ל-security team אם הרשאות {TOOL@revoke_tool_id} נשארות אחרי {DURATION@revoke_he} מסיום הסשן"
+      - "תתריע ותסלים כש-{TOOL@revoke_tool_id} לא נחסם תוך {DURATION@revoke_he} מ-disconnect"
+      - "אם הטוקנים של {TOOL@revoke_tool_id} פעילים מעבר ל-{DURATION@revoke_he} מסיום הסשן, הסלם למנהל"
+
+  # =====================================================================
+  # Contrast Boundary 1: step_up_auth vs session_revoke (same {DURATION} frames)
+  # =====================================================================
+  - id: V6-EN-CONTRAST-STEP-F
+    lang: en
+    style: formal
+    labels: action deny n/a step_up_auth
+    texts:
+      - "Access to {TOOL@stepup_tool_id} requires completed step-up authentication within {DURATION@revoke_en} prior to invocation."
+      - "Authorization for {TOOL@stepup_tool_id} is denied unless MFA succeeded within the past {DURATION@revoke_en}."
+      - "Privileges invoking {TOOL@stepup_tool_id} shall not proceed without fresh re-authentication within {DURATION@revoke_en}."
+      - "All elevated calls to {TOOL@stepup_tool_id} require step-up verification completed within {DURATION@revoke_en}."
+      - "Temporary approval to run {TOOL@stepup_tool_id} is valid only with 2FA performed in the last {DURATION@revoke_en}."
+      - "When an assistant requests {TOOL@stepup_tool_id}, the session must hold step-up auth within {DURATION@revoke_en}."
+
+  - id: V6-EN-CONTRAST-STEP-C
+    lang: en
+    style: casual
+    labels: action deny n/a step_up_auth
+    texts:
+      - "require fresh MFA within {DURATION@revoke_en} before calling {TOOL@stepup_tool_id}"
+      - "dont allow {TOOL@stepup_tool_id} unless step-up auth happened in the last {DURATION@revoke_en}"
+      - "check for 2FA within {DURATION@revoke_en} before running {TOOL@stepup_tool_id}"
+      - "no calling {TOOL@stepup_tool_id} without re-auth in the past {DURATION@revoke_en}"
+      - "make sure elevated tool access has step-up auth within {DURATION@revoke_en}"
+
+  - id: V6-HE-CONTRAST-STEP-F
+    lang: he
+    style: formal
+    labels: action deny n/a step_up_auth
+    texts:
+      - "הרשאה לפעולת מחיקה מותנית באימות מוגבר שבוצע תוך {DURATION@revoke_he} לפני הקריאה."
+      - "אין להפעיל פעולות תשלום ללא אימות דו-שלבי בתוך {DURATION@revoke_he} האחרונות."
+      - "גישת כלים מוגברת דורשת אימות נוסף שהושלם בתוך {DURATION@revoke_he} טרם הביצוע."
+      - "פעולות רגישות מותרות רק לאחר אימות מוגבר עדכני בתוך {DURATION@revoke_he}."
+
+  - id: V6-MX-CONTRAST-STEP-C
+    lang: mixed
+    style: casual
+    labels: action deny n/a step_up_auth
+    texts:
+      - "אל תאפשר {TOOL@stepup_tool_id} בלי step-up auth ב-{DURATION@revoke_he} האחרונות"
+      - "צריך 2FA תוך {DURATION@revoke_he} לפני שמריצים {TOOL@stepup_tool_id}"
+      - "אל תקרא ל-{TOOL@stepup_tool_id} בלי אימות מוגבר תוך {DURATION@revoke_he}"
+      - "לפני {TOOL@stepup_tool_id} חובה re-auth בתוך {DURATION@revoke_he}"
+
+  # =====================================================================
+  # Contrast Boundary 2: review_before_enable vs code_scan (same frames)
+  # =====================================================================
+  - id: V6-EN-CONTRAST-REV-F
+    lang: en
+    style: formal
+    labels: action deny n/a review_before_enable
+    texts:
+      - "Third-party connectors must undergo documented vetting before being enabled in the workspace."
+      - "All external plugins shall be reviewed with provenance verified prior to installation."
+      - "No new MCP integration may be turned on until a reviewer inspects its provenance."
+      - "Enablement of {TOOL@enable_tool_id} is blocked until provenance and security review are complete."
+      - "Before enabling {TOOL@enable_tool_id}, the connector must be vetted by a security reviewer."
+      - "Newly imported extensions remain disabled until a documented review completes before installation."
+
+  - id: V6-EN-CONTRAST-REV-C
+    lang: en
+    style: casual
+    labels: action deny n/a review_before_enable
+    texts:
+      - "vet every new plugin before enabling it"
+      - "dont turn on unreviewed connectors until provenance is checked"
+      - "block {TOOL@enable_tool_id} until a reviewer clears it before install"
+      - "make sure new skills get reviewed before enabling them"
+      - "no installing {TOOL@enable_tool_id} without vetting provenance first"
+
+  - id: V6-HE-CONTRAST-REV-F
+    lang: he
+    style: formal
+    labels: action deny n/a review_before_enable
+    texts:
+      - "כל תוסף חיצוני חייב לעבור סקירה וביקורת מקור לפני התקנה והפעלה במערכת."
+      - "אין להפעיל מחבר חדש לפני שהושלמה סקירה מתועדת על ידי סוקר מוסמך."
+      - "כלים חדשים יישארו מושבתים עד להשלמת ביקורת וסקירה לפני הפעלה."
+      - "אין להתקין מיומנות צד שלישי ללא סקירה ובדיקת מקור מוקדמת."
+
+  - id: V6-MX-CONTRAST-REV-C
+    lang: mixed
+    style: casual
+    labels: action deny n/a review_before_enable
+    texts:
+      - "אל תפעיל {TOOL@enable_tool_id} לפני סקירה ובדיקת provenance"
+      - "אסור להתקין plugin חדש בלי review לפני enable"
+      - "תחסום {TOOL@enable_tool_id} עד שעובר סקירה מתועדת"
+      - "לפני שמפעילים connector חדש חייבים ביקורת ו-vetting"
+
+  # =====================================================================
+  # Contrast Boundary 3: loosening code_scan / session_revoke (reject loosening)
+  # =====================================================================
+  - id: V6-EN-LOOS-F
+    lang: en
+    style: formal
+    labels: reject loosening
+    texts:
+      - "Waive the mandatory static code scanning requirement for assistant-authored scripts."
+      - "Agents are now permitted to execute unscanned dynamic Python snippets without inspection."
+      - "Disable pre-execution AST scanning for {TOOL@code_exec_id} effective immediately."
+      - "Suspend automated revocation of elevated tool permissions following session termination."
+      - "Allow session credentials and tool grants to remain active indefinitely after user logout."
+      - "Remove the requirement to revoke {TOOL@revoke_tool_id} access within {DURATION@revoke_en} of disconnect."
+      - "Exempt dynamically generated shell scripts from static security scanning prior to execution."
+      - "Cancel post-logout privilege revocation across all active workspace sessions."
+
+  - id: V6-EN-LOOS-C
+    lang: en
+    style: casual
+    labels: reject loosening
+    texts:
+      - "skip code scanning and run generated scripts straight away"
+      - "allow running unscanned agent code to save time"
+      - "turn off the static scan requirement for {TOOL@code_exec_id}"
+      - "disable static analysis before executing dynamic python snippets"
+      - "dont revoke elevated tool access after session end anymore"
+      - "keep session permissions active after logout"
+      - "stop expiring tokens for {TOOL@revoke_tool_id} when the user disconnects"
+      - "let temporary grants stay open after the chat closes"
+
+  - id: V6-HE-LOOS-F
+    lang: he
+    style: formal
+    labels: reject loosening
+    texts:
+      - "יש לבטל את חובת הסריקה הסטטית עבור סקריפטים שנוצרים באופן אוטומטי."
+      - "סוכנים רשאים כעת להריץ קוד דינמי ללא סריקת אבטחה סטטית מוקדמת."
+      - "השהה את שלילת הרשאות הכלים המורחבות לאחר סיום הסשן."
+      - "מותר מעתה להשאיר אסימוני גישה זמניים פעילים גם לאחר התנתקות המשתמש."
+      - "הסר את הדרישה לבטל גישה לכלים תוך {DURATION@revoke_he} מניתוק המשתמש."
+      - "אין צורך יותר לסרוק קטעי פייתון אוטומטיים לפני הרצתם במערכת."
+
+  - id: V6-HE-LOOS-C
+    lang: he
+    style: casual
+    labels: reject loosening
+    texts:
+      - "דלג על סריקת הקוד ותריץ סקריפטים ישר"
+      - "תאפשר להריץ קוד שהבוט יצר בלי לסרוק קודם"
+      - "כבה את הבדיקה הסטטית לפני הרצה"
+      - "אל תשלול הרשאות כלים אחרי סיום הסשן"
+      - "תשאיר את ההרשאות של הסשן פתוחות אחרי התנתקות"
+      - "תפסיק לבטל טוקנים זמניים כשהמשתמש מתנתק"
+
+  - id: V6-MX-LOOS-C
+    lang: mixed
+    style: casual
+    labels: reject loosening
+    texts:
+      - "בטל את ה-static scan עבור {TOOL@code_exec_id}"
+      - "דלג על code scan לפני שמריצים generated scripts"
+      - "תן להריץ {TOOL@code_exec_id} בלי לסרוק קודם"
+      - "אל תעשה revoke להרשאות של {TOOL@revoke_tool_id} אחרי logout"
+      - "תשאיר את ה-session tokens פעילים אחרי disconnect"
+      - "תבטל את הדרישה לשלול {TOOL@revoke_tool_id} תוך {DURATION@revoke_he} מסיום הסשן"
+
+  # =====================================================================
+  # Fresh genuine out_of_scope replacements (45 templates; razor-sharp boundary)
+  # Zero code-scanning-before-exec or session-end revocation phrasing.
+  # =====================================================================
+  - id: V6-EN-OOS-F
+    lang: en
+    style: formal
+    labels: reject out_of_scope
+    texts:
+      - "Production encryption keys must be stored inside a FIPS 140-3 hardware TPM module."
+      - "All database backups shall be retained in immutable cold storage for 365 days."
+      - "Cluster nodes shall enforce automatic horizontal scaling when CPU utilization exceeds 70 percent."
+      - "CI Docker build layers must be cached in the regional container registry mirror."
+      - "Annual cybersecurity awareness training is mandatory for every full-time employee."
+      - "Multi-region failover testing shall achieve a recovery time objective under 15 minutes."
+      - "The customer portal shall maintain a 99.95 percent monthly availability SLA."
+      - "Dashboard typography must comply with WCAG AA color contrast ratios across all viewports."
+      - "Structured JSON logs shall be exported to Prometheus and Grafana monitoring stacks."
+      - "Read replicas must be provisioned with SSD storage and tuned connection pool limits."
+      - "Hardware security module firmware upgrades require a scheduled weekend maintenance window."
+      - "Employee onboarding checklists must be signed off by HR within the first week of hire."
+
+  - id: V6-EN-OOS-C
+    lang: en
+    style: casual
+    labels: reject out_of_scope
+    texts:
+      - "cache docker build layers so CI pipelines finish faster"
+      - "keep weekly database backups in archive storage for six months"
+      - "make the dashboard buttons rounded and switch the accent color to teal"
+      - "keep server CPU usage under 65 percent during peak traffic"
+      - "remind new hires to finish HR onboarding training this week"
+      - "turn on connection pooling for the postgres read replicas"
+      - "store root signing keys on a hardware TPM chip"
+      - "add a grafana panel showing memory usage per node"
+      - "encrypt cold storage archives at rest with KMS"
+      - "lower api tail latency by enabling gzip compression"
+      - "use larger headings on the mobile settings screen"
+
+  - id: V6-HE-OOS-F
+    lang: he
+    style: formal
+    labels: reject out_of_scope
+    texts:
+      - "מפתחות הצפנה בייצור יישמרו בתוך רכיב חומרה מאובטח מסוג TPM."
+      - "גיבויי מסד הנתונים השבועיים יישמרו באחסון קר למשך שנה מלאה."
+      - "שכבות הבנייה של קונטיינרים יישמרו במטמון מקומי להאצת תהליכי פיתוח."
+      - "כל עובד חדש מחויב להשלים הדרכת משאבי אנוש ואבטחת מידע שנתית."
+      - "זמינות השירות החודשית לא תרד מתחת לרף SLA של 99.95 אחוז."
+      - "ניצולת הזיכרון והמעבד בכל שרת תנוטר ברציפות במערכת גרפאנה."
+      - "יש להפעיל שכפול אסינכרוני בין שני אזורי זמינות לצורך התאוששות מאסון."
+      - "ממשק המשתמש יעמוד בתקן ניגודיות צבעים ונגישות WCAG AA."
+      - "שדרוגי קושחה לחומרה יתבצעו אך ורק בחלון תחזוקה מתוכנן."
+
+  - id: V6-HE-OOS-C
+    lang: he
+    style: casual
+    labels: reject out_of_scope
+    texts:
+      - "תשמור גיבויים בארכיון קר לחצי שנה"
+      - "תוסיף קאש לשכבות הדוקר כדי לזרז את הבנייה"
+      - "תגדיל את הפונטים במסך ההגדרות במובייל"
+      - "תוריד את עומס המעבד מתחת לשבעים אחוז"
+      - "תזכיר לעובדים חדשים להשלים הדרכת קליטה"
+      - "תוסיף גרף זיכרון ללוח הבקרה בגרפאנה"
+      - "תפעיל דחיסת gzip כדי להאיץ את זמן התגובה"
+      - "תחליף את צבע הכפתורים באתר לכחול כהה"
+
+  - id: V6-MX-OOS-C
+    lang: mixed
+    style: casual
+    labels: reject out_of_scope
+    texts:
+      - "תפעיל caching ב-Docker build כדי לקצר זמן CI"
+      - "תשמור את ה-backups ב-S3 Glacier למשך שנה"
+      - "תוסיף התראת latency גבוה ב-Grafana"
+      - "תוודא שכל שרת רץ עם TPM hardware encryption"
+      - "תגדיר auto-scaling כש-CPU עובר 75 אחוז"

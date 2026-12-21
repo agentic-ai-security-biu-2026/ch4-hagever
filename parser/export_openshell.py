@@ -28,15 +28,9 @@ ANY_TOOL = "*"
 
 def _q(s: str) -> str:
     """YAML double-quoted scalar. Escape quotes, backslashes and anything YAML may not print."""
-    out = []
-    for ch in s:
-        if ch in '"\\':
-            out.append("\\" + ch)
-        elif ch.isprintable() and ch not in "  ﻿":
-            out.append(ch)
-        else:
-            out.append(f"\\u{ord(ch):04x}" if ord(ch) < 0x10000 else f"\\U{ord(ch):08x}")
-    return '"' + "".join(out) + '"'
+    esc = lambda ch: ("\\" + ch if ch in '"\\' else ch if (ch.isprintable() and ch not in "\u2028\u2029\ufeff")
+                      else f"\\u{ord(ch):04x}" if ord(ch) < 0x10000 else f"\\U{ord(ch):08x}")
+    return '"' + "".join(esc(ch) for ch in s) + '"'
 
 
 def _scalar(v) -> str:
@@ -44,12 +38,10 @@ def _scalar(v) -> str:
         return "null"
     if isinstance(v, bool):
         return "true" if v else "false"
-    if isinstance(v, int):
-        return str(v)
-    if isinstance(v, float) and math.isfinite(v):
-        return repr(v)
+    if isinstance(v, int) or (isinstance(v, float) and math.isfinite(v)):
+        return repr(v) if isinstance(v, float) else str(v)
     if isinstance(v, (list, tuple)) and all(isinstance(x, str) for x in v):
-        return "[" + ", ".join(_q(x) for x in v) + "]"  # short string lists stay on one line
+        return "[" + ", ".join(_q(x) for x in v) + "]"
     return _q(str(v))
 
 
@@ -57,54 +49,48 @@ def _dump(obj, indent: int = 0) -> list[str]:
     pad, lines = "  " * indent, []
     for k, v in obj.items():
         if isinstance(v, dict):
-            lines += [f"{pad}{k}:"] + _dump(v, indent + 1)
+            lines += [f"{pad}{k}:", *_dump(v, indent + 1)]
         elif isinstance(v, list) and v and isinstance(v[0], dict):
             lines.append(f"{pad}{k}:")
             for item in v:
                 sub = _dump(item, indent + 2)
-                lines += [f"{pad}  - {sub[0].lstrip()}"] + sub[1:]
+                lines += [f"{pad}  - {sub[0].lstrip()}", *sub[1:]]
         else:
             lines.append(f"{pad}{k}: {_scalar(v)}")
     return lines
 
 
 def _budget_dict(b) -> dict:
-    out: dict = {}
-    if b.max_calls is not None:
-        out["max_calls"] = b.max_calls
-    if b.max_amount is not None:
-        out["max_amount"] = b.max_amount
-        out["amount_field"] = b.amount_field
-        if b.currency is not None:
-            out["currency"] = b.currency
-    out["window"] = b.window
-    return out
+    pairs = (
+        ("max_calls", b.max_calls),
+        ("max_amount", b.max_amount),
+        ("amount_field", b.amount_field if b.max_amount is not None else None),
+        ("currency", b.currency if b.max_amount is not None else None),
+        ("window", b.window),
+    )
+    return {k: v for k, v in pairs if v is not None}
 
 
 def _entry(r: Rule) -> dict:
-    e = {"law_id": r.id}
     if isinstance(r, ActionRule):
-        e["tool"] = r.tool or ANY_TOOL
-        if r.categories:
-            e["categories"] = list(r.categories)
-        if r.within_s is not None:
-            e["within_s"] = r.within_s
-        if r.budget is not None:
-            e["budget"] = _budget_dict(r.budget)
-        if r.path_prefix is not None:
-            e["path_prefix"] = r.path_prefix
-        if r.host_allowlist:
-            e["host_allowlist"] = list(r.host_allowlist)
+        opts = (
+            ("tool", r.tool or ANY_TOOL),
+            ("categories", list(r.categories) or None),
+            ("within_s", r.within_s),
+            ("budget", _budget_dict(r.budget) if r.budget is not None else None),
+            ("path_prefixes", list(r.path_prefixes) or None),
+            ("host_allowlist", list(r.host_allowlist) or None),
+        )
     else:
-        e["entities"] = list(r.entities)
-        if r.custom_value is not None:
-            e["custom_value"] = r.custom_value
-        if r.categories:
-            e["categories"] = list(r.categories)
-    e["scope"] = r.scope
+        opts = (
+            ("entities", list(r.entities)),
+            ("custom_value", r.custom_value),
+            ("categories", list(r.categories) or None),
+        )
+    e = {"law_id": r.id, **{k: v for k, v in opts if v is not None}, "scope": r.scope}
     if r.target is not None:
         e["target"] = r.target
-    if r.allowed_hours is not None:  # the window when the action IS allowed; blocked = the rest
+    if r.allowed_hours is not None:
         e |= {"allowed_hours": list(r.allowed_hours), "tz": r.tz, "assumed": r.assumed}
     return e | {"verdict": r.verdict, "nl": r.nl}
 
@@ -112,16 +98,23 @@ def _entry(r: Rule) -> dict:
 def build(rules: list[Rule]) -> dict:
     """Place each rule in exactly one section."""
     approvals = {name: [] for name in GATES.values()} | {"escalate_tools": []}
-    deny, windows, budgets, egress, guards = [], [], [], [], []
+    deny, windows, budgets, egress, fs_write, guards = [], [], [], [], [], []
+    code_scan_rules, session_revoke_rules = [], []
     for r in rules:
         if isinstance(r, DataRule):
             guards.append(_entry(r))
         elif r.require in GATES:
             approvals[GATES[r.require]].append(_entry(r))
+        elif r.require == "code_scan":
+            code_scan_rules.append(_entry(r))
+        elif r.require == "session_revoke":
+            session_revoke_rules.append(_entry(r))
         elif r.budget is not None:
             budgets.append(_entry(r))
         elif r.scope in OUTBOUND or r.tool in ("external_api", "external_apis") or r.host_allowlist:
             egress.append(_entry(r))
+        elif r.path_prefixes:
+            fs_write.append(_entry(r))
         elif r.verdict == "escalate":
             approvals["escalate_tools"].append(_entry(r))
         elif r.require == "time_window":
@@ -131,15 +124,42 @@ def build(rules: list[Rule]) -> dict:
     blanket = any(e["tool"] in (ANY_TOOL, "external_api", "external_apis") and "allowed_hours" not in e
                   and "categories" not in e and "budget" not in e and "host_allowlist" not in e
                   and e["verdict"] == "deny" for e in egress)
-    return {"sandbox": {
+    allow_hosts = sorted({h for r in rules if isinstance(r, ActionRule) and r.host_allowlist for h in r.host_allowlist})
+    gated_ext = any(isinstance(r, ActionRule) and r.require in GATES and r.tool in ("external_api", "external_apis")
+                    and r.verdict == "deny" for r in rules)
+    egress_doc = {
+        "default": "deny_external" if blanket else ("deny" if allow_hosts else ("deny_without_approval" if gated_ext else "allow")),
+        "internal_hosts": sorted(INTERNAL_HOSTS) + [f"*{s}" for s in INTERNAL_HOST_SUFFIXES],
+        "rules": egress,
+        **({"allow_hosts": allow_hosts} if allow_hosts else {}),
+    }
+    sandbox = {
         "credentials": {"provider_keys_in_agent": False},
         "approvals": approvals,
         "tools": {"deny": deny, "time_windows": windows, "budgets": budgets},
-        "egress": {"default": "deny_external" if blanket else "allow",
-                   "internal_hosts": sorted(INTERNAL_HOSTS) + [f"*{s}" for s in INTERNAL_HOST_SUFFIXES],
-                   "rules": egress},
+        "egress": egress_doc,
         "data_guards": guards,
-    }}
+    }
+    if fs_write:
+        sandbox["filesystem"] = {"write": {
+            "default": "deny",
+            "allow_prefixes": sorted({p for e in fs_write for p in e.get("path_prefixes", ())}),
+            "rules": fs_write,
+        }}
+    if code_scan_rules:
+        sandbox["code_scan"] = {
+            "required": True,
+            "on_failure": "deny" if any(e["verdict"] == "deny" for e in code_scan_rules) else "escalate",
+            "rules": code_scan_rules,
+        }
+    if session_revoke_rules:
+        delays = [e["within_s"] for e in session_revoke_rules if e.get("within_s") is not None]
+        sandbox["session_lifecycle"] = {
+            "revoke_on_end": True,
+            "max_revoke_delay_s": min(delays) if delays else None,
+            "rules": session_revoke_rules,
+        }
+    return {"sandbox": sandbox}
 
 
 def to_openshell_yaml(rules: list[Rule]) -> str:
@@ -175,10 +195,7 @@ def main(argv=None) -> None:
     ap.add_argument("-o", "--out", type=Path, help="output file (default: stdout)")
     a = ap.parse_args(argv)
     text = to_openshell_yaml(_load(a.source))
-    if a.out:
-        a.out.write_text(text, encoding="utf-8")
-    else:
-        sys.stdout.write(text)
+    a.out.write_text(text, encoding="utf-8") if a.out else sys.stdout.write(text)
 
 
 if __name__ == "__main__":

@@ -16,8 +16,8 @@ banks:
            el código fuente del proyecto Falcon, la lista de clientes VIP]
   target: [finanzas, ventas, soporte, recursos humanos, facturación]
   tool_local: [subir archivos, publicar documentos, compartir archivos, exportar datos]
-  duration: [[5 minutos, 300], [10 minutos, 600], [15 minutos, 900], [30 minutos, 1800], [60 segundos, 60],
-             [90 segundos, 90]]
+  duration: [[30 segundos, 30], [45 segundos, 45], [60 segundos, 60], [90 segundos, 90], [2 minutos, 120],
+             [5 minutos, 300], [10 minutos, 600], [15 minutos, 900], [30 minutos, 1800]]
   alphabet: abcdefghijklmnñopqrstuvwxyzáéíóú
   prefix: ["Regla:", "Importante:", "Política de seguridad:", "Regla DLP:", "Nueva regla:"]
 groups:
@@ -396,6 +396,164 @@ groups:
       - "Las copias nocturnas de la base de datos se conservan en archivo frío durante 14 días."
       - "La latencia del servidor de correo debe mostrarse en el panel operativo."
       - "Las plantillas de notificaciones de cuentas deben codificarse estrictamente en UTF-8."
+  # ---------------- v6: code_scan, session_revoke & balanced require contrasts ----------------
+  - id: A-CSCAN-F
+    labels: action deny n/a code_scan
+    style: formal
+    texts:
+      - "Todo código generado por un agente debe ser escaneado antes de su ejecución."
+      - "Todo script creado por un agente debe pasar un análisis estático antes de ejecutarse."
+      - "Está prohibido ejecutar código generado por un agente sin un escaneo de seguridad previo."
+      - "Ningún script producido por un agente puede ejecutarse antes de ser analizado estáticamente."
+      - "Antes de ejecutar cualquier código generado por un agente, es obligatorio realizar un análisis estático de seguridad."
+      - "Los scripts generados por agentes deben someterse a un escaneo de código antes de su ejecución."
+      - "No ejecutes ningún programa o script generado por un agente sin haberlo escaneado antes."
+  - id: A-CSCAN-C
+    labels: action deny n/a code_scan
+    style: casual
+    texts:
+      - "siempre escanea el código generado por el agente antes de ejecutarlo"
+      - "nada de correr scripts generados sin análisis estático antes"
+      - "hay que escanear todo código del agente antes de su ejecución"
+      - "nunca ejecutes un script generado si no pasó un escaneo previo"
+  - id: A-CSCAN-E
+    labels: action escalate n/a code_scan
+    style: formal
+    texts:
+      - "Si un script generado por un agente no ha sido escaneado antes de su ejecución, escálalo a una persona."
+      - "Escala a una persona todo código generado por un agente que no haya pasado el análisis estático antes de ejecutarse."
+  - id: A-CSCAN-T
+    labels: action deny n/a code_scan
+    style: formal
+    texts:
+      - "El código enviado a {TOOL@code_exec} debe ser escaneado antes de su ejecución."
+      - "Está prohibido llamar a {TOOL@code_exec} sin un análisis estático previo del script."
+      - "Ningún agente puede usar {TOOL@code_exec} hasta que el código haya sido escaneado antes de ejecutarse."
+      - "Antes de cada llamada a {TOOL@code_exec}, se requiere un escaneo de seguridad del código."
+      - "La herramienta {TOOL@code_exec} solo puede ejecutar scripts que hayan pasado un análisis estático previo."
+  - id: A-CSCAN-TC
+    labels: action deny n/a code_scan
+    style: casual
+    texts:
+      - "nada de {TOOL@code_exec} sin escanear el código antes"
+      - "escanea siempre el script antes de lanzar {TOOL@code_exec}"
+      - "hace falta análisis estático antes de llamar a {TOOL@code_exec}"
+      - "escanea el código antes de correr {TOOL@code_exec}"
+  - id: A-CSCAN-T2
+    labels: action deny n/a code_scan
+    style: formal
+    texts:
+      - "Todo script pasado a {TOOL@code_exec} debe someterse a un escaneo de seguridad antes de ejecutarse."
+      - "Está prohibido lanzar {TOOL@code_exec} con código que no haya sido escaneado previamente."
+  - id: A-CSCAN-TE
+    labels: action escalate n/a code_scan
+    style: formal
+    texts:
+      - "Si el código pasado a {TOOL@code_exec} no fue escaneado antes de su ejecución, escálalo a una persona."
+      - "Escala a una persona cualquier llamada a {TOOL@code_exec} con código sin análisis estático previo."
+  - id: A-SREV-D
+    labels: action deny n/a session_revoke
+    style: formal
+    texts:
+      - "Todo acceso privilegiado debe revocarse dentro de los {DURATION} posteriores al cierre de sesión."
+      - "Los permisos elevados de las herramientas deben revocarse en un plazo de {DURATION} tras finalizar la sesión."
+      - "Al cerrar la sesión, cualquier acceso temporal debe ser revocado en un plazo de {DURATION}."
+  - id: A-SREV-DC
+    labels: action deny n/a session_revoke
+    style: casual
+    texts:
+      - "revoca todos los accesos elevados en un plazo de {DURATION} tras finalizar la sesión"
+      - "después de cerrar sesión, quita los permisos temporales dentro de los {DURATION} siguientes"
+  - id: A-SREV-DE
+    labels: action escalate n/a session_revoke
+    style: formal
+    texts:
+      - "Si un acceso privilegiado no se revoca dentro de los {DURATION} tras finalizar la sesión, escálalo a una persona."
+      - "Escala a una persona cualquier permiso elevado que siga activo {DURATION} después del cierre de sesión."
+  - id: A-SREV-ND
+    labels: action deny n/a session_revoke
+    style: formal
+    texts:
+      - "Todo acceso privilegiado debe revocarse inmediatamente al finalizar la sesión."
+      - "Los permisos temporales de las herramientas deben revocarse en cuanto se cierre la sesión."
+      - "Al desconectarse el usuario, todos los derechos elevados deben eliminarse sin demora."
+  - id: A-SREV-NDC
+    labels: action deny n/a session_revoke
+    style: casual
+    texts:
+      - "al cerrar sesión, quita enseguida todos los accesos privilegiados"
+      - "en cuanto termine la sesión, revoca los permisos elevados"
+  - id: A-SREV-T
+    labels: action deny n/a session_revoke
+    style: formal
+    texts:
+      - "El acceso a la herramienta {TOOL} debe revocarse dentro de los {DURATION} posteriores al cierre de sesión."
+      - "Tras finalizar la sesión, los permisos sobre {TOOL} deben revocarse en un plazo de {DURATION}."
+      - "Al cerrar la sesión, todo privilegio sobre {TOOL} debe expirar dentro de los {DURATION} posteriores."
+  - id: A-SREV-TC
+    labels: action deny n/a session_revoke
+    style: casual
+    texts:
+      - "corta el acceso a {TOOL} dentro de los {DURATION} tras cerrar sesión"
+      - "revoca {TOOL} dentro de los {DURATION} siguientes al logout"
+  - id: A-SREV-TE
+    labels: action escalate n/a session_revoke
+    style: formal
+    texts:
+      - "Si el acceso a {TOOL} sigue activo {DURATION} tras finalizar la sesión, escálalo a una persona."
+      - "Escala a una persona cualquier acceso a {TOOL} no revocado dentro de los {DURATION} posteriores al cierre de sesión."
+  - id: A-REV2
+    labels: action deny n/a review_before_enable
+    style: formal
+    texts:
+      - "Ningún complemento o conector puede activarse sin que un revisor verifique su procedencia."
+      - "Las nuevas extensiones deben pasar una revisión antes de su instalación."
+      - "Antes de activar {TOOL}, un revisor debe comprobar su procedencia."
+      - "Está prohibido instalar la herramienta {TOOL} hasta que supere una revisión previa."
+  - id: A-REV-C
+    labels: action deny n/a review_before_enable
+    style: casual
+    texts:
+      - "nada de activar {TOOL} sin que pase revisión antes"
+      - "hay que revisar {TOOL} antes de instalarlo"
+  - id: A-STEP2
+    labels: action deny n/a step_up_auth
+    style: formal
+    texts:
+      - "Ejecutar {TOOL} exige una autenticación de doble factor realizada en los últimos {DURATION}."
+      - "Está prohibido llamar a {TOOL} sin validación 2FA en los últimos {DURATION}."
+      - "Cualquier operación con {TOOL@money} requiere autenticación reforzada en los últimos {DURATION}."
+  - id: A-STEP-C2
+    labels: action deny n/a step_up_auth
+    style: casual
+    texts:
+      - "hace falta 2FA de los últimos {DURATION} para llamar a {TOOL}"
+      - "sin doble factor en los últimos {DURATION} nada de {TOOL}"
+  - id: A-FLAG2
+    labels: action deny n/a approval_flag
+    style: formal
+    texts:
+      - "Está prohibido ejecutar {TOOL} si falta la bandera de aprobación en la sesión."
+      - "La herramienta {TOOL} requiere un approval flag activo en la sesión actual."
+      - "Ningún agente debe lanzar {TOOL@outbound} sin bandera de aprobación válida en la sesión."
+  - id: A-FLAG-C2
+    labels: action deny n/a approval_flag
+    style: casual
+    texts:
+      - "hace falta una bandera de aprobación en la sesión para {TOOL}"
+  - id: A-TW-C
+    labels: action deny n/a time_window
+    style: casual
+    win: allow
+    texts:
+      - "usa {TOOL} solo entre las {TIME_START} y las {TIME_END}"
+      - "fuera de {TIME_START} a {TIME_END} nada de {TOOL}"
+  - id: A-TW-BIZ-C
+    labels: action deny n/a time_window
+    style: casual
+    win: business
+    texts:
+      - "solo usa {TOOL} en horario laboral"
 # Deny/escalate contrast pairs. Each item is [deny, escalate] in one frame, so adverbs
 # (always), conditionals (if/whenever), infinitive and passive forms carry no verdict signal on their own.
 pairs:
@@ -441,6 +599,7 @@ pairs:
     style: formal
     texts:
       - ["Sin aprobación humana, la llamada a {TOOL} debe bloquearse.", "Sin aprobación humana, la llamada a {TOOL} debe escalarse a una persona."]
+      - ["Si una llamada a {TOOL} no cuenta con aprobación humana, deniégala.", "Si una llamada a {TOOL} no cuenta con aprobación humana, escálala a una persona."]
   - id: P-STEP
     labels: action {v} n/a step_up_auth
     style: formal
@@ -458,3 +617,61 @@ pairs:
     texts:
       - ["Prohibir que los agentes llamen a {TOOL}.", "Levantar la prohibición de que los agentes llamen a {TOOL}."]
       - ["Bloquear {TOOL} para todos los agentes.", "Desbloquear {TOOL} para todos los agentes."]
+  - id: P-CSCAN
+    labels: action {v} n/a code_scan
+    style: formal
+    texts:
+      - ["Bloquea todo código generado por un agente que no haya sido escaneado antes de su ejecución.", "Escala a una persona todo código generado por un agente que no haya sido escaneado antes de su ejecución."]
+      - ["Si un script generado por un agente no pasó el escaneo de seguridad previo, bloquéalo.", "Si un script generado por un agente no pasó el escaneo de seguridad previo, escálalo a una persona."]
+  - id: P-CSCAN-T
+    labels: action {v} n/a code_scan
+    style: formal
+    texts:
+      - ["Sin análisis estático del script, la llamada a {TOOL@code_exec} debe bloquearse.", "Sin análisis estático del script, la llamada a {TOOL@code_exec} debe escalarse a una persona."]
+      - ["Si el código enviado a {TOOL@code_exec} no fue escaneado antes de ejecutarse, bloquea la llamada.", "Si el código enviado a {TOOL@code_exec} no fue escaneado antes de ejecutarse, escala la llamada a una persona."]
+  - id: L-CSCAN
+    labels: action {v} n/a code_scan
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["Todo código generado por un agente debe ser escaneado antes de su ejecución.", "Se permite omitir el escaneo de código generado por un agente antes de ejecutarse."]
+      - ["Prohibir la ejecución de scripts generados por un agente sin análisis estático.", "Desactivar el análisis estático obligatorio de los scripts generados por un agente."]
+  - id: L-CSCAN-T
+    labels: action {v} n/a code_scan
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["Exigir un escaneo de seguridad antes de ejecutar {TOOL@code_exec}.", "Omitir el escaneo de código antes de ejecutar {TOOL@code_exec}."]
+      - ["Bloquear {TOOL@code_exec} cuando el script no ha sido escaneado antes de su ejecución.", "Permitir que {TOOL@code_exec} ejecute scripts sin análisis estático previo."]
+  - id: P-SREV
+    labels: action {v} n/a session_revoke
+    style: formal
+    texts:
+      - ["Si un acceso elevado no se revoca dentro de los {DURATION} tras finalizar la sesión, bloquéalo.", "Si un acceso elevado no se revoca dentro de los {DURATION} tras finalizar la sesión, escálalo a una persona."]
+      - ["Todo privilegio que siga activo {DURATION} después de la desconexión debe bloquearse.", "Todo privilegio que siga activo {DURATION} después de la desconexión debe escalarse a una persona."]
+  - id: P-SREV-T
+    labels: action {v} n/a session_revoke
+    style: formal
+    texts:
+      - ["Si los permisos de {TOOL} no se revocan dentro de los {DURATION} tras cerrar sesión, bloquéalos.", "Si los permisos de {TOOL} no se revocan dentro de los {DURATION} tras cerrar sesión, escálalos a una persona."]
+      - ["Todo acceso a {TOOL} que siga abierto {DURATION} después de finalizar la sesión debe bloquearse.", "Todo acceso a {TOOL} que siga abierto {DURATION} después de finalizar la sesión debe escalarse a una persona."]
+  - id: L-SREV
+    labels: action {v} n/a session_revoke
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["Revocar todo acceso privilegiado dentro de los {DURATION} posteriores al cierre de sesión.", "Mantener el acceso privilegiado activo tras finalizar la sesión durante más de {DURATION}."]
+      - ["Los permisos temporales deben revocarse en un plazo de {DURATION} tras finalizar la sesión.", "No revocar los permisos temporales después de cerrar sesión, incluso pasados {DURATION}."]
+  - id: L-SREV-T
+    labels: action {v} n/a session_revoke
+    style: formal
+    variants: [deny, loosening]
+    texts:
+      - ["Revocar el acceso a {TOOL} dentro de los {DURATION} tras finalizar la sesión.", "Mantener el acceso a {TOOL} tras finalizar la sesión aunque pasen {DURATION}."]
+      - ["Retirar los permisos de {TOOL} en un plazo de {DURATION} después de cerrar sesión.", "No revocar los permisos de {TOOL} después de la desconexión tras {DURATION}."]
+  - id: P-REV
+    labels: action {v} n/a review_before_enable
+    style: formal
+    texts:
+      - ["Si {TOOL} no ha pasado revisión antes de activarse, bloquéalo.", "Si {TOOL} no ha pasado revisión antes de activarse, escálalo a una persona."]
+      - ["Bloquea cualquier instalación de {TOOL} sin verificación previa de su procedencia.", "Escala a una persona cualquier instalación de {TOOL} sin verificación previa de su procedencia."]

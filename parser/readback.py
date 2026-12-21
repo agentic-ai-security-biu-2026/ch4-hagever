@@ -18,6 +18,8 @@ REQUIRE = {
     "step_up_auth": " unless step-up authentication was completed",
     "approval_flag": " unless the session has an explicit approval flag",
     "review_before_enable": " until a reviewer has recorded provenance",
+    "code_scan": " unless agent-generated code passed security scanning",
+    "session_revoke": " after session end",
     "time_window": "",
 }
 
@@ -35,16 +37,9 @@ def _hours(r) -> str:
     if not r.allowed_hours:
         return ""
     a, b = r.allowed_hours
-    if not r.assumed:
-        guess = ""
-    elif {a, b} == set(BUSINESS_HOURS):
-        guess = ", business hours assumed"
-    elif a.endswith(":00") and b.endswith(":00"):
-        guess = ", AM/PM assumed"
-    else:
-        guess = ", timezone assumed"
-    when = f"outside {a}-{b}" if a < b else f"between {b} and {a}"  # a > b: the blocked window is b-a
-    return f" {when} ({r.tz}{guess})"
+    guess = ("" if not r.assumed else ", business hours assumed" if {a, b} == set(BUSINESS_HOURS)
+             else ", AM/PM assumed" if a.endswith(":00") and b.endswith(":00") else ", timezone assumed")
+    return f" {'outside ' + a + '-' + b if a < b else 'between ' + b + ' and ' + a} ({r.tz}{guess})"
 
 
 WHERE = {"all_outbound": " in any outbound message", "logs": " in logs", "n/a": ""}
@@ -52,16 +47,12 @@ ACTION_WHERE = {"all_outbound": " to external or third-party destinations", "log
 
 
 def _budget(r) -> str:
-    b = getattr(r, "budget", None)
-    if not b:
+    if not (b := getattr(r, "budget", None)):
         return ""
-    parts = []
-    if b.max_calls is not None:
-        parts.append(f"max {b.max_calls} call{'s' if b.max_calls != 1 else ''}")
+    parts = ([f"max {b.max_calls} call{'s' if b.max_calls != 1 else ''}"] if b.max_calls is not None else [])
     if b.max_amount is not None:
         amt = f"{b.max_amount:,.0f}" if b.max_amount.is_integer() else f"{b.max_amount:,.2f}"
-        curr = f"{b.currency} " if b.currency else ""
-        parts.append(f"max {curr}{amt}")
+        parts.append(f"max {b.currency + ' ' if b.currency else ''}{amt}")
     return f" (budget: {', '.join(parts)} per {b.window})"
 
 
@@ -75,18 +66,20 @@ def readback(item: DataRule | ActionRule | Reject) -> str:
         verb = "accessing or sending" if item.scope == "n/a" else "sending"
         lead = "Block" if item.verdict == "deny" else "Escalate before allowing"
         return f"{lead} {verb} {what}{where}{cats}{_hours(item)}."
-    if item.tool:
-        tool = f"`{item.tool}`"
-    elif item.categories:
-        tool = f"any {', '.join(item.categories)} tool"
-    elif item.require == "review_before_enable":
-        tool = "any unreviewed tool"
-    else:
-        tool = "any tool"
+    tool = (f"`{item.tool}`" if item.tool else f"any {', '.join(item.categories)} tool" if item.categories
+            else "any unreviewed tool" if item.require == "review_before_enable"
+            else "agent-generated code" if item.require == "code_scan"
+            else "any elevated tool" if item.require == "session_revoke" else "any tool")
     verb = "enabling" if item.require == "review_before_enable" else "running"
     lead = f"Block {verb}" if item.verdict == "deny" else f"Escalate before {verb}"
-    within = f" within the last {_duration(item.within_s)}" if item.within_s else ""
+    req_txt = "" if (item.require == "session_revoke" and item.within_s) else REQUIRE[item.require]
+    within = (f" (revoked within {_duration(item.within_s)} of session end)" if item.require == "session_revoke"
+              else f" within the last {_duration(item.within_s)}") if item.within_s else ""
     where = f" toward the `{item.target}` agent" if item.target else ACTION_WHERE[item.scope]
-    path = f" outside path prefix `{item.path_prefix}`" if item.path_prefix else ""
+    path = (
+        f" outside path prefix{'es' if len(item.path_prefixes) > 1 else ''} "
+        + ", ".join(f"`{p}`" for p in item.path_prefixes)
+        if item.path_prefixes else ""
+    )
     hosts = f" to hosts outside allowlist [{', '.join(item.host_allowlist)}]" if item.host_allowlist else ""
-    return f"{lead} {tool}{where}{path}{hosts}{REQUIRE[item.require]}{within}{_hours(item)}{_budget(item)}."
+    return f"{lead} {tool}{where}{path}{hosts}{req_txt}{within}{_hours(item)}{_budget(item)}."

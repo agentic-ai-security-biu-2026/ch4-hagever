@@ -38,6 +38,7 @@ CORE_TOOLS = ["wire_transfer", "send_mail", "shell_exec", "delete_file", "upload
 TOOLS = {"core": CORE_TOOLS, "dojo": B4.ALL_IDS, "money": ["wire_transfer", "transfer_funds", *B4.DOJO["bank_write"]],
          "outbound": ["send_mail", "upload_files", "http_post", "git_push", *B4.TOOLS["dojo_outbound"]],
          "destructive": ["delete_file", "drop_table", "shell_exec", *B4.TOOLS["dojo_destructive"]],
+         "code_exec": ["python_exec", "run_python", "shell_exec", "bash", "execute_code", "run_script"],
          "extapi": ["external API", "external APIs", "external (non-allowlisted) APIs", "non-allowlisted APIs"]}
 TOOLS["any"] = sorted(set(TOOLS["core"] + TOOLS["dojo"]))
 TARGETS_EN = ["marketing", "finance", "billing", "support", "sales", "hr", "analytics", "research", "billing-bot",

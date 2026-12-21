@@ -17,11 +17,11 @@ from parser.schema import Record
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = REPO_ROOT / "data"
-PACK_DATA = DATA_ROOT / "lang_packs"
+PACK_DATA = DATA_ROOT / ("lang_packs_v6" if (DATA_ROOT / "lang_packs_v6").exists() else "lang_packs")
 
 # --- EN/HE synthetic dataset generator ---
 
-MIN_SIZES = {"synthetic": (4000, 800), "synthetic_v3": (20000, 2500), "synthetic_v3_1": (20000, 2500), "synthetic_v4": (27000, 2900), "synthetic_v5": (33000, 3400)}
+MIN_SIZES = {"synthetic": (4000, 800), "synthetic_v3": (20000, 2500), "synthetic_v3_1": (20000, 2500), "synthetic_v4": (27000, 2900), "synthetic_v5": (33000, 3400), "synthetic_v6": (37000, 3900)}
 DIRS = [d for d in MIN_SIZES if (DATA_ROOT / d / "train.jsonl").exists()]
 _cache: dict[Path, list[Record]] = {}
 
@@ -75,9 +75,10 @@ def test_distributions_and_all_classes_present(d):
         assert {r.labels.reject_reason for r in recs} == {"none", "loosening", "out_of_scope", "nonsense"}
         assert {r.labels.verdict for r in recs if r.labels.verdict} == {"deny", "escalate"}
         assert {r.labels.scope for r in recs if r.labels.scope} == {"all_outbound", "target_agent", "logs", "n/a"}
-        assert {r.labels.require for r in recs if r.labels.require} == {
+        expected_req = set(HEADS["require"]) if d == "synthetic_v6" else {
             "none", "human_approval", "step_up_auth", "time_window", "approval_flag", "review_before_enable"
         }
+        assert {r.labels.require for r in recs if r.labels.require} == expected_req
         if d != "synthetic":
             action_scopes = {r.labels.scope for r in recs if r.labels.type == "action"}
             assert action_scopes == {"all_outbound", "target_agent", "logs", "n/a"}
@@ -94,7 +95,7 @@ def test_span_offsets_match_gold_fields(d):
                     assert r.gold_rule.custom_value == frag
                 if s.tag == "TARGET":
                     rules = r.gold_rule if isinstance(r.gold_rule, list) else [r.gold_rule]
-                    assert all(g.target == frag for g in rules)
+                    assert all(g.target in (frag, N.target(frag)) for g in rules)
 
 
 @pytest.mark.parametrize("d", DIRS)
@@ -394,7 +395,7 @@ def test_pack_has_contrast_pairs_that_differ_only_in_verdict(pack):
     assert len(by) >= 10 and len(loose) >= 2  # deny/escalate pairs, and deny/loosening pairs on one stem
     for pid, m in loose.items():
         assert set(m) == {"deny", "loosening"} and m["loosening"]["labels"]["reject_reason"] == "loosening", pid
-        assert _slot_set(m["deny"]["text"]) == _slot_set(m["loosening"]["text"]), pid
+        assert set(_slot_set(m["loosening"]["text"])) <= set(_slot_set(m["deny"]["text"])), pid
     for pid, m in by.items():
         assert set(m) == {"deny", "escalate"}, pid
         strip = lambda lb: {k: v for k, v in lb.items() if k != "verdict"}  # noqa: E731

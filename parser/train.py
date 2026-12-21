@@ -12,10 +12,10 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
-from transformers import get_linear_schedule_with_warmup
+from transformers import AutoConfig, AutoModel, AutoTokenizer, get_linear_schedule_with_warmup
 
 from parser.labels import HEADS, IGNORE_INDEX, MULTI_LABEL, bio_spans
-from parser.model import ENCODER, MAX_LEN, encode, load, loss_fn, pretrained, save
+from parser.model import ENCODER, MAX_LEN, LawParser, encode, load, loss_fn, pretrained, save
 from parser.schema import Record
 
 
@@ -54,10 +54,12 @@ def f1(tp, fp, fn):
 
 @torch.no_grad()
 def evaluate(model, items, pad_id, device, bs=64) -> dict:
-    """Per-head accuracy on applicable examples, entity micro-F1, BIO exact-span F1."""
+    """Per-head accuracy on applicable examples, entity micro-F1, BIO exact-span F1, and require subset acc."""
     model.eval()
     hit = {h: 0 for h in HEADS}
     n = {h: 0 for h in HEADS}
+    req_hit = [0] * len(HEADS["require"])
+    req_n = [0] * len(HEADS["require"])
     ent, span = [0, 0, 0], [0, 0, 0]  # tp, fp, fn
     for b in batches(items, bs, pad_id):
         out = model(b["input_ids"].to(device), b["attention_mask"].to(device))
@@ -72,8 +74,13 @@ def evaluate(model, items, pad_id, device, bs=64) -> dict:
                 n[h] += m.sum().item()
             else:
                 m = b[h] != IGNORE_INDEX
-                hit[h] += (out[h].argmax(-1).cpu()[m] == b[h][m]).sum().item()
+                pred_h, gold_h = out[h].argmax(-1).cpu()[m], b[h][m]
+                hit[h] += (pred_h == gold_h).sum().item()
                 n[h] += m.sum().item()
+                if h == "require":
+                    for p_i, g_i in zip(pred_h.tolist(), gold_h.tolist()):
+                        req_n[g_i] += 1
+                        req_hit[g_i] += int(p_i == g_i)
         pred_bio = out["bio"].argmax(-1).cpu()
         for p, g in zip(pred_bio, b["bio"]):
             keep = g != IGNORE_INDEX
@@ -85,7 +92,55 @@ def evaluate(model, items, pad_id, device, bs=64) -> dict:
     m["entity_f1"] = f1(*ent)
     m["span_f1"] = f1(*span)
     m["macro"] = sum(m.values()) / len(m)
+    ex_n = sum(req_n[:6])
+    new_n = sum(req_n[6:])
+    if ex_n:
+        m["require_existing6_acc"] = sum(req_hit[:6]) / ex_n
+    if new_n:
+        m["require_new2_acc"] = sum(req_hit[6:]) / new_n
     return {k: round(v, 4) for k, v in m.items()}
+
+
+def warm_start(ckpt_dir: str | Path) -> tuple[LawParser, object, str]:
+    """Build a v6 LawParser initialized from a v5 (6-class require) or v6 (8-class require) checkpoint."""
+    init_dir = Path(ckpt_dir)
+    pt_path = init_dir / "model.pt"
+    if not pt_path.is_file() or not (init_dir / "config.json").is_file():
+        raise FileNotFoundError(f"--init-from expects model.pt and config.json in {init_dir}")
+    model = LawParser(AutoModel.from_config(AutoConfig.from_pretrained(init_dir)))
+    tok = AutoTokenizer.from_pretrained(init_dir)
+    old_sd = torch.load(pt_path, map_location="cpu", weights_only=True)
+    new_sd = model.state_dict()
+    if set(old_sd.keys()) != set(new_sd.keys()):
+        raise ValueError(f"--init-from state_dict key mismatch: missing={sorted(set(new_sd) - set(old_sd))}, extra={sorted(set(old_sd) - set(new_sd))}")
+    for k, old_t in old_sd.items():
+        if k not in ("heads.weight", "heads.bias"):
+            if old_t.shape != new_sd[k].shape:
+                raise ValueError(f"--init-from shape mismatch on {k}: {tuple(old_t.shape)} != {tuple(new_sd[k].shape)}")
+            new_sd[k].copy_(old_t)
+    head_names = list(HEADS)
+    if head_names[-1] != "require":
+        raise RuntimeError("warm_start expects 'require' as the final head in HEADS")
+    prefix = sum(len(HEADS[h]) for h in head_names[:-1])
+    new_req = len(HEADS["require"])
+    old_total, hid = old_sd["heads.weight"].shape
+    new_total, new_hid = new_sd["heads.weight"].shape
+    if hid != new_hid or old_sd["heads.bias"].shape != (old_total,):
+        raise ValueError(f"--init-from heads shape mismatch: weight={tuple(old_sd['heads.weight'].shape)} bias={tuple(old_sd['heads.bias'].shape)}")
+    old_req = old_total - prefix
+    if not (1 <= old_req <= new_req):
+        raise ValueError(f"--init-from unexpected old require dim {old_req} (expected 1..{new_req})")
+    new_sd["heads.weight"][:prefix + old_req].copy_(old_sd["heads.weight"][:prefix + old_req])
+    new_sd["heads.bias"][:prefix + old_req].copy_(old_sd["heads.bias"][:prefix + old_req])
+    if old_req < new_req:
+        torch.nn.init.xavier_uniform_(new_sd["heads.weight"][prefix + old_req:])
+        torch.nn.init.zeros_(new_sd["heads.bias"][prefix + old_req:])
+    model.load_state_dict(new_sd)
+    init_msg = (f"warm-start from {init_dir}: copied encoder, bio, unchanged heads (0..{prefix - 1}), "
+                f"require (0..{old_req - 1}); "
+                + (f"xavier-init require ({old_req}..{new_req - 1})" if old_req < new_req else "exact require match"))
+    print(init_msg, flush=True)
+    return model, tok, sha256(str(pt_path))
 
 
 def _ece(probs: torch.Tensor, correct: torch.Tensor, bins: int = 15) -> float:
@@ -157,6 +212,7 @@ def main():
     ap.add_argument("--dev", help="default: score on the training set (overfit check)")
     ap.add_argument("--out", default="checkpoints/best")
     ap.add_argument("--encoder", default=ENCODER)
+    ap.add_argument("--init-from", help="optional v5/v6 checkpoint dir for warm-start (copies encoder, bio, unchanged heads, and existing require rows)")
     ap.add_argument("--epochs", type=int, default=4)
     ap.add_argument("--lr", type=float, default=3e-5, help="encoder learning rate")
     ap.add_argument("--head-lr", type=float, default=1e-3, help="learning rate of the freshly initialised heads")
@@ -172,7 +228,11 @@ def main():
     random.seed(a.seed)
     torch.manual_seed(a.seed)
     device = "cuda" if torch.cuda.is_available() and not a.cpu else "cpu"
-    model, tok = pretrained(a.encoder)
+    init_sha = None
+    if a.init_from:
+        model, tok, init_sha = warm_start(a.init_from)
+    else:
+        model, tok = pretrained(a.encoder)
     model.to(device)
     train = [encode(r, tok, a.max_len) for r in read_jsonl(a.train, a.limit)]
     dev = [encode(r, tok, a.max_len) for r in read_jsonl(a.dev)] if a.dev else train
@@ -202,7 +262,8 @@ def main():
         if m["macro"] > best:
             best = m["macro"]
             meta = {"encoder": a.encoder, "max_len": a.max_len, "epoch": ep, "dev": m, "seed": a.seed,
-                    "train_sha": sha256(a.train), "dev_sha": sha256(a.dev) if a.dev else None}
+                    "train_sha": sha256(a.train), "dev_sha": sha256(a.dev) if a.dev else None,
+                    **({"init_from": a.init_from, "init_from_sha256": init_sha} if a.init_from else {})}
             save(model, tok, a.out, meta)
     print(f"best macro={best} saved to {a.out}")
     if a.dev and not a.no_calibrate and (Path(a.out) / "model.pt").exists():

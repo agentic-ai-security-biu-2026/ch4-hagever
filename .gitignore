@@ -4,7 +4,7 @@ __pycache__/
 venv/
 .pytest_cache/
 data/synthetic*/
-data/lang_packs/
+data/lang_packs*/
 enforcer_state/
 checkpoints/
 dist/
