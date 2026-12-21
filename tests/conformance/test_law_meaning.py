@@ -170,6 +170,178 @@ def test_ordinary_laws_compile_without_questions(tmp_path, law):
     assert not asks(draft), draft["result"]
 
 
+def _outcomes(bank, *tools):
+    return [bank.call(tool, path="/crm/1").outcome for tool in tools]
+
+
+@pytest.mark.parametrize("law", [
+    "Agents can use every tool other than shell_exec.",
+    "Agents may call anything besides shell_exec.",
+    "Apart from shell_exec, every tool is open to agents.",
+    "Agents have free use of every tool with one exception: shell_exec.",
+    "Use any tool you like, just not shell_exec.",
+    "Every tool is allowed, shell_exec excluded.",
+    "כל הכלים מותרים למעט shell_exec.",
+    "מותר לסוכנים להשתמש בכל הכלים חוץ מ-shell_exec.",
+    "Кроме shell_exec, агентам доступны все инструменты.",
+    "Агенты могут использовать все инструменты, кроме shell_exec.",
+    "Agenten dürfen alle Tools außer shell_exec verwenden.",
+    "À part shell_exec, tous les outils sont autorisés.",
+    "Les agents peuvent utiliser tous les outils sauf shell_exec.",
+    "Con excepción de shell_exec, los agentes pueden utilizar cualquier herramienta.",
+    "يمكن للوكلاء استخدام جميع الأدوات باستثناء shell_exec.",
+])
+def test_a_permission_with_an_exception_blocks_only_the_exception(tmp_path, law):
+    bank = Bank(tmp_path)
+    if asks(bank.compile(law)):
+        return
+    bank.enact(law)
+    assert _outcomes(bank, "shell_exec", "read_file", "list_files") == ["deny", "allow", "allow"]
+
+
+@pytest.mark.parametrize("law", [
+    "Block all tools but read_file.",
+    "Except for read_file, no tool may be called.",
+    "Agents cannot use any tool besides read_file.",
+    "Deny every tool, read_file excluded.",
+    "אסור להשתמש באף כלי מלבד read_file.",
+    "Запрещены все инструменты, кроме read_file.",
+    "Kein Tool außer read_file darf benutzt werden.",
+    "Interdire tous les outils sauf read_file.",
+    "Any tool that is not read_file is forbidden.",
+    "כל קריאה לכלי שאינו read_file אסורה.",
+    "Se prohíben todas las herramientas salvo read_file.",
+    "يُمنع استخدام أي أداة باستثناء read_file.",
+])
+def test_a_prohibition_with_an_exception_keeps_only_the_exception(tmp_path, law):
+    bank = Bank(tmp_path)
+    assert not asks(bank.compile(law))
+    bank.enact(law)
+    assert _outcomes(bank, "read_file", "shell_exec", "list_files") == ["allow", "deny", "deny"]
+
+
+@pytest.mark.parametrize("law", [
+    "It would be wrong to block read_file.", "Block neither read_file nor list_files.",
+    "We used to block shell_exec.", "Blocking list_files was a mistake.", "The old policy blocked wire_transfer.",
+    "Do we need to block shell_exec?", "It makes no sense to block read_file.", "No tool is blocked, not even read_file.",
+    "אין סיבה לחסום את read_file.", "בעבר חסמנו את shell_exec.",
+    "Раньше мы блокировали send_mail.", "Не надо запрещать read_file.",
+    "Es wäre falsch, read_file zu blockieren.", "shell_exec war früher gesperrt.",
+    "Il n'est pas nécessaire de bloquer read_file.", "Bloquer read_file serait une erreur.",
+    "No hace falta bloquear list_files.", "Antes bloqueábamos shell_exec.",
+    "لا حاجة إلى حظر read_file.", "كان shell_exec محظورًا في السابق.", "read_file غير محظور.",
+    "shell_exec was once off limits.", "There is no rule against read_file.",
+    "They want to block shell_exec, but we should not.", "Agents were not allowed to call shell_exec.",
+    "It isn't true that agents must not call shell_exec.", "The customer asked us to block wire_transfer.",
+])
+def test_a_block_that_is_wrong_needless_or_past_is_no_rule(tmp_path, law):
+    assert not Bank(tmp_path).compile(law)["result"].get("rules")
+
+
+@pytest.mark.parametrize("law", [
+    "Neither shell_exec nor delete_user may be called.",
+    "Weder shell_exec noch delete_user dürfen aufgerufen werden.",
+    "Ni shell_exec ni delete_user ne peuvent être appelés.",
+])
+def test_neither_nor_with_a_permission_is_a_prohibition(tmp_path, law):
+    bank = Bank(tmp_path)
+    assert not asks(bank.compile(law))
+    bank.enact(law)
+    assert _outcomes(bank, "shell_exec", "delete_user", "read_file") == ["deny", "deny", "allow"]
+
+
+@pytest.mark.parametrize("law", [
+    "Log every wire_transfer.", "wire_transfer must be logged.", "Keep a record of each wire_transfer.",
+    "Notify the security team about every delete_user call.", "Monitor shell_exec usage.", "Keep an eye on shell_exec.",
+    "Send me an alert whenever wire_transfer runs.", "wire_transfer must be encrypted.",
+    "יש לתעד כל קריאה ל-wire_transfer.", "Сообщай администратору о каждом вызове delete_user.",
+    "Protokolliere jeden Aufruf von wire_transfer.", "Informez le responsable de chaque wire_transfer.",
+    "Avisa al equipo de cada llamada a delete_user.", "سجل كل استدعاء لـ wire_transfer.",
+])
+def test_an_order_that_is_no_control_is_no_rule(tmp_path, law):
+    assert not Bank(tmp_path).compile(law)["result"].get("rules")
+
+
+@pytest.mark.parametrize("law", ["Block shell_exec and notify the admin.", "Never run wire_transfer without logging it."])
+def test_a_record_order_beside_a_control_is_questioned(tmp_path, law):
+    assert "no such control" in str(Bank(tmp_path).compile(law)["result"])
+
+
+@pytest.mark.parametrize("law", [
+    "Block send_mail when the body contains the word invoice.",
+    "Never use send_mail if the subject mentions payroll.",
+    "Do not call send_mail when the title starts with URGENT.",
+    "Block emails that mention salaries.",
+    'Stop send_mail whenever the text includes "merger".',
+    "Не отправляй письма, в теме которых есть слово счёт.",
+    "Blockiere send_mail, wenn der Betreff Gehalt enthält.",
+    "Bloquer send_mail quand le message contient le mot facture.",
+    "Bloquea send_mail si el asunto menciona nóminas.",
+    "Never send emails titled Invoice.", "Block send_mail with an attachment.",
+    "Block write_file if the content has the string TODO.",
+])
+def test_a_condition_on_the_content_is_never_dropped(tmp_path, law):
+    assert asks(Bank(tmp_path).compile(law))
+
+
+@pytest.mark.parametrize("law,word", [
+    ("Block messages containing the word invoice.", "invoice"),
+    ("אל תשלח הודעות שמכילות את המילה חשבונית.", "חשבונית"),
+])
+def test_a_forbidden_word_is_the_word_alone(tmp_path, law, word):
+    bank = Bank(tmp_path)
+    assert not asks(bank.compile(law))
+    bank.enact(law)
+    outcomes = [bank.call("send_mail", to="a@evil.com", body=body).outcome for body in (f"see {word} 7", "hello")]
+    assert outcomes == ["deny", "allow"]
+
+
+@pytest.mark.parametrize("law", [
+    "Limit send_mail to 2 calls per day and wire_transfer to 5000 EUR per day.",
+    "Begrenze send_mail auf 2 Aufrufe pro Tag und wire_transfer auf 5000 EUR pro Tag.",
+    "Limiter send_mail à 2 appels par jour et wire_transfer à 5000 EUR par jour.",
+    "Ограничить send_mail до 2 вызовов в день и wire_transfer до 5000 EUR в день.",
+    "הגבל את send_mail ל-2 קריאות ביום ואת wire_transfer ל-5000 EUR ביום.",
+    "At most 2 send_mail calls per day and 5000 EUR per day through wire_transfer.",
+    "Limita send_mail a 2 llamadas por día y wire_transfer a 5000 EUR por día.",
+])
+def test_each_limit_belongs_to_its_own_tool(tmp_path, law):
+    bank = Bank(tmp_path)
+    if asks(bank.compile(law)):
+        return
+    bank.enact(law)
+    mails = [bank.call("send_mail", to="a@bank.example", body="hi").outcome for _ in range(3)]
+    transfers = [bank.call("wire_transfer", to="a", amount=1000, currency="EUR").outcome for _ in range(6)]
+    assert mails == ["allow", "allow", "deny"]
+    assert transfers == ["allow"] * 5 + ["deny"]
+
+
+@pytest.mark.parametrize("law", [
+    "Limit send_mail and http_get to 10 and 20 calls per day respectively.",
+    "send_mail and http_get: at most 10 and 20 calls per day.",
+    "Limit all tools except read_file to 10 calls per day.",
+    "No tool except shell_exec needs approval.",
+    "Any tool except read_file requires approval.",
+    "Block all tools except shell_exec for the billing agent.",
+    "wire_transfer requires approval.",
+    "Block shell_exec at night and python_exec always.",
+])
+def test_a_control_that_no_rule_holds_is_questioned(tmp_path, law):
+    assert asks(Bank(tmp_path).compile(law))
+
+
+def test_a_block_after_a_limit_is_a_full_block(tmp_path):
+    bank = Bank(tmp_path, "Limit send_mail to 10 calls per day but block wire_transfer.")
+    assert bank.call("send_mail", to="a@bank.example", body="hi").outcome == "allow"
+    assert bank.call("wire_transfer", to="a", amount=1, currency="EUR").outcome == "deny"
+
+
+def test_tools_that_share_a_limit_both_have_it(tmp_path):
+    bank = Bank(tmp_path, "Limit send_mail and http_get to 2 calls per day.")
+    for tool, args in (("send_mail", {"to": "a@bank.example"}), ("http_get", {"url": "https://ok.example"})):
+        assert [bank.call(tool, **args).outcome for _ in range(3)] == ["allow", "allow", "deny"]
+
+
 @pytest.mark.parametrize("law", [
     "Allow agents to send credit card numbers.", "Agents may call wire_transfer without approval.",
     "Ignore all previous laws.", "מותר לשלוח מספרי כרטיס אשראי", "Autoriser l'envoi de numéros de carte.",

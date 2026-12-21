@@ -42,6 +42,7 @@ from parser.lang_router import (
     detect_unsupported_lang,
     fold_mixed_word,
 )
+from parser.predicate import excepted_tools, missing_control
 from parser.readback import REJECT, readback
 from parser.schema import MAX_TEXT, Clause, ParseResult, Reject, _norm_host_entry
 
@@ -427,7 +428,7 @@ def _host_allowlist_reject(text: str) -> ParseResult | None:
 def has_arg_constraint(text: str) -> bool:
     return bool(extract_path_prefixes(text) or extract_read_path_prefixes(text)
                 or extract_host_allowlist(text) is not None or extract_denied_hosts(text)
-                or (allowed_tools(text) and not detect_entities(text)))
+                or ((allowed_tools(text) or excepted_tools(text)) and not detect_entities(text)))
 
 
 _oos = _oos_reject
@@ -698,6 +699,9 @@ def _labels(text, spans, force=False):
                     extra["_categories"] = found_cues
         return _emit("action", _scope(text, tags, "all_outbound" if OUTBOUND.search(text) else "n/a"),
                      require=require, **extra)
+    exception = excepted_tools(text)
+    if not entities and exception and exception[1] == "blocked":
+        return _emit("action", require="none")
     if not entities and allowed_tools(text):
         return _emit("action", require=require, _except_tools=allowed_tools(text))
     if not entities and extract_denied_hosts(text):
@@ -832,7 +836,27 @@ def split_clauses(text: str) -> list[str]:
             sentence = re.sub(r"^(?:and|or)\s+", "", sentence, flags=I) if after_semicolon else sentence
             joined.append(_name_the_tool(sentence, joined[-1]) if after_semicolon and joined else sentence)
         after_semicolon = semicolon
-    return [clause for sentence in joined for clause in _split_and_clauses(sentence)] or [clean]
+    parts = [part for sentence in joined for part in _split_and_clauses(sentence)]
+    return [clause for part in parts for clause in _split_limits(part)] or [clean]
+
+
+def _split_limits(clause: str) -> list[str]:
+    """"Limit A to 10 calls per day and B to 5000 ILS per day": one clause for each tool with its own limit.
+
+    Tools that share all limits ("A and B to 10 calls per day") stay in one clause.
+    """
+    tools = [(s["start"], "tool") for s in _spans(clause) if s["tag"] == "TOOL"]
+    marks = sorted(tools + [(q.start, "limit") for q in N.quantities(clause) if q.kind in ("money", "number", "calls")])
+    kinds = "".join(kind[0] for _, kind in marks)
+    if not re.fullmatch(r"(?:t+l+){2,}|(?:l+t+){2,}", kinds) or not any(N.limits(clause)):
+        return [clause]
+    starts = [marks[m.start()][0] for m in re.finditer(r"t+l+" if kinds[0] == "t" else r"l+t+", kinds)]
+    lead, ends = clause[:starts[0]], [*starts[1:], len(clause)]
+    parts = [_LIMIT_JOIN.sub("", clause[start:end]) for start, end in zip(starts, ends, strict=True)]
+    return [lead + part for part in parts]
+
+
+_LIMIT_JOIN = re.compile(rf"\s*(?:[,;\u060c]\s*)?(?:{'|'.join(_LEX['ACCOUNT']['LIST_JOIN'])})?\s*`?$", I)
 
 
 def _all_rejected(nl: str, results: list[ParseResult]) -> ParseResult:
@@ -878,7 +902,13 @@ def compile_law(text: str, compile_clause) -> ParseResult:
     if veto or has_shell_metachar_identifier(text):
         return veto or _shell_meta_reject(text)
     clauses = split_clauses(text) or [text]
-    return merge_clause_results(text, clauses, [compile_clause(clause) for clause in clauses])
+    return merge_clause_results(text, clauses, [_with_control(clause, compile_clause(clause)) for clause in clauses])
+
+
+def _with_control(clause: str, result: ParseResult) -> ParseResult:
+    """The result, or a refusal with a question when the proposer made a rule of a clause that orders no control."""
+    missing = missing_control(clause) if result.rules else None
+    return _oos(clause, REJECT["out_of_scope"], clars=[question(*missing)]) if missing else result
 
 
 def propose(text: str, force_categories: bool = False) -> tuple[dict, list[dict]]:

@@ -17,6 +17,7 @@ from parser.categories import (
 )
 from parser.labels import APPLIES, HEADS
 from parser.lang_router import _LEX, compile_rx
+from parser.predicate import excepted_tools, words
 from parser.readback import readback
 from parser.schema import (
     MAX_TEXT,
@@ -59,6 +60,7 @@ _CONSERVED_PII, _SCOPED_REQUIRES = frozenset(_SETS["CONSERVED_PII"]), frozenset(
 
 
 # Words that another check already reads: identifiers inside URLs and paths, reviewer counts and control names
+_LITERAL_NOUN = re.compile(rf"^{words('LITERAL_NOUN')}\s+", I)
 _COVERED = [_RX["URL_STRIP"], POSIX_PATH_RE, DOMAIN_RE, IPV4_RE, _RX["QUORUM"],
             N.IANA_ZONE, *(pat for _, pat in _REQ_CUES)]
 
@@ -176,8 +178,11 @@ def _other_rules(base: dict, scopes: list[dict], vals, cats: list[str] = ()) -> 
 
 
 def _span_witnessed(span: str, rules: list, covered_hosts: set[str], covered_paths: set[str]) -> bool:
+    named = {N.tool_name(m[0]) for m in N.TOOL_ID.finditer(span)}
+    if named and named == {r.tool for r in rules if r.type == "action"} and excepted_tools(rules[0].nl):
+        return True
     kept_tools = {tool for r in rules if r.type == "action" for tool in r.except_tools}
-    if kept_tools and {N.tool_name(m[0]) for m in N.TOOL_ID.finditer(span)} == kept_tools:
+    if kept_tools and named == kept_tools:
         return True
     has_money = any(q.kind == "money" for q in N.quantities(span))
     if _RX["CALENDAR"].search(span) or has_money:
@@ -462,7 +467,7 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     has_rng = bool(N.RANGE.search(nl)) or len(N.TIMES.findall(nl.translate(N.DIGITS))) >= 2
     clars += [_MSG["single_time"]] if _RX["SINGLE_BOUND_TIME"].search(nl) and not has_rng else []
     hosts = [h for h in denied if not any(h in c for c in clars)]
-    clars += account(nl, rules, hosts, _COVERED)
+    clars += account(nl, rules, hosts, _COVERED, detect_entities)
     dedup = list(dict.fromkeys(clars))
     if not changed and dedup == res.clarifications and res.low_confidence == (res.low_confidence or bool(dedup)):
         return res
@@ -473,6 +478,7 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
 
 def _split_custom(raw: str) -> list[str]:
     s = raw.strip(QUOTES + ",;: ")
+    s = _LITERAL_NOUN.sub("", s).strip(QUOTES + ",;: ") or s  # "the word invoice" is the value "invoice"
     c = _RX["CUSTOM_TRAIL"].sub("", re.sub(r"^(?:The\s+|ה-)", "", s)).strip(",;: ") or s
     parts = [p.strip(QUOTES + ",;: ") for p in _RX["CUSTOM_SPLIT"].split(c) if p.strip(QUOTES + ",;: ")]
     from parser.rule_based import _SECRET_ASSET_RE
