@@ -253,7 +253,17 @@ def _resolve_egress_allowlists(
                 "reason": "unsatisfiable: empty intersection across conditional host_allowlist rules",
             })
         group_inters.append(grp_inter)
-    cond_hosts = sorted({h for grp_inter in group_inters for h in grp_inter})
+    joint_inter = _intersect_host_allowlists([ri for _, ri in satisfiable]) if len(satisfiable) >= 2 else None
+    if joint_inter is not None and not joint_inter:
+        if not conflicts:
+            conflicts.append({
+                "law_ids": [r.id for r, _ in satisfiable],
+                "hosts": sorted({h for _, ri in satisfiable for h in ri}),
+                "reason": "unsatisfiable: empty joint intersection across conditional host_allowlist rules",
+            })
+        cond_hosts = []
+    else:
+        cond_hosts = sorted({h for grp_inter in group_inters for h in grp_inter})
     return allow_hosts, cond_hosts, constraints, conflicts
 
 

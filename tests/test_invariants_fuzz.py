@@ -198,18 +198,24 @@ def test_openshell_soundness_fuzz() -> None:
 
             cond_rules = [r for r in host_rules if eo._is_conditional(r)]
             groups: dict[tuple, list[list[str]]] = {}
+            sat_inters: list[list[str]] = []
             for r in cond_rules:
                 r_inter = eo._intersect_host_allowlists([allow_hosts, r.host_allowlist])
                 if not r_inter:
                     assert egress.get("egress_conflicts"), (trial, r.id, allow_hosts, r.host_allowlist)
                 else:
+                    sat_inters.append(r_inter)
                     groups.setdefault(_host_group_key(r), []).append(r_inter)
             group_inters = [eo._intersect_host_allowlists(lists) for lists in groups.values()]
             for h in cond_hosts:
                 assert any(h in gi for gi in group_inters), (trial, h, group_inters)
-            for gi in group_inters:
-                for h in gi:
-                    assert h in cond_hosts, (trial, h, cond_hosts)
+            if len(sat_inters) >= 2 and not eo._intersect_host_allowlists(sat_inters):
+                assert cond_hosts == [], (trial, sat_inters, cond_hosts)
+                assert egress.get("egress_conflicts"), (trial, sat_inters)
+            else:
+                for gi in group_inters:
+                    for h in gi:
+                        assert h in cond_hosts, (trial, h, cond_hosts)
 
         fs_write = sb["filesystem"]["write"]
         ap = fs_write["allow_prefixes"]

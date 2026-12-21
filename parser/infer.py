@@ -22,7 +22,7 @@ from parser.labels import APPLIES, HEADS, IGNORE_INDEX, MULTI_LABEL, bio_spans
 from parser.lang_router import (
     SUPPORTED_DISPLAY, SUPPORTED_PACKS, _LEX, detect_lang, detect_unsupported_lang, route_adapter,
 )
-from parser.schema import MAX_TEXT, ActionRule, Budget, ParseResult, Reject
+from parser.schema import MAX_TEXT, ActionRule, Budget, ParseResult
 
 _DEFAULT_MODEL_DIR = "checkpoints/best"
 MODEL_DIR = os.environ.get("PARSER_MODEL", _DEFAULT_MODEL_DIR)

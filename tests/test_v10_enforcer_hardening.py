@@ -332,7 +332,12 @@ def test_audit_jsonl_survives_unicode_line_separators_and_rejects_bad_sid(tmp_pa
         detector=det,
         witness_path=witness,
     )
-    code, _ = app.tools_call({"tool": "ping\x85pong", "args": {"a": "x\u2028y\u2029z"}}, bound_session="s1")
+    from pydantic import ValidationError
+
+    for bad_tool in ("ping\x85pong", "ping\u2028evil", "ping\u2029evil", "ping\u202eevil"):
+        with pytest.raises(ValidationError):
+            app.tools_call({"tool": bad_tool, "args": {}}, bound_session="s1")
+    code, _ = app.tools_call({"tool": "ping_pong", "args": {"a": "x\x85y\u2028z\u2029w"}}, bound_session="s1")
     assert code == 200
     reloaded = Enforcer(
         state_dir=tmp_path / "state",
@@ -398,3 +403,79 @@ def test_newline_in_path_prefixes_denied() -> None:
         NOW,
     )
     assert dec.outcome == "deny"
+
+
+def test_healthz_state_valid_false_on_laws_tamper(tmp_path) -> None:
+    from enforcer.proxy import Enforcer
+
+    det = Detector(use_ner=False)
+    app = Enforcer(
+        state_dir=tmp_path / "state",
+        admin_token="adm",
+        agent_token="agt",
+        hmac_key=b"k" * 32,
+        upstream_url=None,
+        upstream_token=None,
+        clock=lambda: NOW,
+        detector=det,
+    )
+    ok_health = app.healthz()
+    assert set(ok_health.keys()) == {
+        "ok",
+        "laws_count",
+        "laws_valid",
+        "audit_valid",
+        "state_valid",
+        "witness_configured",
+        "witness_valid",
+    }
+    assert ok_health["state_valid"] is True and ok_health["laws_valid"] is True
+
+    (tmp_path / "state" / "laws.json").write_text('{"tampered": true}', encoding="utf-8")
+    bad_health = app.healthz()
+    assert bad_health["laws_valid"] is False
+    assert bad_health["state_valid"] is False
+    assert bad_health["ok"] is False
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "n = 10000000\nx = 2 ** n",
+        "n = 10000000\nx = 1 << n",
+        "s = 'a' * 1000\ny = s * 1000",
+        "w = 999999999\nx = f'{1:{w}}'",
+        "spec = '999999999'\nx = format(1, spec)",
+        "w = 999999999\nx = '%*s' % (w, 'a')",
+        "p = pow\nx = p(2, 1000000)",
+        "import functools\nf = functools.partial(pow, 2)\nx = f(1000000)",
+        "import functools\nimport itertools\nx = list(functools.partial(itertools.repeat, 'a')(10**9))",
+        "x = [*range(10**8)]",
+        "x = (*range(10**8),)",
+        "x = {*range(10**8)}",
+        "import collections\nimport itertools\nx = collections.deque(itertools.count())",
+        "import heapq\nimport itertools\nx = heapq.nlargest(5, itertools.count())",
+        "import itertools\nx = list(itertools.islice(itertools.count(), 10**8))",
+        "while True:\n    if False:\n        break",
+        "flag = False\nwhile True:\n    if flag:\n        break",
+    ],
+)
+def test_codescan_const_prop_aliasing_and_dead_breaks_blocked(source: str) -> None:
+    ok, reason = scan_python_source(source)
+    assert not ok, (source, reason)
+    assert reason.startswith("code_scan_"), (source, reason)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "n = 5\nx = 2 ** n",
+        "def f(n):\n    return 2 ** n",
+        "n = 10\nn = 5\nx = 2 ** n",
+        "import collections\nx = collections.deque(range(100), maxlen=10)",
+        "import heapq\nx = heapq.nlargest(3, range(100))",
+        "x = [*range(50)]",
+    ],
+)
+def test_codescan_benign_const_prop_and_containers_allowed(source: str) -> None:
+    assert scan_python_source(source) == (True, "code_scan_ok"), source

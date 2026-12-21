@@ -555,6 +555,10 @@ def _classify_tool_spans(text: str, nl: str, spans: list[dict]):
 def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: list[dict], found: dict,
                         first: dict, hrs, tz_kw: dict, explicit_cats: list[str], questions: list[str]):
     require = labels.get("require") or "none"
+    quorum_m = _RX["QUORUM"].search(nl)
+    if quorum_m and require in ("step_up_auth", "none") and not _RX["STEPUP_TTL_CUE"].search(nl):
+        if not re.search(REQ_PATTERNS["step_up_auth"], nl, I):
+            require = "human_approval"
     if require == "none" and hrs:
         require = "time_window"
     if require == "time_window" and not hrs:
@@ -567,7 +571,9 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
     within = (N.duration_s(dur_raw) if "DURATION" in first else
               N.duration_s(nl, require_explicit=True) if require in ("step_up_auth", "session_revoke") else None)
     if "DURATION" in first and within is None:
-        questions.append(_MSG["bad_dur_parse"].format(dur=first["DURATION"]))
+        is_quorum_count = bool(quorum_m and dur_raw.strip().isdigit() and dur_raw.strip() in quorum_m.group(0))
+        if not is_quorum_count:
+            questions.append(_MSG["bad_dur_parse"].format(dur=first["DURATION"]))
     ent_tools, secret_tools, tool_spans = _classify_tool_spans(text, nl, spans)
     raw_pp = labels.get("_path_prefixes") or ([labels["_path_prefix"]] if labels.get("_path_prefix") else ())
     path_prefixes, raw_hl = list(raw_pp), list(labels.get("_host_allowlist") or ())

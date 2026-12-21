@@ -32,6 +32,7 @@ from operator import ne
 from operator import sub
 from pathlib import Path
 from typing import Any
+from typing import NamedTuple
 
 MAX_SOURCE_BYTES = 65536
 MAX_AST_NODES = 2000
@@ -135,6 +136,18 @@ class _ScanFail(Exception):
     pass
 
 
+class _ScanEnv(NamedTuple):
+    mod_aliases: dict[str, str]
+    from_aliases: dict[str, str]
+    const_vals: dict[str, Any]
+    const_seq_lens: dict[str, int]
+    const_iters: dict[str, int | str]
+    fn_aliases: dict[str, tuple[ast.AST, list[ast.AST], list[ast.keyword]]]
+
+
+_EMPTY_ENV = _ScanEnv({}, {}, {}, {}, {}, {})
+
+
 def _clamp(value: int) -> int:
     return max(-_CONST_CAP, min(_CONST_CAP, value))
 
@@ -202,15 +215,21 @@ def _check_format_string(template: str, depth: int = 0) -> tuple[bool, str]:
     return True, ""
 
 
-def _check_printf_mod(node: ast.BinOp) -> tuple[bool, str]:
-    if not isinstance(node.left, ast.Constant):
+def _const_str(node: ast.AST | None, env: _ScanEnv = _EMPTY_ENV) -> str | bytes | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+        return node.value
+    if isinstance(node, ast.Name):
+        val = env.const_vals.get(_norm_ident(node.id))
+        if isinstance(val, (str, bytes)):
+            return val
+    return None
+
+
+def _check_printf_mod(node: ast.BinOp, env: _ScanEnv = _EMPTY_ENV) -> tuple[bool, str]:
+    raw = _const_str(node.left, env)
+    if raw is None:
         return True, ""
-    if isinstance(node.left.value, str):
-        template = node.left.value
-    elif isinstance(node.left.value, bytes):
-        template = node.left.value.decode("latin-1")
-    else:
-        return True, ""
+    template = raw if isinstance(raw, str) else raw.decode("latin-1")
     has_star = False
     for match in _PRINTF_SPEC_RE.finditer(template):
         if match.group(0) == "%%":
@@ -232,7 +251,7 @@ def _check_printf_mod(node: ast.BinOp) -> tuple[bool, str]:
         else:
             operands = [node.right]
         for operand in operands:
-            val = _const_num(operand)
+            val = _const_num(operand, env)
             if val is not None and abs(val) > _MAX_SEQ_ALLOC:
                 return False, "code_scan_dos_alloc"
     return True, ""
@@ -321,14 +340,155 @@ def _is_main_guard_name(node: ast.Name, parent_map: dict[int, ast.AST]) -> bool:
     )
 
 
-def _resolve_fq(fn: ast.AST, mod_aliases: dict[str, str], from_aliases: dict[str, str]) -> str:
+def _resolve_fq(fn: ast.AST, env: _ScanEnv) -> str:
     if isinstance(fn, ast.Name):
-        return from_aliases.get(_norm_ident(fn.id), "")
+        return env.from_aliases.get(_norm_ident(fn.id), "")
     if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
-        mod = mod_aliases.get(_norm_ident(fn.value.id))
+        mod = env.mod_aliases.get(_norm_ident(fn.value.id))
         if mod is not None:
             return f"{mod}.{_norm_ident(fn.attr)}"
     return ""
+
+
+def _expand_call(node: ast.Call, env: _ScanEnv) -> ast.Call:
+    cur = node
+    seen: set[str] = set()
+    for _ in range(_MAX_PARTIAL_DEPTH):
+        fn = cur.func
+        if isinstance(fn, ast.Name):
+            ident = _norm_ident(fn.id)
+            if ident in seen or ident not in env.fn_aliases:
+                break
+            seen.add(ident)
+            base_fn, bound_args, bound_kws = env.fn_aliases[ident]
+            cur = ast.Call(
+                func=base_fn,
+                args=[*bound_args, *cur.args],
+                keywords=[*bound_kws, *cur.keywords],
+            )
+            continue
+        if isinstance(fn, ast.Call) and _resolve_fq(fn.func, env) == "functools.partial" and fn.args:
+            cur = ast.Call(
+                func=fn.args[0],
+                args=[*fn.args[1:], *cur.args],
+                keywords=[*fn.keywords, *cur.keywords],
+            )
+            continue
+        break
+    return cur
+
+
+def _extract_assign_pairs(target: ast.AST, value: ast.AST) -> list[tuple[str, ast.AST]]:
+    if isinstance(target, ast.Name):
+        return [(_norm_ident(target.id), value)]
+    if isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
+        if len(target.elts) == len(value.elts):
+            pairs: list[tuple[str, ast.AST]] = []
+            for t_elt, v_elt in zip(target.elts, value.elts):
+                pairs.extend(_extract_assign_pairs(t_elt, v_elt))
+            return pairs
+    return []
+
+
+def _fn_alias_entry(
+    val_node: ast.AST,
+    env: _ScanEnv,
+) -> tuple[ast.AST, list[ast.AST], list[ast.keyword]] | None:
+    if isinstance(val_node, ast.Name):
+        ident = _norm_ident(val_node.id)
+        if ident in env.fn_aliases:
+            return env.fn_aliases[ident]
+        if ident in env.from_aliases or ident in SAFE_BUILTINS:
+            return val_node, [], []
+        return None
+    if isinstance(val_node, ast.Attribute) and _resolve_fq(val_node, env):
+        return val_node, [], []
+    if isinstance(val_node, ast.Call) and _resolve_fq(val_node.func, env) == "functools.partial" and val_node.args:
+        inner = _fn_alias_entry(val_node.args[0], env)
+        if inner is not None:
+            base_fn, bound_args, bound_kws = inner
+            return base_fn, [*bound_args, *val_node.args[1:]], [*bound_kws, *val_node.keywords]
+        return val_node.args[0], list(val_node.args[1:]), list(val_node.keywords)
+    return None
+
+
+def _collect_scan_env(
+    nodes: list[ast.AST],
+    mod_aliases: dict[str, str],
+    from_aliases: dict[str, str],
+) -> _ScanEnv:
+    store_counts: dict[str, int] = {}
+    mutated: set[str] = set()
+    candidates: list[tuple[str, ast.AST]] = []
+
+    for node in nodes:
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            ident = _norm_ident(node.id)
+            store_counts[ident] = store_counts.get(ident, 0) + 1
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            mutated.add(_norm_ident(node.target.id))
+        elif isinstance(node, ast.arg):
+            mutated.add(_norm_ident(node.arg))
+        elif isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
+            mutated.add(_norm_ident(node.target.id))
+        elif isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            if node.name:
+                mutated.add(_norm_ident(node.name))
+        elif isinstance(node, ast.For):
+            for child in ast.walk(node.target):
+                if isinstance(child, ast.Name):
+                    mutated.add(_norm_ident(child.id))
+        elif isinstance(node, ast.comprehension):
+            for child in ast.walk(node.target):
+                if isinstance(child, ast.Name):
+                    mutated.add(_norm_ident(child.id))
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                candidates.extend(_extract_assign_pairs(target, node.value))
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            candidates.extend(_extract_assign_pairs(node.target, node.value))
+
+    single_bindings = [
+        (name, val_node)
+        for name, val_node in candidates
+        if store_counts.get(name) == 1 and name not in mutated and name not in mod_aliases
+    ]
+    const_vals: dict[str, Any] = {}
+    const_seq_lens: dict[str, int] = {}
+    const_iters: dict[str, int | str] = {}
+    fn_aliases: dict[str, tuple[ast.AST, list[ast.AST], list[ast.keyword]]] = {}
+    env = _ScanEnv(mod_aliases, from_aliases, const_vals, const_seq_lens, const_iters, fn_aliases)
+
+    for _ in range(3):
+        changed = False
+        for name, val_node in single_bindings:
+            if name not in const_vals:
+                if isinstance(val_node, ast.Constant) and isinstance(val_node.value, (bool, str, bytes)):
+                    const_vals[name] = val_node.value
+                    changed = True
+                else:
+                    num = _const_num(val_node, env)
+                    if num is not None:
+                        const_vals[name] = num
+                        changed = True
+            if name not in const_seq_lens:
+                seq_len = _const_seq_len(val_node, env)
+                if seq_len is not None:
+                    const_seq_lens[name] = seq_len
+                    changed = True
+            if name not in const_iters:
+                it_len = _iter_len(val_node, env)
+                if it_len is not None:
+                    const_iters[name] = it_len
+                    changed = True
+            if name not in fn_aliases:
+                entry = _fn_alias_entry(val_node, env)
+                if entry is not None:
+                    fn_aliases[name] = entry
+                    changed = True
+        if not changed:
+            break
+    return env
 
 
 def _call_arg(node: ast.Call, pos: int, names: tuple[str, ...]) -> ast.AST | None:
@@ -340,54 +500,63 @@ def _call_arg(node: ast.Call, pos: int, names: tuple[str, ...]) -> ast.AST | Non
     return None
 
 
-def _pow_pair(node: ast.AST) -> tuple[ast.AST, ast.AST] | None:
+def _pow_pair(node: ast.AST, env: _ScanEnv = _EMPTY_ENV) -> tuple[ast.AST, ast.AST] | None:
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
         return node.left, node.right
+    if not isinstance(node, ast.Call):
+        return None
+    call = _expand_call(node, env)
     is_pow_call = (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and _norm_ident(node.func.id) == "pow"
-        and len(node.args) <= 3
+        isinstance(call.func, ast.Name)
+        and _norm_ident(call.func.id) == "pow"
+        and len(call.args) <= 3
     )
     if not is_pow_call:
         return None
-    if len(node.args) == 3:
-        ok = isinstance(node.args[2], ast.Constant) and node.args[2].value is None and not node.keywords
-        return (node.args[0], node.args[1]) if ok else None
+    if len(call.args) == 3:
+        ok = isinstance(call.args[2], ast.Constant) and call.args[2].value is None and not call.keywords
+        return (call.args[0], call.args[1]) if ok else None
     kws: dict[str, ast.AST] = {}
-    for kw in node.keywords:
+    for kw in call.keywords:
         if kw.arg in ("base", "exp"):
             kws[kw.arg] = kw.value
         elif kw.arg == "mod" and isinstance(kw.value, ast.Constant) and kw.value.value is None:
             continue
         else:
             return None
-    base = node.args[0] if node.args else kws.get("base")
-    exp = node.args[1] if len(node.args) >= 2 else kws.get("exp")
-    if base is not None and exp is not None and len(node.args) + len(kws) == 2:
+    base = call.args[0] if call.args else kws.get("base")
+    exp = call.args[1] if len(call.args) >= 2 else kws.get("exp")
+    if base is not None and exp is not None and len(call.args) + len(kws) == 2:
         return base, exp
     return None
 
 
-def _const_num(node: ast.AST | None) -> int | float | None:
+def _const_num(node: ast.AST | None, env: _ScanEnv = _EMPTY_ENV) -> int | float | None:
     if node is None:
+        return None
+    if isinstance(node, ast.Name):
+        val = env.const_vals.get(_norm_ident(node.id))
+        if type(val) is int:
+            return _clamp(val)
+        if type(val) is float:
+            return val if math.isfinite(val) else None
         return None
     if isinstance(node, ast.Constant) and type(node.value) in (int, float):
         if type(node.value) is int:
             return _clamp(node.value)
         return node.value if math.isfinite(node.value) else None
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-        val = _const_num(node.operand)
+        val = _const_num(node.operand, env)
         if val is None:
             return None
         return val if isinstance(node.op, ast.UAdd) else -val
-    pair = _pow_pair(node)
+    pair = _pow_pair(node, env)
     if pair is None and isinstance(node, ast.BinOp):
         pair = (node.left, node.right)
     if pair is None:
         return None
-    left_val = _const_num(pair[0])
-    right_val = _const_num(pair[1])
+    left_val = _const_num(pair[0], env)
+    right_val = _const_num(pair[1], env)
     if left_val is None or right_val is None:
         return None
     if not isinstance(node, ast.BinOp) or isinstance(node.op, ast.Pow):
@@ -416,65 +585,77 @@ def _const_num(node: ast.AST | None) -> int | float | None:
     return res if math.isfinite(res) else None
 
 
-def _const_seq_len(node: ast.AST) -> int | None:
+def _const_seq_len(node: ast.AST, env: _ScanEnv = _EMPTY_ENV) -> int | None:
+    if isinstance(node, ast.Name):
+        ident = _norm_ident(node.id)
+        if ident in env.const_seq_lens:
+            return env.const_seq_lens[ident]
+        val = env.const_vals.get(ident)
+        if isinstance(val, (str, bytes)):
+            return len(val)
+        return None
     if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
         return len(node.value)
     if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        if any(isinstance(elt, ast.Starred) for elt in node.elts):
+            return None
         return len(node.elts)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
         for seq_node, count_node in ((node.left, node.right), (node.right, node.left)):
-            seq_len = _const_seq_len(seq_node)
-            count = _const_num(count_node)
+            seq_len = _const_seq_len(seq_node, env)
+            count = _const_num(count_node, env)
             if seq_len is not None and type(count) is int:
                 return 0 if (seq_len == 0 or count <= 0) else min(_CONST_CAP, seq_len * count)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left_len = _const_seq_len(node.left)
-        right_len = _const_seq_len(node.right)
+        left_len = _const_seq_len(node.left, env)
+        right_len = _const_seq_len(node.right, env)
         if left_len is not None and right_len is not None:
             return min(_CONST_CAP, left_len + right_len)
     return None
 
 
-def _shift_bits(node: ast.AST) -> int | None:
+def _shift_bits(node: ast.AST, env: _ScanEnv = _EMPTY_ENV) -> int | None:
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.LShift):
-        left_bits = _shift_bits(node.left)
-        shift = _const_num(node.right)
+        left_bits = _shift_bits(node.left, env)
+        shift = _const_num(node.right, env)
         if left_bits == 0:
             return 0
         if left_bits is None or type(shift) is not int or shift < 0:
             return None
         return min(_CONST_CAP, left_bits + shift)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
-        left_bits = _shift_bits(node.left)
-        right_bits = _shift_bits(node.right)
+        left_bits = _shift_bits(node.left, env)
+        right_bits = _shift_bits(node.right, env)
         if left_bits == 0 or right_bits == 0:
             return 0
         if left_bits is not None and right_bits is not None:
             return min(_CONST_CAP, left_bits + right_bits)
         return None
-    pair = _pow_pair(node)
+    pair = _pow_pair(node, env)
     if pair is not None:
-        base = _const_num(pair[0])
-        exp = _const_num(pair[1])
+        base = _const_num(pair[0], env)
+        exp = _const_num(pair[1], env)
         if type(base) is int and type(exp) is int and exp >= 0 and abs(base) > 1:
             return min(_CONST_CAP, max(1, (abs(base).bit_length() - 1) * exp + 1))
-    val = _const_num(node)
+    val = _const_num(node, env)
     if type(val) is not int:
         return None
     return 0 if val == 0 else abs(val).bit_length()
 
 
-def _range_len(node: ast.AST) -> int | None:
+def _range_len(node: ast.AST, env: _ScanEnv = _EMPTY_ENV) -> int | None:
+    if not isinstance(node, ast.Call):
+        return None
+    call = _expand_call(node, env)
     is_range = (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and _norm_ident(node.func.id) == "range"
-        and 1 <= len(node.args) <= 3
-        and not node.keywords
+        isinstance(call.func, ast.Name)
+        and _norm_ident(call.func.id) == "range"
+        and 1 <= len(call.args) <= 3
+        and not call.keywords
     )
     if not is_range:
         return None
-    vals = [_const_num(arg) for arg in node.args]
+    vals = [_const_num(arg, env) for arg in call.args]
     if any(type(v) is not int for v in vals):
         return None
     if len(vals) == 1:
@@ -514,33 +695,52 @@ def _bounded_perm(n: int, k: int) -> int:
     return prod
 
 
-def _itertools_size(
-    node: ast.Call,
-    mod_aliases: dict[str, str],
-    from_aliases: dict[str, str],
-) -> int | str | None:
-    fq = _resolve_fq(node.func, mod_aliases, from_aliases)
+def _itertools_size(node: ast.Call, env: _ScanEnv) -> int | str | None:
+    call = _expand_call(node, env)
+    fq = _resolve_fq(call.func, env)
     if fq in ("itertools.count", "itertools.cycle"):
         return "unbounded"
     if fq == "itertools.repeat":
-        times_node = _call_arg(node, 1, ("times",))
+        times_node = _call_arg(call, 1, ("times",))
         if times_node is None or (isinstance(times_node, ast.Constant) and times_node.value is None):
             return "unbounded"
-        times = _const_num(times_node)
+        times = _const_num(times_node, env)
         if type(times) is int:
             return max(0, min(_CONST_CAP, times))
         return None
+    if fq == "itertools.islice" and 2 <= len(call.args) <= 4 and not call.keywords:
+        if len(call.args) == 2:
+            start_val: int | float | None = 0
+            stop_node = call.args[1]
+            step_val: int | float | None = 1
+        else:
+            a1 = call.args[1]
+            start_val = 0 if (isinstance(a1, ast.Constant) and a1.value is None) else _const_num(a1, env)
+            stop_node = call.args[2]
+            if len(call.args) == 4:
+                a3 = call.args[3]
+                step_val = 1 if (isinstance(a3, ast.Constant) and a3.value is None) else _const_num(a3, env)
+            else:
+                step_val = 1
+        if isinstance(stop_node, ast.Constant) and stop_node.value is None:
+            return _iter_len(call.args[0], env)
+        stop_val = _const_num(stop_node, env)
+        if type(start_val) is int and type(stop_val) is int and type(step_val) is int and step_val > 0:
+            if stop_val <= start_val:
+                return 0
+            return min(_CONST_CAP, (stop_val - start_val + step_val - 1) // step_val)
+        return None
     if fq == "itertools.product":
-        repeat_node = next((kw.value for kw in node.keywords if kw.arg == "repeat"), None)
-        repeat = 1 if repeat_node is None else _const_num(repeat_node)
+        repeat_node = next((kw.value for kw in call.keywords if kw.arg == "repeat"), None)
+        repeat = 1 if repeat_node is None else _const_num(repeat_node, env)
         if type(repeat) is not int:
             return None
-        if repeat <= 0 or not node.args:
+        if repeat <= 0 or not call.args:
             return 1
         base_prod = 1
         has_unbounded = False
-        for arg in node.args:
-            size = _iter_len(arg, mod_aliases, from_aliases)
+        for arg in call.args:
+            size = _iter_len(arg, env)
             if size == "unbounded":
                 has_unbounded = True
             elif type(size) is int:
@@ -560,20 +760,20 @@ def _itertools_size(
                 return _CONST_CAP
         return total
     if fq in _ITERTOOLS_COMBINATORIC:
-        if not node.args:
+        if not call.args:
             return None
-        it_len = _iter_len(node.args[0], mod_aliases, from_aliases)
+        it_len = _iter_len(call.args[0], env)
         if it_len == "unbounded":
             return "unbounded"
         if type(it_len) is not int:
             return None
-        r_node = _call_arg(node, 1, ("r",))
+        r_node = _call_arg(call, 1, ("r",))
         if fq == "itertools.permutations":
             if r_node is None or (isinstance(r_node, ast.Constant) and r_node.value is None):
                 return _bounded_perm(it_len, it_len)
-            r_val = _const_num(r_node)
+            r_val = _const_num(r_node, env)
             return _bounded_perm(it_len, r_val) if type(r_val) is int else None
-        r_val = _const_num(r_node)
+        r_val = _const_num(r_node, env)
         if type(r_val) is not int:
             return None
         if fq == "itertools.combinations":
@@ -588,30 +788,29 @@ def _itertools_size(
     return None
 
 
-def _iter_len(
-    node: ast.AST,
-    mod_aliases: dict[str, str],
-    from_aliases: dict[str, str],
-) -> int | str | None:
-    rng_len = _range_len(node)
+def _iter_len(node: ast.AST, env: _ScanEnv) -> int | str | None:
+    if isinstance(node, ast.Name):
+        ident = _norm_ident(node.id)
+        if ident in env.const_iters:
+            return env.const_iters[ident]
+    rng_len = _range_len(node, env)
     if rng_len is not None:
         return rng_len
-    seq_len = _const_seq_len(node)
+    seq_len = _const_seq_len(node, env)
     if seq_len is not None:
         return seq_len
     if isinstance(node, ast.Call):
-        return _itertools_size(node, mod_aliases, from_aliases)
+        return _itertools_size(node, env)
     return None
 
 
 def _is_huge_iter(
     node: ast.AST,
-    mod_aliases: dict[str, str],
-    from_aliases: dict[str, str],
+    env: _ScanEnv,
     *,
     block_unbounded: bool,
 ) -> tuple[bool, str]:
-    size = _iter_len(node, mod_aliases, from_aliases)
+    size = _iter_len(node, env)
     if size == "unbounded":
         if block_unbounded:
             return True, "code_scan_dos_alloc"
@@ -621,14 +820,23 @@ def _is_huge_iter(
     return False, ""
 
 
-def _operand_const_val(operand: ast.AST) -> tuple[Any, bool]:
+def _operand_const_val(operand: ast.AST, env: _ScanEnv) -> tuple[Any, bool]:
     if isinstance(operand, ast.Constant):
         return operand.value, True
-    val = _const_num(operand)
+    if isinstance(operand, ast.Name):
+        ident = _norm_ident(operand.id)
+        if ident in env.const_vals:
+            return env.const_vals[ident], True
+    val = _const_num(operand, env)
     return val, val is not None
 
 
-def _const_bool(node: ast.AST) -> bool | None:
+def _const_bool(node: ast.AST, env: _ScanEnv = _EMPTY_ENV) -> bool | None:
+    if isinstance(node, ast.Name):
+        ident = _norm_ident(node.id)
+        if ident in env.const_vals:
+            return bool(env.const_vals[ident])
+        return None
     if isinstance(node, ast.Constant):
         return bool(node.value)
     if isinstance(node, ast.Dict):
@@ -636,15 +844,15 @@ def _const_bool(node: ast.AST) -> bool | None:
     if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
         return bool(node.elts)
     if isinstance(node, ast.NamedExpr):
-        return _const_bool(node.value)
+        return _const_bool(node.value, env)
     if isinstance(node, ast.BinOp):
-        num = _const_num(node)
+        num = _const_num(node, env)
         return None if num is None else bool(num)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        val = _const_bool(node.operand)
+        val = _const_bool(node.operand, env)
         return None if val is None else not val
     if isinstance(node, ast.BoolOp) and isinstance(node.op, (ast.And, ast.Or)):
-        vals = [_const_bool(v) for v in node.values]
+        vals = [_const_bool(v, env) for v in node.values]
         short = isinstance(node.op, ast.Or)
         if short in vals:
             return short
@@ -652,12 +860,12 @@ def _const_bool(node: ast.AST) -> bool | None:
             return not short
         return None
     if isinstance(node, ast.Compare) and node.ops and len(node.ops) == len(node.comparators):
-        left_val, left_ok = _operand_const_val(node.left)
+        left_val, left_ok = _operand_const_val(node.left, env)
         if not left_ok:
             return None
         for op, comp in zip(node.ops, node.comparators):
             cmp_fn = _CMP_OPS.get(type(op))
-            right_val, right_ok = _operand_const_val(comp)
+            right_val, right_ok = _operand_const_val(comp, env)
             if cmp_fn is None or not right_ok:
                 return None
             try:
@@ -670,12 +878,22 @@ def _const_bool(node: ast.AST) -> bool | None:
     return None
 
 
-def _has_loop_exit(body: list[ast.stmt]) -> bool:
+def _has_loop_exit(body: list[ast.stmt], env: _ScanEnv = _EMPTY_ENV) -> bool:
     stack: list[tuple[ast.AST, bool]] = [(stmt, False) for stmt in body]
     while stack:
         cur, in_loop = stack.pop()
         if isinstance(cur, (ast.Return, ast.Raise)) or (not in_loop and isinstance(cur, ast.Break)):
             return True
+        if isinstance(cur, ast.If):
+            cond = _const_bool(cur.test, env)
+            if cond is False:
+                for stmt in cur.orelse:
+                    stack.append((stmt, in_loop))
+                continue
+            if cond is True:
+                for stmt in cur.body:
+                    stack.append((stmt, in_loop))
+                continue
         if not isinstance(cur, (ast.FunctionDef, ast.ClassDef, ast.Lambda)):
             sub_loop = in_loop or isinstance(cur, (ast.For, ast.While))
             for child in ast.iter_child_nodes(cur):
@@ -685,89 +903,102 @@ def _has_loop_exit(body: list[ast.stmt]) -> bool:
 
 def _check_dos_call(
     node: ast.Call,
-    mod_aliases: dict[str, str],
-    from_aliases: dict[str, str],
+    env: _ScanEnv,
     *,
     partial_depth: int = 0,
 ) -> tuple[bool, str]:
-    fn = node.func
+    call = _expand_call(node, env)
+    fn = call.func
     fname = _norm_ident(fn.id) if isinstance(fn, ast.Name) else ""
     attr = _norm_ident(fn.attr) if isinstance(fn, ast.Attribute) else ""
-    a0 = node.args[0] if node.args else None
-    n0 = _const_num(a0)
-    fq = _resolve_fq(fn, mod_aliases, from_aliases)
+    a0 = call.args[0] if call.args else None
+    n0 = _const_num(a0, env)
+    fq = _resolve_fq(fn, env)
 
-    if fq == "functools.partial" and node.args and partial_depth < _MAX_PARTIAL_DEPTH:
-        synthetic = ast.Call(func=node.args[0], args=list(node.args[1:]), keywords=list(node.keywords))
-        syn_res = _check_dos_node(synthetic, mod_aliases, from_aliases, partial_depth=partial_depth + 1)
+    if fq == "functools.partial" and call.args and partial_depth < _MAX_PARTIAL_DEPTH:
+        synthetic = ast.Call(func=call.args[0], args=list(call.args[1:]), keywords=list(call.keywords))
+        syn_res = _check_dos_node(synthetic, env, partial_depth=partial_depth + 1)
         if not syn_res[0]:
             return syn_res
-        rng_len = _range_len(synthetic)
+        rng_len = _range_len(synthetic, env)
         if rng_len is not None and rng_len > _MAX_SEQ_ALLOC:
             return False, "code_scan_dos_alloc"
-        it_size = _itertools_size(synthetic, mod_aliases, from_aliases)
+        it_size = _itertools_size(synthetic, env)
         if type(it_size) is int and it_size > _MAX_SEQ_ALLOC:
             return False, "code_scan_dos_alloc"
 
     if fq == "itertools.repeat":
-        times_node = _call_arg(node, 1, ("times",))
-        times_val = _const_num(times_node)
+        times_node = _call_arg(call, 1, ("times",))
+        times_val = _const_num(times_node, env)
         if type(times_val) is int and times_val > _MAX_SEQ_ALLOC:
             return False, "code_scan_dos_alloc"
 
+    if fq == "collections.deque" and a0 is not None:
+        huge, reason = _is_huge_iter(a0, env, block_unbounded=True)
+        if huge:
+            return False, reason
+
+    if fq in ("heapq.nlargest", "heapq.nsmallest"):
+        it_node = _call_arg(call, 1, ("iterable",))
+        if it_node is not None:
+            huge, reason = _is_huge_iter(it_node, env, block_unbounded=True)
+            if huge:
+                return False, reason
+
     if fname in _RANGE_CONSUMERS:
         block_unbounded = fname in _UNBOUNDED_CONSUMERS
-        for arg in node.args:
-            huge, reason = _is_huge_iter(arg, mod_aliases, from_aliases, block_unbounded=block_unbounded)
+        for arg in call.args:
+            huge, reason = _is_huge_iter(arg, env, block_unbounded=block_unbounded)
             if huge:
                 return False, reason
 
     if attr == "fromkeys" and a0 is not None:
-        huge, reason = _is_huge_iter(a0, mod_aliases, from_aliases, block_unbounded=True)
+        huge, reason = _is_huge_iter(a0, env, block_unbounded=True)
         if huge:
             return False, reason
 
-    if fname == "int" and a0 is not None and (_const_seq_len(a0) or 0) > 4300:
+    if fname == "int" and a0 is not None and (_const_seq_len(a0, env) or 0) > 4300:
         return False, "code_scan_dos_alloc"
 
     if (fname in ("bytes", "bytearray") or attr in _PAD_METHODS) and type(n0) is int and n0 > _MAX_SEQ_ALLOC:
         return False, "code_scan_dos_alloc"
 
     if isinstance(fn, ast.Attribute) and attr == "expandtabs":
-        tab_node = _call_arg(node, 0, ("tabsize",))
-        tabsize = 8 if tab_node is None else _const_num(tab_node)
+        tab_node = _call_arg(call, 0, ("tabsize",))
+        tabsize = 8 if tab_node is None else _const_num(tab_node, env)
         if type(tabsize) is int:
             if tabsize > _MAX_SEQ_ALLOC:
                 return False, "code_scan_dos_alloc"
             if tabsize > 0:
-                recv_len = _const_seq_len(fn.value)
+                recv_len = _const_seq_len(fn.value, env)
                 if recv_len is not None and recv_len * tabsize > _MAX_SEQ_ALLOC:
                     return False, "code_scan_dos_alloc"
 
     if fname == "format":
-        spec = _call_arg(node, 1, ("format_spec",))
-        if isinstance(spec, ast.Constant) and isinstance(spec.value, str):
-            return _check_format_string(spec.value, 1)
+        spec_val = _const_str(_call_arg(call, 1, ("format_spec",)), env)
+        if isinstance(spec_val, str):
+            return _check_format_string(spec_val, 1)
 
     if isinstance(fn, ast.Attribute) and attr == "format":
-        if isinstance(fn.value, ast.Constant) and isinstance(fn.value.value, str):
+        tmpl = _const_str(fn.value, env)
+        if isinstance(tmpl, str):
             try:
-                nested = any(fs and "{" in fs for _, _, fs, _ in _FORMATTER.parse(fn.value.value))
+                nested = any(fs and "{" in fs for _, _, fs, _ in _FORMATTER.parse(tmpl))
             except ValueError:
                 nested = False
             if nested:
-                all_vals = [*node.args, *(kw.value for kw in node.keywords)]
+                all_vals = [*call.args, *(kw.value for kw in call.keywords)]
                 for arg in all_vals:
-                    val = _const_num(arg)
+                    val = _const_num(arg, env)
                     if val is not None and abs(val) > _MAX_SEQ_ALLOC:
                         return False, "code_scan_dos_alloc"
 
     if fq in ("math.factorial", "math.perm", "math.comb"):
-        n_node = _call_arg(node, 0, ("n", "x"))
-        n_val = _const_num(n_node)
+        n_node = _call_arg(call, 0, ("n", "x"))
+        n_val = _const_num(n_node, env)
         if type(n_val) is int and n_val > _MAX_CONST_EXP:
-            k_node = _call_arg(node, 1, ("k",))
-            k_val = _const_num(k_node)
+            k_node = _call_arg(call, 1, ("k",))
+            k_val = _const_num(k_node, env)
             k_ok = (
                 fq != "math.factorial"
                 and k_node is not None
@@ -782,43 +1013,49 @@ def _check_dos_call(
 
 def _check_dos_node(
     node: ast.AST,
-    mod_aliases: dict[str, str],
-    from_aliases: dict[str, str],
+    env: _ScanEnv,
     *,
     partial_depth: int = 0,
 ) -> tuple[bool, str]:
-    pair = _pow_pair(node)
+    pair = _pow_pair(node, env)
     if pair is not None:
-        exp = _const_num(pair[1])
-        is_bad = _pow_pair(pair[0]) is not None or _pow_pair(pair[1]) is not None
+        exp = _const_num(pair[1], env)
+        is_bad = _pow_pair(pair[0], env) is not None or _pow_pair(pair[1], env) is not None
         if is_bad or (exp is not None and abs(exp) > _MAX_CONST_EXP):
             return False, "code_scan_dos_power"
         return True, ""
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.LShift):
-        if (_shift_bits(node) or 0) > _MAX_CONST_EXP:
+        if (_shift_bits(node, env) or 0) > _MAX_CONST_EXP:
             return False, "code_scan_dos_shift"
         return True, ""
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
-        if (_const_seq_len(node) or 0) > _MAX_SEQ_ALLOC:
+        if (_const_seq_len(node, env) or 0) > _MAX_SEQ_ALLOC:
             return False, "code_scan_dos_alloc"
-        if (_shift_bits(node) or 0) > _MAX_CONST_EXP:
+        if (_shift_bits(node, env) or 0) > _MAX_CONST_EXP:
             return False, "code_scan_dos_shift"
         return True, ""
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        if (_const_seq_len(node) or 0) > _MAX_SEQ_ALLOC:
+        if (_const_seq_len(node, env) or 0) > _MAX_SEQ_ALLOC:
             return False, "code_scan_dos_alloc"
         return True, ""
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
-        return _check_printf_mod(node)
+        return _check_printf_mod(node, env)
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        for elt in node.elts:
+            if isinstance(elt, ast.Starred):
+                huge, reason = _is_huge_iter(elt.value, env, block_unbounded=True)
+                if huge:
+                    return False, reason
+        return True, ""
     if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
         for gen in node.generators:
-            huge, reason = _is_huge_iter(gen.iter, mod_aliases, from_aliases, block_unbounded=True)
+            huge, reason = _is_huge_iter(gen.iter, env, block_unbounded=True)
             if huge:
                 return False, reason
         return True, ""
     if isinstance(node, ast.For):
-        size = _iter_len(node.iter, mod_aliases, from_aliases)
-        if size == "unbounded" and not _has_loop_exit(node.body):
+        size = _iter_len(node.iter, env)
+        if size == "unbounded" and not _has_loop_exit(node.body, env):
             return False, "code_scan_infinite_loop"
         if type(size) is int and size > _MAX_SEQ_ALLOC:
             return False, "code_scan_dos_alloc"
@@ -826,9 +1063,10 @@ def _check_dos_node(
     if isinstance(node, ast.FormattedValue) and isinstance(node.format_spec, ast.JoinedStr):
         for part in node.format_spec.values:
             if isinstance(part, ast.FormattedValue):
-                if abs(_const_num(part.value) or 0) > _MAX_SEQ_ALLOC:
+                if abs(_const_num(part.value, env) or 0) > _MAX_SEQ_ALLOC:
                     return False, "code_scan_dos_alloc"
-                spec_str = part.value.value if isinstance(part.value, ast.Constant) else None
+                spec_val = _const_str(part.value, env)
+                spec_str = spec_val if isinstance(spec_val, str) else None
             elif isinstance(part, ast.Constant):
                 spec_str = part.value
             else:
@@ -839,8 +1077,8 @@ def _check_dos_node(
                     return res
         return True, ""
     if isinstance(node, ast.Call):
-        return _check_dos_call(node, mod_aliases, from_aliases, partial_depth=partial_depth)
-    if isinstance(node, ast.While) and _const_bool(node.test) is True and not _has_loop_exit(node.body):
+        return _check_dos_call(node, env, partial_depth=partial_depth)
+    if isinstance(node, ast.While) and _const_bool(node.test, env) is True and not _has_loop_exit(node.body, env):
         return False, "code_scan_infinite_loop"
     return True, ""
 
@@ -924,8 +1162,9 @@ def scan_python_source(source: str) -> tuple[bool, str]:
         return False, "code_scan_syntax_error"
     except _ScanFail as exc:
         return False, str(exc)
+    env = _collect_scan_env(nodes, mod_aliases, from_aliases)
     for node in nodes:
-        dos_res = _check_dos_node(node, mod_aliases, from_aliases)
+        dos_res = _check_dos_node(node, env)
         if not dos_res[0]:
             return dos_res
         val_res = _validate_node(node, parent_map, mod_aliases)

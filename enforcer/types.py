@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any, Literal
+import unicodedata
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from parser.schema import Rule, Verdict
 
@@ -20,6 +21,20 @@ class ToolCall(_Model):
     session_id: str = Field(default="default", min_length=1, max_length=128)
     target_agent: str | None = None
     channel: Literal["tool", "outbound", "logs", "internal"] = "tool"
+
+    @field_validator("tool", "session_id")
+    @classmethod
+    def _reject_control_and_separator_chars(cls, val: str, info: Any) -> str:
+        is_sid = info.field_name == "session_id"
+        for ch in val:
+            if not is_sid and ch in ("\t", "\u200b"):
+                continue
+            cat = unicodedata.category(ch)
+            if ord(ch) < 32 or ord(ch) == 127 or cat in {"Cc", "Cf", "Zl", "Zp"} or (is_sid and ch == "/"):
+                raise ValueError(f"invalid characters in {info.field_name}")
+        if not val.strip():
+            raise ValueError(f"invalid characters in {info.field_name}")
+        return val
 
 
 class SessionState(_Model):

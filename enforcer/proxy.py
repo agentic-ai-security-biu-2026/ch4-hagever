@@ -941,7 +941,7 @@ class Enforcer:
         rep = self.state.verify_all()
         return {
             "ok": rep.all_valid, "laws_count": rep.laws_count, "laws_valid": rep.laws_valid,
-            "audit_valid": rep.audit_valid, "state_valid": rep.state_valid,
+            "audit_valid": rep.audit_valid, "state_valid": rep.all_valid,
             "witness_configured": rep.witness_configured, "witness_valid": rep.witness_valid,
         }
 

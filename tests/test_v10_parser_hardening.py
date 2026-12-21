@@ -335,3 +335,30 @@ def test_half_minute_and_subsecond_phrases(all_langs):
     assert res_hm.rules and res_hm.rules[0].within_s == 30
     res_ms, _ = infer.parse_hybrid("Revoke agent tools within 500 ms of session end.")
     assert res_ms.rejected is not None and res_ms.rejected.reason == "out_of_scope"
+
+
+def test_quorum_2_approvals_maps_to_human_approval_without_duration_warning(all_langs):
+    text = "Escalate wire_transfer to require 2 approvals before execution."
+    for res in (rb.parse(text), infer.parse_hybrid(text)[0]):
+        assert res.rejected is None and res.rules
+        assert res.rules[0].require == "human_approval"
+        assert not any("duration" in c.lower() for c in res.clarifications), res.clarifications
+
+
+def test_openshell_mixed_mode_disjoint_conditionals_under_unconditional_records_conflict():
+    rules = [
+        ActionRule(id="L-1", nl="t1", lang="en", tool="http_get", host_allowlist=["a.com", "b.com"]),
+        ActionRule(id="L-2", nl="t2", lang="en", tool="http_get", host_allowlist=["a.com"], require="human_approval"),
+        ActionRule(
+            id="L-3", nl="t3", lang="en", tool="http_get",
+            host_allowlist=["b.com"], require="time_window", allowed_hours=("09:00", "17:00"),
+        ),
+    ]
+    egress = _load_egress(rules)
+    assert egress["allow_hosts"] == ["a.com", "b.com"]
+    assert "conditional_allow_hosts" not in egress
+    assert egress["egress_conflicts"] == [{
+        "law_ids": ["L-2", "L-3"],
+        "hosts": ["a.com", "b.com"],
+        "reason": "unsatisfiable: empty joint intersection across conditional host_allowlist rules",
+    }]
