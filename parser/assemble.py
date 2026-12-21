@@ -346,9 +346,10 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
     questions = [QUESTION[h] for h in APPLIES[kind] + ["spans"] if conf.get(h, 1.0) < THRESHOLD]
     found: dict[str, list[str]] = {}
     for s in spans:
-        if s["tag"] == "TARGET" and _is_subword_fragment(text, s["start"], s["end"]):
+        frag = text[s["start"]:s["end"]].strip()
+        if s["tag"] == "TARGET" and frag.isascii() and _is_subword_fragment(text, s["start"], s["end"]):
             continue
-        found.setdefault(s["tag"], []).append(text[s["start"]:s["end"]].strip())
+        found.setdefault(s["tag"], []).append(frag)
     first = {tag: vals[0] for tag, vals in found.items()}
     if "CUSTOM_VALUE" in first:
         first["CUSTOM_VALUE"] = first["CUSTOM_VALUE"].strip(QUOTES).strip() or first["CUSTOM_VALUE"]
