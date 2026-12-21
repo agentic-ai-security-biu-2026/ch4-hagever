@@ -45,9 +45,9 @@ The runtime policy core is compact and separated from the verification suite (`t
 
 | Layer | Paths | Approx. SLOC |
 |---|---|---:|
-| Runtime enforcement & compiler core | `parser/` + core `enforcer/` (excl. `testgen`/`regressions`/`sandbox`) | **~7.2k** *(8,238 raw lines)* |
+| Runtime enforcement & compiler core | `parser/` + core `enforcer/` (excl. `testgen`/`regressions`/`sandbox`) | **~7.2k** *(8,229 raw lines)* |
 | Admin CLI, demo, and test-export tooling | `chat_ui.py`, `demo.py`, `enforcer/{testgen,regressions,sandbox}.py` | ~2.3k *(2,575 raw lines)* |
-| Verification & red-team suites | `redteam/`, `tests/` | ~16.6k *(20,660 raw lines)* |
+| Verification & red-team suites | `redteam/`, `tests/` | ~17.3k *(21,524 raw lines)* |
 
 ---
 

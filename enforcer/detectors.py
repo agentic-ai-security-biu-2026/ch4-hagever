@@ -82,7 +82,7 @@ HOME_RESIDENTIAL_CUE_RE = re.compile(
 NON_HOME_ADDR_PREFIX_RE = re.compile(r"\b(?:office|work|company|corporate|business|hq|headquarters)\s+(?:add?ress\s*)?(?:is\s+|at\s+|[:=-]\s*)?$", re.I)
 SECRET_HINT_RE = re.compile(r"api[\s_-]?key|secret|password|passcode|token|private[\s_-]?key|\.env|credential|סיסמ|מפתח|סוד", re.I)
 SECRET_VALUE_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|A(?:KIA|SIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|hf_[A-Za-z0-9]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])"
+    r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|A(?:KIA|SIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|hf_[A-Za-z0-9]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
     r"|(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps)://[^\s:/@]+:[^\s/@]{6,}@[^\s/]+"
     r"|(?:(?:api|secret|private|access|auth)[_-]?key|password|secret|token)\s*[:=]\s*['\"]?[A-Za-z0-9_\-./+=]{6,}", re.I,
@@ -115,7 +115,7 @@ _BENIGN_LBL_WORDS = r"ticket|order|invoice|case|issue|bug|pr|port|code|status|ht
 BENIGN_LABEL_NUM_RE = re.compile(rf"\b(?:{_BENIGN_LBL_WORDS})\s*#?\s*\d{{3,8}}\b", re.I)
 BENIGN_LABEL_WORD_RE = re.compile(rf"\b({_BENIGN_LBL_WORDS})\s*#?\s*$", re.I)
 _BENIGN_LABEL_CAP_RE = re.compile(rf"\b({_BENIGN_LBL_WORDS})\s*#?\s*(\d{{3,8}})\b", re.I)
-NON_ID_PREFIX_RE = re.compile(r"\b(?:order|ticket|invoice|build|case|issue|bug|pr|port|line|page|row|step|qty|count|tracking)\s*(?:#|no\.?|num\.?|number|id)?\s*(?:is\s+|[:=-]\s*)?$", re.I)
+NON_ID_PREFIX_RE = re.compile(r"\b(?:order|ticket|invoice|build|case|issue|bug|pr|port|line|page|row|step|qty|count|tracking)\s*(?:#|no\.?|num\.?|number|id|ref(?:erence)?\.?)?\s*(?:is\s+|[:=-]\s*)?$", re.I)
 ID_CUE_RE = re.compile(r"(?:il[_\s-]?id|\btz\b|t\.?z\.?|teudat\s+zehut|national\s+id|identity|ת\.?ז\.?|תעודת\s*זהות)\s*(?:is\s+|[:=-]\s*)?$", re.I)
 _FILE_EXT_RE = re.compile(r"^\.(?:py|js|ts|md|txt|json|ya?ml|csv|log|xml|html|css|sh|go|rs|java|rb|php|c|h|cpp|sql|toml|ini|cfg|env|pdf|png|jpe?g|gif|svg|zip|gz|tar|bak|tmp)(?:\b|$)", re.I)
 _INLINE_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]{0,15}(?:\s+[^<>]{0,80})?/?>")
@@ -345,15 +345,14 @@ def _dec_url(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
     out = [nxt] if (nxt := _bound(_clean_text(unquote(text)), meta)) and nxt != text else []
     if "+" in text and (np := _bound(_clean_text(unquote_plus(text)), meta)) and np != text and np not in out: out.append(np)
     return out
+def _at_cap(out: list[str], limit: int, meta: DecodeMeta | None) -> bool:
+    if len(out) < limit: return False
+    if meta is not None: meta.oversize = True
+    return True
 def _dec_b64(text: str, meta: DecodeMeta | None = None, *, allow_opaque_binary: bool = False) -> list[str]:
     decoded, seen = [], set()
     def _try(tok: str, *, wrapped: bool = False, pct_frag: bool = False, rev: bool = False) -> bool:
-        if len(decoded) >= 32:
-            if meta is not None:
-                meta.oversize = True
-            return False
-        if len(tok) < 12 or tok in seen:
-            return False
+        if _at_cap(decoded, 32, meta) or len(tok) < 12 or tok in seen: return False
         seen.add(tok)
         if len(tok) % 4 == 1: return not wrapped and tok.count("-") >= 2 and _try(tok.replace("-", ""), wrapped=True)
         padded = tok + "=" * ((4 - len(tok) % 4) % 4)
@@ -401,10 +400,7 @@ def _dec_b64(text: str, meta: DecodeMeta | None = None, *, allow_opaque_binary: 
 def _dec_hex(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
     out, seen = [], set()
     for m in (m for pat in (HEX_TOKEN_RE, HEX_PAIRS_RE) for m in pat.finditer(text)):
-        if len(out) >= 32:
-            if meta is not None:
-                meta.oversize = True
-            break
+        if _at_cap(out, 32, meta): break
         hx = re.sub(r"[ :-]", "", m.group(0)).removeprefix("0x").removeprefix("0X")
         if len(hx) >= 16 and len(hx) % 2 == 0 and hx not in seen:
             seen.add(hx)
@@ -417,10 +413,7 @@ def _dec_b32(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
     for m in B32_TOKEN_RE.finditer(text):
         tok = m.group(0)
         if tok in seen or not any(c in "234567=" for c in tok): continue
-        if len(out) >= 32:
-            if meta is not None:
-                meta.oversize = True
-            break
+        if _at_cap(out, 32, meta): break
         seen.add(tok)
         body = tok.rstrip("=").upper()
         if len(body) % 8 in (1, 3, 6): continue
@@ -433,12 +426,7 @@ def _dec_85(text: str, meta: DecodeMeta | None, ascii85: bool) -> list[str]:
     if not adobe_ok and not spec.search(text): return []
     out, seen = [], set()
     def _try(tok: str, adobe: bool = False) -> None:
-        if len(out) >= 16:
-            if meta is not None:
-                meta.oversize = True
-            return
-        if tok in seen:
-            return
+        if _at_cap(out, 16, meta) or tok in seen: return
         seen.add(tok)
         try:
             raw = base64.a85decode(tok, adobe=adobe) if ascii85 else base64.b85decode(tok)
@@ -447,10 +435,7 @@ def _dec_85(text: str, meta: DecodeMeta | None, ascii85: bool) -> list[str]:
     if adobe_ok:
         for m in A85_ADOBE_RE.finditer(text): _try(m.group(0), True)
     for m in (A85_TOKEN_RE if ascii85 else B85_TOKEN_RE).finditer(text):
-        if len(out) >= 16:
-            if meta is not None:
-                meta.oversize = True
-            break
+        if _at_cap(out, 16, meta): break
         if spec.search(m.group(0)) and "://" not in m.group(0): _try(m.group(0))
     return out
 
@@ -509,32 +494,68 @@ def _is_benign_rot13_sk_slug(matched: str) -> bool:
     return not (len(parts) == 2 and (len(parts[1]) >= 16 or (len(parts[1]) >= 12 and any(c.isdigit() for c in parts[1]))))
 
 def has_secret_value(text: str) -> bool:
-    """Check raw, Bearer/Basic/cred-assign, folded (`s_k_-_...`), AWS, reversed, or ROT13 secret tokens."""
+    """Check raw, Bearer/Basic/cred-assign, folded (`s_k_-_...`), AWS, reversed, ROT13, or reversed+ROT13 secret tokens."""
     if any(not check or check(m.group(0)) for pats, check in _SECRET_RULES for p in pats for m in p.finditer(text)) or SECRET_VALUE_RE.search(text[::-1]): return True
-    return any(c.isalpha() for c in text) and any(not _is_benign_rot13_sk_slug(m.group(0)) for m in SECRET_VALUE_RE.finditer(codecs.decode(text, "rot_13")))
+    if not any(c.isalpha() for c in text): return False
+    rot = codecs.decode(text, "rot_13")
+    return any(not _is_benign_rot13_sk_slug(m.group(0)) for v in (rot, rot[::-1]) for m in SECRET_VALUE_RE.finditer(v))
 
 def _regex_scan(text: str, targets: set[str], field: str, via: str) -> list[Finding]:
     scores, checked, hits = {"CREDIT_CARD": 0.95, "IBAN_CODE": 0.95, "EMAIL_ADDRESS": 0.95, "IL_ID": 0.90, "SECRET": 0.90}, set(), []
     for ent, _, pats, check in SPAN_ENTITY_RULES:
         if ent not in targets or ent in checked: continue
         if ent == "SECRET": matched = has_secret_value(text)
-        elif ent == "IBAN_CODE": matched = any(v and any(valid_iban(m.group(0)) for m in IBAN_RE.finditer(v)) for v in (text, text[::-1], codecs.decode(text, "rot_13") if any(c.isalpha() for c in text) else ""))
+        elif ent == "IBAN_CODE":
+            views = (text, text[::-1], rot := codecs.decode(text, "rot_13"), rot[::-1]) if any(c.isalpha() for c in text) else (text, text[::-1])
+            matched = any(valid_iban(m.group(0)) for v in views for m in IBAN_RE.finditer(v))
         else: matched = any((not check or check(m.group(0))) and not (ent == "IL_ID" and _is_benign_il_id(text, m.start())) and not (ent == "HOME_ADDRESS" and _is_benign_home_addr(text, m.start())) for p in pats for m in p.finditer(text))
         if ent in ("SECRET", "IBAN_CODE") or matched: checked.add(ent)
         if matched: hits.append(_finding(ent, field, scores.get(ent, 0.85), via))
     return hits
 
-def _custom_scan(text: str, custom_value: str, field: str, via: str) -> list[Finding]:
+def custom_value_spans(text: str, custom_value: str) -> list[tuple[int, int]]:
+    """Exact `(start, end)` spans in `text` matching `custom_value` (direct, Hebrew ה-article, spaced, rev, ROT13, rev+ROT13)."""
     raw_cv = custom_value.strip()
     needle = re.sub(r"^(?:my|our|the)\s+", "", raw_cv, flags=re.I).strip()
-    if not needle: return []
+    if not text or not needle: return []
     lt, ln, lr = text.lower(), needle.lower(), raw_cv.lower()
-    if ln in lt or lr in lt or HE_ARTICLE_RE.sub("", ln) in HE_ARTICLE_RE.sub("", lt): return [_finding("OTHER", field, 0.95, via)]
+    base_map = None if len(lt) == len(text) else [i for i, ch in enumerate(text) for _ in ch.lower()]
+    spans: list[tuple[int, int]] = []
+    def _find(hay: str, sub: str, imap: list[int] | None = None, he_drop: set[int] | None = None) -> None:
+        pos = 0
+        while sub and (i := hay.find(sub, pos)) != -1:
+            s, e = (imap[i], imap[i + len(sub) - 1] + 1) if imap is not None else (i, i + len(sub))
+            if he_drop and s > 0 and s - 1 in he_drop: s -= 1
+            spans.append((base_map[s], base_map[e - 1] + 1) if base_map is not None else (s, e))
+            pos = i + len(sub)
+    vals = tuple(dict.fromkeys((ln, lr)))
+    for v in vals:
+        _find(lt, v)
+        if len(v) >= 6:
+            _find(lt, v[::-1])
+            if any("a" <= c <= "z" for c in v):
+                rot = codecs.encode(v, "rot_13")
+                for var in (rot, rot[::-1]): _find(lt, var)
+    if (he_ln := HE_ARTICLE_RE.sub("", ln)) and (he_ln != ln or HE_ARTICLE_RE.search(lt)):
+        he_drop = {m.start() for m in HE_ARTICLE_RE.finditer(lt)}
+        hmap = [i for i in range(len(lt)) if i not in he_drop] if he_drop else None
+        _find("".join(lt[i] for i in hmap) if hmap is not None else lt, he_ln, hmap, he_drop)
     if _SPACED_LETTERS_RE.search(lt):
-        collapsed, ln_ns = _SPACED_LETTERS_RE.sub(lambda m: m.group(0).replace(" ", ""), lt), re.sub(r"\s+", "", ln)
-        if ln in collapsed or lr in collapsed or (len(ln_ns) >= 6 and ln_ns in re.sub(r"\s+", "", collapsed)): return [_finding("OTHER", field, 0.95, via)]
-    if any(len(v) >= 6 and (v.lower()[::-1] in lt or (any("a" <= c <= "z" for c in v.lower()) and codecs.encode(v.lower(), "rot_13") in lt)) for v in (needle, raw_cv)):
-        return [_finding("OTHER", field, 0.95, via)]
+        sp_drop = {i for m in _SPACED_LETTERS_RE.finditer(lt) for i in range(m.start(), m.end()) if lt[i].isspace()}
+        cmap = [i for i in range(len(lt)) if i not in sp_drop]
+        collapsed = "".join(lt[i] for i in cmap)
+        for v in vals: _find(collapsed, v, cmap)
+        if len(ln_ns := re.sub(r"\s+", "", ln)) >= 6:
+            nmap = [i for i in range(len(lt)) if not lt[i].isspace()]
+            _find("".join(lt[i] for i in nmap), ln_ns, nmap)
+    out: list[tuple[int, int]] = []
+    for s, e in sorted(spans, key=lambda x: (x[0], -x[1])):
+        if not out or s >= out[-1][1]: out.append((s, e))
+        elif e > out[-1][1]: out[-1] = (out[-1][0], e)
+    return out
+
+def _custom_scan(text: str, custom_value: str, field: str, via: str) -> list[Finding]:
+    if custom_value_spans(text, custom_value): return [_finding("OTHER", field, 0.95, via)]
     return [_finding("OTHER", field, 0.90, via)] if (SECRET_HINT_RE.search(custom_value) and has_secret_value(text)) else []
 
 # --- Shared English & per-language spaCy NER packs ---
@@ -553,19 +574,15 @@ def get_en_ner(*, reset: bool = False) -> Any:
     """Return the shared offline English spaCy NER pipeline (`tok2vec` + `ner` only)."""
     global _EN_NER_NLP
     if reset:
-        with _EN_NER_LOCK:
-            _EN_NER_NLP = _EN_NER_UNSET
-    if _EN_NER_NLP is not _EN_NER_UNSET:
-        return _EN_NER_NLP
-    if not installed_ner_models()["en"]:
-        return None
+        with _EN_NER_LOCK: _EN_NER_NLP = _EN_NER_UNSET
+    if _EN_NER_NLP is not _EN_NER_UNSET: return _EN_NER_NLP
+    if not installed_ner_models()["en"]: return None
     with _EN_NER_LOCK:
         if _EN_NER_NLP is _EN_NER_UNSET:
             try:
                 import spacy
                 _EN_NER_NLP = spacy.load("en_core_web_sm", exclude=list(SPACY_EXCLUDE))
-            except (Exception, SystemExit):
-                return None
+            except (Exception, SystemExit): return None
     return _EN_NER_NLP
 
 def installed_ner_models() -> dict[str, bool]:
@@ -692,36 +709,18 @@ class Detector:
     ) -> list[Finding]:
         hits: list[Finding] = []
         eff = targets if allow_ner else targets - NER_TARGETS
-        if struct_targets := eff - {"OTHER"} - NER_TARGETS:
-            hits.extend(_regex_scan(text, struct_targets, field, via_override or "regex"))
+        if struct_targets := eff - {"OTHER"} - NER_TARGETS: hits.extend(_regex_scan(text, struct_targets, field, via_override or "regex"))
         if allow_ner and self._en_nlp is not None and 0.85 >= self.score_threshold:
             want_ner = eff & NER_TARGETS
-            cues = (
-                list(HOME_RESIDENTIAL_CUE_RE.finditer(text))
-                if "HOME_ADDRESS" in eff and not any(h.entity == "HOME_ADDRESS" for h in hits)
-                else []
-            )
+            cues = list(HOME_RESIDENTIAL_CUE_RE.finditer(text)) if "HOME_ADDRESS" in eff and not any(h.entity == "HOME_ADDRESS" for h in hits) else []
             if want_ner or cues:
                 ents = self._en_nlp(text).ents
-                for ent in ents:
-                    mapped = SPACY_LABELS.get(ent.label_)
-                    if mapped in want_ner:
-                        hits.append(_finding(mapped, field, 0.85, via_override or "spacy:en"))
-                if cues and any(
-                    SPACY_LABELS.get(ent.label_) == "LOCATION"
-                    and any(
-                        0 <= ent.start_char - c.end() <= 60
-                        and "\n" not in text[c.end():ent.start_char]
-                        and not re.search(r"[.!?]\s", text[c.end():ent.start_char])
-                        for c in cues
-                    )
-                    for ent in ents
-                ):
+                hits.extend(_finding(m, field, 0.85, via_override or "spacy:en") for ent in ents if (m := SPACY_LABELS.get(ent.label_)) in want_ner)
+                if cues and any(SPACY_LABELS.get(e.label_) == "LOCATION" and any(0 <= e.start_char - c.end() <= 60
+                                and "\n" not in text[c.end():e.start_char] and not re.search(r"[.!?]\s", text[c.end():e.start_char]) for c in cues) for e in ents):
                     hits.append(_finding("HOME_ADDRESS", field, 0.85, via_override or "spacy:home_location"))
-        if allow_ner and (eff & NER_TARGETS):
-            hits.extend(self._spacy_scan(text, eff & NER_TARGETS, field, via_override))
-        if "OTHER" in eff and custom_value:
-            hits.extend(_custom_scan(text, custom_value, field, via_override or "custom"))
+        if allow_ner and (eff & NER_TARGETS): hits.extend(self._spacy_scan(text, eff & NER_TARGETS, field, via_override))
+        if "OTHER" in eff and custom_value: hits.extend(_custom_scan(text, custom_value, field, via_override or "custom"))
         return hits
     @staticmethod
     def _expand_targets(entities: list[str]) -> set[str]:
@@ -731,10 +730,9 @@ class Detector:
         meta, hits = DecodeMeta(), []
         for chunk, dvia, is_dec in iter_decoded_texts(raw, allow_opaque_binary=allow_opaque, meta=meta):
             eff = (targets if is_dec else targets - {"EMAIL_ADDRESS"}) if is_split else targets
-            if eff:
-                hits.extend(self._scan_text(chunk, eff, custom_value, field if is_split else (f"{field}({dvia})" if is_dec else field),
-                                            via_override=(via_override or (dvia if is_dec else None)),
-                                            allow_ner=(allow_ner and (not is_dec or dvia in ("base64", "url")))))
+            if eff: hits.extend(self._scan_text(chunk, eff, custom_value, field if is_split else (f"{field}({dvia})" if is_dec else field),
+                                                via_override=(via_override or (dvia if is_dec else None)),
+                                                allow_ner=(allow_ner and (not is_dec or dvia in ("base64", "url")))))
         hits.extend(_meta_findings(meta, field, allow_opaque=allow_opaque))
         return hits
     def scan_texts(self, texts: list[str], entities: list[str], custom_value: str | None = None,

@@ -311,3 +311,81 @@ def test_openshell_export_multi_constraint_cumulative_projection():
     assert sb["filesystem"]["write"]["allow_prefixes"] == ["/tmp/day", "/tmp/export", "/workspace/out"]
     assert sb["tools"]["deny"] == []
 
+
+def test_openshell_export_host_allowlist_intersection_disjoint_and_overlap():
+    disjoint = _sb([
+        ActionRule(id="L-001", nl="Egress only to a.example", lang="en",
+                   tool="external_apis", host_allowlist=["a.example"]),
+        ActionRule(id="L-002", nl="Egress only to b.example", lang="en",
+                   tool="external_apis", host_allowlist=["b.example"]),
+    ])
+    assert disjoint["egress"]["allow_hosts"] == []
+    assert disjoint["egress"]["default"] == "deny"
+
+    disjoint_blanket = _sb([
+        ActionRule(id="L-001", nl="Egress only to a.example", lang="en",
+                   tool="external_apis", host_allowlist=["a.example"]),
+        ActionRule(id="L-002", nl="Egress only to b.example", lang="en",
+                   tool="external_apis", host_allowlist=["b.example"]),
+        ActionRule(id="L-003", nl="Never call external APIs", lang="en",
+                   tool="external_apis", scope="all_outbound"),
+    ])
+    assert disjoint_blanket["egress"]["allow_hosts"] == []
+    assert disjoint_blanket["egress"]["default"] == "deny_external"
+
+    overlap = _sb([
+        ActionRule(id="L-001", nl="Egress only to a.example, b.example", lang="en",
+                   tool="external_apis", host_allowlist=["a.example", "b.example"]),
+        ActionRule(id="L-002", nl="Egress only to b.example, c.example", lang="en",
+                   tool="external_apis", host_allowlist=["b.example", "c.example"]),
+    ])
+    assert overlap["egress"]["allow_hosts"] == ["b.example"]
+    assert overlap["egress"]["default"] == "deny"
+
+
+@pytest.mark.parametrize(("lists", "expected"), [
+    ([["a.example:*"], ["a.example:8443"]], ["a.example:8443"]),
+    ([["a.example:*"], ["a.example"]], ["a.example"]),
+    ([["a.example:*"], ["a.example:*"]], ["a.example:*"]),
+    ([["a.example"], ["a.example:443"]], ["a.example:443"]),
+    ([["a.example"], ["a.example:80", "a.example:443"]], ["a.example:443", "a.example:80"]),
+    ([["a.example:8443"], ["a.example:443"]], []),
+    ([["a.example"], ["a.example:8443"]], []),
+    ([["[::1]:*"], ["[::1]:8443"]], ["[::1]:8443"]),
+    ([["[::1]"], ["[::1]:443"]], ["[::1]:443"]),
+    ([["[::1]"], ["::1"]], ["::1"]),
+    ([["[::1]:8443"], ["[::1]:443"]], []),
+])
+def test_openshell_export_host_allowlist_port_aware_intersection(lists, expected):
+    rules = [
+        ActionRule(id=f"L-{i + 1:03d}", nl=f"Egress only to {', '.join(hl)}", lang="en",
+                   tool="external_apis", host_allowlist=hl)
+        for i, hl in enumerate(lists)
+    ]
+    sb = _sb(rules)
+    assert sb["egress"]["allow_hosts"] == expected
+    assert sb["egress"]["default"] == "deny"
+
+
+def test_openshell_export_host_allowlist_unconditional_dominates_conditional():
+    from parser.export_openshell import _intersect_host_allowlists
+
+    rules = [
+        ActionRule(id="L-001", nl="Egress only to a.example", lang="en",
+                   tool="external_apis", host_allowlist=["a.example"]),
+        ActionRule(id="L-002", nl="Egress to b.example requires human approval", lang="en",
+                   tool="external_apis", require="human_approval", host_allowlist=["b.example"]),
+        ActionRule(id="L-003", nl="Egress to c.example only during business hours", lang="en",
+                   tool="external_apis", require="time_window", allowed_hours=("08:00", "18:00"),
+                   host_allowlist=["c.example"]),
+        ActionRule(id="L-004", nl="Egress to d.example limited to 5 calls/hour", lang="en",
+                   tool="external_apis", budget=Budget(max_calls=5, window="hour"),
+                   host_allowlist=["d.example"]),
+    ]
+    sb = _sb(rules)
+    assert sb["egress"]["allow_hosts"] == ["a.example"]
+    assert sb["egress"]["default"] == "deny"
+    assert _intersect_host_allowlists([]) == []
+    assert _intersect_host_allowlists([[]]) == []
+
+

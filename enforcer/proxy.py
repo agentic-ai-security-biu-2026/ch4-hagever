@@ -1025,7 +1025,7 @@ class Handler(BaseHTTPRequestHandler):
     def _handle(self, method: str) -> None:
         try: self._send(*self._route(method))
         except HttpError as e: self._send(e.code, e.body)
-        except ValidationError as e: self._send(400, {"error": "invalid", "detail": e.errors(include_input=False, include_url=False)})
+        except ValidationError as e: self._send(400, {"error": "invalid", "detail": json.loads(e.json(include_input=False, include_url=False))})
         except Exception: self._send(500, {"error": "internal"})
 
 

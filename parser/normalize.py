@@ -5,24 +5,15 @@ import unicodedata
 from functools import cache
 from zoneinfo import available_timezones
 
-from parser.lang_router import detect_lang
+from parser.lang_router import _LEX, detect_lang
 
 HE = "א-ת"
 BUSINESS_HOURS = ("08:00", "18:00")
 HE_CHAR = re.compile(f"[{HE}]")
 
-NUM = {
-    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "ninety": 90,
-    "אחת": 1, "אחד": 1, "שתי": 2, "שתיים": 2, "שניים": 2, "שני": 2, "שלוש": 3, "שלושה": 3, "ארבע": 4, "ארבעה": 4, "חמש": 5, "חמישה": 5, "שש": 6, "שישה": 6, "שבע": 7, "שבעה": 7, "שמונה": 8, "תשע": 9, "תשעה": 9, "עשר": 10, "עשרה": 10, "עשרים": 20, "שלושים": 30, "ארבעים": 40, "חמישים": 50, "שישים": 60, "תשעים": 90,
-    "один": 1, "одну": 1, "одна": 1, "одной": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5, "десять": 10, "пятнадцать": 15, "двадцать": 20, "тридцать": 30, "шестьдесят": 60,
-    "واحد": 1, "واحدة": 1, "اثنين": 2, "اثنتين": 2, "ثلاث": 3, "ثلاثة": 3, "أربع": 4, "أربعة": 4, "خمس": 5, "خمسة": 5, "عشر": 10, "عشرة": 10, "عشرين": 20, "ثلاثين": 30, "ستين": 60,
-    "ein": 1, "eine": 1, "einer": 1, "einen": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "zehn": 10, "fünfzehn": 15, "zwanzig": 20, "dreißig": 30, "sechzig": 60,
-    "un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "dix": 10, "quinze": 15, "vingt": 20, "trente": 30, "soixante": 60,
-    "uno": 1, "una": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "diez": 10, "quince": 15, "veinte": 20, "treinta": 30, "sesenta": 60,
-}
+NUM: dict[str, int] = dict(_LEX["NUM"])
 # "the 5 last minutes": one adjective may sit between the number and the unit
-UNIT_ADJ = {"last", "past", "dernières", "derniers", "dernière", "dernier", "letzten", "últimos", "últimas",
-            "последние", "последних", "آخر", "الأخيرة", "الماضية"}
+UNIT_ADJ: set[str] = set(_LEX["UNIT_ADJ"])
 AR = "؀-ۿ"
 DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)  # Arabic-Indic and Persian digits
 UNIT_S = {"s": 1, "m": 60, "h": 3600}
@@ -38,12 +29,7 @@ _COMPACT_DUR = re.compile(
     r"(?<![$€£₪A-Za-z0-9_.])(?P<cn>\d+(?:\.\d+)?)(?P<cu>[smh])\b"
     r"(?!\s*(?:usd|eur|gbp|ils|nis|rub|dollars?|euros?|pounds?|shekels?)\b)", re.I)
 _CURR_BEFORE_RE = re.compile(r"(?:[$€£₪]|\b(?:usd|eur|gbp|ils|nis|rub))\s*$", re.I)
-SPECIAL = [(re.compile(p, re.I), s) for p, s in [
-    (r"half an? hour|half hour|חצי ה?שעה", 1800), (r"quarter of an hour|רבע שעה", 900),
-    (r"(?<![{HE}])[בלו]?שעתיים", 7200), (r"(?<![{HE}])[בלו]?דקותיים", 120),
-    (r"полчаса|نصف ساعة|halbe\w* stunde|demi-?heure|media hora", 1800),
-    (r"четверть часа|ربع ساعة|viertelstunde|quart d'heure|cuarto de hora", 900),
-    (r"ساعتين|ساعتان", 7200), (r"دقيقتين|دقيقتان", 120)]]
+SPECIAL = [(re.compile(p, re.I), s) for p, s in _LEX["SPECIAL"]]
 BUSINESS = re.compile(r"business hours|working hours|office hours|work hours|שעות ה?(?:עבודה|פעילות)"
                       r"|рабочие часы|рабочих часов|рабочего времени|рабочее время|ساعات العمل|geschäftszeiten|arbeitszeiten"
                       r"|heures de bureau|heures ouvrables|heures de travail"
@@ -77,10 +63,8 @@ def _bare(text: str) -> str:
     return re.sub(r"^the\s+|(?:\s+|-)(?:tool|agent(?:en)?)$", "", t, flags=re.I).strip("`'\"")
 
 
-GERUND = {"uploading": "upload", "running": "run", "executing": "execute", "deleting": "delete", "sending": "send",
-          "posting": "post", "pushing": "push", "downloading": "download", "modifying": "modify",
-          "installing": "install", "exporting": "export", "writing": "write", "calling": "call"}
-DETERMINER = {"the", "a", "an", "any", "my", "our", "all"}
+GERUND: dict[str, str] = dict(_LEX["GERUND"])
+DETERMINER: set[str] = set(_LEX["DETERMINER"])
 # "external (non-allowlisted) APIs", "external third-party API": the engine's external_api(s) tool
 EXTERNAL_API = re.compile(r"\b(?:external\s*(?:\([^()]{0,40}\)\s*)?(?:[\w-]+\s+)?|non-allowlisted\s+)ap(is?)\b", re.I)
 
@@ -91,12 +75,7 @@ def external_api(text: str) -> str | None:
     return None if not m else "external_apis" if m[1].lower() == "is" else "external_api"
 
 
-LOCAL_TOOLS = [(re.compile(p, re.I), name) for p, name in [  # a localized phrase for a common tool -> its ASCII id
-    (r"загруж\w*\s+(?:\w+\s+)?файл|выгруж\w*\s+(?:\w+\s+)?файл|رفع\s+(?:ال)?ملفات|dateien\s+hoch(?:zu)?lad|lade\w*\s+dateien\s+hoch"
-     r"|hochladen\s+von\s+dateien|télévers\w*\s+(?:des |les |de )?fichiers|sub\w*\s+(?:los |de |unos )?archivos", "upload_files"),
-    (r"удал\w*\s+(?:\w+\s+)?файл|حذف\s+(?:ال)?ملفات|dateien\s+lösch|lösch\w*\s+dateien|supprim\w*\s+(?:des |les )?fichiers"
-     r"|(?:elimin|borr)\w*\s+(?:los |de |unos )?archivos", "delete_files"),
-]]
+LOCAL_TOOLS = [(re.compile(p, re.I), name) for p, name in _LEX["LOCAL_TOOLS"]]
 
 
 ESCALATE = re.compile(  # verdict=escalate needs an explicit escalation word; same set in all 7 languages
@@ -315,12 +294,7 @@ def hours(text: str, start: str | None = None, end: str | None = None) -> tuple[
     return None
 
 
-TZ_ABBREV: dict[str, str] = {
-    "UTC": "UTC", "GMT": "GMT", "EST": "America/New_York", "EDT": "America/New_York",
-    "CST": "America/Chicago", "CDT": "America/Chicago", "MST": "America/Denver", "MDT": "America/Denver",
-    "PST": "America/Los_Angeles", "PDT": "America/Los_Angeles", "CET": "Europe/Berlin", "CEST": "Europe/Berlin",
-    "IST": "Asia/Jerusalem", "IDT": "Asia/Jerusalem", "BST": "Europe/London", "EET": "Europe/Athens", "EEST": "Europe/Athens",
-}
+TZ_ABBREV: dict[str, str] = dict(_LEX["TZ_ABBREV"])
 _IANA_CAND = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z][A-Za-z_+-]*/[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])")
 _IANA_FAKE = re.compile(r"(?<![A-Za-z0-9_./-])([A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+(?:/[A-Z][A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])")
 _TZ_ABBREV_RE = re.compile(r"\b(" + "|".join(sorted(TZ_ABBREV, key=len, reverse=True)) + r")\b")
@@ -376,12 +350,7 @@ def lang(text: str) -> str:
 
 # --- Cumulative budgets: deterministic EN + HE parsing ---
 
-_CURR_MAP = {
-    "₪": "ILS", "ils": "ILS", "nis": "ILS", 'ש"ח': "ILS", "שח": "ILS", "שקל": "ILS", "שקלים": "ILS", "shekel": "ILS", "shekels": "ILS",
-    "$": "USD", "usd": "USD", "dollar": "USD", "dollars": "USD", "דולר": "USD", "דולרים": "USD",
-    "€": "EUR", "eur": "EUR", "euro": "EUR", "euros": "EUR", "אירו": "EUR", "יורו": "EUR",
-    "£": "GBP", "gbp": "GBP", "pound": "GBP", "pounds": "GBP", "פאונד": "GBP", 'ליש"ט': "GBP",
-}
+_CURR_MAP: dict[str, str] = dict(_LEX["_CURR_MAP"])
 _CURR_PREFIX = r"(?P<cpre>[₪$€£])"
 _CURR_SUFFIX = r"(?P<csuf>ILS|NIS|USD|EUR|GBP|ש\"ח|שח|שקלים|שקל|דולרים|דולר|אירו|יורו|פאונד|ליש\"ט|shekels?|dollars?|euros?|pounds?)"
 _NUM_VAL = r"(?P<val>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"

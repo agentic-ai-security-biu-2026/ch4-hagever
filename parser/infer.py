@@ -167,8 +167,7 @@ def _rej(text: str, msg: str, reason: str = "out_of_scope", low: bool = True) ->
     return ParseResult(rejected=Reject(reason=reason, nl=(text.strip() or "<empty>")[:MAX_TEXT]), low_confidence=low, readback=msg)
 
 def _too_long(text: str, err: TooLong) -> ParseResult:
-    max_len, n = err.args
-    return _rej(text, f"Rejected: input exceeds the {max_len}-token limit ({n} tokens); split into shorter rules.")
+    return _rej(text, f"Rejected: input exceeds the {err.args[0]}-token limit ({err.args[1]} tokens); split into shorter rules.")
 
 def _strict_langs_enabled() -> bool:
     return os.environ.get("PARSER_STRICT_LANGS", "").strip().lower() in ("1", "true", "yes", "on")
@@ -192,7 +191,10 @@ def _reconcile_model_result(text: str, res: ParseResult) -> tuple[ParseResult, b
                 if host_spec and host_spec[0] and not any(r.type == "action" and r.host_allowlist for r in rules):
                     rules.append(ActionRule(**base, tool="external_apis", host_allowlist=host_spec[0]))
                 return audit_semantic_conservation(text, res.model_copy(update={"rules": rules})), False
-        return (rb, True) if (rb := rule_based.parse(text)).rules else (audit_semantic_conservation(text, res), False)
+        rb = rule_based.parse(text)
+        if rb.rules or (rb.rejected and any(k in rb.readback.lower() for k in ("invalid port", "conflicting"))):
+            return rb, True
+        return audit_semantic_conservation(text, res), False
     if budget is not None:
         if res.rules and all(r.type == "action" for r in res.rules) and not rule_based.pseudo_tool(text, res):
             b = Budget(**budget)
@@ -269,6 +271,8 @@ def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseR
         return res, _HARD_VETO_ROUTES[prov]
     if prov == "rule_based:fallback":
         return res, "rule_based (fallback)"
+    if prov == "rule_based:reconciled" and res.rejected:
+        return res, "hybrid → rule_based (invalid host/port)"
     if prov == "rule_based:reconciled" and res.rules:
         if rule_based.is_review_before_enable_law(text):
             return res, "hybrid → rule_based (review_before_enable)"

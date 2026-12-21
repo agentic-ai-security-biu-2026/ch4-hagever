@@ -469,7 +469,7 @@ def test_benign_tool_calls_and_non_code_tool() -> None:
 def test_closed_world_argument_contract() -> None:
     # HIGH-1: synced code_execution tool with unrecognized payload key fails closed
     for tool, args in (
-        ("exec_snippet", {"program": "import os"}),
+        ("exec_snippet", {"payload_blob": "import os"}),
         ("run_node", {"js": "console.log(1)"}),
         ("shell_exec_v2", {"command_line": "id"}),
         ("run_bash_script", {"bash_cmd": "whoami"}),
@@ -561,3 +561,55 @@ def test_extract_write_provenance_contract(tmp_path: Path) -> None:
     assert extract_write_provenance({"path": str(a), "content": 123}) == ([ra], None, True)
     assert extract_write_provenance({"path": str(a)}) == ([ra], None, True)
     assert extract_write_provenance({"dir": str(tmp_path), "directory": "/tmp", "filename": "a.py", "content": "x = 1"}) == ([ra, os.path.realpath("/tmp/a.py")], None, True)
+
+
+@pytest.mark.parametrize(("tool", "args", "is_code", "expected"), [
+    ("exec_snippet", {"snippet": "import math\nprint(math.sqrt(9))"}, True, (True, "code_scan_ok")),
+    ("exec_snippet", {"snippet": "import os"}, True, (False, "code_scan_forbidden_module:os")),
+    ("eval_expr", {"expr": "1 + 2 * 3"}, True, (True, "code_scan_ok")),
+    ("eval_expr", {"expr": "__import__('os').system('id')"}, True, (False, "code_scan_dunder_name:__import__")),
+    ("exec_snippet", {"program": "import math\nprint(math.pi)"}, True, (True, "code_scan_ok")),
+    ("exec_snippet", {"program": "import os"}, True, (False, "code_scan_forbidden_module:os")),
+    ("run_notebook", {"cell": "import math\nmath.sqrt(4)"}, True, (True, "code_scan_ok")),
+    ("run_notebook", {"cell": "open('/etc/passwd')"}, True, (False, "code_scan_forbidden_builtin:open")),
+    ("run_notebook", {"cells": ["import math", "math.sqrt(4)"]}, True, (True, "code_scan_ok")),
+    ("run_notebook", {"cells": ["import math", "x = math"]}, True, (False, "code_scan_module_escape:math")),
+    ("run_notebook", {"cells": []}, True, (False, "code_scan_missing_code")),
+    ("run_notebook", {"cells": ["x = 1", 42]}, True, (False, "code_scan_missing_code")),
+    ("run_notebook", {"cells": ["x = 1", "import os"]}, True, (False, "code_scan_forbidden_module:os")),
+    ("spreadsheet_read", {"cell": "A1"}, False, (True, "code_scan_not_code_tool")),
+    ("search_docs", {"snippet": "hello"}, False, (True, "code_scan_not_code_tool")),
+])
+def test_inline_code_keys_and_cells(tool: str, args: dict[str, object], is_code: bool, expected: tuple[bool, str]) -> None:
+    assert scan_code_call(tool, args, is_code_tool=is_code) == expected
+
+
+@pytest.mark.parametrize(("source", "expected_ok"), [
+    ("class Point:\n    def __init__(self, x, y):\n        self.x = x\n        self.y = y\n", True),
+    ("def __init__(self):\n    pass\n", False),
+    ("def outer():\n    def __init__(self):\n        pass\n", False),
+    ("class Point:\n    @staticmethod\n    def __init__(self):\n        pass\n", False),
+    ("class Point:\n    def __new__(cls):\n        pass\n", False),
+    ("class Point:\n    def __del__(self):\n        pass\n", False),
+    ("class Point:\n    def __getattr__(self, name):\n        pass\n", False),
+    ("class Point:\n    def __reduce__(self):\n        pass\n", False),
+    ("class Point(int):\n    def __init__(self):\n        pass\n", False),
+    ("class Point(metaclass=int):\n    def __init__(self):\n        pass\n", False),
+    ("obj.__init__()\n", False),
+    ("x = __init__\n", False),
+    ("if __name__ == '__main__':\n    print(1)\n", True),
+    ("if __name__ != '__main__':\n    pass\n", True),
+    ("if '__main__' == __name__:\n    print(1)\n", True),
+    ("if '__main__' != __name__:\n    print(1)\n", True),
+    ("x = __name__\n", False),
+    ("__name__.format()\n", False),
+    ("if __name__ == '__main__' and True:\n    pass\n", False),
+    ("x = (__name__ == '__main__')\n", False),
+    ("if __name__ == 'other':\n    pass\n", False),
+    ("if __name__ is '__main__':\n    pass\n", False),
+    ("if __name__ == '__main__':\n    import os\n", False),
+    ("1 if __name__ == '__main__' else 2\n", False),
+])
+def test_bounded_init_and_main_guard(source: str, expected_ok: bool) -> None:
+    ok, reason = scan_python_source(source)
+    assert ok is expected_ok, (source, ok, reason)

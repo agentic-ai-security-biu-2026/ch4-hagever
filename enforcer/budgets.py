@@ -15,10 +15,12 @@ from parser.schema import TZ, ActionRule
 if TYPE_CHECKING:
     from enforcer.store import RuntimeStateStore
 
-_CURRENCY_KEY_RE = re.compile(r"(?:^|_)(?:currency|ccy|curr|unit|denom|iso)(?:$|_)", re.I)
+_CURRENCY_KEY_RE = re.compile(r"(?:^|_)(?:currency|ccy|curr|denom|iso|(?:money|price|pay|currency|amount|cost|fund)_unit)(?:$|_)", re.I)
+_UNIT_KEY_RE, _ISO_CODE_RE, _CURR_SYM_RE = re.compile(r"(?:^|_)unit(?:$|_)", re.I), re.compile(r"^[A-Z]{3}$"), re.compile(r"[$€£₪¥₹₿]")
 _CAMEL_KEY_RE = re.compile(r"([a-z0-9])([A-Z])")
 _ACRONYM_KEY_RE = re.compile(r"([A-Z]+)([A-Z][a-z])")
-_AMOUNT_SUFFIXES = ("_amount", "_total", "_sum", "_value")
+_AMOUNT_SUFFIXES = ("_amount", "_total", "_sum", "_value", "_amt")
+_SURCHARGE_KEYS = frozenset({"tax_amount", "vat_amount", "fee_amount", "tip_amount", "shipping_amount", "duty_amount"})
 _WIN_FMT = {"day": "%Y-%m-%d", "hour": "%Y-%m-%dT%H"}
 
 
@@ -42,35 +44,48 @@ def _check_currency(args: dict[str, Any], want_currency: str | None) -> str | No
         return None
     want = want_currency.strip().upper()
     norm_key = lambda k: _CAMEL_KEY_RE.sub(r"\1_\2", _ACRONYM_KEY_RE.sub(r"\1_\2", k.strip())).lower()  # noqa: E731
-    for _, val in _collect_keys(args, lambda k: bool(_CURRENCY_KEY_RE.search(norm_key(k)))):
-        if val is not None and _CURR_MAP.get((raw := str(val).strip()).lower(), raw.upper()) != want:
-            return f"currency mismatch: call currency {raw!r} != law currency {want!r}"
+    for key, val in _collect_keys(args, lambda k: bool(_CURRENCY_KEY_RE.search(nk := norm_key(k)) or _UNIT_KEY_RE.search(nk))):
+        raw = "" if val is None else str(val).strip()
+        if val is not None and (_CURRENCY_KEY_RE.search(norm_key(key)) or raw.lower() in _CURR_MAP or _ISO_CODE_RE.match(raw) or _CURR_SYM_RE.search(raw)):
+            if _CURR_MAP.get(raw.lower(), raw.upper()) != want:
+                return f"currency mismatch: call currency {raw!r} != law currency {want!r}"
     return None
+
+
+def _parse_num(raw: Any, label: str = "amount", *, allow_zero: bool = False) -> tuple[float | None, str | None]:
+    if raw is None or isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None, f"{'boolean' if isinstance(raw, bool) else 'non-numeric'} {label} rejected (fail-closed)"
+    if isinstance(raw, str) and not (raw := raw.strip().replace(",", "")):
+        return None, f"empty {label} rejected (fail-closed)"
+    try:
+        val = float(raw)
+    except ValueError:
+        return None, f"non-numeric {label} rejected (fail-closed)"
+    if not math.isfinite(val) or (val < 0 if allow_zero else val <= 0):
+        return None, f"{'non-finite' if not math.isfinite(val) else 'negative' if allow_zero else 'non-positive'} {label} rejected (fail-closed)"
+    return val, None
 
 
 def extract_amount(args: dict[str, Any], amount_field: str = "amount") -> tuple[float | None, str | None]:
     """Fail-closed recursive numeric extraction (rejects missing, bool, NaN/Inf, <=0, and multi-key smuggling)."""
     low_primary = amount_field.lower()
-    hits = _collect_keys(args, lambda k: (kl := k.strip().lower()) in {low_primary, "amount", "value", "sum", "total"}
-                         or kl.endswith(_AMOUNT_SUFFIXES))
+    is_amt = lambda k: (kl := k.strip().lower()) in {low_primary, "amount", "amt", "value", "sum", "total"} or kl.endswith(_AMOUNT_SUFFIXES)  # noqa: E731
+    top_surch = {k: v for k, v in args.items() if isinstance(k, str) and (kl := k.strip().lower()) in _SURCHARGE_KEYS and kl != low_primary}
+    top_primary = [(k, v) for k, v in args.items() if isinstance(k, str) and k not in top_surch and is_amt(k)] if top_surch else []
+    use_surch = bool(top_surch) and len(top_primary) == 1 and not any(_collect_keys(v, is_amt) for v in args.values())
+    hits = top_primary if use_surch else _collect_keys(args, is_amt)
     if len(hits) > 1:
         return None, f"ambiguous multiple amount fields rejected ({', '.join(sorted({k for k, _ in hits}))})"
     if not hits or hits[0][1] is None:
         return None, f"missing numeric amount field ('{amount_field}')"
-    raw = hits[0][1]
-    if isinstance(raw, bool):
-        return None, "boolean amount rejected (fail-closed)"
-    if not isinstance(raw, (int, float, str)):
-        return None, "non-numeric amount rejected (fail-closed)"
-    if isinstance(raw, str) and not (raw := raw.strip().replace(",", "")):
-        return None, "empty amount rejected (fail-closed)"
-    try:
-        val = float(raw)
-    except ValueError:
-        return None, "non-numeric amount rejected (fail-closed)"
-    if not math.isfinite(val) or val <= 0:
-        return None, f"non-{'positive' if math.isfinite(val) else 'finite'} amount rejected (fail-closed)"
-    return val, None
+    if (res := _parse_num(hits[0][1]))[1] is not None:
+        return res
+    val = res[0]
+    for k, sv in (top_surch.items() if use_surch else ()):
+        if (sres := _parse_num(sv, k, allow_zero=True))[1] is not None:
+            return sres
+        val += sres[0]
+    return (val, None) if math.isfinite(val) else (None, "non-finite amount rejected (fail-closed)")
 
 
 class BudgetLedger:

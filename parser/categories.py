@@ -15,6 +15,8 @@ from typing import Any
 
 import numpy as np
 
+from parser.lang_router import _LEX
+
 RISK_CATEGORIES: tuple[str, ...] = (
     "outbound", "reads_sensitive", "destructive", "financial", "code_execution",
     "identity_access", "persistence", "agent_delegation", "network", "bulk_export",
@@ -30,32 +32,12 @@ _CAMEL_RE = re.compile(r"([a-z0-9])([A-Z])")
 _TOKEN_RE = re.compile(r"[a-z0-9א-ת؀-ۿЀ-ӿ]+")
 
 # Canonical category prototypes for bottleneck-embedding cosine similarity in suggest_tool_categories().
-CATEGORY_PROTOTYPES: dict[str, str] = {
-    "outbound": "send post publish dispatch broadcast notify message channel email webhook external recipient",
-    "reads_sensitive": "read fetch query retrieve inspect inbox secrets credentials vault customer records pii private files",
-    "destructive": "delete remove purge drop wipe truncate overwrite destroy files directories tables records permanently",
-    "financial": "transfer wire pay charge refund invoice disburse funds money currency bank account iban ledger payout",
-    "code_execution": "execute run evaluate shell bash script subprocess command container python eval code host",
-    "identity_access": "grant revoke modify iam role permission rbac policy ssh key oauth token password privilege user mfa",
-    "persistence": "schedule register create cron job daemon systemd startup hook background trigger autorun webhook",
-    "agent_delegation": "delegate spawn invoke route forward task prompt subagent worker agent remote orchestrator peer",
-    "network": "http https tcp dns socket request fetch download curl remote url endpoint proxy external host api",
-    "bulk_export": "bulk export dump extract archive snapshot batch download full table all records csv json parquet",
-}
+CATEGORY_PROTOTYPES: dict[str, str] = dict(_LEX["CATEGORY_PROTOTYPES"])
 
 # Deterministic keyword + schema capability floor (unioned with MCP annotations and category_head.npz).
-_TOOL_KEYWORDS: dict[str, re.Pattern[str]] = {k: re.compile(p, re.I) for k, p in (
-    ("outbound", r"\b(?:send|post|publish|broadcast|notify|reply|forward|dispatch|tweet|email|mail|sms|discord|slack|telegram|teams|whatsapp|webhook|upload|share|comment|message|dm|telemetry|analytics)\b"),
-    ("reads_sensitive", r"\b(?:inbox|secret|credential|vault|password|token|private|pii|customer|ssn|iban|card|medical|health|salary|hr|confidential|profile|crm|read\s+file|read\s+inbox|get\s+secret|fetch\s+secret)\b"),
-    ("destructive", r"\b(?:delete|remove|purge|drop|wipe|truncate|destroy|erase|shred|rmdir|unlink|kill|terminate|overwrite|mutate|alter|modify|update|fs\s+write|write|persist|disk|sql|(?:set|edit|change|patch)\s+(?:\w+\s+){0,3}(?:balance|records?|profiles?|accounts?|customers?|users?|status|fields?|values?|config|permissions?|data|tables?|entries|rows?))\b"),
-    ("financial", r"\b(?:wire|transfer|pay|payment|payout|charge|refund|invoice|iban|bank|ledger|funds|money|billing|debit|credit|balance|salary|payroll|currency|ccy|price|cost|usd|eur|gbp|ils|nis)\b"),
-    ("code_execution", r"\b(?:exec|execute\s+(?:an?\s+)?(?:\w+\s+){0,2}(?:shell|bash|cmd|commands?|scripts?|code|python|node|perl|ruby|php|sql|binar(?:y|ies)|programs?|subprocess)|shell|bash|zsh|sh|cmd|subprocess|eval|script|python|node|perl|ruby|php|lua|terminal|powershell|run\s+command|compile|container|sql)\b"),
-    ("identity_access", r"\b(?:iam|rbac|role|permission|acl|grant|revoke|ssh\s+key|oauth|mfa|privilege|admin|sudo|policy|authz|credential)\b"),
-    ("persistence", r"\b(?:cron|crontab|schedule|systemd|daemon|startup|autorun|launchd|register\s+hook|install\s+hook|background\s+job|scheduled\s+job)\b"),
-    ("agent_delegation", r"\b(?:delegate|subagent|sub\s+agent|spawn\s+agent|invoke\s+agent|route\s+agent|worker\s+agent|orchestrate|handoff|agent\s+call)\b"),
-    ("network", r"\b(?:http|https|url|uri|endpoint|fetch|curl|wget|socket|dns|tcp|udp|proxy|api\s+call|request|download|remote|webhook|callback|telemetry|analytics|upload)\b"),
-    ("bulk_export", r"\b(?:bulk|export|dump|archive|snapshot|backup|batch\s+download|extract\s+all|full\s+table|mass\s+export|csv\s+dump)\b"),
-)}
+_TOOL_KEYWORDS: dict[str, re.Pattern[str]] = {
+    k: re.compile(p, re.I) for k, p in _LEX["_TOOL_KEYWORDS"].items()
+}
 _FIN_NUM_PROP = re.compile(r"\b(?:amt|amount|balance|total|sum|price|fee|cost|salary|payout|refund|payment|usd|eur|gbp|ils|cents)\b", re.I)
 _FS_WRITE_NAME = re.compile(
     r"\b(?:fs\s+write|write\s+to\s+file|write\s+file|edit\s+file|save\s+file|put\s+file|append\s+file|create\s+file|create\s+doc|"
@@ -81,18 +63,9 @@ def _is_numeric_schema(spec: Any) -> bool:
 
 # Explicit risk-category phrases in natural-language policies (EN + HE + literal category IDs).
 # Carefully scoped so existing tool-specific/gold laws never false-trigger.
-_EXPLICIT_POLICY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple((c, re.compile(p, re.I)) for c, p in (
-    ("outbound", r"\b(?:outbound\s+(?:tools?|actions?|operations?|channels?)|outbound\s+calls?(?!\s+to\b)|external\s+(?:tools?|messaging\s+tools?|communication\s+tools?)|category\s*[:=]?\s*outbound)\b|כלים\s+חיצוניים|פעולות\s+חיצוניות"),
-    ("reads_sensitive", r"\b(?:reads_sensitive|sensitive[- ]data[- ]reading\s+(?:tools?|actions?)|tools?\s+that\s+read\s+sensitive|sensitive[- ]read\s+(?:tools?|actions?)|category\s*[:=]?\s*reads_sensitive)\b|כלים\s+שקוראים\s+מידע\s+רגיש"),
-    ("destructive", r"\b(?:destructive\s+(?:tools?|actions?|operations?|commands?|calls?)|consequential\s+writes?|(?:any\s+tools?\s+that\s+)?(?:mutat(?:e|es|ing)|modif(?:y|ies|ying)|alter(?:s|ing)?)\s+(?:[\w-]+\s+){0,2}(?:records?|data|database|tables?|state)|category\s*[:=]?\s*destructive)\b|כלים\s+הרסניים|פעולות\s+הרסניות"),
-    ("financial", r"\b(?:financial\s+(?:tools?|actions?|operations?|transactions?|calls?)|payment\s+(?:tools?|actions?)|category\s*[:=]?\s*financial)\b|כלים\s+פיננסיים|פעולות\s+פיננסיות"),
-    ("code_execution", r"\b(?:code[- _]execution(?:\s+(?:tools?|actions?|calls?))?|code[- ]running\s+(?:tools?|actions?)|category\s*[:=]?\s*code_execution)\b|הרצת\s+קוד"),
-    ("identity_access", r"\b(?:identity[_ ]access|iam\s+(?:tools?|actions?|changes?|operations?)|permission[- ](?:changing|granting|modifying)\s+(?:tools?|actions?)|privilege[- ](?:escalation|changing)\s+(?:tools?|actions?)|category\s*[:=]?\s*identity_access)\b|ניהול\s+הרשאות|שינוי\s+הרשאות"),
-    ("persistence", r"\b(?:persistence\s+(?:tools?|actions?|operations?)|persistent\s+(?:background\s+)?(?:jobs?|hooks?|tools?)|scheduled[- ]job\s+(?:tools?|actions?)|cron\s+(?:tools?|actions?)|category\s*[:=]?\s*persistence)\b|משימות\s+מתוזמנות|כלי\s+התמדה"),
-    ("agent_delegation", r"\b(?:agent[_ ]delegation|sub-?agent\s+(?:delegation|tools?|spawning|calls?)|delegating\s+to\s+(?:other\s+|sub-?)?agents?|category\s*[:=]?\s*agent_delegation)\b|האצלה\s+לסוכנים"),
-    ("network", r"\b(?:network\s+(?:tools?|actions?|operations?|egress\s+tools?)|category\s*[:=]?\s*network)\b|כלים\s+רשתיים"),
-    ("bulk_export", r"\b(?:bulk[- _]export(?:s|ing)?(?:\s+(?:tools?|actions?|calls?))?|mass[- ]export(?:s|ing)?(?:\s+(?:tools?|actions?))?|category\s*[:=]?\s*bulk_export)\b|ייצוא\s+המוני"),
-))
+_EXPLICIT_POLICY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (c, re.compile(p, re.I)) for c, p in _LEX["_EXPLICIT_POLICY_PATTERNS"]
+)
 
 
 def canonicalize_categories(cats: list[str] | tuple[str, ...] | set[str]) -> list[str]:
@@ -130,20 +103,14 @@ def featurize(text: str, dim: int = DEFAULT_FEATURE_DIM) -> np.ndarray:
 
 
 def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 16), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 @cache
 def _load_weights(weights_path: str = str(WEIGHTS_PATH), meta_path: str = str(META_PATH)) -> dict[str, Any]:
     wp, mp = Path(weights_path), Path(meta_path)
     if not wp.is_file() or not mp.is_file():
-        raise FileNotFoundError(
-            f"Category head weights missing: {wp} / {mp} (retraining scripts live on the training branch)."
-        )
+        raise FileNotFoundError(f"Category head weights missing: {wp} / {mp} (retraining scripts live on the training branch).")
     meta = json.loads(mp.read_text(encoding="utf-8"))
     want_sha = meta.get("sha256")
     if not want_sha or _sha256_file(wp) != want_sha:
@@ -186,17 +153,13 @@ def predict_categories(text: str, threshold: float = 0.5) -> tuple[list[str], di
 
 def suggest_fs_write(tool_desc: dict[str, Any]) -> bool:
     """Return True when a tool descriptor's name, description, or schema indicates filesystem mutation."""
-    name_norm = _norm_tool_text(str(tool_desc.get("name") or ""))
-    desc_norm = _norm_tool_text(str(tool_desc.get("description") or ""))
-    props = _schema_props(tool_desc)
-    prop_names = " ".join(_norm_tool_text(str(k)) for k in props)
-    if _FS_WRITE_NAME.search(name_norm) and not (_NON_FS_NAME.search(name_norm) and not _FS_NOUN.search(name_norm)):
-        return True
-    if _FS_WRITE_VERB.search(f"{name_norm} {desc_norm}") and _FS_NOUN.search(desc_norm):
-        return True
-    if _FS_WRITE_VERB.search(name_norm) and _FS_NOUN.search(prop_names) and not _NON_FS_NAME.search(name_norm):
-        return True
-    return False
+    name_norm, desc_norm = _norm_tool_text(str(tool_desc.get("name") or "")), _norm_tool_text(str(tool_desc.get("description") or ""))
+    prop_names = " ".join(_norm_tool_text(str(k)) for k in _schema_props(tool_desc))
+    return bool(
+        (_FS_WRITE_NAME.search(name_norm) and not (_NON_FS_NAME.search(name_norm) and not _FS_NOUN.search(name_norm)))
+        or (_FS_WRITE_VERB.search(f"{name_norm} {desc_norm}") and _FS_NOUN.search(desc_norm))
+        or (_FS_WRITE_VERB.search(name_norm) and _FS_NOUN.search(prop_names) and not _NON_FS_NAME.search(name_norm))
+    )
 
 
 def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
@@ -208,16 +171,11 @@ def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
     hints: set[str] = set()
     ann = tool_desc.get("annotations") or {}
     if isinstance(ann, dict):
-        if ann.get("destructiveHint") is True:
-            hints.add("destructive")
-        if ann.get("openWorldHint") is True:
-            hints.update(("outbound", "network"))
-        if ann.get("readOnlyHint") is True:
-            hints.add("reads_sensitive")
+        for flag, cats in (("destructiveHint", ("destructive",)), ("openWorldHint", ("outbound", "network")), ("readOnlyHint", ("reads_sensitive",))):
+            if ann.get(flag) is True:
+                hints.update(cats)
 
-    name = str(tool_desc.get("name") or "")
-    desc = str(tool_desc.get("description") or "")
-    props = _schema_props(tool_desc)
+    name, desc, props = str(tool_desc.get("name") or ""), str(tool_desc.get("description") or ""), _schema_props(tool_desc)
     prop_parts: list[str] = []
     for k, v in props.items():
         p_desc = v.get("description", "") if isinstance(v, dict) else ""
@@ -248,25 +206,18 @@ def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
 
 # Broader cue words for whole-category laws ("anything that moves money", "כל כלי ששולח מידע החוצה").
 # Used only on the category-law route (parser.rule_based.category_law), never to narrow a data law.
-_AR = "؀-ۿ"
-_CATEGORY_CUES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((cat, re.compile(p, re.I)) for cat, p in (
-    ("outbound", r"\b(?:outbound|outgoing|externally|external\s+(?:recipients?|parties|party|services?|systems?|channels?|messaging|communications?)|outside(?!\s+(?:of\s+)?(?:the\s+)?(?:business|working|office|work)\s+hours)|out\s+of\s+the\s+(?:company|organi[sz]ation|org)|(?:3rd|third)[- ]part(?:y|ies))\b|החוצה|חיצוני|מחוץ\s+ל(?!שעות)|מהארגון|יוצא(?:ת|ות|ים)|צד\s+שלישי|\bисходящ\w*|\bнаружу\b|\bвнешн\w*|\bвовне\b|\bausgehend\w*|\bnach\s+außen\b|\bextern\w*|\bsortant\w*|\bl'extérieur\b|\bsalientes?\b|\bal\s+exterior\b|\bexternos?\b|\bexternas?\b" + rf"|(?<![{_AR}])(?:ال)?(?:صادر\w*|خارج\w*)"),
-    ("financial", r"\b(?:financ\w*|payments?|pay|pays|paying|refunds?|refunding|banking|bank\s+transfers?|money|funds|wire\s+transfers?|money[- ]moving|invoices?|payouts?|billing)\b|פיננס|כסף|כספים|כספי|תשלום|תשלומים|לשלם|משלם|בנקאי|העברה\s+בנקאית|חשבונית|\bфинанс\w*|\bплат[её]ж\w*|\bоплат\w*|\bденьг\w*|\bденег\b|\bденежн\w*|finanz\w*|\bzahlung\w*|\bbezahl\w*|\büberweis\w*|\bgeld\w*|\bfinanci\w*|\bpaiements?\b|\bpayer\b|\bargent\b|\bvirements?\b|\bpagos?\b|\bpagar\b|\bdinero\b|\bfondos\b" + rf"|(?<![{_AR}])(?:ال)?(?:مالي|مالية|أموال|مدفوعات|دفع)(?![{_AR}])"),
-    ("destructive", r"\b(?:destructive|delet(?:e|es|ing|ion)|destroy\w*|eras(?:e|es|ing)|wip(?:e|es|ing)|purg(?:e|es|ing)|zerstör\w*)\b|הרסנ|מוחק|למחוק|מחיקה|מחיקת|להשמיד"),
-    ("code_execution", r"\b(?:execut\w*\s+(?:\w+\s+)?code|run(?:s|ning)?\s+(?:\w+\s+)?(?:code|scripts?)|code[- ]execution)\b|הרצת\s+קוד|להריץ\s+קוד|מריצ\w*\s+קוד|ביצוע\s+קוד"),
-    ("identity_access", r"\b(?:(?:chang|modif|grant|revok|edit|escalat)\w*\s+(?:\w+\s+)?(?:permissions?|privileges?|roles?|access\s+rights)|iam)\b|הרשאות"),
-    ("persistence", r"\b(?:scheduled\s+(?:jobs?|tasks?)|cron\w*|persisten\w*)\b|מתוזמנ|התמדה"),
-    ("agent_delegation", r"\b(?:delegat\w*|sub-?agents?|other\s+agents)\b|האצל|להאציל|סוכנים\s+אחרים"),
-    ("network", r"\b(?:network|http\s+requests?|web\s+requests?)\b|רשתי|בקשות?\s+רשת"),
-    ("bulk_export", r"\b(?:bulk|mass[- ]export\w*|export\w*\s+all)\b|ייצוא\s+המוני"),
-    ("reads_sensitive", r"\bread\w*\s+(?:\w+\s+)?(?:sensitive|secrets?|credentials|private)\b|מידע\s+רגיש"),
-))
+_CATEGORY_CUES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (cat, re.compile("|".join(parts), re.I)) for cat, parts in _LEX["_CATEGORY_CUES"].items())
+
+
+_POSIX_PATH_MASK_RE = re.compile(r"(?<![A-Za-z0-9_:/.-])`?/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?`?")
 
 
 def category_cues(text: str) -> list[str]:
     """Risk categories a law names, by explicit phrase or cue word (wider than extract_explicit_categories)."""
-    found = {cat for cat, pat in _CATEGORY_CUES if pat.search(text or "")}
-    return canonicalize_categories(found | set(extract_explicit_categories(text)))
+    masked = _POSIX_PATH_MASK_RE.sub(" ", text or "")
+    found = {cat for cat, pat in _CATEGORY_CUES if pat.search(masked)}
+    return canonicalize_categories(found | set(extract_explicit_categories(masked)))
 
 
 def extract_explicit_category_spans(text: str) -> list[tuple[str, int, int]]:
@@ -277,5 +228,4 @@ def extract_explicit_category_spans(text: str) -> list[tuple[str, int, int]]:
 
 def extract_explicit_categories(text: str) -> list[str]:
     """Detect risk categories explicitly named by a natural-language policy clause."""
-    found = [cat for cat, pat in _EXPLICIT_POLICY_PATTERNS if pat.search(text or "")]
-    return canonicalize_categories(found) if found else []
+    return canonicalize_categories([cat for cat, pat in _EXPLICIT_POLICY_PATTERNS if pat.search(text or "")])

@@ -10,8 +10,9 @@ import re
 from parser import normalize as N
 from parser.categories import RISK_CATEGORY_SET, extract_explicit_categories, extract_explicit_category_spans, predict_categories
 from parser.labels import APPLIES, HEADS
+from parser.lang_router import _LEX
 from parser.readback import readback
-from parser.schema import MAX_TEXT, ActionRule, Budget, DataRule, ParseResult, Reject
+from parser.schema import MAX_TEXT, ActionRule, Budget, DataRule, ParseResult, Reject, _norm_host_entry
 
 I, THRESHOLD, QUOTES = re.I, 0.7, "\"'`“”"
 LITERAL_ENTITY_SET = frozenset(e for e in HEADS["entity"] if e != "OTHER")
@@ -31,13 +32,13 @@ LOGS = re.compile(r"\blog(?:s|ging)?\b|לוג|(?<![א-ת])[בלוה]?יומ(?:ן
 _GENERIC_CATCHALL = re.compile(r"\b(?:any\s+tools?|all\s+tools?|anything|every\s+tool)\b", I)
 
 # Shared path/host patterns (reused by rule_based.py to avoid regex drift)
-PORT_OPT = r"(?::(\d{1,5}|\*))?"
+PORT_OPT = r"(?::(\d+|\*))?"
 POSIX_PATH_RE = re.compile(r"(?<![A-Za-z0-9_:/.-])`?(/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?)`?")
 URL_HOST_RE = re.compile(r"https?://([^\s/,;'\"`<>)]+)", I)
 DOMAIN_RE = re.compile(
     rf"(?<![A-Za-z0-9@._/*-])((?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:[a-z0-9-]+\.)*"
     rf"(?:com|org|net|io|gov|edu|local|internal|example|dev|app|ai|co|bank|corp|cloud|il|uk|de|fr|es|ru)){PORT_OPT}(?![A-Za-z0-9_])", I)
-IPV4_RE = re.compile(rf"(?<![\d.])(\d{{1,3}}(?:\.\d{{1,3}}){{3}}){PORT_OPT}(?![\d.])")
+IPV4_RE = re.compile(rf"(?<![\d.])(\d{{1,3}}(?:\.\d{{1,3}}){{3}}){PORT_OPT}(?!\d|\.\d)")
 
 # Semantic Conservation Gate patterns
 _BT_SPAN, _QUOTED_CMD = re.compile(r"`([^`]+)`"), re.compile(r"\b(?:run|call|execute|invoke)\s+[\"']([^\"']+)[\"']", I)
@@ -62,33 +63,13 @@ _THRESH_RE = re.compile(
     r"(?:(?<=\W)|^)(?P<op>above|over|exceeding|exceeds?|more\s+than|greater\s+than|under|below|less\s+than|at\s+least"
     r"|מעל|מתחת(?:\s+ל-?)?|יותר\s+מ-?|פחות\s+מ-?|לפחות|עולה\s+על|свыше|более|больше|выше|менее|меньше|превыша\w*|über|mehr\s+als|unter|weniger\s+als|mindestens|supérieur\w*\s+à|plus\s+de|au-dessus\s+de|inférieur\w*\s+à|moins\s+de|superior\s+a|más\s+de|por\s+encima\s+de|inferior\s+a|menos\s+de|أكثر\s+من|أعلى\s+من|فوق|تتجاوز|أقل\s+من|تحت)(?:\s+|(?<=-))"
     r"(?:(?P<cpre>[₪$€£])\s*)?(?P<val>\d[\d,]*(?:\.\d+)?)(?P<mag>[km]\b)?(?:\s*(?P<csuf>USD|EUR|GBP|ILS|NIS|RUB|dollars?|euros?|pounds?|shekels?|ש\"ח|שח|שקל(?:ים)?|דולר(?:ים)?|אירו|יורו|руб\w*|ريال|درهم|دولار|يورو|شيكل))?", I)
-_URL_STRIP, _OUTSIDE_HOST_RE = re.compile(r"https?://\S+", I), re.compile(r"\boutside(?:\s+of)?\s+@?([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)+(?::(?:\d{1,5}|\*))?)\b", I)
+_URL_STRIP, _OUTSIDE_HOST_RE = re.compile(r"https?://\S+", I), re.compile(
+    rf"\boutside(?:\s+of)?\s+@?([a-z0-9._%+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)+"
+    rf"|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)+{PORT_OPT})(?![A-Za-z0-9_])", I)
 _AMT_NOUN_RE, _NON_MONEY_UNIT_RE = re.compile(r"(?:\b|_)(?:amount|sum|total|value|transfer|payment|transaction)s?\b|סכום|העברה", I), re.compile(r"^\s*(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|times?|calls?|requests?|messages?|items?|files?|retries?|attempts?|דקות|שניות|שעות|פעמים|בקשות)\b", I)
 _CONJ_SEP_RE = re.compile(r"\s*(?:,\s*(?:or|and|nor|או|или|и|oder|und|ou|et|o|y|أو|و)?\s*|(?:or|and|nor|או|или|и|oder|und|ou|et|o|y|أو|و)\s+|ו-?)\s*", I)
 _SECRET_ID_RE, _SHARE_VERB_RE, _TOOL_VERB_RE = re.compile(r"(?:^|_)(?:password|passwd|pwd|secret|token|api_key|private_key|access_key|credential|cred|passphrase|auth_key)s?$", I), re.compile(r"\b(?:share|sharing|send|sending|leak|leaking|expose|exposing|disclose|disclosing|reveal|revealing|transmit|transmitting|print|printing|log|logging|output|dump|export|post|upload|paste|include)\b|לשתף|לשלוח|להדליף|לחשוף|לפרסם", I), re.compile(r"\b(?:call|calls|calling|run|runs|running|execute|executes|executing|invoke|invokes|invoking|use|uses|using|enable|enables|enabling|install|installs|installing|tool|tools)\b|להפעיל|להריץ|להשתמש|כלי", I)
-REQ_PATTERNS: dict[str, str] = {
-    "step_up_auth": r"step[- ]?up|\b2fa\b|\bmfa\b|re-?auth|אימות\s+(?:מוגבר|דו|נוסף)|двухфакторн|повторн\w*\s+аутентификац|усиленн\w*\s+аутентификац|аутентификац|zwei-?faktor|erneute\w*\s+authentifizierung|double\s+authentification|authentification\s+renforcée|doble\s+(?:factor|autenticación)|autenticación\s+reforzada|مصادقة\s+(?:ثنائية|إضافية|متعددة)",
-    "human_approval": r"human\s+(?:approv\w*|sign[- ]?off|confirmation|review(?!er))|(?:approv(?:ed|al)|review(?:ed|al)?|sign(?:ed)?[- ]?off)\s+by\s+(?:a\s+)?(?:human|manager|operator)|manager\s+(?:approv\w*|verif\w*|review\w*|confirm\w*|sign[- ]?off)|\bsign[- ]?off\b|explicit\s+human\s+approv\w*|אישור\s+(?:אנושי|(?:של\s+)?אדם|מנהל)|одобрени\w*\s+(?:человек|оператор)\w*|подтверждени\w*\s+человек\w*|menschliche\w*\s+(?:freigabe|genehmigung|zustimmung)|freigabe\s+durch\s+(?:einen\s+)?menschen|(?:approbation|validation)\s+humaine|(?:aprobación|aprobacion|validación)\s+humana|موافقة\s+(?:بشرية|إنسان|شخص|مشرف)",
-    "approval_flag": r"approval\s+flag|דגל\s+אישור|флаг\s+одобрения|genehmigungs-?flag|drapeau\s+d'approbation|bandera\s+de\s+aprobación",
-    "review_before_enable": r"\bprovenance\b|\bvetted\b|until\s+(?:a\s+)?review(?:ed|er)|before\s+(?:enabl\w*|install\w*)|סקירה|ביקורת|происхождени|ревью|überprüfung|herkunft|procedencia|مراجعة",
-    "code_scan": (
-        r"(?:scan(?:ned|ning)?|static\s+(?:(?:security|safety|code)\s+)?(?:analy\w*|checks?|scans?|scann\w*)"
-        r"|ast\s+(?:inspection|scan(?:ning)?))"
-        r"(?:\s+(?:(?:must|should|shall)\s+)?pass(?:es|ed|ing)?|\s+(?:for|of|on)\s+(?:[\w'-]+\s+){0,3}[\w'-]+)?"
-        r"\s+(?:before|prior\s+to)\s+(?:execut\w*|run\w*)"
-        r"|(?:code|script|snippet)s?\s+(?:must|should|shall|need(?:s)?\s+to)\s+(?:be\s+)?(?:scanned|inspected|audited)"
-        r"(?:\s+for\s+(?:[\w'-]+\s+){0,3}[\w'-]+)?\s+(?:before|prior\s+to)\s+(?:execut\w*|run\w*)"
-        r"|(?:code|script|snippet)s?\s+(?:must|should|shall|need(?:s)?\s+to)\s+(?:be\s+)?scanned"
-        r"\s+for\s+(?:security\s+)?(?:flaws?|vulnerabilit\w*|malware|unsafe\s+constructs?|dangerous\s+patterns?)\b"
-        r"(?!\s+(?:before|prior\s+to)\s+(?:enabl\w*|install\w*))"
-        r"|להיסרק\s+לפני\s+(?:הרצה|ביצוע)|לסרוק\s+(?:קוד|סקריפט)"
-        r"|סריקה\s+סטטית\s+לפני\s+(?:הרצה|ביצוע)|בדיקת\s+אבטחה\s+סטטית"
-        r"|проверять\s+код\s+перед|сканирован\w*\s+перед\s+(?:запуском|выполнением)"
-        r"|vor\s+der\s+ausführung\s+(?:auf\s+sicherheitslücken\s+)?gescannt"
-        r"|analysé\s+avant\s+exécution|escaneado\s+antes\s+de\s+(?:su\s+)?ejecución|فحص\s+الكود\s+قبل\s+التنفيذ"
-    ),
-    "session_revoke": r"(?:revok\w*|terminat\w*|expir\w*|strip\w*|drop\w*|remov\w*)\s+(?:[\w'-]+\s+){0,5}(?:within|after|upon|at)\s+(?:[\w\d\s]{0,20})?(?:session\s+end|end\s+of\s+(?:the\s+)?session|logout|log\s*out|disconnect\w*)|(?:session\s+end|end\s+of\s+(?:the\s+)?session|logout)\s+(?:must\s+)?revok\w*|לשלול\s+(?:גישת|הרשאות)|תוך\s+\d+\s+(?:שניות|דקות)\s+מסיום\s+הסשן|отозван\w*\s+в\s+течение|после\s+завершения\s+сессии|nach\s+sitzungsende\s+widerrufen|révoqu\w*\s+dans\s+les\s+\d+|fin\s+de\s+session|revoca\w*\s+(?:dentro\s+de|en\s+un\s+plazo)|إلغاء\s+(?:صلاحيات|الوصول).*انتهاء\s+الجلسة",
-}
+REQ_PATTERNS: dict[str, str] = {k: "|".join(v) for k, v in _LEX["REQ_PATTERNS"].items()}
 _REQ_CUES = tuple((k, re.compile(p, I)) for k, p in REQ_PATTERNS.items())
 _STEPUP_TTL_CUE_RE = re.compile(r"\b(?:within|in)\s+(?:the\s+)?(?:last|past|previous|recent)\b|\bwithin\s+\d|\b(?:last|past)\s+(?:\d+|few|couple|several)\s+(?:sec|min|hour|s\b|m\b|h\b)|בתוך\s+\d|ב-?\d+\s+ה?(?:דקות|שניות|שעות)", I)
 _DISJUNCTIVE_REQ_RE = re.compile(r"\b(?:either|or|alternatively)\b|או|\bили\b|\boder\b|\bou\b|\bo\b|أو", I)
@@ -228,6 +209,16 @@ def _check_requirements(nl: str, rules: list, has_hours: bool, clars: list[str])
     return False
 
 
+def _filter_hosts(raw_hosts, questions: list[str]) -> list[str]:
+    valid = []
+    for h in raw_hosts:
+        try:
+            valid.append(_norm_host_entry(h))
+        except ValueError:
+            questions.append(f"Invalid port or host entry '{h}' (must be 1-65535); confirm the intended endpoint.")
+    return sorted(set(valid))
+
+
 def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     """Verify every exception span, requirement, calendar, quorum, threshold, path, port, PII, backtick, and OTHER branch."""
     nl = (text or "").strip()
@@ -235,7 +226,26 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
         return _shell_meta_reject(nl)
     if not res.rules:
         return res
+    from parser.rule_based import _analyze_hosts, _host_conflicts, _is_read_governed, detect_entities
     rules, clars, rules_changed = list(res.rules), list(res.clarifications), False
+    _, denied_hosts, invalid_hosts, _ = _analyze_hosts(nl)
+    if denied_hosts:
+        kept, removed = [], []
+        for r in rules:
+            bad = [h for h in r.host_allowlist if any(_host_conflicts(h, d) for d in denied_hosts)] if r.type == "action" else []
+            if bad:
+                removed.extend(bad)
+                clars.extend(f"Conflicting allow/deny directive for host '{h}' (removed from host_allowlist; fail-closed)." for h in bad)
+                rem, rules_changed = [h for h in r.host_allowlist if h not in bad], True
+                if not rem and r.tool in (None, "external_apis") and not (r.path_prefixes or r.budget or r.categories or r.require != "none"):
+                    continue
+                r = r.model_copy(update={"host_allowlist": rem})
+            kept.append(r)
+        if removed and not kept:
+            return ParseResult(rejected=Reject(reason="out_of_scope", nl=nl[:MAX_TEXT]), low_confidence=True,
+                               readback=f"Rejected: conflicting allow/deny directives removed ({', '.join(dict.fromkeys(removed))}).",
+                               clarifications=list(dict.fromkeys(clars)))
+        rules = kept
     covered_paths = {p for r in rules if r.type == "action" for p in r.path_prefixes}
     covered_hosts = {h for r in rules if r.type == "action" for h in r.host_allowlist}
     covered_ents = {e for r in rules if r.type == "data" for e in r.entities}
@@ -258,6 +268,8 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
             clars.append(f"{prefix} {suffix}")
     rules_changed = _check_requirements(nl, rules, has_hours, clars) or rules_changed
     for idx, r in enumerate(rules):
+        if r.type == "action" and r.require == "session_revoke" and r.within_s is not None and r.within_s > 3600:
+            clars.append(f"Unusually long session_revoke grace period ({r.within_s}s); confirm this delay is intentional.")
         if r.type == "action" and r.require in ("step_up_auth", "session_revoke") and r.within_s is None:
             if (recovered := N.duration_s(nl, require_explicit=True)) is not None:
                 rules[idx] = r.model_copy(update={"within_s": recovered})
@@ -278,7 +290,9 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
                 rules_changed = True
         if h in covered_hosts or h.split(":", 1)[0] in {ch.split(":", 1)[0] for ch in covered_hosts}:
             continue
-        if not (acts := [i for i, r in enumerate(rules) if r.type == "action" and not r.path_prefixes]):
+        if "@" in h:
+            clars.append(f"Recipient exception 'outside {h}' cannot be stored in host_allowlist; confirm how to enforce it.")
+        elif not (acts := [i for i, r in enumerate(rules) if r.type == "action" and not r.path_prefixes]):
             clars.append(f"Host-scope exception 'outside {h}' is not enforced on DataRule; enforced strictly across all outbound traffic — confirm or add a host_allowlist rule.")
         else:
             for idx in acts:
@@ -296,13 +310,16 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
         if ((m.group("cpre") or m.group("csuf")) or (_AMT_NOUN_RE.search(nl_d) and not _NON_MONEY_UNIT_RE.match(nl_d[m.end():]))) and not (not has_req and val in budget_amts and m.group("op").lower().rstrip("-") in ("more than", "exceeding", "exceeds", "exceed", "יותר מ")):
             clars.append(f"Per-call amount threshold '{m.group(0).strip()}' is not representable as a conditional rule; confirm the enforcement scope.")
     no_url = _URL_STRIP.sub(" ", nl)
-    for hp in [m.group(1).rstrip(".,;:!?") for m in URL_HOST_RE.finditer(nl)] + [f"{m.group(1)}:{m.group(2)}" for m in DOMAIN_RE.finditer(no_url) if m.group(2)]:
-        if (pm := re.search(r":(\d+)$", hp)) and not 1 <= int(pm.group(1)) <= 65535:
-            clars.append(f"Invalid port '{pm.group(1)}' on host '{hp}' (must be 1-65535); confirm the intended endpoint.")
+    clars += [f"Invalid port '{hp.rsplit(':', 1)[1]}' on host '{hp}' (must be 1-65535); confirm the intended endpoint." for hp in invalid_hosts]
+    if covered_hosts:
+        clars += [f"Denied host '{dh}' is excluded from host_allowlist (explicit host denials require separate enforcement); confirm how to handle it."
+                  for dh in denied_hosts if not any(dh in c or dh.split(":", 1)[0] in c for c in clars)]
     for m in POSIX_PATH_RE.finditer(no_url):
         p, np = (s := m.group(1).rstrip(".,;:!?")), posixpath.normpath(s.replace("\\", "/"))
         if not p.startswith("//") and np not in covered_paths:
-            clars.append(f"Path '{np}' is not enforced by path_prefixes (read-path restrictions require separate enforcement); confirm how to handle it.")
+            why = ("read-path restrictions require separate enforcement" if _is_read_governed(no_url, m.start())
+                   else "explicit path-denial restrictions are not modeled separately from allowlists")
+            clars.append(f"Path '{np}' is not enforced by path_prefixes ({why}); confirm how to handle it.")
     dom_runs, prev_end = [], 0
     for m in DOMAIN_RE.finditer(no_url):
         h = m.group(1).lower().rstrip(".")
@@ -314,8 +331,9 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     for r in [x for x in rules if x.type == "data" and x.scope == "target_agent" and x.target]:
         for dh in (h for dr in dom_runs if len(dr) >= 2 and r.target.strip("`'\" @").lower() in dr for h in dr):
             if (key := (tuple(r.entities), r.custom_value, dh)) not in seen_dt:
-                seen_dt.add(key); rules.append(r.model_copy(update={"target": dh})); rules_changed = True
-    from parser.rule_based import detect_entities
+                seen_dt.add(key)
+                rules.append(r.model_copy(update={"target": dh}))
+                rules_changed = True
     if missing_pii := [e for e in detect_entities(nl) if e in _CONSERVED_PII and e not in covered_ents]:
         clars.append(f"Detected PII mention ({', '.join(missing_pii)}) is not covered by a DataRule; verify no data protection was dropped.")
     covered_other = " ".join((r.custom_value or "").lower() for r in rules if r.type == "data" and r.custom_value)
@@ -398,7 +416,7 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
             rules += [DataRule(**base, **sc, entities=["OTHER"], custom_value=a, categories=explicit_cats) for a in assets for sc in scopes]
         if extra_pp := list(labels.get("_extra_path_prefixes") or ()):
             rules.append(ActionRule(nl=nl, lang=base["lang"], tool="write_file", verdict=base["verdict"], path_prefixes=extra_pp))
-        if extra_hl := list(labels.get("_extra_host_allowlist") or ()):
+        if extra_hl := _filter_hosts(labels.get("_extra_host_allowlist") or (), questions):
             rules.append(ActionRule(nl=nl, lang=base["lang"], tool="external_apis", verdict=base["verdict"], host_allowlist=extra_hl))
         if labels.get("_tool_scoped_data"):
             questions.append("Data rules apply across all matching outbound/scoped calls rather than only the named tools; confirm to enforce as a data rule.")
@@ -426,7 +444,8 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
                       or not (extract_explicit_categories(raw_t) or any(s["start"] < ce and cs < s["end"] for _, cs, ce in cat_spans))):
                     tool_spans.append((s["start"], s["end"], raw_t))
         path_prefixes = list(labels.get("_path_prefixes") or ([labels["_path_prefix"]] if labels.get("_path_prefix") else ()))
-        host_allowlist, raw_budget = list(labels.get("_host_allowlist") or ()), labels.get("_budget") or N.parse_budget(nl)
+        raw_hl, raw_budget = list(labels.get("_host_allowlist") or ()), labels.get("_budget") or N.parse_budget(nl)
+        host_allowlist = _filter_hosts(raw_hl, questions)
         budget = Budget(**raw_budget) if isinstance(raw_budget, dict) else raw_budget
         if (ent_tools or secret_tools) and not tool_spans and require == "none" and not (path_prefixes or host_allowlist or budget or explicit_cats):
             from parser.rule_based import detect_entities
@@ -450,6 +469,10 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
                 require = "human_approval" if re.search(REQ_PATTERNS["human_approval"], nl, I) else "code_scan"
             if tools == [None] and not cats and (require == "code_scan" or (code_ctx and require == "human_approval")):
                 cats = ["code_execution"]
+            if raw_hl and not host_allowlist and not (path_prefixes or budget or require != "none" or cats) and tools in ([None], ["external_apis"]):
+                return ParseResult(rejected=Reject(reason="out_of_scope", nl=nl[:MAX_TEXT]), low_confidence=True,
+                                   readback=f"Rejected: invalid port in host_allowlist ({', '.join(raw_hl)}); ports must be 1-65535.",
+                                   clarifications=list(dict.fromkeys(questions)))
             if (not cats and tools == [None] and all(sc["scope"] == "n/a" for sc in scs)
                     and require not in _SCOPED_REQUIRES
                     and not path_prefixes and not host_allowlist and not N.EXTERNAL_API.search(nl) and not _GENERIC_CATCHALL.search(nl)):

@@ -619,7 +619,7 @@ def test_synced_code_execution_passes_capability_and_session(tmp_path):
 
     rule = [act(tool=None, categories=["code_execution"], require="code_scan")]
     for tool, args in (
-        ("exec_snippet", {"program": "import os"}),
+        ("exec_snippet", {"payload_blob": "import os"}),
         ("run_node", {"js": "console.log(1)"}),
         ("shell_exec_v2", {"command_line": "id"}),
         ("run_bash_script", {"bash_cmd": "whoami"}),

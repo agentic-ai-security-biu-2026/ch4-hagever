@@ -11,8 +11,10 @@ import ast
 import builtins
 import hashlib
 import hmac
+import json
 import math
 import os
+from pathlib import Path
 import shlex
 import stat
 import string
@@ -24,62 +26,17 @@ MAX_AST_NODES = 2000
 MAX_AST_DEPTH = 32
 _MAX_FORMAT_DEPTH = 4
 
-# Per-(module, symbol) allowlist across 24 pure computation modules (316 symbols).
-# Zero whole-module exposure; excludes os, sys, io, codecs, importlib, uuid,
-# enum, operator, time, zoneinfo, subprocess, socket, ctypes, builtins, etc.
+# Per-(module, symbol) allowlist across 24 pure computation modules (316 symbols),
+# strict builtin allowlist, and hidden frame/reflection attributes (loaded from JSON).
+_ALLOWLIST_DATA: dict[str, Any] = json.loads(
+    (Path(__file__).resolve().parent / "data" / "codescan_allowlist.json").read_text(encoding="utf-8")
+)
 SAFE_PY_SYMBOLS: dict[str, frozenset[str]] = {
-    mod: frozenset(syms.split())
-    for mod, syms in {
-        "math": "acos acosh asin asinh atan atan2 atanh cbrt ceil comb copysign cos cosh degrees dist e erf erfc exp exp2 expm1 fabs factorial floor fmod frexp fsum gamma gcd hypot inf isclose isfinite isinf isnan isqrt lcm ldexp lgamma log log10 log1p log2 modf nan nextafter perm pi pow prod radians remainder sin sinh sqrt sumprod tan tanh tau trunc ulp",
-        "cmath": "acos acosh asin asinh atan atanh cos cosh e exp inf infj isclose isfinite isinf isnan log log10 nan nanj phase pi polar rect sin sinh sqrt tan tanh tau",
-        "itertools": "accumulate batched chain combinations combinations_with_replacement compress count cycle dropwhile filterfalse groupby islice pairwise permutations product repeat starmap takewhile tee zip_longest",
-        "json": "JSONDecodeError dumps loads",
-        "re": "A ASCII DOTALL I IGNORECASE M MULTILINE S VERBOSE X compile error escape findall finditer fullmatch match search split sub subn",
-        "fractions": "Fraction",
-        "statistics": "LinearRegression NormalDist StatisticsError correlation covariance fmean geometric_mean harmonic_mean linear_regression mean median median_grouped median_high median_low mode multimode pstdev pvariance quantiles stdev variance",
-        "string": "ascii_letters ascii_lowercase ascii_uppercase capwords digits hexdigits octdigits printable punctuation whitespace",
-        "hashlib": "blake2b blake2s md5 sha1 sha256 sha3_256 sha512",
-        "decimal": "Decimal InvalidOperation ROUND_05UP ROUND_CEILING ROUND_DOWN ROUND_FLOOR ROUND_HALF_DOWN ROUND_HALF_EVEN ROUND_HALF_UP ROUND_UP",
-        "random": "Random choice choices gauss normalvariate randint random randrange sample seed shuffle uniform",
-        "datetime": "date datetime time timedelta timezone",
-        "collections": "Counter OrderedDict defaultdict deque",
-        "functools": "cache cmp_to_key lru_cache partial reduce",
-        "bisect": "bisect bisect_left bisect_right insort insort_left insort_right",
-        "heapq": "heapify heappop heappush heappushpop heapreplace merge nlargest nsmallest",
-        "textwrap": "TextWrapper dedent fill indent shorten wrap",
-        "unicodedata": "bidirectional category combining decimal decomposition digit east_asian_width is_normalized lookup mirrored name normalize numeric unidata_version",
-        "hmac": "compare_digest digest new",
-        "base64": "a85decode a85encode b16decode b16encode b32decode b32encode b32hexdecode b32hexencode b64decode b64encode b85decode b85encode decodebytes encodebytes standard_b64decode standard_b64encode urlsafe_b64decode urlsafe_b64encode",
-        "csv": "DictReader DictWriter reader writer",
-        "difflib": "Differ IS_CHARACTER_JUNK IS_LINE_JUNK Match SequenceMatcher context_diff diff_bytes get_close_matches ndiff restore unified_diff",
-        "copy": "copy deepcopy",
-        "calendar": "APRIL AUGUST DECEMBER FEBRUARY FRIDAY JANUARY JULY JUNE MARCH MAY MONDAY NOVEMBER OCTOBER SATURDAY SEPTEMBER SUNDAY THURSDAY TUESDAY WEDNESDAY calendar day_abbr day_name firstweekday isleap leapdays mdays month month_abbr month_name monthcalendar monthrange timegm weekday weekheader",
-    }.items()
+    mod: frozenset(syms) for mod, syms in _ALLOWLIST_DATA["SAFE_PY_SYMBOLS"].items()
 }
-
-SAFE_BUILTINS: frozenset[str] = frozenset({
-    "False", "None", "True", "abs", "all", "any", "ascii", "bin", "bool", "bytes",
-    "chr", "complex", "dict", "divmod", "enumerate", "filter", "float", "format",
-    "frozenset", "hash", "hex", "int", "isinstance", "issubclass", "iter", "len",
-    "list", "map", "max", "min", "next", "oct", "ord", "pow", "print", "range",
-    "repr", "reversed", "round", "set", "slice", "sorted", "str", "sum", "tuple",
-    "zip", "ArithmeticError", "AssertionError", "AttributeError", "Exception",
-    "FloatingPointError", "IndexError", "KeyError", "LookupError",
-    "NotImplementedError", "OverflowError", "RuntimeError", "StopIteration",
-    "TypeError", "UnicodeDecodeError", "UnicodeEncodeError", "UnicodeError",
-    "ValueError", "ZeroDivisionError",
-})
-
+SAFE_BUILTINS: frozenset[str] = frozenset(_ALLOWLIST_DATA["SAFE_BUILTINS"])
 FORBIDDEN_BUILTINS: frozenset[str] = frozenset(dir(builtins)) - SAFE_BUILTINS
-
-FORBIDDEN_ATTRS: frozenset[str] = frozenset({
-    "format_map", "tb_frame", "tb_next", "f_globals", "f_locals", "f_builtins",
-    "f_back", "f_code", "f_trace", "f_trace_lines", "f_trace_opcodes", "gi_frame",
-    "gi_code", "gi_yieldfrom", "cr_frame", "cr_code", "cr_await", "ag_frame",
-    "ag_code", "ag_await", "co_consts", "co_names", "co_code", "func_globals",
-    "func_code", "im_func", "im_self", "im_class", "with_traceback", "mro",
-    "fileno", "detach", "getbuffer",
-})
+FORBIDDEN_ATTRS: frozenset[str] = frozenset(_ALLOWLIST_DATA["FORBIDDEN_ATTRS"])
 
 BANNED_AST_NODES: tuple[type[ast.AST], ...] = (
     ast.AsyncFunctionDef, ast.AsyncFor, ast.AsyncWith, ast.Await, ast.Global, ast.With,
@@ -100,7 +57,8 @@ SHELL_EXEC_TOOLS: frozenset[str] = frozenset({
     "shell_exec", "bash", "sh", "run_command", "execute_command", "run_shell",
     "terminal", "shell", "exec_shell", "cmd_exec", "run_bash", "exec_command",
 })
-_INLINE_CODE_KEYS: tuple[str, ...] = ("code", "source", "script")
+_ALWAYS_CODE_KEYS: tuple[str, ...] = ("code", "source", "script")
+_INLINE_CODE_KEYS: tuple[str, ...] = (*_ALWAYS_CODE_KEYS, "snippet", "expr", "program", "cell", "cells")
 _PATH_KEYS: tuple[str, ...] = ("path", "file", "script_path")
 _SHELL_CMD_KEYS: tuple[str, ...] = ("cmd", "command")
 _LANGUAGE_KEYS: tuple[str, ...] = ("language", "lang", "runtime")
@@ -221,13 +179,26 @@ def _collect_tree_and_imports(
     return True, "", nodes, parent_map, mod_aliases
 
 
+def _is_main_guard_name(node: ast.Name, parent_map: dict[int, ast.AST]) -> bool:
+    if node.id != "__name__" or not isinstance(node.ctx, ast.Load):
+        return False
+    cmp = parent_map.get(id(node))
+    if not (isinstance(cmp, ast.Compare) and len(cmp.ops) == 1 and isinstance(cmp.ops[0], (ast.Eq, ast.NotEq)) and len(cmp.comparators) == 1):
+        return False
+    if_node = parent_map.get(id(cmp))
+    other = cmp.comparators[0] if cmp.left is node else (cmp.left if cmp.comparators[0] is node else None)
+    return (isinstance(if_node, ast.If) and if_node.test is cmp
+            and isinstance(other, ast.Constant) and isinstance(other.value, str) and other.value == "__main__")
+
+
 def _validate_node(node: ast.AST, parent_map: dict[int, ast.AST], mod_aliases: dict[str, str]) -> tuple[bool, str]:
     if isinstance(node, ast.ClassDef) and (node.bases or node.keywords):
         return False, "code_scan_class_inheritance_or_metaclass"
     for cls, attr, kind in _BINDING_ATTRS:
         if isinstance(node, cls):
             val = getattr(node, attr)
-            if val is None:
+            if val is None or (isinstance(node, ast.FunctionDef) and _norm_ident(val) == "__init__"
+                               and isinstance(parent_map.get(id(node)), ast.ClassDef) and not node.decorator_list):
                 return True, ""
             return _check_ident(val, kind=kind, check_alias_shadow=True, mod_aliases=mod_aliases)
 
@@ -262,6 +233,8 @@ def _validate_node(node: ast.AST, parent_map: dict[int, ast.AST], mod_aliases: d
 
     if isinstance(node, ast.Name):
         ident = _norm_ident(node.id)
+        if _is_main_guard_name(node, parent_map):
+            return True, ""
         if _is_dunder(ident):
             return False, f"code_scan_dunder_name:{ident}"
         if ident in FORBIDDEN_BUILTINS:
@@ -466,7 +439,7 @@ def scan_code_call(
     """Gate Python execution and shell tool calls under a closed-world contract."""
     tool_norm = tool.strip().lower() if isinstance(tool, str) else ""
     is_python_tool, is_shell_tool = tool_norm in PYTHON_EXEC_TOOLS, tool_norm in SHELL_EXEC_TOOLS
-    has_code_arg = isinstance(args, dict) and any(k in args for k in _INLINE_CODE_KEYS)
+    has_code_arg = isinstance(args, dict) and any(k in args for k in _ALWAYS_CODE_KEYS)
     has_cmd_arg = isinstance(args, dict) and any(k in args for k in _SHELL_CMD_KEYS)
     if not (is_code_tool or is_python_tool or is_shell_tool or has_code_arg or has_cmd_arg):
         return True, "code_scan_not_code_tool"
@@ -477,14 +450,15 @@ def scan_code_call(
     for k in _SAFE_META_KEYS:
         if k in args and not _valid_timeout(args[k]):
             return False, f"code_scan_forbidden_arg:{k}"
+    code_keys = _INLINE_CODE_KEYS if (is_code_tool or is_python_tool) else _ALWAYS_CODE_KEYS
     shell_mode = is_shell_tool or (
-        has_cmd_arg and not is_python_tool and not has_code_arg and not any(k in args for k in _PATH_KEYS)
+        has_cmd_arg and not is_python_tool and not any(k in args for k in code_keys) and not any(k in args for k in _PATH_KEYS)
     )
     if shell_mode:
         allowed_keys, payload_keys = set(_SHELL_CMD_KEYS) | _SAFE_META_KEYS, _SHELL_CMD_KEYS
     else:
-        allowed_keys = set(_INLINE_CODE_KEYS) | set(_PATH_KEYS) | set(_SHELL_CMD_KEYS) | set(_LANGUAGE_KEYS) | _SAFE_META_KEYS
-        payload_keys = _INLINE_CODE_KEYS + _PATH_KEYS + _SHELL_CMD_KEYS
+        allowed_keys = set(code_keys) | set(_PATH_KEYS) | set(_SHELL_CMD_KEYS) | set(_LANGUAGE_KEYS) | _SAFE_META_KEYS
+        payload_keys = code_keys + _PATH_KEYS + _SHELL_CMD_KEYS
     has_payload = any(args.get(k) is not None for k in payload_keys)
     for k in args:
         if k not in allowed_keys:
@@ -496,24 +470,27 @@ def scan_code_call(
         for k in _LANGUAGE_KEYS:
             if (lang := args.get(k)) is not None and (not isinstance(lang, str) or lang.strip().lower() not in _ALLOWED_LANGUAGES):
                 return False, "code_scan_unscannable_runtime"
-        for k in _INLINE_CODE_KEYS:
+        for k in code_keys:
             if (code := args.get(k)) is not None:
-                if not isinstance(code, str):
+                if k == "cells" and isinstance(code, list):
+                    if not code or not all(isinstance(c, str) for c in code):
+                        return False, "code_scan_missing_code"
+                    parts = [*code, "\n".join(code)]
+                elif isinstance(code, str):
+                    parts = [code]
+                else:
                     return False, "code_scan_missing_code"
-                ok, reason = scan_python_source(code)
-                if not ok:
-                    return False, reason
+                for part in parts:
+                    if not (res := scan_python_source(part))[0]:
+                        return res
         for k in _PATH_KEYS:
             if (path := args.get(k)) is not None:
                 if not isinstance(path, str):
                     return False, "code_scan_invalid_path"
-                ok, reason = _verify_file_execution(path, provenance, session_id=session_id)
-                if not ok:
-                    return False, reason
+                if not (res := _verify_file_execution(path, provenance, session_id=session_id))[0]:
+                    return res
 
     for k in _SHELL_CMD_KEYS:
-        if (cmd := args.get(k)) is not None:
-            ok, reason = _scan_shell_command(cmd, provenance, session_id=session_id)
-            if not ok:
-                return False, reason
+        if (cmd := args.get(k)) is not None and not (res := _scan_shell_command(cmd, provenance, session_id=session_id))[0]:
+            return res
     return True, "code_scan_ok"

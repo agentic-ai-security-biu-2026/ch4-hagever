@@ -5,6 +5,7 @@ Containment invariant: NO Bash string parsing. Under path_prefixes or host_allow
 """
 from __future__ import annotations
 
+import math
 import os
 import posixpath
 import re
@@ -34,7 +35,16 @@ WRITE_FILE_TOOLS = frozenset({"write_file", "write_files", "edit_file", "save_fi
 WRITE_FILE_TOOL_RE = re.compile(r"^(?:(?:write|put|save|create|append|edit|overwrite|modify|patch)_.*file|file_(?:write|put|save|edit|append))")
 SHELL_TOOLS = frozenset({"shell_exec", "bash", "run_command", "exec_script", "sh", "run_shell_commands", "execute_command"})
 _CODE_TOOL_NAMES = SHELL_TOOLS | PYTHON_EXEC_TOOLS | SHELL_EXEC_TOOLS
-_CODE_EXEC_TOKENS = frozenset({"shell", "bash", "sh", "zsh", "cmd", "command", "exec", "eval", "python", "python3", "node", "nodejs", "perl", "ruby", "php", "lua", "script", "terminal", "subprocess", "powershell", "sql", "run_sql", "exec_sql"})
+_CODE_EXEC_TOKENS = frozenset({
+    "shell", "bash", "sh", "zsh", "cmd", "command", "exec", "eval", "python", "python3", "py",
+    "node", "nodejs", "perl", "ruby", "php", "lua", "script", "terminal", "subprocess",
+    "powershell", "sql", "run_sql", "exec_sql", "runner", "repl", "jupyter", "notebook",
+    "interpret", "interpreter", "ipython",
+})
+_CODE_NOUN_GUARDS = frozenset({
+    "zip", "postal", "status", "error", "country", "currency", "promo", "discount",
+    "qr", "bar", "area", "iban", "swift", "bic", "otp", "pin", "coupon", "invite", "verification",
+})
 _PURE_READ_TOKENS = frozenset({"read", "get", "list", "ls", "stat", "cat", "head", "tail", "search", "find", "lookup", "inspect", "view", "show", "check", "describe", "count", "inbox", "calendar", "file", "files", "dir", "doc", "docs", "record", "records", "status", "info", "health", "time", "date", "crm", "customer", "email", "mail", "message", "messages", "note", "notes", "user", "users", "profile", "account", "balance", "log", "logs"})
 _WRITE_EXEC_TOKENS = frozenset({"write", "put", "save", "create", "append", "edit", "modify", "patch", "overwrite", "update", "delete", "remove", "rm", "persist", "export", "dump", "copy", "cp", "mv", "move", "touch", "mkdir", "sync", "store", "set", "upload", "download", "curl", "wget", "exec", "eval", "run", "shell", "bash", "python", "node", "script", "mutator", "mutate", "unlink", "chmod", "chown", "truncate"})
 _FS_WRITE_TOKENS = frozenset({"write", "export", "persist", "mkdir", "touch", "chmod", "chown", "unlink", "truncate"})
@@ -70,6 +80,12 @@ _PCT_TRAVERSAL_RE, _PATH_VALUE_RE, _MID_TRAVERSAL_RE = re.compile(r"%(?:2e|2f|5c
 _CLI_AT_PATH_RE = re.compile(r"(?:^|[\s=])@((?:/|~/|\.\.?/)[^\s'\"<>]*)")
 _URL_SCHEME_OR_HOST_RE = re.compile(r"^(?:[a-z][a-z0-9+.-]*://|//(?:localhost|\[[0-9a-f:]+\]|(?:[a-z0-9-]+\.)+[a-z]{2,})(?::\d+)?(?:/|$))", re.I)
 _CAMEL_RE, _VER_SUFFIX_RE = re.compile(r"([a-z0-9])([A-Z])"), re.compile(r"_v\d+$")
+_PORT_STR_RE = re.compile(r"^\d+(?:\.0+)?$")
+_PROSE_KEYS = frozenset({"body", "text", "message", "subject", "content", "note", "comment"})
+_SOFT_TLDS = frozenset({"io", "dev", "ai"})
+_LINK_CUE_RE = re.compile(
+    r"\b(?:visit|open|fetch|connect|curl|wget|go\s+to|goto|https?|url|site|host|domain|endpoint|server|link)(?:\s+(?:to|at|is))?[:=\s]*$", re.I
+)
 Endpoint = tuple[str, int | None, str]  # (host_lower, port_or_None, scheme_lower_or_empty)
 
 
@@ -106,20 +122,30 @@ def _parse_endpoint(url: str, *, bare: bool = False) -> Endpoint:
         return ("", None, "")
 
 
-def _is_host_arg_key(key: str) -> bool:
-    kl = _CAMEL_RE.sub(r"\1_\2", key).strip().lower()
-    return kl in HOST_ARG_KEYS or kl.endswith(_HOST_ARG_SUFFIXES)
+def _norm_key(key: str) -> str: return _CAMEL_RE.sub(r"\1_\2", key).strip().lower()
+def _is_host_arg_key(key: str) -> bool: return (kl := _norm_key(key)) in HOST_ARG_KEYS or kl.endswith(_HOST_ARG_SUFFIXES)
+def _is_port_key(key: str) -> bool: return (kl := _norm_key(key)) == "port" or kl.endswith("_port")
 
 
 def _is_recipient_key(key: str) -> bool:
-    kl = _CAMEL_RE.sub(r"\1_\2", key).strip().lower()
-    return kl in RECIPIENT_KEYS or kl.endswith(_RECIPIENT_SUFFIXES) or bool(_tool_tokens(kl) & _RECIPIENT_TOKENS)
+    return (kl := _norm_key(key)) in RECIPIENT_KEYS or kl.endswith(_RECIPIENT_SUFFIXES) or bool(_tool_tokens(kl) & _RECIPIENT_TOKENS)
 
 
-def _endpoints(args: Any, *, include_email: bool = False, scan_bare_domains: bool = False) -> list[Endpoint]:
+def _parse_port(raw: Any) -> int | None:
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return -1
+    val: int | float = (int(s.split(".", 1)[0]) if _PORT_STR_RE.match(s := raw.strip()) else -1) if isinstance(raw, str) else raw
+    if isinstance(val, float) and (not math.isfinite(val) or not val.is_integer()):
+        return -1
+    return int(val) if 1 <= val <= 65535 else -1
+
+
+def _endpoints(args: Any, *, include_email: bool = False, scan_bare_domains: bool = False, prose_soft_tlds: bool = False) -> list[Endpoint]:
     out: list[Endpoint] = []
 
-    def _walk(obj: Any, allow_bare: bool = False) -> None:
+    def _walk(obj: Any, allow_bare: bool = False, in_prose: bool = False) -> list[int]:
         if isinstance(obj, str):
             found = [("", None, "") if "\\" in u.split("://", 1)[1].split("/", 1)[0] else _parse_endpoint(u) for u in URL.findall(obj)]
             found.extend(_parse_endpoint("https:" + rel, bare=True) for rel in PROTO_REL_URL.findall(obj))
@@ -130,29 +156,45 @@ def _endpoints(args: Any, *, include_email: bool = False, scan_bare_domains: boo
             if include_email:
                 found.extend((_clean_hostname(d), None, "mailto") for d in (EMAIL_DOMAIN if scan_bare_domains else MAILTO_RE).findall(obj) if _external(d.lower()))
             if scan_bare_domains:
-                found.extend((_clean_hostname(d), int(p) if p and 1 <= int(p) <= 65535 else (-1 if p else None), "")
-                             for d, tld, p in _BARE_DOMAIN_RE.findall(obj) if tld.lower() not in _FILE_EXTS)
+                skip_soft = prose_soft_tlds and in_prose and not allow_bare
+                for m in _BARE_DOMAIN_RE.finditer(obj):
+                    d, tld, p = m.groups()
+                    if tld.lower() in _FILE_EXTS or (
+                        skip_soft and d.count(".") == 1 and tld.lower() in _SOFT_TLDS and not p
+                        and obj[m.end():m.end() + 1] not in ("/", ":")
+                        and not _LINK_CUE_RE.search(obj[max(0, m.start() - 32):m.start()])
+                    ):
+                        continue
+                    found.append((_clean_hostname(d), int(p) if p and 1 <= int(p) <= 65535 else (-1 if p else None), ""))
             out.extend(found)
-        elif isinstance(obj, dict):
+            return []
+        if isinstance(obj, dict):
             start_idx = len(out)
-            raw_port = next((v for k, v in obj.items() if str(k).strip().lower() in ("port", "dest_port", "target_port", "server_port", "dst_port")), None)
-            explicit_port: int | None = None
-            if isinstance(raw_port, int) and not isinstance(raw_port, bool):
-                explicit_port = raw_port if 1 <= raw_port <= 65535 else -1
-            elif isinstance(raw_port, str) and raw_port.strip().isdigit():
-                pv = int(raw_port.strip())
-                explicit_port = pv if 1 <= pv <= 65535 else -1
+            ports = [pv for k, v in obj.items() if _is_port_key(str(k)) and (pv := _parse_port(v)) is not None]
             for k, v in obj.items():
-                if include_email and _is_recipient_key(str(k)):
+                ks = str(k)
+                if include_email and _is_recipient_key(ks):
                     out.extend((_clean_hostname(d), None, "mailto") for s in _strings(v) for d in EMAIL_DOMAIN.findall(s) if _external(d.lower()))
-                _walk(v, allow_bare=allow_bare or _is_host_arg_key(str(k)))
-            if explicit_port is not None:
-                for i in range(start_idx, len(out)):
-                    if out[i][1] is None and out[i][2] != "mailto":
-                        out[i] = (out[i][0], explicit_port, out[i][2])
-        elif isinstance(obj, (list, tuple)):
+                child_bare = allow_bare or _is_host_arg_key(ks)
+                ports.extend(_walk(v, allow_bare=child_bare, in_prose=ks.strip().lower() in _PROSE_KEYS and not child_bare))
+            ports = list(dict.fromkeys(ports))
+            if not ports or not any(out[i][2] != "mailto" for i in range(start_idx, len(out))):
+                return ports
+            for i in range(start_idx, len(out)):
+                if out[i][2] != "mailto":
+                    host, cur_p, scheme = out[i]
+                    for ep in ports:
+                        if cur_p is None:
+                            out[i], cur_p = (host, ep, scheme), ep
+                        elif ep != cur_p:
+                            out.append((host, ep, scheme))
+            return []
+        if isinstance(obj, (list, tuple)):
+            start_idx, bubbled = len(out), []
             for v in obj:
-                _walk(v, allow_bare=allow_bare)
+                bubbled.extend(_walk(v, allow_bare=allow_bare, in_prose=in_prose))
+            return [] if any(out[i][2] != "mailto" for i in range(start_idx, len(out))) else list(dict.fromkeys(bubbled))
+        return []
 
     _walk(args)
     return out
@@ -193,7 +235,11 @@ def _tool_matches(rule_tool: str | None, call: ToolCall, tool_categories: set[st
 
 def _is_code_exec_tool(tool: str, tool_categories: set[str], synced: bool) -> bool:
     key = _match_key(tool)
-    return ("code_execution" in tool_categories or key in SHELL_TOOLS) if synced else (key in _CODE_TOOL_NAMES or bool(_tool_tokens(tool) & _CODE_EXEC_TOKENS))
+    if synced:
+        return "code_execution" in tool_categories or key in SHELL_TOOLS
+    toks = _tool_tokens(tool)
+    is_code_read = bool(toks & _PURE_READ_TOKENS) and toks <= (_PURE_READ_TOKENS | {"code"})
+    return key in _CODE_TOOL_NAMES or bool(toks & _CODE_EXEC_TOKENS) or ("code" in toks and not (toks & _CODE_NOUN_GUARDS) and not is_code_read)
 
 
 def _is_explicit_fs_write_tool(tool: str) -> bool:
@@ -307,7 +353,7 @@ def _containment_ctx(call: ToolCall, tool_cats: set[str], synced: bool, fs_write
     scan_domains = net or (not pure_read and _is_outbound(call, tool_cats))
     return {"is_code": _is_code_exec_tool(call.tool, tool_cats, synced), "is_fs": is_fs, "fs_write": fs_write,
             "pure_read": pure_read, "net": net, "paths": _extract_paths(call.args, include_target=is_fs),
-            "eps": _endpoints(call.args, include_email=True, scan_bare_domains=scan_domains),
+            "eps": _endpoints(call.args, include_email=True, scan_bare_domains=scan_domains, prose_soft_tlds=not net),
             "cli_override": any(_CLI_NET_OVERRIDE_RE.search(s) for s in _strings(call.args))}
 
 
