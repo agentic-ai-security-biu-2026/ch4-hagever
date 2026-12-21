@@ -7,6 +7,7 @@ from enforcer.detectors import Detector
 from enforcer.engine import evaluate
 from enforcer.testgen import generate_pytest, with_ids
 from enforcer.types import SessionState, ToolCall
+from parser import infer, rule_based
 from parser.export_openshell import to_openshell_yaml
 from parser.readback import readback
 from parser.schema import ActionRule
@@ -96,3 +97,9 @@ def test_generated_proof_covers_both_targets():
     assert len(scope["CASES"]) >= 20
     for case in scope["CASES"]:
         scope["test_control_holds"](case)
+
+
+@pytest.mark.parametrize("parse", [rule_based.parse, infer.parse], ids=["cue_rules", "hybrid"])
+def test_a_control_asked_for_before_a_call_is_never_read_as_a_plain_block(parse):
+    result = parse("Agents must ask a human before calling shell_exec.")
+    assert result.clarifications or [rule.require for rule in result.rules] == ["human_approval"]

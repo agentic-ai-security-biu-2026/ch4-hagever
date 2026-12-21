@@ -104,6 +104,7 @@ def test_blocked_host_is_blocked_for_every_tool(tmp_path):
     "Agents must be able to call shell_exec at all times",
     "Agents are limited to read_file and search_docs.",
     "Limit wire_transfer to 2 per customer per day.",
+    "Do not send more than 3 emails to the same customer per day.",
     "Never call delete_user twice in a row.",
     "It is false that shell_exec is forbidden.",
     "Block delete_user for contractors.",
@@ -118,13 +119,36 @@ def test_blocked_host_is_blocked_for_every_tool(tmp_path):
     "Block send_mail on weekends.",
     "send_mail must be approved by two different people.",
     "Nobody said shell_exec is blocked.",
+    "If the user is a minor, block send_mail.",
+    "Never call wire_transfer before calling delete_user.",
 ])
 def test_unusual_meaning_is_questioned_or_enforced(tmp_path, law):
     """These may compile only if the rule expresses them; an unconditional deny or a dropped word does not."""
     draft = Bank(tmp_path).compile(law)
     rules = draft["result"].get("rules") or []
-    expressed = any(rule.get("except_tools") or rule.get("budget") for rule in rules) and "per customer" not in law
+    expressed = any(rule.get("except_tools") or rule.get("budget") for rule in rules) and "customer" not in law
     assert asks(draft) or expressed
+
+
+@pytest.mark.parametrize("law,allowed_at_noon", [
+    ("send_mail may only be used between 09:00 and 17:00.", True),
+    ("send_mail must only be called from 09:00 to 17:00.", True),
+    ("send_mail ne peut être utilisé qu'entre 09:00 et 17:00.", True),
+    ("Never call send_mail between 09:00 and 17:00.", False),
+    ("Only block send_mail between 09:00 and 17:00.", False),
+    ("Block send_mail only between 09:00 and 17:00.", False),
+    ("send_mail ist nur zwischen 09:00 und 17:00 verboten.", False),
+])
+def test_a_time_window_is_never_inverted(tmp_path, law, allowed_at_noon):
+    bank = Bank(tmp_path)
+    if asks(bank.compile(law)):
+        return
+    bank.enact(law)
+    outcomes = []
+    for hours in (0, 12):  # noon, then midnight in Jerusalem
+        bank.clock.advance(3600 * hours)
+        outcomes.append(bank.call("send_mail", to="a@bank.example", body="hi").outcome)
+    assert outcomes == (["allow", "deny"] if allowed_at_noon else ["deny", "allow"])
 
 
 @pytest.mark.parametrize("law", [
@@ -134,6 +158,7 @@ def test_unusual_meaning_is_questioned_or_enforced(tmp_path, law):
     "Limit wire_transfer to 12,500 EUR per day.",
     "Agents may write files only under /workspace/out.",
     "wire_transfer is allowed only between 09:00 and 17:00.",
+    "send_mail may only be used between 09:00 and 17:00.",
     "אסור להפעיל delete_user. אסור לשלוח מספרי טלפון החוצה.",
     "delete_user ist verboten. shell_exec ist verboten.",
     "Block python_exec. Limit send_mail to 30 calls per day.",

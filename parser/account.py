@@ -1,6 +1,7 @@
 """The accounting gate: what a clause names must be held by a rule field, or the administrator gets a question.
 
-It covers quantities, periods, comparisons, hosts, tool identifiers, words like "only", and groups of people.
+It covers quantities, periods, comparisons, hosts, tool identifiers, words like "only", groups of people,
+conditions and call order.
 It never changes a rule. A clause that negates its own prohibition ("don't stop agents from ...") is a loosening.
 """
 import re
@@ -18,10 +19,12 @@ def _any(words) -> str:
     return r"(?<![^\W\d_])(?:" + "|".join(words) + r")(?!\w)"
 
 
-_EXCLUSIVE, _COMPARISON, _GROUP = (re.compile(_any(_A[key]), _I) for key in ("EXCLUSIVE", "COMPARISON", "GROUP"))
+_EXCLUSIVE, _COMPARISON = (re.compile(_any(_A[key]), _I) for key in ("EXCLUSIVE", "COMPARISON"))
 _OPPOSITE = re.compile(r"(?<![^\W\d_])(?:" + "|".join(_A["OPPOSITE"]) + ")", _I)
 _SAFE_STOP = re.compile(_A["SAFE_STOP"], _I)
-_SEQUENCE = re.compile(_any(_A["EACH_TIME"]), _I)
+_ASIDES = [(key.lower(), re.compile(_any(_A[key]), _I)) for key in ("GROUP", "SEQUENCE", "CONDITION")]
+_ONLY, _PROHIBITED = (re.compile(_any(_A[key]), _I) for key in ("ONLY_WORD", "PROHIBITED"))
+_ORDER = re.compile(_any(_A["ORDER"]), _I)
 _NAME = r"(?:`[A-Za-z][\w.-]*`|[A-Za-z]\w*_\w+)"
 _FILLER = rf"(?:\s*{_any(_A['ALLOWLIST_FILLER'])})*\s*(?:\u0628|\u05d1-?)?\s*"  # Arabic and Hebrew "with" join the name
 _NAMES = rf"(?P<names>{_NAME}(?:\s*,?\s*(?:{_any(_A['LIST_JOIN'])}|,|,?\s*ו-?|،)\s*(?:the\s+)?{_NAME})*)"
@@ -120,6 +123,9 @@ def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[s
     only = _EXCLUSIVE.search(plain)
     if only and not any(_holds_exclusivity(rule) for rule in rules):
         questions.append(question("exclusive", only[0].strip()))
+    only, prohibited = _ONLY.search(plain), _PROHIBITED.search(plain)
+    if only and prohibited and any(rule.allowed_hours for rule in rules):
+        questions.append(question("window", f"{prohibited[0].strip()} ... {only[0].strip()}"))
     blocks_all_receivers = any(r.type == "data" and r.scope == "all_outbound" and r.verdict == "deny" for r in rules)
     hosts = [] if blocks_all_receivers else hosts
     for match in () if blocks_all_receivers else N.TOOL_ID.finditer(plain):
@@ -127,9 +133,9 @@ def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[s
         if name and N.tool_name(name) not in words and name.lower() not in words:
             questions.append(question("tool", name))
     questions += [question("host", host) for host in hosts if host.split(":", 1)[0] not in words]
-    is_action = any(rule.type == "action" for rule in rules)
-    for pattern, key in ((_GROUP, "group"), (_SEQUENCE, "sequence")):
-        match = pattern.search(plain) if is_action else None
-        if match:
-            questions.append(question(key, match[0].strip()))
+    actions = [rule for rule in rules if rule.type == "action"]
+    asides = [(key, pattern.search(plain)) for key, pattern in _ASIDES if actions]
+    if any(rule.verdict == "deny" and rule.require == "none" for rule in actions):
+        asides.append(("order", _ORDER.search(plain)))  # with a control, "before calling X" names the guarded tool
+    questions += [question(key, match[0].strip()) for key, match in asides if match]
     return list(dict.fromkeys(questions))

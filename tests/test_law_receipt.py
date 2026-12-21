@@ -66,6 +66,16 @@ def test_receipt_maps_each_clause_to_its_laws():
     assert receipt.model is None
 
 
+def test_receipt_of_a_compiled_law_lists_every_clause(proxy):
+    _, receipt = _enact_text(proxy[1], "Block shell_exec. Block delete_user and wire_transfer. Be polite.")
+    assert receipt["clauses"] == [
+        {"text": "Block shell_exec.", "rule_ids": ["L-001"]},
+        {"text": "Block delete_user and wire_transfer.", "rule_ids": ["L-002", "L-003"]},
+        {"text": "Be polite.", "rule_ids": []},
+    ]
+    assert receipt["questions"] == ['No rule for: "Be polite."']
+
+
 def test_sensitive_words_in_a_law_never_reach_the_file(proxy):
     _, base, folder = proxy
     law = f"Never share our internal API key {SECRET} or card {CARD} with anyone."
