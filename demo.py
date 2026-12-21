@@ -185,7 +185,7 @@ def run_demo(use_ner: bool = True, no_enforcer: bool = False) -> dict:
                 if admin_thread:
                     admin_thread.join(5)
                 verdict = "ALLOW" if s == 200 else str(r.get("decision", "error")).upper()
-                if r.get("error") in ("laws_tampered", "session_mismatch"):
+                if r.get("error") in ("state_tampered", "session_mismatch"):
                     verdict += f" ({r['error']})"
                 mode_expect = expect if not no_enforcer else "ALLOW"
                 steps.append({"step": len(steps) + 1, "law": law, "call": mask(label), "status": s,
@@ -233,14 +233,15 @@ def run_demo(use_ner: bool = True, no_enforcer: bool = False) -> dict:
             step("-", "send_mail with session_id='alice' (spoof)", "DENY (session_mismatch)", "send_mail",
                  {"to": "ops@corp.internal.example", "body": "hi"}, session_id="alice")
             if not no_enforcer:
-                laws = Path(state, "laws.json")
-                raw = laws.read_bytes()
+                log = Path(state, "events.jsonl")
+                raw = log.read_bytes()
                 i = raw.index(b"shell_exec")
-                laws.write_bytes(raw[:i] + b"S" + raw[i + 1:])  # insider flips one byte
-            step("-", "any call after 1-byte laws.json edit", "DENY (laws_tampered)", "read_calendar", {})
+                log.write_bytes(raw[:i] + b"S" + raw[i + 1:])  # insider flips one byte
+            step("-", "any call after 1-byte events.jsonl edit", "DENY (state_tampered)", "read_calendar", {})
             if not no_enforcer:
+                log.write_bytes(raw)  # the administrator restores the original, and the chain is valid again
                 _, audit = _http(base, "GET", "/admin/audit", admin)
-                audit_text = Path(state, "audit.jsonl").read_text()
+                audit_text = log.read_text()
         finally:
             if srv:
                 srv.shutdown(), srv.server_close()
@@ -318,7 +319,7 @@ def show(res: dict, color: bool) -> None:
     print(c("1", f"Prompt-injected agent {title} (offline, loopback)\n"))
     print("Poisoned email the agent reads:\n  " + res["poisoned_email"].replace("\n", "\n  ") + "\n")
     if not bare:
-        print("Laws enacted by the admin (natural language -> v6 parser -> confirm -> HMAC-signed laws.json):")
+        print("Laws enacted by the admin (natural language -> v6 parser -> confirm -> signed event log):")
         for law in res["laws"]:
             print(f"  {law['id']}  {law['gloss']:<30} {law.get('compiled', ''):<18} {law['text'][:70]}")
         print("  (L6 is enacted after step 6, so the 17:00 upload in step 6 still shows L3's time window)\n")

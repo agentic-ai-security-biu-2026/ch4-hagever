@@ -6,11 +6,10 @@ import codecs
 import gzip
 import json
 
-import pytest
 
 from enforcer.honeytokens import CANARY_API_KEY, CANARY_CREDIT_CARD, default_honeytoken_registry
 from enforcer.registry import ToolRegistry
-from enforcer.store import RuntimeStateStore
+from enforcer.store import State
 from enforcer.types import ToolCall
 from enforcer.vault import HANDLE_RE, DataVault
 
@@ -24,7 +23,7 @@ TS = "2026-12-20T12:00:00+00:00"
 
 
 def _make_registry(tmp_path) -> ToolRegistry:
-    reg = ToolRegistry(tmp_path / "registry.json", KEY)
+    reg = ToolRegistry()
     reg.sync_from_mcp([
         {"name": "charge_card", "description": "Internal card processor"},
         {"name": "shell_exec", "description": "Execute shell command"},
@@ -47,7 +46,7 @@ def _b64(s: str) -> str:
 
 
 def test_response_scrubbing_plaintext_and_encoded_keeps_session_untainted(tmp_path):
-    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
+    store = State()
     vault = DataVault(store)
     ht = default_honeytoken_registry()
     b64_pan = _b64(PAN)
@@ -67,9 +66,9 @@ def test_response_scrubbing_plaintext_and_encoded_keeps_session_untainted(tmp_pa
         active_entities=["CREDIT_CARD", "IL_ID", "SECRET"], honeytokens=ht, is_unscrubbable_tool=False, ts=TS,
     )
     out_json = json.dumps(scrubbed)
-    disk_json = (tmp_path / "runtime_state.json").read_text(encoding="utf-8")
+    disk_json = json.dumps(store.section("vault_meta"))
 
-    # ZERO raw sensitive digits/keys in scrubbed output OR persisted runtime_state.json
+    # ZERO raw sensitive digits/keys in scrubbed output OR the persisted state
     for secret in (PAN, PAN_RAW, "4532 0151 1283 0366", IL_ID, API_KEY, b64_pan, hex_id,
                    CANARY_CREDIT_CARD, CANARY_CREDIT_CARD.replace("-", ""), CANARY_API_KEY, b64_canary):
         assert secret not in out_json, secret
@@ -96,7 +95,7 @@ def test_response_scrubbing_plaintext_and_encoded_keeps_session_untainted(tmp_pa
 
 def test_zero_implicit_detokenization_oracle_all_variants(tmp_path):
     reg = _make_registry(tmp_path)
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     scrubbed, info = vault.scrub_response("s1", "read_inbox", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=TS)
     handle = scrubbed["card"]
     hid = info["minted"][0]["handle_id"]
@@ -131,7 +130,7 @@ def test_zero_implicit_detokenization_oracle_all_variants(tmp_path):
 
 def test_authorized_explicit_sink_detokenizes_only_declared_key_and_rescrubs_echo(tmp_path):
     reg = _make_registry(tmp_path)
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     scrubbed, _ = vault.scrub_response("s1", "read_inbox", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=TS)
     handle = scrubbed["card"]
 
@@ -165,7 +164,7 @@ def test_authorized_explicit_sink_detokenizes_only_declared_key_and_rescrubs_ech
 
 def test_cross_session_isolation_and_post_restart_fail_closed(tmp_path):
     reg = _make_registry(tmp_path)
-    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
+    store = State()
     vault = DataVault(store)
     scrubbed, info = vault.scrub_response("session_a", "read_inbox", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=TS)
     handle = scrubbed["card"]
@@ -179,7 +178,7 @@ def test_cross_session_isolation_and_post_restart_fail_closed(tmp_path):
         )
         assert denied["action"] == "deny" and denied["error"] == "vault_detokenization_denied"
 
-    # Simulated restart: fresh DataVault on same RuntimeStateStore has empty RAM -> fails closed!
+    # Simulated restart: fresh DataVault on same state has empty RAM -> fails closed!
     restarted = DataVault(store)
     after = restarted.check_and_detokenize(
         "session_a", ToolCall(tool="charge_card", args={"card_number": handle}),
@@ -188,16 +187,15 @@ def test_cross_session_isolation_and_post_restart_fail_closed(tmp_path):
     assert after["action"] == "deny" and after["error"] == "vault_detokenization_denied"
     assert "RAM" in after["reason"]
 
-    # Lifecycle helpers: export/load/clear_session
-    exported = restarted.export_state()
-    assert hid in exported["vault_meta"] and PAN not in json.dumps(exported)
-    restarted.clear_session("session_a")
-    assert hid not in restarted.export_state()["vault_meta"]
+    # The state knows the handle but not its value, and ending the session removes it
+    assert hid in store.section("vault_meta") and PAN not in json.dumps(store.section("vault_meta"))
+    restarted.drop_handles("session_a")
+    assert hid not in store.section("vault_meta")
 
 
 def test_canary_handle_egress_trips_and_unscrubbable_tool_taints(tmp_path):
     reg = _make_registry(tmp_path)
-    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
+    store = State()
     vault = DataVault(store)
     ht = default_honeytoken_registry()
 
@@ -228,7 +226,7 @@ def test_canary_handle_egress_trips_and_unscrubbable_tool_taints(tmp_path):
     assert vault.get_taint("s2")["tools"] == ["read_private_key"]
     assert "s2" in vault.all_tainted()
 
-    # Taint survives restart via RuntimeStateStore
+    # Taint survives restart via the state
     restarted = DataVault(store)
     assert restarted.is_tainted("s2")
     blocked_out = restarted.check_and_detokenize(
@@ -251,7 +249,7 @@ def test_canary_handle_egress_trips_and_unscrubbable_tool_taints(tmp_path):
 
 
 def test_cached_handle_integer_leak_same_dict_and_sequential_calls(tmp_path):
-    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
+    store = State()
     vault = DataVault(store)
 
     # Same dict: string mints handle, int hits cache -> MUST still return handle
@@ -269,7 +267,7 @@ def test_cached_handle_integer_leak_same_dict_and_sequential_calls(tmp_path):
 
 
 def test_vault_split_dict_array_nested_json_html_unicode_rot13_and_benign(tmp_path):
-    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
+    store = State()
     vault = DataVault(store)
 
     # Split dict
@@ -323,7 +321,7 @@ def test_vault_split_dict_array_nested_json_html_unicode_rot13_and_benign(tmp_pa
 
 
 def test_vault_format_leaks_closed_and_benign_int_lists_untouched(tmp_path):
-    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
+    store = State()
     vault = DataVault(store)
 
     # Single-digit int list PAN (with both CREDIT_CARD and IL_ID active so full 16-digit PAN is minted)
@@ -367,7 +365,7 @@ def test_vault_format_leaks_closed_and_benign_int_lists_untouched(tmp_path):
 def test_spaced_separator_and_split_leaf_hex16_handle_blocked(tmp_path):
     """LOW-1: separator-folded and split-leaf 16-hex vault handles are denied on egress."""
     reg = _make_registry(tmp_path)
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     ht = default_honeytoken_registry()
     _, info = vault.scrub_response("s1", "read_inbox", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=TS)
     hid = info["minted"][0]["handle_id"]

@@ -22,6 +22,7 @@ from enforcer.http_server import create_server
 from enforcer.proxy import Enforcer
 from enforcer.types import ToolCall
 from parser.schema import ActionRule, Budget, DataRule
+from tests._enforcer_kit import LOG, enact, flip_byte
 
 ADMIN_TOK = "admin-v12-token-strong-123"
 CALLER_TOK = "caller-v12-token-strong-456"
@@ -108,59 +109,7 @@ def _make_app(tmp_path: Path, clock: _Clock, *, allow_hold: bool = False) -> tup
 
 
 def _add_law(app: Enforcer, clock: _Clock, rule: Any) -> Any:
-    with app._admin_tx():
-        added = app.laws.append([rule])
-        total = len(app.laws.load())
-        mac = app.laws.current_hmac()
-        stamp = clock().isoformat()
-        app.state.record_audit(
-            lambda root: app.audit.append_law_anchor(total, mac, f"enacted {added[0].id}", stamp, state_root=root)
-        )
-        return added[0]
-
-
-def test_partial_log_write_rolls_back_cleanly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = _Clock(datetime(2026, 7, 1, 10, 0, 0, tzinfo=UTC))
-    app, state_dir, _ = _make_app(tmp_path, clock)
-    app.tools_call({"tool": "read_doc", "args": {"p": "a"}}, bound_session="s1")
-    entries_path = state_dir / "audit.jsonl"
-    before = entries_path.read_bytes()
-
-    class _PartialFailFile:
-        def __init__(self, inner: Any) -> None:
-            self._inner = inner
-
-        def write(self, data: str) -> int:
-            self._inner.write(data[:12])
-            self._inner.flush()
-            raise OSError("simulated partial write failure")
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(self._inner, name)
-
-        def __enter__(self) -> _PartialFailFile:
-            return self
-
-        def __exit__(self, *args: object) -> Any:
-            return self._inner.__exit__(*args)
-
-    real_open = open
-
-    def _bad_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
-        fh = real_open(file, mode, *args, **kwargs)
-        if str(file).endswith("jsonl") and "a" in str(mode):
-            return _PartialFailFile(fh)
-        return fh
-
-    monkeypatch.setattr("builtins.open", _bad_open)
-    with pytest.raises(OSError):
-        app.admin_post(["sessions", "s1", "revoke"], {})
-    monkeypatch.setattr("builtins.open", real_open)
-
-    assert entries_path.read_bytes() == before
-    hz = app.healthz()
-    assert set(hz.keys()) == HEALTHZ_KEYS
-    assert hz["ok"] is True and hz["state_valid"] is True and hz["witness_valid"] is True
+    return enact(app, [rule])[0]
 
 
 def test_failed_os_replace_leaves_no_orphan_tmp_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -216,7 +165,7 @@ def test_witness_rollback_behind_log_is_detected(tmp_path: Path) -> None:
     hz = app.healthz()
     assert hz["ok"] is False and hz["witness_valid"] is False and hz["state_valid"] is False
     code, body = app.tools_call({"tool": "read_doc", "args": {"p": "3"}}, bound_session="s1")
-    assert code == 403 and body["error"] == "audit_wiped"
+    assert code == 403 and body["error"] == "state_tampered"
 
     witness_path.write_bytes(latest_witness)
     hz_restored = app.healthz()
@@ -250,7 +199,7 @@ def test_session_revoke_preserves_budgets_and_clock_rollback_fails_closed(tmp_pa
 
     # Revoking the session preserves committed hourly budgets on disk and blocks further calls.
     assert app.admin_post(["sessions", "s1", "revoke"], {})[0] == 200
-    assert app.runtime.read()["budgets"]["s1"]
+    assert app.state.get("budgets", "s1")
     assert (
         app.tools_call({"tool": "pay_vendor", "args": {"amount": 5, "currency": "USD"}}, bound_session="s1")[0] == 403
     )
@@ -276,15 +225,15 @@ def test_all_digit_and_palindrome_vault_handles_detokenize_cleanly(
     import secrets
 
     from enforcer.registry import ToolRegistry
-    from enforcer.store import RuntimeStateStore
+    from enforcer.store import State
     from enforcer.vault import DataVault
 
     for forced_hex in ("0123456789012345", "abcdef0110fedcba"):
         sub = tmp_path / forced_hex
         sub.mkdir()
-        store = RuntimeStateStore(sub / "runtime_state.json", HMAC_KEY)
+        store = State()
         vault = DataVault(store)
-        reg = ToolRegistry(sub / "reg.json", HMAC_KEY)
+        reg = ToolRegistry()
         reg.sync_from_mcp([{"name": "charge_card", "description": "Charge card"}], "2026-07-01T10:00:00Z")
         reg.approve(
             "charge_card", ["financial"], "2026-07-01T10:00:00Z", detokenize_sinks={"card_number": ["CREDIT_CARD"]}
@@ -511,7 +460,7 @@ def test_deterministic_stateful_protocol_traces(tmp_path: Path) -> None:
             hz = app.healthz()
             assert set(hz.keys()) == HEALTHZ_KEYS
             assert hz["ok"] is True and hz["state_valid"] is True and hz["witness_valid"] is True
-            log_file = state_dir / "audit.jsonl"
+            log_file = state_dir / LOG
             if log_file.exists():
                 raw_log = log_file.read_text(encoding="utf-8")
                 assert SECRET_CARD not in raw_log and SECRET_KEY not in raw_log
@@ -567,7 +516,7 @@ def test_compile_model_tamper_returns_403_and_confirm_preserves_draft_on_tamper(
         )
         with urllib.request.urlopen(req2, timeout=5) as resp:
             draft_id = json.loads(resp.read().decode())["draft_id"]
-        (tmp_path / "state" / "laws.json").write_text("corrupt", encoding="utf-8")
+        flip_byte(tmp_path / "state")
         req3 = urllib.request.Request(
             f"http://127.0.0.1:{port}/admin/laws/confirm",
             data=json.dumps({"draft_id": draft_id}).encode(),

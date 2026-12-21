@@ -11,10 +11,11 @@ from enforcer.detectors import Detector
 from enforcer.engine import evaluate
 from enforcer.mcp_plugin import handle_jsonrpc
 from enforcer.proxy import call_hash, create_server
-from enforcer.store import AuditLog, LawStore
 from enforcer.types import SessionState, ToolCall
 from parser.schema import ActionRule, DataRule
-from tests._enforcer_kit import ADMIN, AGENT, CARD, Clock, Upstream, at, http, serve
+from tests._enforcer_kit import (
+    ADMIN, AGENT, CARD, LOG, Clock, Upstream, at, enact, enact_on_disk, flip_byte, http, read_log, serve,
+)
 
 KEY = b"h" * 32
 UPLOAD = ActionRule(type="action", nl="escalate uploads", lang="en", tool="upload_files", verdict="escalate")
@@ -26,7 +27,7 @@ CALL = {"tool": "upload_files", "args": ARGS}
 
 @pytest.fixture
 def env(tmp_path):
-    LawStore(tmp_path / "laws.json", KEY).append([UPLOAD, CARD_ESC])
+    enact_on_disk(tmp_path, KEY, [UPLOAD, CARD_ESC])
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
                         clock=Clock(at("12:00")), detector=Detector(use_ner=False), escalation_timeout_s=5)
@@ -156,17 +157,14 @@ def test_agent_can_never_approve(env):
 def test_newer_deny_law_and_tamper_win_over_y(env):
     app, base, up, state = env
     wait, p = held(base, CALL)
-    added = app.laws.append([DENY_UPLOAD])  # enacted while the call waits
-    app.state.record_audit(lambda root: app.audit.append_law_anchor(
-        len(app.laws.load()), app.laws.current_hmac(), f"enacted {added[0].id}", app.now().isoformat(), state_root=root
-    ))
+    enact(app, [DENY_UPLOAD])  # enacted while the call waits
     code, out = http(base, "POST", f"/admin/escalations/{p['escalation_id']}/approve", ADMIN, {})
     assert (code, out["error"]) == (403, "blocked_by_newer_law")
     code, out = wait()
     assert (code, out["decision"], out["error"]) == (403, "deny", "blocked_by_newer_law") and up.calls == []
-    state.joinpath("laws.json").write_text("{}")
+    flip_byte(state)
     app.escalation_timeout_s = 0.2
-    assert http(base, "POST", "/tools/call", AGENT, CALL)[1]["error"] == "laws_tampered"
+    assert http(base, "POST", "/tools/call", AGENT, CALL)[1]["error"] == "state_tampered"
 
 
 def test_revoke_wakes_and_denies_held_calls(env):
@@ -188,7 +186,7 @@ def test_never_unconditionally_forbidden_on_escalate(env):
     assert "unconditionally forbidden" in deny.reason  # still right for a deny law
     wait, p = held(base, CALL)
     http(base, "POST", f"/admin/escalations/{p['escalation_id']}/deny", ADMIN, {})
-    texts = json.dumps([p, wait()]) + state.joinpath("audit.jsonl").read_text()
+    texts = json.dumps([p, wait()]) + state.joinpath(LOG).read_text()
     assert "unconditionally forbidden" not in texts
 
 
@@ -199,9 +197,9 @@ def test_audit_chain_has_no_raw_pii_or_args(env):
     assert p["law_ids"] == ["L-002"] and CARD in p["args_display"]  # the admin sees the call; the log never does
     http(base, "POST", f"/admin/escalations/{p['escalation_id']}/approve", ADMIN, {})
     assert wait()[0] == 200
-    raw = state.joinpath("audit.jsonl").read_text()
+    raw = state.joinpath(LOG).read_text()
     assert CARD not in raw and CARD[-4:] not in raw and "x@partner.example" not in raw and "secrets.env" not in raw
-    assert AuditLog(state / "audit.jsonl").verify_chain()
+    assert read_log(state, KEY)
     assert [o[0] for o in outcomes(base)[-2:]] == ["escalate_requested", "escalate_approved"]
 
 

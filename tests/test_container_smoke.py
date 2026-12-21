@@ -356,7 +356,7 @@ def test_container_runtime_subprocess_proxy_persistence(tmp_path):
             )
             assert c_conf == 200, conf
 
-        # Sync & approve tools -> persists registry.json
+        # Sync & approve tools -> persists them
         tools = [
             {"name": "send_mail", "description": "Send outbound email", "inputSchema": {"type": "object"}},
             {"name": "wire_transfer", "description": "Wire funds", "inputSchema": {"type": "object"}},
@@ -381,7 +381,7 @@ def test_container_runtime_subprocess_proxy_persistence(tmp_path):
             token=agent_tok,
         )[0] == 403
 
-        # Budget usage & single-use warrant -> persisted in unified runtime_state.json
+        # Budget usage & single-use warrant -> persisted in the event log
         assert _http_json(
             f"{proxy_url}/tools/call",
             "POST",
@@ -404,8 +404,8 @@ def test_container_runtime_subprocess_proxy_persistence(tmp_path):
             token=agent_tok,
         )[0] == 200
 
-        # All 5 persistent state files must exist in ENFORCER_STATE_DIR
-        for fname in ("laws.json", "registry.json", "honeytokens.json", "runtime_state.json", "audit.jsonl"):
+        # The event log and its witness must exist in ENFORCER_STATE_DIR
+        for fname in ("events.jsonl", "witness.json"):
             assert (proxy_state / fname).is_file(), f"Missing persisted state file {fname}"
     finally:
         _stop_proc(proc)
@@ -450,7 +450,7 @@ def test_container_runtime_subprocess_proxy_persistence(tmp_path):
 
         c_aud, aud = _http_json(f"{proxy_url_2}/admin/audit", token=admin_tok)
         assert c_aud == 200 and aud["valid"] is True
-        raw_audit = (proxy_state / "audit.jsonl").read_text(encoding="utf-8")
+        raw_audit = (proxy_state / "events.jsonl").read_text(encoding="utf-8")
         assert TEST_CARD not in raw_audit and TEST_CARD.replace("-", "") not in raw_audit
     finally:
         _stop_proc(proc2)

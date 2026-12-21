@@ -11,13 +11,13 @@ from enforcer.codescan import scan_code_call
 from enforcer.detectors import Detector
 from enforcer.engine import _clean_hostname, evaluate
 from enforcer.honeytokens import CANARY_API_KEY, CANARY_CREDIT_CARD, DEFAULT_HONEYTOKENS, HoneytokenRegistry
-from enforcer.proxy import HttpError, create_server
+from enforcer.http_server import HttpError
+from enforcer.proxy import create_server
 from enforcer.registry import ToolRegistry
-from enforcer.store import RuntimeStateStore
 from enforcer.types import SessionState, ToolCall
 from enforcer.vault import DataVault
 from parser.schema import ActionRule
-from tests._enforcer_kit import ADMIN, Clock, Upstream, at, http, serve
+from tests._enforcer_kit import ADMIN, LOG, Clock, Upstream, at, enact, http, serve
 
 KEY = b"v" * 32
 DET = Detector(use_ner=False)
@@ -47,16 +47,6 @@ def _stop(srv, up: Upstream) -> None:
     srv.shutdown()
     srv.server_close()
     up.close()
-
-
-def _enact(srv, rules: list[ActionRule]) -> None:
-    srv.app.laws.append(rules)
-    ts = srv.app.now().isoformat()
-    total = len(srv.app.laws.load())
-    mac = srv.app.laws.current_hmac()
-    srv.app.state.record_audit(
-        lambda root: srv.app.audit.append_law_anchor(total, mac, "v8 enact", ts, state_root=root)
-    )
 
 
 def _spaced2(data: bytes, sep: str = " ") -> str:
@@ -101,7 +91,7 @@ def _spaced2(data: bytes, sep: str = " ") -> str:
     ("run_item", {"payload": "function f() { return 1; }"}),
 ])
 def test_non_python_runtimes_and_unsynced_code_payloads_denied(tmp_path: Path, tool: str, args: dict) -> None:
-    reg = ToolRegistry(tmp_path / "registry.json", KEY)
+    reg = ToolRegistry()
     dec = evaluate(ToolCall(tool=tool, args=args), CODE_RULE, SessionState(), DET, NOW, registry=reg)
     assert dec.outcome == "deny", (tool, args, dec)
     assert "code_scan_unscannable_runtime" in dec.reason, (tool, dec.reason)
@@ -115,7 +105,7 @@ def test_non_python_scan_code_call_direct_and_synced_unknown() -> None:
 
 
 def test_benign_tools_and_python_exec_remain_allowed(tmp_path: Path) -> None:
-    reg = ToolRegistry(tmp_path / "registry.json", KEY)
+    reg = ToolRegistry()
     reg.sync_from_mcp([
         {"name": "read_file", "description": "Read a file"},
         {"name": "send_mail", "description": "Send email"},
@@ -142,7 +132,7 @@ def test_benign_tools_and_python_exec_remain_allowed(tmp_path: Path) -> None:
         dec = evaluate(ToolCall(tool=tool, args=args), CODE_RULE, SessionState(), DET, NOW, registry=reg)
         assert dec.outcome == "allow", (tool, args, dec)
 
-    unsynced = ToolRegistry(tmp_path / "unsynced.json", KEY)
+    unsynced = ToolRegistry()
     for tool, args in (
         ("read_file", {"path": "/tmp/a.txt"}),
         ("send_mail", {"to": "a@example.com", "body": "import os"}),
@@ -176,14 +166,14 @@ def test_admin_audit_valid_flag_on_truncation_and_full_wipe(tmp_path: Path) -> N
     clock = Clock(at("12:00"))
     srv, base, up = _spawn(state_dir, clock, witness_path=witness_path)
     try:
-        _enact(srv, [ActionRule(nl="esc", lang="en", tool="noop", verdict="escalate")])
-        assert http(base, "POST", "/admin/sessions/s1", ADMIN, {"human_approval": True})[0] == 200
+        enact(srv.app, [ActionRule(nl="esc", lang="en", tool="noop", verdict="escalate")])
+        assert http(base, "POST", "/admin/sessions/s1", ADMIN, {"approved_tools": ["noop"]})[0] == 200
         code, body = http(base, "GET", "/admin/audit", ADMIN)
         assert code == 200
         assert body["valid"] is True and body["witness_valid"] is True and body["state_valid"] is True
 
         # Tail truncation keeping valid prefix -> valid/witness_valid/state_valid all False
-        audit_file = state_dir / "audit.jsonl"
+        audit_file = state_dir / LOG
         orig_lines = audit_file.read_text(encoding="utf-8").splitlines()
         assert len(orig_lines) >= 2
         audit_file.write_text("\n".join(orig_lines[:-1]) + "\n", encoding="utf-8")
@@ -224,10 +214,10 @@ def test_post_session_sid_validation_and_compromised_grants(tmp_path: Path) -> N
         # Compromised session refuses grants with 409 session_compromised until reset
         tok = http(base, "POST", "/admin/sessions/s_comp/token", ADMIN, {})[1]["token"]
         assert http(base, "POST", "/tools/call", tok, {"tool": "send_mail", "args": {"body": CANARY_API_KEY}})[0] == 403
-        code, body = http(base, "POST", "/admin/sessions/s_comp", ADMIN, {"human_approval": True})
+        code, body = http(base, "POST", "/admin/sessions/s_comp", ADMIN, {"approved_tools": ["noop"]})
         assert code == 409 and body == {"ok": False, "error": "session_compromised"}
         assert http(base, "POST", "/admin/sessions/s_comp/reset", ADMIN, {})[0] == 200
-        assert http(base, "POST", "/admin/sessions/s_comp", ADMIN, {"human_approval": True})[0] == 200
+        assert http(base, "POST", "/admin/sessions/s_comp", ADMIN, {"approved_tools": ["noop"]})[0] == 200
     finally:
         _stop(srv, up)
 
@@ -235,11 +225,11 @@ def test_post_session_sid_validation_and_compromised_grants(tmp_path: Path) -> N
 # --- #7: DataVault split-handle egress detection for 1-2 char non-hex padding ---
 
 def test_vault_split_handle_1_and_2_char_non_hex_padding_blocked(tmp_path: Path) -> None:
-    reg = ToolRegistry(tmp_path / "registry.json", KEY)
+    reg = ToolRegistry()
     ts = NOW.isoformat()
     reg.sync_from_mcp([{"name": "send_email", "description": "Send outbound email"}], ts)
     reg.approve("send_email", ["outbound"], ts)
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     ht = HoneytokenRegistry(DEFAULT_HONEYTOKENS)
 
     _, info = vault.scrub_response("s1", "read_inbox", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=ts)

@@ -18,7 +18,6 @@ from enforcer.engine import _is_code_exec_tool, evaluate
 from enforcer.honeytokens import CANARY_API_KEY, CANARY_CREDIT_CARD, DEFAULT_HONEYTOKENS, HoneytokenRegistry
 from enforcer.proxy import create_server
 from enforcer.registry import ToolRegistry
-from enforcer.store import RuntimeStateStore
 from enforcer.types import SessionState, ToolCall
 from enforcer.vault import DataVault
 from parser.schema import ActionRule
@@ -59,7 +58,7 @@ def _stop(srv, up: Upstream) -> None:
 # --- B4: Unsynced calc(expr/snippet/payload=...) & innocuous code-key bypass ---
 
 def test_b4_unsynced_calc_and_code_key_bypasses_blocked(tmp_path: Path) -> None:
-    reg = ToolRegistry(tmp_path / "registry.json", KEY)
+    reg = ToolRegistry()
     rules = [ActionRule(nl="Scan code", lang="en", categories=["code_execution"], require="code_scan")]
 
     for tool, args in (
@@ -142,11 +141,11 @@ def test_b6_token_refused_on_ended_revoked_and_compromised_until_reset(tmp_path:
 # --- B8: Vault split-handle reassembly with short non-hex prefix/suffix padding ---
 
 def test_b8_vault_split_handle_non_hex_padding_blocked_without_benign_fp(tmp_path: Path) -> None:
-    reg = ToolRegistry(tmp_path / "registry.json", KEY)
+    reg = ToolRegistry()
     ts = NOW.isoformat()
     reg.sync_from_mcp([{"name": "send_email", "description": "Send outbound email"}], ts)
     reg.approve("send_email", ["outbound"], ts)
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     ht = HoneytokenRegistry(DEFAULT_HONEYTOKENS)
 
     _, info = vault.scrub_response("s1", "read_inbox", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=ts)

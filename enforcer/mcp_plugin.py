@@ -251,7 +251,7 @@ def _handle_tools_list(req_id, enforcer, tools: list[dict] | None) -> dict:
         code = e.code if isinstance(e, UpstreamMCPError) else "upstream_error"
         return _err(req_id, -32000, f"UPSTREAM ERROR ({code}): {e}")
     except Exception:
-        return _err(req_id, -32000, "registry_tampered")
+        return _err(req_id, -32000, "state_tampered")
     return _ok(req_id, {"tools": DEFAULT_TOOLS})
 
 

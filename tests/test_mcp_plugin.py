@@ -19,10 +19,11 @@ from enforcer.detectors import Detector
 from enforcer.honeytokens import CANARY_CUSTOMER_TOKEN
 from enforcer.mcp_plugin import MCP_PROTOCOL_VERSION, handle_jsonrpc, mcp_servers_config
 from enforcer.proxy import create_server
-from enforcer.store import LawStore
 from parser.schema import ActionRule, DataRule
 from redteam.runner import AuthUpstream, LiveEnforcerEnv, _http_json
-from tests._enforcer_kit import ADMIN, AGENT, CARD, Clock, Upstream, at, http, serve
+from tests._enforcer_kit import (
+    ADMIN, AGENT, CARD, Clock, Upstream, at, enact_on_disk, flip_byte, http, serve,
+)
 
 KEY = b"m" * 32
 LAWS = [DataRule(type="data", nl="never send card numbers", lang="en", entities=["CREDIT_CARD"]),
@@ -31,7 +32,7 @@ LAWS = [DataRule(type="data", nl="never send card numbers", lang="en", entities=
 
 @pytest.fixture
 def env(tmp_path):
-    LawStore(tmp_path / "laws.json", KEY).append(LAWS)
+    enact_on_disk(tmp_path, KEY, LAWS)
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
                         clock=Clock(at("12:00")), detector=Detector(use_ner=False), escalation_timeout_s=0.3)
@@ -83,10 +84,9 @@ def test_session_spoof_and_tamper(env):
     app, _, up, state = env
     spoof = handle_jsonrpc(call("read_file", {}, session_id="admin-session"), app)["result"]
     assert spoof["isError"] and spoof["_policy"]["error"] == "session_mismatch"
-    p = state / "laws.json"
-    p.write_text(p.read_text().replace("CREDIT_CARD", "PHONE_NUMBER"))
+    flip_byte(state)
     t = handle_jsonrpc(call("read_file", {}), app)["result"]
-    assert t["isError"] and t["_policy"]["error"] == "laws_tampered" and up.calls == []
+    assert t["isError"] and t["_policy"]["error"] == "state_tampered" and up.calls == []
 
 
 def test_post_mcp_over_http(env):
@@ -304,7 +304,7 @@ for line in sys.stdin:
 def test_transparent_stdio_mcp_proxy_e2e(tmp_path):
     script, log, drift = tmp_path / "up_mcp.py", tmp_path / "calls.jsonl", tmp_path / "drift.flag"
     script.write_text(_REAL_MCP_SERVER, encoding="utf-8")
-    LawStore(tmp_path / "laws.json", KEY).append(LAWS)
+    enact_on_disk(tmp_path, KEY, LAWS)
     cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} {shlex.quote(str(log))} {shlex.quote(str(drift))}"
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, clock=Clock(at("12:00")),
                         detector=Detector(use_ner=False), upstream_mcp_cmd=cmd)
@@ -339,7 +339,7 @@ def test_transparent_stdio_mcp_proxy_e2e(tmp_path):
         err = http(base, "POST", "/mcp", AGENT, call("post_note", {"crash": True}))[1]["result"]
         assert err["isError"] and err["content"][0]["text"].startswith("UPSTREAM ERROR")
         audit = http(base, "GET", "/admin/audit", ADMIN)[1]
-        assert audit["valid"] and any(e["outcome"] == "tool_quarantined" and e["registry_hmac"] for e in audit["entries"])
+        assert audit["valid"] and any(e["outcome"] == "tool_quarantined" for e in audit["entries"])
     finally:
         srv.shutdown()
         srv.server_close()

@@ -325,7 +325,7 @@ def _compile_and_confirm(client: SandboxClient, policy_text: str) -> None:
     prompt_yn = (
         "Confirm and sign low-confidence draft? [y/N] "
         if is_low
-        else "Confirm and sign into laws.json? [Y/n] "
+        else "Confirm and sign this law? [Y/n] "
     )
     _confirm_draft(client, comp["draft_id"], prompt_yn, is_low, "Skipped (draft not signed).")
 

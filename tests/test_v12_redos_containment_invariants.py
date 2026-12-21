@@ -297,16 +297,6 @@ def test_keep_head_and_tail_strict_length_bound(limit: int) -> None:
         assert len(out) <= max(0, limit), (limit, len(sample), len(out))
 
 
-def test_window_update_ignores_none_session_key() -> None:
-    from enforcer.window import SessionWindow
-
-    win = SessionWindow()
-    entry = [1.0, "val", "", [], [], [], []]
-    win._update(None, 1.0, entry)
-    assert None not in win._history
-    assert win._history == {}
-
-
 def test_acronym_camel_case_host_and_port_keys() -> None:
     from enforcer.engine import _is_host_arg_key
     from enforcer.engine import _is_port_key

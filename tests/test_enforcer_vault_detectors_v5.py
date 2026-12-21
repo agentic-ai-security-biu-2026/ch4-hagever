@@ -13,7 +13,6 @@ import pytest
 from enforcer.detectors import Detector, custom_value_spans, has_secret_value
 from enforcer.honeytokens import CANARY_CREDIT_CARD, default_honeytoken_registry
 from enforcer.registry import ToolRegistry
-from enforcer.store import RuntimeStateStore
 from enforcer.types import ToolCall
 from enforcer.vault import HANDLE_RE, DataVault
 
@@ -28,7 +27,7 @@ IBAN_IL = "IL620108000000099999999"
 
 
 def _make_registry(tmp_path) -> ToolRegistry:
-    reg = ToolRegistry(tmp_path / "registry.json", KEY)
+    reg = ToolRegistry()
     reg.sync_from_mcp([{"name": "send_mail", "description": "Send outbound mail"}], TS)
     reg.approve("send_mail", ["outbound"], TS)
     return reg
@@ -85,7 +84,7 @@ def test_detector_and_vault_share_custom_value_spans(tmp_path, text, cv, expecte
     det = Detector(use_ner=False)
     assert "OTHER" in {f.entity for f in det.scan({"body": text}, ["OTHER"], cv)}
 
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     scrubbed, info = vault.scrub_response("s1", "read_doc", {"body": text}, active_entities=["OTHER"], custom_values=[cv], ts=TS)
     assert info["dirty"] is True
     out = scrubbed["body"]
@@ -98,7 +97,7 @@ def test_vault_custom_value_encoded_and_secret_hint_consistency(tmp_path):
     det = Detector(use_ner=False)
     assert "OTHER" in {f.entity for f in det.scan({"body": SK_KEY}, ["OTHER"], "API keys")}
 
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     b64_rev_rot = base64.b64encode(codecs.encode("secret_phrase", "rot_13")[::-1].encode()).decode()
     scrubbed, info = vault.scrub_response(
         "s1", "read_doc", {"enc": b64_rev_rot, "html": "<b>sec</b>ret_phrase", "key": SK_KEY},
@@ -121,7 +120,7 @@ def test_vault_custom_value_encoded_and_secret_hint_consistency(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_vault_recursive_split_leaf_scrubbing_and_tuple_preservation(tmp_path):
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     ht = default_honeytoken_registry()
 
     cases = [
@@ -158,7 +157,7 @@ def test_vault_recursive_split_leaf_scrubbing_and_tuple_preservation(tmp_path):
 
 
 def test_vault_recursive_split_preserves_benign_invariants(tmp_path):
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
 
     for benign in (
         {"year": 2026, "port": 8080, "count": 4411, "status": 200},
@@ -182,7 +181,7 @@ def test_vault_recursive_split_preserves_benign_invariants(tmp_path):
 
 def test_1char_keys_and_mixed_split_hex_handles_blocked_on_egress(tmp_path):
     reg = _make_registry(tmp_path)
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     ht = default_honeytoken_registry()
     _, info = vault.scrub_response("s1", "read_inbox", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=TS)
     hid = info["minted"][0]["handle_id"]
@@ -243,7 +242,7 @@ def test_new_secret_tokens_and_rev_rot13_parity(tmp_path, tok, ent, mode):
     if ent == "SECRET":
         assert has_secret_value(msg)
 
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     scrubbed, info = vault.scrub_response("s1", "read_doc", {"body": msg}, active_entities=[ent], ts=TS)
     assert info["dirty"] is True
     out = scrubbed["body"]
@@ -257,14 +256,14 @@ def test_benign_rev_rot13_sk_slug_not_flagged(tmp_path):
     assert det.scan({"body": benign}, ["SECRET"]) == []
     assert not has_secret_value(benign)
 
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     scrubbed, info = vault.scrub_response("s1", "read_doc", {"body": benign}, active_entities=["SECRET"], ts=TS)
     assert scrubbed == {"body": benign} and info["dirty"] is False
 
 
 def test_tracking_ref_benign_zero_fp_and_standalone_ref_preserved(tmp_path):
     det = Detector(use_ner=False)
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
 
     for benign in (
         f"tracking ref: {IL_ID}",

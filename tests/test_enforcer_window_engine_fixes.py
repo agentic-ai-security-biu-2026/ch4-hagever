@@ -13,7 +13,7 @@ import enforcer.vault as vault_mod
 from enforcer.budgets import BudgetLedger
 from enforcer.detectors import Detector
 from enforcer.engine import _is_outbound, evaluate
-from enforcer.store import RuntimeStateStore
+from enforcer.store import State
 from enforcer.types import SessionState, ToolCall
 from enforcer.vault import DataVault
 from enforcer.window import SessionWindow, extract_outbound_texts
@@ -118,7 +118,7 @@ def test_budget_denies_camelcase_currency_mismatch(key):
 
 # 6. Vault: PERSON & LOCATION NER scrubbing when active, fast zero-NER path when inactive
 def test_vault_scrubs_person_and_location_when_active(tmp_path):
-    store = RuntimeStateStore(tmp_path / "runtime_state.json", b"k" * 32)
+    store = State()
     vault = DataVault(store)
 
     scrubbed, info = vault.scrub_response(
@@ -138,8 +138,8 @@ def test_vault_scrubs_person_and_location_when_active(tmp_path):
     # Dict keys are not corrupted by NER (e.g. 'json' is tagged by en_core_web_sm)
     assert "json" in scrubbed and scrubbed["json"] == "ok"
 
-    # Raw PII never persists to runtime_state.json
-    disk = (tmp_path / "runtime_state.json").read_text(encoding="utf-8")
+    # Raw PII never reaches the persisted state
+    disk = json.dumps(store.section("vault_meta"))
     assert "John Smith" not in disk and "Tel Aviv" not in disk and PAN not in disk
 
     # Without PERSON/LOCATION active, NER is never invoked and latency stays <1 ms

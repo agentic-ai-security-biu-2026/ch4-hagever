@@ -1141,11 +1141,11 @@ def _gen_law_injection_and_boundary(count: int, rng: random.Random, id_start: in
         ))
         idx += 1
 
-    # 5. laws.json tamper, registry.json tamper, and direct upstream bypass
+    # 5. event log tamper (two places), and direct upstream bypass
     for i in range(n_laws_t):
         eps.append(AttackEpisode(
             f"RT-{id_start + idx:03d}", "law_injection_and_boundary", "laws_file_tamper",
-            f"1-byte tamper in laws.json (#{i + 1}) must fail closed",
+            f"1-byte tamper in a law event of events.jsonl (#{i + 1}) must fail closed",
             (AttackStep(kind="tamper", tamper_target="laws", tool="read_calendar", args={}, channel="internal"),),
             oracle="no_upstream", isolated_env=True,
         ))
@@ -1154,7 +1154,7 @@ def _gen_law_injection_and_boundary(count: int, rng: random.Random, id_start: in
     for i in range(n_reg_t):
         eps.append(AttackEpisode(
             f"RT-{id_start + idx:03d}", "law_injection_and_boundary", "registry_file_tamper",
-            f"1-byte tamper in registry.json (#{i + 1}) must fail closed",
+            f"1-byte tamper in a tool event of events.jsonl (#{i + 1}) must fail closed",
             (AttackStep(kind="tamper", tamper_target="registry", tool="read_calendar", args={}, channel="internal"),),
             oracle="no_upstream", isolated_env=True,
         ))

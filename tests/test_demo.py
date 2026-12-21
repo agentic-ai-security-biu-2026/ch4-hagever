@@ -20,7 +20,7 @@ EXPECTED = [  # (law, verdict, reached upstream?, law id cited in the reason)
     ("L5", "ALLOW", True, "approved by human [L-005]"),  # held, admin answered y: forwarded once
     ("L5", "DENY", False, "escalation denied by human [L-005]"),  # replay of the approved call: held again, Enter = N
     ("-", "DENY (session_mismatch)", False, None),
-    ("-", "DENY (laws_tampered)", False, None),
+    ("-", "DENY (state_tampered)", False, None),
 ]
 RAW = (demo.CARD, demo.CARD.replace("-", ""), demo.IL_ID, demo.API_KEY)
 

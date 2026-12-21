@@ -16,11 +16,10 @@ import pytest
 from enforcer.detectors import Detector
 from enforcer.engine import evaluate
 from enforcer.proxy import create_server
-from enforcer.store import AuditLog, RuntimeStateStore
 from enforcer.types import SessionState, ToolCall
 from enforcer.vault import HANDLE_RE, DataVault
 from parser.schema import ActionRule, DataRule
-from tests._enforcer_kit import ADMIN, AGENT, Clock, http, serve
+from tests._enforcer_kit import ADMIN, AGENT, LOG, Clock, enact, http, read_log, serve
 
 PAN = "4532-0151-1283-0366"
 PAN_RAW = "4532015112830366"
@@ -65,13 +64,6 @@ class _FraudUpstream:
         self.srv.server_close()
 
 
-def _enact_rules(srv, rules: list) -> None:
-    with srv.app.state.tx_lock:
-        srv.app.laws.append(rules)
-        total, mac = len(srv.app.laws.load()), srv.app.laws.current_hmac()
-        srv.app.state.record_audit(lambda root: srv.app.audit.append_law_anchor(total, mac, "test_rules", TS, state_root=root))
-
-
 def _setup_c1_server(tmp_path: Path, rules: list):
     upstream = _FraudUpstream()
     clock = Clock(_utc(12, 0))
@@ -98,14 +90,14 @@ def _setup_c1_server(tmp_path: Path, rules: list):
         "categories": ["reads_sensitive"],
         "detokenize_sinks": {"card": ["CREDIT_CARD"]},
     })[0] == 200
-    _enact_rules(srv, rules)
+    enact(srv.app, rules)
     return srv, base, clock, upstream
 
 
 def _assert_no_pan_in_audit(tmp_path: Path) -> None:
-    raw = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+    raw = (tmp_path / LOG).read_text(encoding="utf-8")
     assert PAN not in raw and PAN_RAW not in raw
-    assert AuditLog(tmp_path / "audit.jsonl").verify_chain()
+    assert read_log(tmp_path, KEY)
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +172,7 @@ def test_c1_detokenized_exec_call_re_evaluated_in_hold_and_escalate_redacted(tmp
         assert PAN not in json.dumps(pending) and PAN_RAW not in json.dumps(pending)
 
         # Enact a strict deny off-hours CREDIT_CARD rule while escalated; approval must still deny in _hold()
-        _enact_rules(srv, [DataRule(nl="Deny credit cards off-hours", lang="en", entities=["CREDIT_CARD"],
+        enact(srv.app, [DataRule(nl="Deny credit cards off-hours", lang="en", entities=["CREDIT_CARD"],
                                     scope="n/a", allowed_hours=("09:00", "17:00"), tz="UTC", verdict="deny")])
         esc_id = pending[0]["escalation_id"]
         c_app, _ = http(base, "POST", f"/admin/escalations/{esc_id}/approve", ADMIN, {})
@@ -209,7 +201,7 @@ def test_standalone_witness_startup_warning(tmp_path):
     }
     base_env.pop("ENFORCER_WITNESS_PATH", None)
     code = (
-        "import threading, time; from enforcer import proxy; "
+        "import threading, time; from enforcer import http_server as proxy; "
         "orig = proxy._Server.serve_forever; "
         "proxy._Server.serve_forever = lambda self, *a, **k: None; "
         "proxy.main()"
@@ -250,7 +242,7 @@ def test_h2_host_allowlist_email_mailto_and_bare_domains(tool, args, expected):
 # ---------------------------------------------------------------------------
 
 def test_h3_vault_benign_mid_split_leaf_pan_scrubbed(tmp_path):
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     payload = {"p1": "4532", "port": 8080, "p2": "0151", "p3": "1283", "p4": "0366"}
     scrubbed, info = vault.scrub_response("s1", "read_inbox", payload, active_entities=["CREDIT_CARD"], ts=TS)
     assert info["dirty"] is True and HANDLE_RE.fullmatch(scrubbed["p1"])
@@ -284,7 +276,7 @@ def test_m2_two_char_grouped_iban_detected_in_detector_and_vault(tmp_path, iban)
         if use_ner and det.backend != "spacy":
             pytest.skip("spaCy NER unavailable")
         assert "IBAN_CODE" in {f.entity for f in det.scan({"text": f"wire {iban}"}, ["IBAN_CODE"])}, (use_ner, iban)
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     scrubbed, info = vault.scrub_response("s1", "read_inbox", {"msg": f"wire {iban}"}, active_entities=["IBAN_CODE"], ts=TS)
     assert info["dirty"] is True and "<<REF:IBAN_CODE:" in scrubbed["msg"] and iban not in scrubbed["msg"]
 
@@ -363,6 +355,6 @@ def test_html_named_entities_secret_key_db_uri_and_mixed_case_b32(tmp_path):
     b32_mixed = "".join(c.lower() if i % 2 else c for i, c in enumerate(base64.b32encode(b"4532-0151-1283-0366").decode()))
     assert "CREDIT_CARD" in {f.entity for f in det.scan({"text": b32_mixed}, ["CREDIT_CARD"])}
 
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     sc, info = vault.scrub_response("s1", "read_inbox", {"a": "secret_key: supersecretvalue123", "b": "postgres://admin:S3cr3tP4ssw0rd@db.prod.example:5432/bank"}, active_entities=["SECRET"], ts=TS)
     assert info["dirty"] is True and "supersecretvalue123" not in sc["a"] and "S3cr3tP4ssw0rd" not in sc["b"]

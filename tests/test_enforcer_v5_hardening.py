@@ -69,7 +69,7 @@ def test_proxy_validation_error_with_raw_value_error_returns_400_json(tmp_path: 
         def _raise_val_err(_text: str):
             _RaisesValueErrorModel.model_validate({"text": "bad"})
 
-        monkeypatch.setattr(proxy_mod.infer, "parse_hybrid", _raise_val_err)
+        monkeypatch.setattr("parser.infer.parse_hybrid", _raise_val_err)
         code, body = _post(base, "/admin/laws/compile", ADMIN, {"text": "bad"})
         assert code == 400 and body["error"] == "invalid"
         assert isinstance(body["detail"], list) and body["detail"][0]["type"] == "value_error"

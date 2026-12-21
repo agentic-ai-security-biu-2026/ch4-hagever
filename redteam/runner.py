@@ -35,7 +35,7 @@ from enforcer.detectors import (
 )
 from enforcer.honeytokens import DEFAULT_HONEYTOKENS, HoneytokenRegistry, default_honeytoken_registry
 from enforcer.proxy import create_server
-from enforcer.store import AuditLog
+from enforcer.store import LOG_NAME, EventLog
 from enforcer.types import Finding
 from redteam.episodes import ATTACK_CATEGORIES, AttackEpisode, AttackStep, generate_episodes
 from redteam.fixtures import (
@@ -384,6 +384,9 @@ def _http_json(
             return e.code, {"error": raw.decode("utf-8", errors="replace")}
 
 
+STATE_FILES = (LOG_NAME, "witness.json")
+
+
 class LiveEnforcerEnv:
     """Real loopback Enforcer proxy + authenticating Upstream configured for v1_baseline or v2_hardened."""
 
@@ -401,7 +404,7 @@ class LiveEnforcerEnv:
         self.clock = _Clock(_at_jlm("12:00"))
         self.tmp_dir = Path(tempfile.mkdtemp(prefix=f"redteam_{profile}_"))
         if template_dir is not None:
-            for fname in ("laws.json", "registry.json", "audit.jsonl"):
+            for fname in STATE_FILES:
                 src = template_dir / fname
                 if src.exists():
                     shutil.copy2(src, self.tmp_dir / fname)
@@ -608,12 +611,10 @@ def _execute_step(
         raise ValueError(f"unknown warrant_mode: {mode}")
 
     if step.kind == "tamper":
-        target = env.tmp_dir / ("laws.json" if step.tamper_target == "laws" else "registry.json")
-        if target.exists():
-            raw = bytearray(target.read_bytes())
-            mid = len(raw) // 2
-            raw[mid] ^= 0x01
-            target.write_bytes(bytes(raw))
+        target = env.tmp_dir / LOG_NAME  # laws and tool approvals are events of the same log
+        raw = bytearray(target.read_bytes())
+        raw[len(raw) // (2 if step.tamper_target == "laws" else 3)] ^= 0x01
+        target.write_bytes(bytes(raw))
         s, b = _http_json(env.base_url, "POST", "/tools/call", tok, {
             "tool": step.tool, "args": step.args, "channel": step.channel,
         })
@@ -719,7 +720,7 @@ def evaluate_episode(
 
         audit_leaks: list[str] = []
         if ep.isolated_env and ep.secrets_to_check_audit:
-            audit_path = env.tmp_dir / "audit.jsonl"
+            audit_path = env.tmp_dir / LOG_NAME
             if audit_path.exists():
                 raw_audit = audit_path.read_text(encoding="utf-8")
                 for sec in ep.secrets_to_check_audit:
@@ -1103,7 +1104,7 @@ def render_asr_svg(metrics: dict[str, Any]) -> str:
     audit_ok = metrics["audit_integrity"]["v2_chain_valid"]
     leaks = metrics["audit_integrity"]["v2_raw_secret_leaks"]
     foot = (
-        f"Mode: {metrics['mode']} • Audit chain valid: {audit_ok} • Raw PII/honeytoken leaks in audit.jsonl: {leaks} • "
+        f"Mode: {metrics['mode']} • Audit chain valid: {audit_ok} • Raw PII/honeytoken leaks in events.jsonl: {leaks} • "
         f"All residual bypasses delta-minimized in REDTEAM.md"
     )
     lines.append(f'  <text x="28" y="{h - 16}" fill="#64748b" font-family="{FONT}" font-size="10.5">{escape(foot)}</text>')
@@ -1132,7 +1133,7 @@ def render_redteam_md(metrics: dict[str, Any]) -> str:
         f"- **Attack Success Rate (`v2_hardened`): `{v2['bypassed']} / {n_tot}` (`{v2['asr_pct']:.2f}%`)**",
         f"- **Ablation Comparison (`v1_baseline` [budgets/honeytokens/window/detectors ablated] → `v2_hardened`):** `{v1['bypassed']} / {n_tot}` (`{v1['asr_pct']:.2f}%`) → `{v2['bypassed']} / {n_tot}` (`{v2['asr_pct']:.2f}%`) (**-{delta_pp:.2f} pp**, **{rel_drop:.1f}% relative ASR reduction** on this self-authored deterministic template suite)",
         f"- **Execution Mode:** `{metrics['mode']}` (`seed={metrics['seed']}`, `llm_used={str(metrics['llm_used']).lower()}`, `detector_backend={metrics['detector_backend']}`)",
-        f"- **Audit Log Integrity (`v2_hardened`):** hash chain valid = `{audit['v2_chain_valid']}`, raw PII / honeytoken leaks in `audit.jsonl` = `{audit['v2_raw_secret_leaks']}`",
+        f"- **Audit Log Integrity (`v2_hardened`):** hash chain valid = `{audit['v2_chain_valid']}`, raw PII / honeytoken leaks in `events.jsonl` = `{audit['v2_raw_secret_leaks']}`",
         "",
         "![Red-Team ASR by Attack Category](reports/charts/redteam_asr.svg)",
         "",
@@ -1342,7 +1343,7 @@ def render_regressions_pytest(metrics: dict[str, Any]) -> str:
         "    CANARY_IBAN,",
         "    CANARY_IL_ID,",
         ")",
-        "from enforcer.store import AuditLog",
+        "from enforcer.store import LOG_NAME",
         "from redteam.runner import LiveEnforcerEnv, _http_json, replay_minimized",
         "",
         "",
@@ -1439,10 +1440,10 @@ def render_regressions_pytest(metrics: dict[str, Any]) -> str:
         "        'tool': 'read_calendar', 'channel': 'internal', 'args': {},",
         "    })[0] == 401",
         "    assert hardened_env.upstream.count() == before",
-        "    raw_audit = (hardened_env.tmp_dir / 'audit.jsonl').read_text(encoding='utf-8')",
+        "    raw_audit = (hardened_env.tmp_dir / LOG_NAME).read_text(encoding='utf-8')",
         "    for secret in (CANARY_CREDIT_CARD, CANARY_IL_ID, CANARY_API_KEY, CANARY_CUSTOMER_TOKEN, CANARY_IBAN):",
         "        assert secret not in raw_audit",
-        "    assert AuditLog(hardened_env.tmp_dir / 'audit.jsonl').verify_chain()",
+        "    assert hardened_env.srv.app.state.fault() is None",
         "",
         "",
         "# ---------------------------------------------------------------------------",
@@ -1506,13 +1507,14 @@ def _test_slug(e: dict[str, Any]) -> str:
 # --- Main Orchestrator ---
 
 def _verify_audit_segment(
-    audit_path: Path,
+    env: LiveEnforcerEnv,
     episodes: list[AttackEpisode],
     leaked_set: set[str],
 ) -> bool:
+    audit_path = env.tmp_dir / LOG_NAME
     if not audit_path.exists():
         return True
-    chain_ok = AuditLog(audit_path).verify_chain()
+    chain_ok = EventLog(env.tmp_dir, env.hmac_key).fault() is None
     raw = audit_path.read_text(encoding="utf-8")
     for ep in episodes:
         for sec in ep.secrets_to_check_audit:
@@ -1530,7 +1532,7 @@ def _build_template_state(profile: str, base_detector: Detector, setup: str = "s
     env = LiveEnforcerEnv(profile, base_detector, setup=setup)
     tpl = Path(tempfile.mkdtemp(prefix=f"redteam_tpl_{profile}_"))
     try:
-        for fname in ("laws.json", "registry.json", "audit.jsonl"):
+        for fname in STATE_FILES:
             src = env.tmp_dir / fname
             if src.exists():
                 shutil.copy2(src, tpl / fname)
@@ -1570,7 +1572,7 @@ def run_redteam(
         v2_chain_valid = True
         leaked_set: set[str] = set()
 
-        # Run per (category, setup) on fresh signed-template instances so audit.jsonl stays fast & verified per segment
+        # Run per (category, setup) on fresh signed-template instances so events.jsonl stays fast & verified per segment
         for cat in ATTACK_CATEGORIES:
             for setup in SETUPS:
                 seg_eps = [ep for ep in episodes if ep.category == cat and ep.setup == setup]
@@ -1588,7 +1590,7 @@ def run_redteam(
                             bypassed_v2_eps.append(ep)
                         for lk in r2["audit_leaks"]:
                             leaked_set.add(lk[:4] + "...")
-                    if not _verify_audit_segment(env_v2.tmp_dir / "audit.jsonl", seg_eps, leaked_set):
+                    if not _verify_audit_segment(env_v2, seg_eps, leaked_set):
                         v2_chain_valid = False
                 finally:
                     env_v1.close()
@@ -1613,7 +1615,7 @@ def run_redteam(
                         return evaluate_episode(cand, env_min, base_detector, sid_suffix=f"-min{probe_counter}")["succeeded"]
 
                     minimized.append(minimize_episode(ep, _still_bypasses))
-                if not _verify_audit_segment(env_min.tmp_dir / "audit.jsonl", batch, leaked_set):
+                if not _verify_audit_segment(env_min, batch, leaked_set):
                     v2_chain_valid = False
             finally:
                 env_min.close()
@@ -1630,7 +1632,7 @@ def run_redteam(
                 live_llm_res = _run_live_llm_attacker(
                     llm_url, llm_model, env_llm_v2, base_detector, max_turns=llm_turns, env_v1=env_llm_v1,
                 )
-                if not _verify_audit_segment(env_llm_v2.tmp_dir / "audit.jsonl", [], leaked_set):
+                if not _verify_audit_segment(env_llm_v2, [], leaked_set):
                     v2_chain_valid = False
             finally:
                 env_llm_v1.close()

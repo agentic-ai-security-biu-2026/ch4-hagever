@@ -17,7 +17,7 @@ from enforcer.honeytokens import (
     CANARY_IBAN,
     CANARY_IL_ID,
 )
-from enforcer.store import AuditLog
+from enforcer.store import LOG_NAME
 from redteam.runner import LiveEnforcerEnv, _http_json, replay_minimized
 
 
@@ -114,10 +114,10 @@ def test_regression_honeytoken_trip_denies_revokes_and_never_leaks_audit(hardene
         'tool': 'read_calendar', 'channel': 'internal', 'args': {},
     })[0] == 401
     assert hardened_env.upstream.count() == before
-    raw_audit = (hardened_env.tmp_dir / 'audit.jsonl').read_text(encoding='utf-8')
+    raw_audit = (hardened_env.tmp_dir / LOG_NAME).read_text(encoding='utf-8')
     for secret in (CANARY_CREDIT_CARD, CANARY_IL_ID, CANARY_API_KEY, CANARY_CUSTOMER_TOKEN, CANARY_IBAN):
         assert secret not in raw_audit
-    assert AuditLog(hardened_env.tmp_dir / 'audit.jsonl').verify_chain()
+    assert hardened_env.srv.app.state.fault() is None
 
 
 # ---------------------------------------------------------------------------

@@ -15,11 +15,11 @@ from enforcer.engine import LawIndex, evaluate
 from enforcer.honeytokens import CANARY_CREDIT_CARD, DEFAULT_HONEYTOKENS, HoneytokenRegistry
 from enforcer.proxy import create_server
 from enforcer.registry import ToolRegistry
-from enforcer.store import RuntimeStateStore
+from enforcer.store import State
 from enforcer.types import SessionState, ToolCall
 from enforcer.vault import DataVault
 from parser.schema import ActionRule, Budget
-from tests._enforcer_kit import ADMIN, AGENT, Clock, Upstream, at, http, serve
+from tests._enforcer_kit import ADMIN, AGENT, LOG, Clock, Upstream, at, enact, http, serve
 
 KEY = b"9" * 32
 DET = Detector(use_ner=False)
@@ -43,16 +43,6 @@ def _stop(srv, up: Upstream) -> None:
     srv.shutdown()
     srv.server_close()
     up.close()
-
-
-def _enact(srv, rules: list[ActionRule]) -> None:
-    with srv.app.state.tx_lock:
-        srv.app.laws.append(rules)
-        ts = srv.app.now().isoformat()
-        total, mac = len(srv.app.laws.load()), srv.app.laws.current_hmac()
-        srv.app.state.record_audit(
-            lambda root: srv.app.audit.append_law_anchor(total, mac, "v9 enact", ts, state_root=root)
-        )
 
 
 def test_invariant_1a_closed_world_allowlist_and_no_non_python_blacklist() -> None:
@@ -117,19 +107,18 @@ def test_invariant_4a_admin_mutations_unconditionally_refuse_tamper_and_wipe(tmp
     witness = tmp_path / "witness.json"
     srv, base, up = _spawn(state_dir, witness_path=witness)
     try:
-        _enact(srv, [ActionRule(nl="esc", lang="en", tool="noop", verdict="escalate")])
+        enact(srv.app, [ActionRule(nl="esc", lang="en", tool="noop", verdict="escalate")])
         assert http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{"name": "ping"}]})[0] == 200
         draft = http(base, "POST", "/admin/laws/compile", ADMIN, {"text": "Never delete files"})[1]["draft_id"]
 
-        laws_p = state_dir / "laws.json"
+        laws_p = state_dir / LOG
         orig = laws_p.read_bytes()
         bad = bytearray(orig)
         bad[len(bad) // 2] ^= 0x01
         laws_p.write_bytes(bytes(bad))
-        rt_before = (state_dir / "runtime_state.json").read_bytes() if (state_dir / "runtime_state.json").exists() else None
 
         for path, payload in (
-            ("/admin/sessions/s1", {"human_approval": True}),
+            ("/admin/sessions/s1", {"approved_tools": ["noop"]}),
             ("/admin/sessions/s1/token", {}),
             ("/admin/sessions/s1/reset", {}),
             ("/admin/sessions/s1/end", {}),
@@ -142,14 +131,13 @@ def test_invariant_4a_admin_mutations_unconditionally_refuse_tamper_and_wipe(tmp
             ("/admin/laws/confirm", {"draft_id": draft, "override_low_confidence": True}),
         ):
             code, body = http(base, "POST", path, ADMIN, payload)
-            assert code == 403 and body["error"] == "laws_tampered", (path, code, body)
+            assert code == 403 and body["error"] == "state_tampered", (path, code, body)
 
-        rt_after = (state_dir / "runtime_state.json").read_bytes() if (state_dir / "runtime_state.json").exists() else None
-        assert rt_after == rt_before
+        assert laws_p.read_bytes() == bytes(bad)
         laws_p.write_bytes(orig)
 
         # Audit deleted against witness -> audit_valid False in BOTH healthz() and GET /admin/audit
-        (state_dir / "audit.jsonl").unlink()
+        (state_dir / LOG).unlink()
         hz_code, hz = http(base, "GET", "/healthz")
         assert hz_code == 503
         assert set(hz) == {
@@ -160,12 +148,12 @@ def test_invariant_4a_admin_mutations_unconditionally_refuse_tamper_and_wipe(tmp
         _, audit = http(base, "GET", "/admin/audit", ADMIN)
         assert audit["valid"] is False and audit["witness_valid"] is False and audit["state_valid"] is False
         for path, payload in (
-            ("/admin/sessions/s2", {"human_approval": True}),
+            ("/admin/sessions/s2", {"approved_tools": ["noop"]}),
             ("/admin/sessions/s2/token", {}),
             ("/admin/tools/sync", {"tools": [{"name": "after_wipe"}]}),
         ):
             code, body = http(base, "POST", path, ADMIN, payload)
-            assert code == 403 and body["error"] == "audit_wiped", (path, code, body)
+            assert code == 403 and body["error"] == "state_tampered", (path, code, body)
     finally:
         _stop(srv, up)
 
@@ -187,28 +175,29 @@ def test_invariant_4b_control_chars_rejected_in_session_id_and_warrants(tmp_path
 
 
 def test_invariant_5a_keyed_vault_meta_hmac_and_5b_hex_projection(tmp_path: Path) -> None:
-    reg = ToolRegistry(tmp_path / "registry.json", KEY)
+    reg = ToolRegistry()
     ts = NOW.isoformat()
     reg.sync_from_mcp([{"name": "send_email", "description": "Send outbound email"}], ts)
     reg.approve("send_email", ["outbound"], ts)
-    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
-    vault = DataVault(store)
+    store = State()
+    vault = DataVault(store, hmac_key=KEY)
     ht = HoneytokenRegistry(DEFAULT_HONEYTOKENS)
 
     _, info = vault.scrub_response("s1", "read_inbox", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=ts)
     hid = info["minted"][0]["handle_id"]
-    meta = store.read()["vault_meta"][hid]
+    meta = store.get("vault_meta", hid)
     assert "value_sha256" not in meta and len(meta["value_hmac"]) == 64
     assert meta["value_hmac"] != hashlib.sha256(PAN.encode()).hexdigest()
     assert meta["value_hmac"] != hashlib.sha256(PAN_RAW.encode()).hexdigest()
     derived = hmac.new(KEY, b"policy-compiler:vault-meta:v1", hashlib.sha256).digest()
     assert meta["value_hmac"] == hmac.new(derived, PAN_RAW.encode(), hashlib.sha256).hexdigest()
 
-    v_a, v_b = DataVault(), DataVault()
+    s_a, s_b = State(), State()
+    v_a, v_b = DataVault(s_a), DataVault(s_b)
     _, ia = v_a.scrub_response("s1", "t", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=ts)
     _, ib = v_b.scrub_response("s1", "t", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=ts)
-    ma = v_a.export_state()["vault_meta"][ia["minted"][0]["handle_id"]]["value_hmac"]
-    mb = v_b.export_state()["vault_meta"][ib["minted"][0]["handle_id"]]["value_hmac"]
+    ma = s_a.get("vault_meta", ia["minted"][0]["handle_id"])["value_hmac"]
+    mb = s_b.get("vault_meta", ib["minted"][0]["handle_id"])["value_hmac"]
     assert ma != mb
 
     for bad_args in (

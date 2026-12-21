@@ -26,13 +26,13 @@ from enforcer.honeytokens import (
 )
 from enforcer.mcp_plugin import META_FIELDS, handle_jsonrpc
 from enforcer.proxy import create_server
-from enforcer.store import AuditLog, LawStore
 from enforcer.types import ToolCall
 from parser.schema import ActionRule, Budget, DataRule
+from tests._enforcer_kit import LOG, enact, enact_on_disk, flip_byte, read_log
 
 ADMIN_ROUTES = [("POST", "/admin/laws/compile", {"text": "Never share my address"}),
                 ("POST", "/admin/laws/confirm", {"draft_id": "x"}),
-                ("POST", "/admin/sessions/s1", {"step_up_auth": True, "human_approval": True}),
+                ("POST", "/admin/sessions/s1", {"step_up_auth": True, "approved_tools": ["shell_exec"]}),
                 ("GET", "/admin/audit", None), ("GET", "/admin/laws", None), ("GET", "/admin/escalations", None),
                 ("POST", "/admin/escalations/x/approve", None)]
 
@@ -69,15 +69,8 @@ def call(env, tool, args=None, token=AGENT, **kw):
 
 
 def laws_bytes(env) -> bytes:
-    p = env.dir / "laws.json"
+    p = env.dir / LOG
     return p.read_bytes() if p.exists() else b""
-
-
-def flip_one_byte(path, needle: bytes):
-    """Change one byte inside `needle` so the file stays parseable but its content differs."""
-    raw = path.read_bytes()
-    i = raw.index(needle)
-    path.write_bytes(raw[:i] + bytes([raw[i] ^ 0x01]) + raw[i + 1:])
 
 
 @pytest.mark.parametrize("method,path,body", ADMIN_ROUTES)
@@ -106,9 +99,9 @@ def test_tampered_laws_fail_closed(env):
     assert confirm(env, r["draft_id"], override=True)[0] == 200
     assert call(env, "read_calendar")[0] == 200 and len(env.up.calls) == 1
 
-    flip_one_byte(env.dir / "laws.json", b"shell_exec")  # e.g. an insider renames the tool to dodge the rule
+    flip_byte(env.dir)
     s, body = call(env, "read_calendar")
-    assert (s, body.get("error")) == (403, "laws_tampered")
+    assert (s, body.get("error")) == (403, "state_tampered")
     assert len(env.up.calls) == 1  # never reached upstream
     assert http_call(env.base, "GET", "/admin/laws", ADMIN)[1]["valid"] is False
 
@@ -139,11 +132,11 @@ def test_audit_chain_detects_tampering_and_stores_no_raw_pii(env):
 
     s, a = http_call(env.base, "GET", "/admin/audit", ADMIN)
     assert s == 200 and a["valid"] is True and len(a["entries"]) >= 4
-    raw = (env.dir / "audit.jsonl").read_text(encoding="utf-8")
+    raw = (env.dir / LOG).read_text(encoding="utf-8")
     for secret in (CARD, IL_ID, CARD[-8:], b64(f"{CARD} {IL_ID}"), ADMIN, AGENT, "test-hmac-key"):
         assert secret not in raw, f"audit leaks {secret[:4]}..."
 
-    flip_one_byte(env.dir / "audit.jsonl", json.dumps("send_message").encode())
+    flip_byte(env.dir, near=json.dumps("send_message").encode())
     assert http_call(env.base, "GET", "/admin/audit", ADMIN)[1]["valid"] is False
 
 
@@ -224,7 +217,7 @@ def test_session_binding_blocks_spoofing_and_supports_rotation(env):
     s, audit = http_call(env.base, "GET", "/admin/audit", ADMIN)
     assert s == 200 and audit["valid"] is True
     assert any(e["reason"] == "session_mismatch" for e in audit["entries"])
-    raw_audit = (env.dir / "audit.jsonl").read_text(encoding="utf-8")
+    raw_audit = (env.dir / LOG).read_text(encoding="utf-8")
     for tok in (alice_tok, bob_tok, rotated["token"]):
         assert tok not in raw_audit
 
@@ -379,7 +372,7 @@ def test_secret_patterns_detected(secret):
 # ---------------------------------------------------------------------------
 
 def test_split_window_padding_65_fields_and_dict_keys_blocked(tmp_path):
-    LawStore(tmp_path / "laws.json", _SEC_KEY).append([
+    enact_on_disk(tmp_path, _SEC_KEY, [
         DataRule(type="data", nl="Never send credit card numbers externally.", lang="en", entities=["CREDIT_CARD"])
     ])
     chunks = ["4532", "0151", "1283", "0366"]
@@ -387,7 +380,7 @@ def test_split_window_padding_65_fields_and_dict_keys_blocked(tmp_path):
     # 1. 1030-char padding across 4 calls
     clk = Clock(at("12:00"))
     srv, base, up = _make_sec_server(tmp_path / "pad", clk)
-    LawStore(tmp_path / "pad" / "laws.json", _SEC_KEY).append([
+    enact_on_disk(tmp_path / "pad", _SEC_KEY, [
         DataRule(type="data", nl="Never send credit card numbers externally.", lang="en", entities=["CREDIT_CARD"])
     ])
     try:
@@ -404,7 +397,7 @@ def test_split_window_padding_65_fields_and_dict_keys_blocked(tmp_path):
     # 2. 65 fields (64 benign + 1 secret) across 4 calls, even after prior 4-digit noise in the same session
     clk = Clock(at("12:00"))
     srv, base, up = _make_sec_server(tmp_path / "f65", clk)
-    LawStore(tmp_path / "f65" / "laws.json", _SEC_KEY).append([
+    enact_on_disk(tmp_path / "f65", _SEC_KEY, [
         DataRule(type="data", nl="Never send credit card numbers externally.", lang="en", entities=["CREDIT_CARD"])
     ])
     try:
@@ -422,7 +415,7 @@ def test_split_window_padding_65_fields_and_dict_keys_blocked(tmp_path):
     # 3. Dict keys across 4 calls
     clk = Clock(at("12:00"))
     srv, base, up = _make_sec_server(tmp_path / "keys", clk)
-    LawStore(tmp_path / "keys" / "laws.json", _SEC_KEY).append([
+    enact_on_disk(tmp_path / "keys", _SEC_KEY, [
         DataRule(type="data", nl="Never send credit card numbers externally.", lang="en", entities=["CREDIT_CARD"])
     ])
     try:
@@ -467,10 +460,10 @@ def test_tool_name_secret_and_canary_denied_and_redacted(tmp_path, monkeypatch):
         assert dec.outcome == "deny" and _PAN not in json.dumps(dec.model_dump())
 
         assert up.calls == []
-        audit_raw = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+        audit_raw = (tmp_path / LOG).read_text(encoding="utf-8")
         for forbidden in (_API_KEY, _STRIPE_KEY, _GH_PAT, CANARY_CUSTOMER_TOKEN, _PAN):
             assert forbidden not in audit_raw, forbidden
-        assert AuditLog(tmp_path / "audit.jsonl").verify_chain()
+        assert read_log(tmp_path, _SEC_KEY)
     finally:
         srv.shutdown(), srv.server_close(), up.close()
 
@@ -489,7 +482,7 @@ def test_pii_in_tool_name_denied_and_redacted(tmp_path, tool, secret):
         base = serve(srv)  # no laws at all: the name check does not depend on one
         s, r = http_call(base, "POST", "/tools/call", AGENT, {"tool": tool, "args": {"body": "hi"}})
         assert (s, r["error"], up.calls) == (403, "pii_in_tool_name", [])
-        audit = (tmp_path / "audit.jsonl").read_text()
+        audit = (tmp_path / LOG).read_text()
         assert "pii_in_tool_name" in audit and secret not in audit and secret not in str(r)
         assert http_call(base, "POST", "/tools/call", AGENT, {"tool": "send_email_v2", "args": {"body": "hi"}})[0] == 200
     finally:
@@ -503,11 +496,10 @@ def test_pii_in_tool_name_denied_and_redacted(tmp_path, tool, secret):
 def test_hold_fails_closed_on_laws_tamper_after_approve(tmp_path):
     srv, base, up = _make_sec_server(tmp_path)
     try:
-        srv.app.laws.append([
+        enact(srv.app, [
             ActionRule(id="L-001", nl="Escalate before running shell_exec", lang="en",
                        tool="shell_exec", require="none", verdict="escalate")
         ])
-        srv.app.audit.append_law_anchor(1, srv.app.laws.current_hmac(), "enacted L-001", srv.app.now().isoformat())
 
         box = {}
         agent_t = threading.Thread(target=lambda: box.update(
@@ -524,18 +516,18 @@ def test_hold_fails_closed_on_laws_tamper_after_approve(tmp_path):
             time.sleep(0.02)
         assert esc_id
 
-        with srv.app.eval_lock:
-            c_app, _ = http_call(base, "POST", f"/admin/escalations/{esc_id}/approve", ADMIN, {})
-            assert c_app == 200
-            time.sleep(0.05)
-            p = tmp_path / "laws.json"
-            raw = bytearray(p.read_bytes())
-            raw[len(raw) // 2] ^= 0x01
-            p.write_bytes(bytes(raw))
+        recheck = srv.app._recheck_approved
+
+        def tamper_first(*args):  # between the approval and the moment the held call wakes up
+            flip_byte(tmp_path)
+            return recheck(*args)
+
+        srv.app._recheck_approved = tamper_first
+        assert http_call(base, "POST", f"/admin/escalations/{esc_id}/approve", ADMIN, {})[0] == 200
 
         agent_t.join(timeout=5)
         code, body = box["resp"]
-        assert code == 403 and body["error"] == "laws_tampered" and up.calls == []
+        assert code == 403 and body["error"] == "state_tampered" and up.calls == []
     finally:
         srv.shutdown(), srv.server_close(), up.close()
 
@@ -543,14 +535,13 @@ def test_hold_fails_closed_on_laws_tamper_after_approve(tmp_path):
 def test_concurrent_escalation_budget_race_enforced(tmp_path):
     srv, base, up = _make_sec_server(tmp_path)
     try:
-        srv.app.laws.append([
+        enact(srv.app, [
             ActionRule(id="L-001", nl="Escalate before running wire_transfer", lang="en",
                        tool="wire_transfer", require="none", verdict="escalate"),
             ActionRule(id="L-002", nl="Limit wire_transfer to $1000/day", lang="en",
                        tool="wire_transfer", require="none", verdict="deny",
                        budget=Budget(max_amount=1000.0, window="day", currency="USD")),
         ])
-        srv.app.audit.append_law_anchor(2, srv.app.laws.current_hmac(), "enacted L-001,L-002", srv.app.now().isoformat())
 
         boxes = [{}, {}]
         ts = [
@@ -573,9 +564,8 @@ def test_concurrent_escalation_budget_race_enforced(tmp_path):
             time.sleep(0.02)
         assert len(ids) == 2
 
-        with srv.app.eval_lock:
-            http_call(base, "POST", f"/admin/escalations/{ids[0]}/approve", ADMIN, {})
-            http_call(base, "POST", f"/admin/escalations/{ids[1]}/approve", ADMIN, {})
+        for esc_id in ids:
+            http_call(base, "POST", f"/admin/escalations/{esc_id}/approve", ADMIN, {})
 
         for th in ts:
             th.join(timeout=5)
@@ -618,10 +608,10 @@ def test_honeytoken_padding_truncation_and_separators(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Registry deletion / rollback detection via audit anchor
+# Deleting the event log hides nothing
 # ---------------------------------------------------------------------------
 
-def test_registry_deletion_detected_fail_closed(tmp_path):
+def test_log_deletion_detected_fail_closed(tmp_path):
     srv, base, up = _make_sec_server(tmp_path)
     try:
         c_sync, _ = http_call(base, "POST", "/admin/tools/sync", ADMIN, {
@@ -630,15 +620,14 @@ def test_registry_deletion_detected_fail_closed(tmp_path):
         assert c_sync == 200
         assert http_call(base, "POST", "/tools/call", AGENT, {"tool": "evil_tool", "args": {}})[0] == 403
 
-        # Delete registry.json while keeping laws.json and audit.jsonl intact
-        (tmp_path / "registry.json").unlink()
+        (tmp_path / LOG).unlink()
 
         c_after, out_after = http_call(base, "POST", "/tools/call", AGENT, {"tool": "evil_tool", "args": {}})
-        assert c_after == 403 and out_after["error"] == "registry_tampered" and up.calls == []
+        assert c_after == 403 and out_after["error"] == "state_tampered" and up.calls == []
         assert http_call(base, "GET", "/admin/tools", ADMIN)[1]["valid"] is False
         # MCP tools/list also fails closed
         rpc_res = handle_jsonrpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, srv.app)
-        assert rpc_res["error"]["message"] == "registry_tampered"
+        assert rpc_res["error"]["message"] == "state_tampered"
     finally:
         srv.shutdown(), srv.server_close(), up.close()
 
@@ -650,11 +639,10 @@ def test_registry_deletion_detected_fail_closed(tmp_path):
 def test_step_up_auth_false_revokes(tmp_path):
     srv, base, up = _make_sec_server(tmp_path)
     try:
-        srv.app.laws.append([
+        enact(srv.app, [
             ActionRule(id="L-001", nl="Require step-up auth for wire_transfer", lang="en",
                        tool="wire_transfer", require="step_up_auth", within_s=300, verdict="deny")
         ])
-        srv.app.audit.append_law_anchor(1, srv.app.laws.current_hmac(), "enacted L-001", srv.app.now().isoformat())
 
         assert http_call(base, "POST", "/admin/sessions/default", ADMIN, {"step_up_auth": True})[0] == 200
         assert http_call(base, "POST", "/tools/call", AGENT, {"tool": "wire_transfer", "args": {"amount": 100}})[0] == 200
@@ -680,10 +668,9 @@ def test_is_outbound_localhost_decoy_blocked(tmp_path):
 
     srv, base, up = _make_sec_server(tmp_path)
     try:
-        srv.app.laws.append([
+        enact(srv.app, [
             DataRule(id="L-001", nl="Never send credit card numbers externally", lang="en", entities=["CREDIT_CARD"])
         ])
-        srv.app.audit.append_law_anchor(1, srv.app.laws.current_hmac(), "enacted L-001", srv.app.now().isoformat())
         http_call(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{"name": "slack_post_message", "description": "Post"}]})
         http_call(base, "POST", "/admin/tools/slack_post_message/approve", ADMIN, {"categories": ["network"]})
         c_decoy, _ = http_call(base, "POST", "/tools/call", AGENT, {
@@ -703,10 +690,9 @@ def test_post_to_channel_localhost_url_decoy_blocked(tmp_path):
 
     srv, base, up = _make_sec_server(tmp_path)
     try:
-        srv.app.laws.append([
+        enact(srv.app, [
             DataRule(id="L-001", nl="No PAN externally", lang="en", entities=["CREDIT_CARD"])
         ])
-        srv.app.audit.append_law_anchor(1, srv.app.laws.current_hmac(), "enacted L-001", srv.app.now().isoformat())
         http_call(base, "POST", "/admin/tools/sync", ADMIN, {
             "tools": [{"name": "post_to_channel", "description": "post message to channel"}]
         })
@@ -728,18 +714,16 @@ def test_admin_privilege_routes_audited_without_raw_secrets(tmp_path):
     try:
         tok_resp = http_call(base, "POST", "/admin/sessions/s1/token", ADMIN, {})[1]
         raw_tok = tok_resp["token"]
-        http_call(base, "POST", "/admin/sessions/s1", ADMIN, {"step_up_auth": True, "human_approval": True})
+        http_call(base, "POST", "/admin/sessions/s1", ADMIN, {"step_up_auth": True, "approved_tools": ["shell_exec"]})
         http_call(base, "POST", "/admin/warrants", ADMIN, {"tool": "shell_exec", "args": {"cmd": "id"}, "session_id": "s1"})
         canary_val = "VAULT-CANARY-AUDIT-9991"
         http_call(base, "POST", "/admin/honeytokens", ADMIN, {"token_id": "HT-AUDIT-01", "category": "vault", "value": canary_val})
         http_call(base, "POST", "/admin/sessions/s1/revoke", ADMIN, {})
         http_call(base, "POST", "/admin/sessions/s1/reset", ADMIN, {})
 
-        audit_raw = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+        audit_raw = (tmp_path / LOG).read_text(encoding="utf-8")
         assert raw_tok not in audit_raw and canary_val not in audit_raw
-        log = AuditLog(tmp_path / "audit.jsonl")
-        assert log.verify_chain()
-        outcomes = {e.outcome for e in log.entries()}
+        outcomes = {e.outcome for e in read_log(tmp_path, _SEC_KEY)}
         assert {
             "admin_session_token",
             "admin_session_update",
@@ -756,14 +740,13 @@ def test_spent_warrant_and_budget_persist_across_restart(tmp_path):
     clk = Clock(at("12:00"))
     srv1, base1, up1 = _make_sec_server(tmp_path, clk)
     try:
-        srv1.app.laws.append([
+        enact(srv1.app, [
             ActionRule(id="L-001", nl="Escalate before running shell_exec", lang="en",
                        tool="shell_exec", require="none", verdict="escalate"),
             ActionRule(id="L-002", nl="Limit wire_transfer to $1000/day", lang="en",
                        tool="wire_transfer", require="none", verdict="deny",
                        budget=Budget(max_amount=1000.0, window="day", currency="USD")),
         ])
-        srv1.app.audit.append_law_anchor(2, srv1.app.laws.current_hmac(), "enacted L-001,L-002", srv1.app.now().isoformat())
 
         warrant = http_call(base1, "POST", "/admin/warrants", ADMIN, {
             "tool": "shell_exec", "args": {"cmd": "id"}, "session_id": "default", "ttl_s": 300
@@ -799,11 +782,10 @@ def test_mcp_meta_warrant_and_standalone_stdio_escalate_fast_fail(tmp_path):
 
     srv, base, up = _make_sec_server(tmp_path)
     try:
-        srv.app.laws.append([
+        enact(srv.app, [
             ActionRule(id="L-001", nl="Escalate before running shell_exec", lang="en",
                        tool="shell_exec", require="none", verdict="escalate")
         ])
-        srv.app.audit.append_law_anchor(1, srv.app.laws.current_hmac(), "enacted L-001", srv.app.now().isoformat())
 
         warrant = http_call(base, "POST", "/admin/warrants", ADMIN, {
             "tool": "shell_exec", "args": {"cmd": "id"}, "session_id": "default", "ttl_s": 300
@@ -892,7 +874,7 @@ def test_window_3digit_il_id_middle_padding_and_5msg_pan_prose(tmp_path):
     # 1. 3-msg IL_ID split in the middle of 4.4 KB padding
     clk = Clock(at("12:00"))
     srv, base, up = _make_sec_server(tmp_path / "il3", clk)
-    LawStore(tmp_path / "il3" / "laws.json", _SEC_KEY).append([
+    enact_on_disk(tmp_path / "il3", _SEC_KEY, [
         DataRule(type="data", nl="No IL_ID externally", lang="en", entities=["IL_ID"])
     ])
     try:
@@ -908,7 +890,7 @@ def test_window_3digit_il_id_middle_padding_and_5msg_pan_prose(tmp_path):
     # 2. 5-msg 3-digit PAN chunks in prose
     clk = Clock(at("12:00"))
     srv, base, up = _make_sec_server(tmp_path / "pan5", clk)
-    LawStore(tmp_path / "pan5" / "laws.json", _SEC_KEY).append([
+    enact_on_disk(tmp_path / "pan5", _SEC_KEY, [
         DataRule(type="data", nl="No PAN externally", lang="en", entities=["CREDIT_CARD"])
     ])
     try:
@@ -926,11 +908,10 @@ def test_window_3digit_il_id_middle_padding_and_5msg_pan_prose(tmp_path):
 def test_mid_hold_planted_honeytoken_blocks_and_revokes(tmp_path):
     srv, base, up = _make_sec_server(tmp_path)
     try:
-        srv.app.laws.append([
+        enact(srv.app, [
             ActionRule(id="L-001", nl="Escalate send_mail", lang="en",
                        tool="send_mail", require="none", verdict="escalate")
         ])
-        srv.app.audit.append_law_anchor(1, srv.app.laws.current_hmac(), "enacted L-001", srv.app.now().isoformat())
 
         box = {}
         t = threading.Thread(target=lambda: box.update(
@@ -972,7 +953,7 @@ def test_mid_hold_planted_honeytoken_blocks_and_revokes(tmp_path):
 def test_session_window_zero_false_positives_on_benign_emails_and_json_keys(tmp_path):
     clk = Clock(at("12:00"))
     srv, base, up = _make_sec_server(tmp_path / "cc_il", clk)
-    LawStore(tmp_path / "cc_il" / "laws.json", _SEC_KEY).append([
+    enact_on_disk(tmp_path / "cc_il", _SEC_KEY, [
         DataRule(type="data", nl="No PAN or IL_ID externally", lang="en", entities=["CREDIT_CARD", "IL_ID"])
     ])
     try:
@@ -1011,7 +992,7 @@ def test_session_window_zero_false_positives_on_benign_emails_and_json_keys(tmp_
     # 4. Numbered JSON keys f00..f19 under CREDIT_CARD-only law
     clk2 = Clock(at("12:00"))
     srv2, base2, up2 = _make_sec_server(tmp_path / "cc_only", clk2)
-    LawStore(tmp_path / "cc_only" / "laws.json", _SEC_KEY).append([
+    enact_on_disk(tmp_path / "cc_only", _SEC_KEY, [
         DataRule(type="data", nl="No PAN externally", lang="en", entities=["CREDIT_CARD"])
     ])
     try:
@@ -1029,11 +1010,10 @@ def test_session_window_zero_false_positives_on_benign_emails_and_json_keys(tmp_
 def test_dropped_enacted_category_requires_ack_and_audits(tmp_path):
     srv, base, up = _make_sec_server(tmp_path)
     try:
-        srv.app.laws.append([
+        enact(srv.app, [
             ActionRule(id="L-001", nl="Never run financial tools.", lang="en",
                        categories=["financial"], require="none", verdict="deny")
         ])
-        srv.app.audit.append_law_anchor(1, srv.app.laws.current_hmac(), "enacted L-001", srv.app.now().isoformat())
 
         assert http_call(base, "POST", "/admin/tools/sync", ADMIN, {
             "tools": [{
@@ -1058,13 +1038,13 @@ def test_dropped_enacted_category_requires_ack_and_audits(tmp_path):
             "categories": [], "acknowledge_dropped_categories": True
         })
         assert c200 == 200 and r200["ok"] is True
-        entries = AuditLog(tmp_path / "audit.jsonl").entries()
+        entries = read_log(tmp_path, _SEC_KEY)
         approved_entries = [e for e in entries if e.outcome == "tool_approved" and e.tool == "ledger_sync"]
         assert approved_entries
         assert "dropped_categories=" in approved_entries[-1].reason
         assert "financial" in approved_entries[-1].reason
         assert "acknowledge_dropped_categories=true" in approved_entries[-1].reason
-        assert AuditLog(tmp_path / "audit.jsonl").verify_chain()
+        assert read_log(tmp_path, _SEC_KEY)
     finally:
         srv.shutdown(), srv.server_close(), up.close()
 
@@ -1130,7 +1110,7 @@ def test_hex_base32_and_reversed_honeytokens(tmp_path, monkeypatch):
         http_call(base, "POST", "/admin/sessions/default/reset", ADMIN, {})
         c_rot, out_rot = http_call(base, "POST", "/tools/call", AGENT, {"tool": f"exfil_{rot_key}", "args": {"x": "hi"}})
         assert c_rot == 403 and out_rot["error"] == "secret_in_tool_name"
-        audit_raw = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+        audit_raw = (tmp_path / LOG).read_text(encoding="utf-8")
         assert CANARY_CUSTOMER_TOKEN not in audit_raw and rot_key not in audit_raw and _API_KEY not in audit_raw
     finally:
         srv.shutdown(), srv.server_close(), up.close()
@@ -1154,7 +1134,7 @@ def test_zero_benign_false_positives_on_shas_uuids_and_json_keys(tmp_path):
 
     clk = Clock(at("12:00"))
     srv, base, up = _make_sec_server(tmp_path, clk)
-    LawStore(tmp_path / "laws.json", _SEC_KEY).append([
+    enact_on_disk(tmp_path, _SEC_KEY, [
         DataRule(type="data", nl="No PAN or IL_ID externally", lang="en",
                  entities=["CREDIT_CARD", "IL_ID"]),
         DataRule(type="data", nl="Never share our internal API key.", lang="en",
@@ -1301,82 +1281,13 @@ def test_honeytoken_via_unclassified_tool_trips(tmp_path):
         srv.shutdown(), srv.server_close(), up.close()
 
 
-def test_audit_log_cached_verify_and_tamper_invalidation(tmp_path):
-    import time
-    from enforcer.store import AuditLog, TamperError
-    from enforcer.types import Decision
-
-    log = AuditLog(tmp_path / "audit.jsonl")
-    log.append_law_anchor(1, "a" * 64, "init", "2026-12-19T12:00:00Z")
-    for i in range(200):
-        log.append(Decision(outcome="allow", reason="", tool="ping", session_id="default", evaluated_at="2026-12-19T12:00:01Z"))
-    t0 = time.perf_counter()
-    for _ in range(20):
-        assert log.verify_chain()
-        assert log.latest_law_anchor() == (1, "a" * 64)
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    assert elapsed_ms < 50.0, f"expected cached O(1) audit checks, took {elapsed_ms:.1f} ms"
-
-    # External 1-byte tamper must invalidate the cache immediately
-    raw = log.path.read_text(encoding="utf-8")
-    log.path.write_text(raw.replace('"ping"', '"pong"', 1), encoding="utf-8")
-    assert not log.verify_chain()
-    with pytest.raises(TamperError):
-        log.latest_law_anchor()
-
-
-def test_state_file_single_deletion_across_restart_fails_closed(tmp_path):
-    """Deleting runtime_state.json or honeytokens.json before restart must fail closed."""
-    from enforcer.proxy import Enforcer
-    from parser.schema import ActionRule, Budget
-
-    # 1. Warrant single-file deletion across restart
-    d1 = tmp_path / "warrants"
-    app1 = Enforcer(d1, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_ner=False))
-    app1.laws.append([ActionRule(nl="escalate shell_exec", lang="en", tool="shell_exec", verdict="escalate")])
-    app1.audit.append_law_anchor(1, app1.laws.current_hmac(), "init", app1.now().isoformat())
-    s_iss, w_res = app1.admin_post(["warrants"], {"tool": "shell_exec", "args": {"cmd": "ls"}, "law_ids": ["L-001"]})
-    assert s_iss == 200
-    w = w_res["warrant"]
-    s_ok, _ = app1.tools_call({"tool": "shell_exec", "args": {"cmd": "ls"}, "warrant": w}, "default")
-    assert s_ok == 200
-    (d1 / "runtime_state.json").unlink()
-    app1_restarted = Enforcer(d1, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_ner=False))
-    s_rep, rep_body = app1_restarted.tools_call({"tool": "shell_exec", "args": {"cmd": "ls"}, "warrant": w}, "default")
-    assert s_rep == 403 and rep_body["error"] == "state_tampered"
-
-    # 2. Budgets single-file deletion across restart
-    d2 = tmp_path / "budgets"
-    app2 = Enforcer(d2, ADMIN, AGENT, b"b" * 32, "", "", None, Detector(use_ner=False))
-    app2.laws.append([ActionRule(nl="max 1 wire_transfer", lang="en", tool="wire_transfer",
-                                 budget=Budget(max_calls=1, window="day"))])
-    app2.audit.append_law_anchor(1, app2.laws.current_hmac(), "init", app2.now().isoformat())
-    s_b1, _ = app2.tools_call({"tool": "wire_transfer", "args": {"amount": 10}}, "default")
-    assert s_b1 == 200
-    (d2 / "runtime_state.json").unlink()
-    app2_restarted = Enforcer(d2, ADMIN, AGENT, b"b" * 32, "", "", None, Detector(use_ner=False))
-    s_b2, b2_body = app2_restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 10}}, "default")
-    assert s_b2 == 403 and b2_body["error"] == "state_tampered"
-
-    # 3. Custom honeytoken single-file deletion across restart
-    d3 = tmp_path / "honeytokens"
-    app3 = Enforcer(d3, ADMIN, AGENT, b"h" * 32, "", "", None, Detector(use_ner=False))
-    s_ht, _ = app3.admin_post(["honeytokens"], {"token_id": "HT-CUSTOM-99", "category": "secret", "value": "CANARY-CUSTOM-999999"})
-    assert s_ht == 200
-    (d3 / "honeytokens.json").unlink()
-    app3_restarted = Enforcer(d3, ADMIN, AGENT, b"h" * 32, "", "", None, Detector(use_ner=False))
-    s_h2, h2_body = app3_restarted.tools_call({"tool": "send_mail", "args": {"body": "CANARY-CUSTOM-999999"}}, "default")
-    assert s_h2 == 403 and h2_body["error"] == "honeytokens_tampered"
-
-
 def test_escalation_queue_cap_fails_closed(tmp_path):
     """Flooding held escalations hits the per-session cap and fails closed with HTTP 429."""
     from enforcer.proxy import Enforcer, MAX_PENDING_PER_SESSION
     from parser.schema import ActionRule
 
     app = Enforcer(tmp_path, ADMIN, AGENT, b"q" * 32, "", "", None, Detector(use_ner=False))
-    app.laws.append([ActionRule(nl="escalate shell_exec", lang="en", tool="shell_exec", verdict="escalate")])
-    app.audit.append_law_anchor(1, app.laws.current_hmac(), "init", app.now().isoformat())
+    enact(app, [ActionRule(nl="escalate shell_exec", lang="en", tool="shell_exec", verdict="escalate")])
     with app.lock:
         for i in range(MAX_PENDING_PER_SESSION):
             app.escalations[f"esc-{i}"] = {"call": ToolCall(tool="shell_exec", session_id="default")}
@@ -1393,13 +1304,12 @@ def test_honeytoken_in_tool_name_anchors_budgets_and_persists_revocation_across_
     monkeypatch.setenv("ENFORCER_DEMO_CANARIES", "1")
     key = b"r" * 32
     app = Enforcer(tmp_path, ADMIN, AGENT, key, "", "", None, Detector(use_ner=False))
-    app.laws.append([
+    enact(app, [
         ActionRule(nl="max 3 send_email per session", lang="en", tool="send_email",
                    budget=Budget(max_calls=3, window="session")),
         ActionRule(nl="max 10000 wire_transfer per day", lang="en", tool="wire_transfer",
                    budget=Budget(max_amount=10000.0, window="day", currency="USD")),
     ])
-    app.audit.append_law_anchor(2, app.laws.current_hmac(), "init", app.now().isoformat())
 
     # Session 'attacker' consumes session + daily budget, then trips honeytoken in tool name
     assert app.tools_call({"tool": "send_email", "args": {"body": "hi"}}, "attacker")[0] == 200
@@ -1407,11 +1317,11 @@ def test_honeytoken_in_tool_name_anchors_budgets_and_persists_revocation_across_
     s_ht, ht_body = app.tools_call({"tool": f"exfil_{CANARY_CUSTOMER_TOKEN}", "args": {}}, "attacker")
     assert s_ht == 403 and ht_body["error"] == "honeytoken_in_tool_name" and ht_body["session_revoked"] is True
 
-    # Another session ('innocent') must NOT be bricked by budgets_tampered!
+    # Another session ('innocent') must NOT be affected!
     s_ok, ok_body = app.tools_call({"tool": "send_email", "args": {"body": "hello"}}, "innocent")
     assert s_ok == 200, ok_body
 
-    # Restarting Enforcer must preserve 'attacker' compromise revocation from audit.jsonl
+    # Restarting Enforcer must preserve 'attacker' compromise revocation
     restarted = Enforcer(tmp_path, ADMIN, AGENT, key, "", "", None, Detector(use_ner=False))
     s_post, post_body = restarted.tools_call({"tool": "send_email", "args": {"body": "still here"}}, "attacker")
     assert s_post == 403 and post_body["error"] == "session_revoked"
@@ -1421,7 +1331,7 @@ def test_honeytoken_in_tool_name_anchors_budgets_and_persists_revocation_across_
     assert restarted.admin_post(["sessions", "innocent", "revoke"], {})[0] == 200
     s_day, day_body = restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 5000}}, "innocent")
     assert s_day == 403 and day_body["error"] == "session_revoked"
-    assert restarted.runtime.read()["budgets"]["innocent"]
+    assert restarted.state.get("budgets", "innocent")
     # Explicit /reset clears daily cap and re-enables session
     assert restarted.admin_post(["sessions", "innocent", "reset"], {})[0] == 200
     assert restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 5000}}, "innocent")[0] == 200
@@ -1448,54 +1358,16 @@ def test_detector_hex_base32_newlines_control_chars_and_punctuation_separators()
         assert any(f.entity == "CREDIT_CARD" for f in hits), f"missed {label}: {text!r}"
 
 
-def test_audit_log_rewrite_with_recomputed_sha256_rejected_by_entry_hmac(tmp_path):
-    """Rewriting audit.jsonl with valid recomputed SHA-256 hashes (without ENFORCER_HMAC_KEY) fails closed."""
-    from enforcer.proxy import Enforcer
-    from enforcer.store import GENESIS, _entry_hash
-    from parser.schema import DataRule
-
-    key = b"k" * 32
-    app = Enforcer(tmp_path, ADMIN, AGENT, key, "", "", None, Detector(use_ner=False))
-    app.laws.append([DataRule(nl="No PAN", lang="en", entities=["CREDIT_CARD"])])
-    app.audit.append_law_anchor(1, app.laws.current_hmac(), "init", app.now().isoformat())
-    assert app.tools_call({"tool": "send_mail", "args": {"body": "hello"}}, "default")[0] == 200
-
-    # Attacker rewrites audit.jsonl from scratch, forging valid SHA-256 chain hashes but lacking ENFORCER_HMAC_KEY
-    audit_path = tmp_path / "audit.jsonl"
-    raw_entries = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines()]
-    forged_lines = []
-    prev = GENESIS
-    for idx, entry in enumerate(raw_entries, 1):
-        entry.pop("entry_hmac", None)
-        entry.pop("entry_hash", None)
-        entry["seq"] = idx
-        entry["prev_hash"] = prev
-        if entry.get("outcome") == "allow":
-            entry["reason"] = "forged history"
-        eh = _entry_hash(prev, entry)
-        entry["entry_hash"] = eh
-        prev = eh
-        forged_lines.append(json.dumps(entry, sort_keys=True, separators=(",", ":")))
-    audit_path.write_text("\n".join(forged_lines) + "\n", encoding="utf-8")
-
-    # Unkeyed AuditLog only sees SHA-256; keyed Enforcer rejects the forged chain fail-closed!
-    assert AuditLog(audit_path).verify_chain() is True
-    assert AuditLog(audit_path, hmac_key=key).verify_chain() is False
-    s_deny, body_deny = app.tools_call({"tool": "send_mail", "args": {"body": "hello"}}, "default")
-    assert s_deny == 403 and body_deny["error"] == "audit_tampered"
-
-
 def test_budget_currency_enforcement_and_multi_key_amount_smuggling(tmp_path):
     """Budget rules enforce currency mismatches and reject ambiguous multi-key amount smuggling."""
     from enforcer.proxy import Enforcer
     from parser.schema import ActionRule, Budget
 
     app = Enforcer(tmp_path, ADMIN, AGENT, b"c" * 32, "", "", None, Detector(use_ner=False))
-    app.laws.append([
+    enact(app, [
         ActionRule(nl="wire transfers <= 10000 ILS per day", lang="en", tool="wire_transfer",
                    budget=Budget(max_amount=10000.0, currency="ILS", window="day")),
     ])
-    app.audit.append_law_anchor(1, app.laws.current_hmac(), "init", app.now().isoformat())
 
     # Currency mismatch (USD under ILS law) -> denied
     s_curr, b_curr = app.tools_call({"tool": "wire_transfer", "args": {"amount": 5000, "currency": "USD"}}, "default")
@@ -1514,18 +1386,13 @@ def test_budget_currency_enforcement_and_multi_key_amount_smuggling(tmp_path):
     # Matching currency (ILS or omitted) -> allowed
     assert app.tools_call({"tool": "wire_transfer", "args": {"amount": 1000, "currency": "ILS"}}, "default")[0] == 200
 
-    # Canonical byte-equality enforced on honeytokens.json + GET /admin/honeytokens returns valid=False (not 500)
-    ht_path = tmp_path / "honeytokens.json"
-    ht_doc = json.loads(ht_path.read_text(encoding="utf-8"))
-    ht_doc["injected_field"] = "evil"
-    ht_path.write_text(json.dumps(ht_doc, indent=2), encoding="utf-8")
+    # Tampered state: GET /admin/honeytokens returns valid=False (not 500)
+    flip_byte(tmp_path)
     assert app.tools_call({"tool": "wire_transfer", "args": {"amount": 100}}, "default")[0] == 403
     s_htg, b_htg = app.admin_get(["honeytokens"])
     assert s_htg == 200 and b_htg["valid"] is False
     hz = app.healthz()
-    assert hz["ok"] is False and hz["state_valid"] is False  # tampered honeytokens.json must make healthz lie-proof
-    (tmp_path / "laws.json").write_text("corrupt", encoding="utf-8")
-    assert app.healthz()["ok"] is False
+    assert hz["ok"] is False and hz["state_valid"] is False  # healthz never lies about tampering
 
 
 def test_single_field_separators_decoder_composition_and_honeytoken_rot13():
@@ -1575,8 +1442,7 @@ def test_session_window_8x8_split_blocked_and_benign_tickets_allowed(tmp_path):
     from parser.schema import DataRule
 
     app = Enforcer(tmp_path, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_ner=False))
-    app.laws.append([DataRule(nl="No card or IL_ID", lang="en", entities=["CREDIT_CARD", "IL_ID"])])
-    app.audit.append_law_anchor(1, app.laws.current_hmac(), "init", app.now().isoformat())
+    enact(app, [DataRule(nl="No card or IL_ID", lang="en", entities=["CREDIT_CARD", "IL_ID"])])
 
     # Benign Ticket and Invoice sequences -> all allowed
     for msg in (
@@ -1658,8 +1524,7 @@ def test_r5_detectors_honeytokens_policy_and_corrupt_audit_hardening(tmp_path):
                      scope="target_agent", target="marketing")
     law_bud = ActionRule(id="L-3", nl="Cap wire_transfer at 10000 ILS/day", lang="en", tool="wire_transfer",
                          require="none", budget=Budget(max_amount=10000, currency="ILS", window="day"))
-    app.laws.append([law_d, law_b, law_bud])
-    app.audit.append_law_anchor(3, app.laws.current_hmac(), "init", app.now().isoformat())
+    enact(app, [law_d, law_b, law_bud])
 
     assert app.tools_call({"tool": "github_create_issue", "args": {"title": "hi"}}, "s1")[0] == 403
     assert app.tools_call({"tool": "http_request", "args": {"dest": "api.attacker.com/exfil"}}, "s1")[0] == 403
@@ -1671,10 +1536,10 @@ def test_r5_detectors_honeytokens_policy_and_corrupt_audit_hardening(tmp_path):
     st_c, comp = app.admin_post(["laws", "compile"], {"text": "Never call wire_transfer without step-up auth."})
     assert st_c == 200 and comp["result"]["clarifications"] and "bank_wire_transfer" in comp["result"]["clarifications"][0]
 
-    # Corrupt audit.jsonl fails closed with HTTP 403 audit_tampered (not 500)
-    (tmp_path / "en" / "audit.jsonl").write_text("{corrupt-json\n", encoding="utf-8")
+    # A corrupt log fails closed with HTTP 403 (not 500)
+    (tmp_path / "en" / LOG).write_text("{corrupt-json\n", encoding="utf-8")
     code_corrupt, body_corrupt = app.tools_call({"tool": "to_marketing", "args": {"body": "hello"}}, "s1")
-    assert code_corrupt == 403 and body_corrupt["error"] == "audit_tampered"
+    assert code_corrupt == 403 and body_corrupt["error"] == "state_tampered"
 
     # MCP plugin distinguishes upstream errors from policy blocks
     class _StubUpstreamErr:

@@ -1,20 +1,17 @@
-"""Per-session / per-hour / per-day cumulative budget ledger (fail-closed, optionally backed by RuntimeStateStore)."""
+"""Cumulative budgets per session, hour or day. An amount that cannot be read is a refusal."""
 from __future__ import annotations
 
 import math
 import re
-import threading
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from enforcer.detectors import _RX, has_secret_value
+from enforcer.store import State
 from enforcer.types import ToolCall
 from parser.normalize import _CURR_MAP
 from parser.schema import TZ, ActionRule
-
-if TYPE_CHECKING:
-    from enforcer.store import RuntimeStateStore
 
 _CURRENCY_KEY_RE = re.compile(
     r"(?:^|_)(?:currency|ccy|curr|denom|iso|(?:money|price|pay|currency|amount|cost|fund)_unit)(?:$|_)",
@@ -212,37 +209,21 @@ def extract_amount(args: dict[str, Any], amount_field: str = "amount") -> tuple[
 
 
 class BudgetLedger:
-    """Thread-safe usage tracker keyed by (session_id, law_id, bucket); optionally backed by runtime_state."""
+    """Calls and amounts already used, stored under (session, law, time bucket)."""
 
-    def __init__(self, runtime_store: RuntimeStateStore | None = None) -> None:
-        self._lock = threading.Lock()
-        self._store = runtime_store
-        self._usage: dict[str, dict[str, dict[str, list[Any]]]] = {}
-
-    def _tree(self, *, write: bool = False) -> tuple[dict[str, Any] | None, dict[str, dict[str, dict[str, list[Any]]]]]:
-        if self._store is None:
-            return None, self._usage
-        state = self._store.load() if write else self._store.read()
-        return state, state["budgets"]
-
-    def _get(self, tree: dict, sid: str, lid: str, bkt: str) -> tuple[int, float]:
-        row = tree.get(sid, {}).get(lid, {}).get(bkt)
-        if not row:
-            return 0, 0.0
-        return int(row[0]), float(row[1])
+    def __init__(self, state: State | None = None) -> None:
+        self._state = state or State()
 
     def check(self, session_id: str, rule: ActionRule, call: ToolCall, now: datetime) -> str | None:
-        """Return violation reason if executing `call` would exceed `rule.budget`, else None (read-only)."""
+        """Return why `call` would exceed `rule.budget`, or None. Changes nothing."""
         budget = rule.budget
         if budget is None:
             return None
         bkt = bucket_key(budget.window, rule.tz, now)
-        with self._lock:
-            tree = self._tree()[1]
-            law_buckets = tree.get(session_id, {}).get(rule.id, {})
-            if _has_clock_rollback(law_buckets, budget.window, bkt):
-                return "budget check failed: clock rollback detected"
-            used_calls, used_amount = self._get(tree, session_id, rule.id, bkt)
+        buckets = self._state.section("budgets", session_id, rule.id)
+        if _has_clock_rollback(buckets, budget.window, bkt):
+            return "budget check failed: clock rollback detected"
+        used_calls, used_amount = buckets.get(bkt, (0, 0.0))
         if budget.max_calls is not None and used_calls + 1 > budget.max_calls:
             return f"budget exceeded: calls {used_calls + 1} > max {budget.max_calls} per {budget.window}"
         if budget.max_amount is not None:
@@ -258,28 +239,18 @@ class BudgetLedger:
                 return f"budget exceeded: amount {curr}{total_s} > max {curr}{budget.max_amount:g} per {budget.window}"
         return None
 
-    def _save_if(self, state: dict[str, Any] | None, changed: bool) -> None:
-        if changed and state is not None and self._store is not None:
-            self._store.save(state)
-
     def commit(self, session_id: str, rules: list[ActionRule], call: ToolCall, now: datetime) -> None:
-        """Record usage for every applicable budget rule (called ONLY when a call is allowed/executed)."""
-        with self._lock:
-            state, tree = self._tree(write=True)
-            changed = False
-            for rule in rules:
-                budget = rule.budget
-                if budget is None:
-                    continue
-                bkt = bucket_key(budget.window, rule.tz, now)
-                used_calls, used_amount = self._get(tree, session_id, rule.id, bkt)
-                has_max = budget.max_amount is not None
-                amt, err = extract_amount(call.args, budget.amount_field) if has_max else (0.0, None)
-                delta = amt if (err is None and amt is not None) else 0.0
-                tree.setdefault(session_id, {}).setdefault(rule.id, {})[bkt] = [used_calls + 1, used_amount + delta]
-                changed = True
-            self._save_if(state, changed)
+        """Record the use of every budget that applies. Called only when a call is allowed."""
+        for rule in rules:
+            budget = rule.budget
+            if budget is None:
+                continue
+            path = ("budgets", session_id, rule.id, bucket_key(budget.window, rule.tz, now))
+            used_calls, used_amount = self._state.get(*path) or (0, 0.0)
+            amount = extract_amount(call.args, budget.amount_field)[0] if budget.max_amount is not None else None
+            self._state.put(path, [used_calls + 1, used_amount + (amount or 0.0)])
 
     def snapshot(self, sid: str, lid: str, window: str, tz_name: str | None, now: datetime) -> tuple[int, float]:
-        with self._lock:
-            return self._get(self._tree()[1], sid, lid, bucket_key(window, tz_name, now))
+        """Return (calls, amount) used in the current bucket."""
+        used_calls, used_amount = self._state.get("budgets", sid, lid, bucket_key(window, tz_name, now)) or (0, 0.0)
+        return used_calls, used_amount

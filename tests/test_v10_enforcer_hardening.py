@@ -14,12 +14,12 @@ from enforcer.codescan import scan_code_call
 from enforcer.detectors import Detector
 from enforcer.engine import evaluate
 from enforcer.registry import ToolRegistry
-from enforcer.store import RuntimeStateStore
 from enforcer.types import SessionState
 from enforcer.types import ToolCall
 from enforcer.vault import HANDLE_RE
 from enforcer.vault import DataVault
 from parser.schema import ActionRule
+from tests._enforcer_kit import flip_byte
 
 KEY = b"v" * 32
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
@@ -31,7 +31,7 @@ CODE_RULE = [ActionRule(nl="Scan code", lang="en", categories=["code_execution"]
 
 
 def _make_registry(tmp_path: Path) -> ToolRegistry:
-    reg = ToolRegistry(tmp_path / "registry.json", KEY)
+    reg = ToolRegistry()
     reg.sync_from_mcp(
         [
             {"name": "send_email", "description": "Send outbound email"},
@@ -65,7 +65,7 @@ def test_single_and_non_adjacent_escapes_detected_and_vaulted(tmp_path: Path, pa
     findings = det.scan({"b": payload}, ["CREDIT_CARD"])
     assert "CREDIT_CARD" in {f.entity for f in findings}, (payload, findings)
 
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     scrubbed, info = vault.scrub_response(
         "s1", "read_inbox", {"b": payload}, active_entities=["CREDIT_CARD"], ts=TS
     )
@@ -85,7 +85,7 @@ def test_escaped_il_id_and_mixed_handle_safety_net(tmp_path: Path) -> None:
         findings = det.scan({"id": payload}, ["IL_ID"])
         assert "IL_ID" in {f.entity for f in findings}, (payload, findings)
 
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     scrubbed, _ = vault.scrub_response(
         "s1",
         "read_inbox",
@@ -116,7 +116,7 @@ def test_windows_paths_and_benign_prose_no_false_positives(tmp_path: Path, text:
     det = Detector(use_ner=False)
     assert det.scan({"path": text}, ["CREDIT_CARD", "IL_ID", "EMAIL_ADDRESS", "SECRET"]) == []
 
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     scrubbed, info = vault.scrub_response(
         "s1", "read_inbox", {"path": text}, active_entities=["CREDIT_CARD", "IL_ID", "EMAIL_ADDRESS", "SECRET"], ts=TS
     )
@@ -127,7 +127,7 @@ def test_windows_paths_and_benign_prose_no_false_positives(tmp_path: Path, text:
 # --- 2. Depth-9+ JSON fail-closed & vault egress projection ---
 
 def test_depth_9_json_split_card_fails_closed(tmp_path: Path) -> None:
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     nested: object = {"p1": "4532-0151-", "p2": "1283-0366"}
     for _ in range(9):
         nested = json.dumps({"inner": nested})
@@ -143,7 +143,7 @@ def test_depth_9_json_split_card_fails_closed(tmp_path: Path) -> None:
 
 def test_vault_egress_prefix_over_32_and_hex_interleaving(tmp_path: Path) -> None:
     reg = _make_registry(tmp_path)
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     _, info = vault.scrub_response("s1", "read_inbox", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=TS)
     hid = info["minted"][0]["handle_id"]
 
@@ -260,8 +260,7 @@ def test_audit_jsonl_survives_unicode_line_separators_and_rejects_bad_sid(tmp_pa
         detector=det,
         witness_path=witness,
     )
-    rep = reloaded.state.verify_all()
-    assert rep.all_valid and rep.audit_valid and rep.witness_valid
+    assert reloaded.healthz()["ok"] is True
     code2, _ = reloaded.tools_call({"tool": "read_inbox", "args": {}}, bound_session="s1")
     assert code2 == 200
     for bad in ("a\x85b", "a\u2028b", "a\u2029b", "a\u202eb", "a\u200bb", "a/b"):
@@ -315,7 +314,7 @@ def test_newline_in_path_prefixes_denied() -> None:
     assert dec.outcome == "deny"
 
 
-def test_healthz_state_valid_false_on_laws_tamper(tmp_path) -> None:
+def test_healthz_reports_tampering(tmp_path) -> None:
     from enforcer.proxy import Enforcer
 
     det = Detector(use_ner=False)
@@ -341,7 +340,7 @@ def test_healthz_state_valid_false_on_laws_tamper(tmp_path) -> None:
     }
     assert ok_health["state_valid"] is True and ok_health["laws_valid"] is True
 
-    (tmp_path / "state" / "laws.json").write_text('{"tampered": true}', encoding="utf-8")
+    flip_byte(tmp_path / "state")
     bad_health = app.healthz()
     assert bad_health["laws_valid"] is False
     assert bad_health["state_valid"] is False

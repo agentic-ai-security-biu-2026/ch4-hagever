@@ -12,6 +12,7 @@ import threading
 import unicodedata
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -24,8 +25,9 @@ from enforcer.detectors import Detector, _clean_text, decode_layers, has_secret_
 from enforcer.honeytokens import HoneytokenRegistry, _build_token
 from enforcer.mcp_plugin import _OPENER, handle_jsonrpc
 from enforcer.registry import DroppedSuggestedCategoriesError, resolve_tool
-from enforcer.store import TamperError
-from enforcer.types import Decision, RuleMatch, SessionState, ToolCall
+from enforcer.session_ops import SESSION_FIELDS, session_revoke_window
+from enforcer.store import LegacyStateError, TamperError
+from enforcer.types import Decision, RuleMatch, ToolCall
 from enforcer.warrants import MAX_WARRANT_TTL_S
 from parser import infer
 from parser.export_openshell import to_openshell_yaml
@@ -58,19 +60,6 @@ _DEV_DEFAULT_SECRETS = {
     "AGENT_TOKEN": "agent-dev",
     "ENFORCER_HMAC_KEY": "hmac-dev",
 }
-_TAMPER_ERROR_NEEDLES = (
-    ("registry", "registry_tampered"),
-    ("honeytoken", "honeytokens_tampered"),
-    ("canary", "honeytokens_tampered"),
-    ("audit_wiped", "audit_wiped"),
-    ("witness state root", "state_tampered"),
-    ("witness", "audit_wiped"),
-    ("laws", "laws_tampered"),
-    ("audit", "audit_tampered"),
-    ("runtime", "state_tampered"),
-    ("state root", "state_tampered"),
-    ("state verification", "state_tampered"),
-)
 _SID_DETECTOR_LOCK = threading.Lock()
 _SID_DETECTOR: Detector | None = None
 
@@ -165,6 +154,14 @@ def _has_sensitive_identifier(text: str) -> bool:
     if has_secret_value(cleaned):
         return True
     return any(has_secret_value(dec) for dec, _ in decode_layers(cleaned))
+
+
+def mask_text(text: str) -> str:
+    """Hide each word that looks like personal data or a secret. The rest stays readable for the audit trail."""
+    if not _has_sensitive_identifier(text):
+        return text
+    masked = re.sub(r"\S+", lambda word: "[REDACTED]" if _has_sensitive_identifier(word[0]) else word[0], text)
+    return "[REDACTED]" if _has_sensitive_identifier(masked) else masked
 
 
 def _safe_field_label(key: Any) -> str:
@@ -264,14 +261,8 @@ def _require_sid(raw: str) -> str:
     return sid
 
 
-def _tamper_error_code(exc: Exception) -> str:
-    if not isinstance(exc, TamperError):
-        return "enforcer_error"
-    msg = str(exc).lower()
-    for needle, code in _TAMPER_ERROR_NEEDLES:
-        if needle in msg:
-            return code
-    return "laws_tampered"
+def error_code(exc: Exception) -> str:
+    return "state_tampered" if isinstance(exc, TamperError) else "enforcer_error"
 
 
 def call_hash(call: ToolCall) -> str:
@@ -285,10 +276,6 @@ def call_hash(call: ToolCall) -> str:
     }
     raw = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()
-
-
-def _is_active_session(rec: dict[str, Any] | None) -> bool:
-    return rec is not None and rec.get("status", "active") == "active" and rec.get("ended_at") is None
 
 
 def forward_upstream_http(upstream_url: str, upstream_token: str, call: ToolCall) -> tuple[int, dict[str, Any]]:
@@ -335,7 +322,7 @@ def _post_compile_law(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, An
     resolutions: dict[str, Any] = {}
     extra_clars: list[str] = []
     try:
-        rules = (res.rules or ()) if app.registry.has_tools() else ()
+        rules = (res.rules or ()) if app.load_registry() else ()
         for rule in rules:
             tool_name = getattr(rule, "tool", None)
             if not tool_name:
@@ -383,28 +370,20 @@ def _post_confirm_law(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, An
         if needs_confirm and body.get("override_low_confidence") is not True:
             raise _err(409, "clarifications_required", clarifications=res.clarifications)
         skipped = len(res.clarifications) if needs_confirm else 0
-    with app._admin_tx():
+    with app.admin_change():
         with app.lock:
-            res = app.drafts.pop(draft_id, None)
-            if res is None:
+            if draft_id not in app.drafts:  # another request confirmed it while this one waited
                 raise _err(404, "unknown_draft")
-        added = app.laws.append(res.rules)
-        ts = app._ts()
-        total = len(app.laws.load())
-        mac = app.laws.current_hmac()
-        extra_r = f" override_low_confidence=true skipped_clarifications={skipped}" if needs_confirm else ""
-        reason = f"enacted {','.join(rule.id for rule in added)}{extra_r}"
-
-        def _write_anchor(state_root: str) -> Any:
-            return app.audit.append_law_anchor(total, mac, reason, ts, state_root=state_root)
-
-        app.state.record_audit(_write_anchor)
-        bound = None
+        added, bound = app.laws.append(res.rules), None
         if raw_secret is not None and added:
             bound = app.honeytokens.register(f"HT-SECRET-{added[0].id}", "bound_secret", raw_secret)
-            app._audit_admin(
-                "honeytoken_planted", "__admin__", f"bound secret for {added[0].id} token={bound['token_id']}", ts
-            )
+        extra_r = f" override_low_confidence=true skipped_clarifications={skipped}" if needs_confirm else ""
+        app.log_admin("law_change", f"enacted {','.join(rule.id for rule in added)}{extra_r}")
+        total = len(app.laws.load())
+        with app.lock:
+            app.drafts.pop(draft_id, None)
+        if bound is not None:
+            app.log_admin("honeytoken_planted", f"bound secret for {added[0].id} token={bound['token_id']}")
     out: dict[str, Any] = {"ok": True, "added": [_dump(rule) for rule in added], "total": total}
     if bound is not None:
         out["bound_secret"] = bound
@@ -416,7 +395,7 @@ def _post_approve_tool(app: Any, name: str, body: dict[str, Any]) -> tuple[int, 
 
     ack = body.get("acknowledge_dropped_categories") is True
     ts = app.now().isoformat()
-    with app._admin_tx():
+    with app.admin_change():
         try:
             prot = {c for rule in app.laws.load() for c in getattr(rule, "categories", ())} | HIGH_RISK_CATEGORIES
             rec = app.registry.approve(
@@ -439,157 +418,88 @@ def _post_approve_tool(app: Any, name: str, body: dict[str, Any]) -> tuple[int, 
         dropped = [cat for cat in rec.suggested_categories if cat not in rec.categories]
         ack_note = " acknowledge_dropped_categories=true" if ack else ""
         suffix = f" dropped_categories={dropped}{ack_note}" if dropped else ""
-        app._audit_tool(
-            "tool_approved", app.sanitize_tool_label(rec.name),
-            f"approved with categories={list(rec.categories)}{suffix}", ts,
-            len(app.registry.load()), app.registry.current_hmac(),
+        app.log_admin(
+            "tool_approved", f"approved with categories={list(rec.categories)}{suffix}",
+            tool=app.sanitize_tool_label(rec.name),
         )
     return 200, {"ok": True, "tool": _dump(rec)}
 
 
-def _apply_session_grants(
-    sid: str, prev: dict[str, Any], payload: dict[str, Any], now_ts: float, min_w: float | None,
-) -> tuple[dict[str, Any], str, str, dict[str, Any]]:
-    from enforcer.proxy import _GRANT_KEYS, _grants_from_dict, _max_wall, _session_rec
-
-    step_up: dict[str, Any] = {}
-    if "step_up_auth" in payload:
-        step_up["last_step_up_ts"] = now_ts if payload["step_up_auth"] is True else None
-    cur_state = SessionState(session_id=sid, **_grants_from_dict(prev.get("grants")))
-    updates = {k: v for k, v in payload.items() if k != "step_up_auth"} | step_up
-    session = SessionState.model_validate(cur_state.model_dump() | updates)
-    rec = dict(prev) if prev else _session_rec(now_ts)
-    rec["grants"] = _grants_from_dict({k: getattr(session, k) for k in _GRANT_KEYS})
-    rec["last_active_wall"] = _max_wall(rec.get("last_active_wall"), now_ts)
-    if min_w is not None:
-        rec["lease_until_ts"] = float(now_ts + min_w)
-    safe_fields = ",".join(sorted(_safe_field_label(k) for k in payload)) or "none"
-    return rec, "admin_session_update", f"admin updated session fields={safe_fields}", _dump(session)
-
-
-def _apply_session_reset_or_token(
-    state: dict[str, Any], sid: str, prev: dict[str, Any], now_ts: float,
-    *, mode: str, was_active: bool, min_w: float | None,
-) -> tuple[dict[str, Any], str, str, dict[str, Any]]:
-    from enforcer.proxy import _default_grants, _grants_from_dict, _session_rec
-
-    tok = secrets.token_urlsafe(32) if mode == "token" else None
-    if tok is not None:
-        kept = {h: s_id for h, s_id in state["session_token_hashes"].items() if s_id != sid}
-        state["session_token_hashes"] = {**kept, _hash_token(tok.encode()): sid}
-    keep_state = mode == "token" and was_active
-    gen0 = int(prev.get("generation", 1 if mode == "reset" else 0))
-    rev_gen0 = int(prev.get("revoked_generation", 0) or 0)
-    rec = _session_rec(
-        now_ts, generation=gen0 + 1, revoked_before_ts=float(prev.get("revoked_before_ts", 0.0) or 0.0),
-        revoked_generation=max(rev_gen0, gen0) if mode == "reset" else rev_gen0,
-        lease_until_ts=(now_ts + min_w) if min_w is not None else None,
-        grants=_grants_from_dict(prev.get("grants")) if keep_state else _default_grants(),
-        last_active_wall=prev.get("last_active_wall") if keep_state else None,
-    )
-    if mode == "reset":
-        return rec, "admin_session_reset", "admin reset session", {"ok": True, "session_id": sid, "reset": True}
-    return rec, "admin_session_token", "admin issued session token", {"session_id": sid, "token": tok}
-
-
-def _upsert_session(
-    app: Any, sid: str, now_ts: float, *, mode: str, body: dict[str, Any] | None = None
-) -> dict[str, Any]:
-    from enforcer.proxy import _min_session_revoke_window, _strip_session_entries
-
-    with app._admin_tx():
-        min_w = _min_session_revoke_window(app.laws.load())
-        state = app.runtime.load()
-        if mode == "reset":
-            _strip_session_entries(state, sid, full_reset=True)
-        prev = state["sessions"].get(sid) or {}
-        was_active = _is_active_session(state["sessions"].get(sid))
-        is_comp = app._is_comp(sid)
-        if mode in ("grants", "token") and (is_comp or (prev and not was_active)):
-            code_s = "session_compromised" if (is_comp or prev.get("status") == "compromised") else "session_ended"
-            raise _err(409, code_s, ok=False)
-        if mode == "grants":
-            rec, audit_outcome, audit_msg, resp = _apply_session_grants(sid, prev, body or {}, now_ts, min_w)
-        else:
-            rec, audit_outcome, audit_msg, resp = _apply_session_reset_or_token(
-                state, sid, prev, now_ts, mode=mode, was_active=was_active, min_w=min_w
-            )
-        state["sessions"][sid] = rec
-        app.runtime.save(state)
-        if mode == "reset":
-            app.vault.clear_session(sid)
-        app._record_session_upsert(sid, now_ts, mode=mode, was_active=was_active, min_w=min_w)
-        app._audit_admin(audit_outcome, sid, audit_msg)
-        return resp
-
-
 def _post_session(app: Any, parts: list[str], body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     """Dispatch POST /admin/sessions/<sid>[/<action>] routes."""
-    from enforcer.proxy import SESSION_FIELDS
-
-    raw_sid = parts[1]
     action = parts[2] if len(parts) == 3 else None
-    now_ts = app.now().timestamp()
     if action == "end":
-        return app.end_session(raw_sid, reason="admin ended session")
+        return app.end_session(parts[1], reason="admin ended session")
     if action == "revoke":
-        sid = _require_sid(raw_sid)
-        with app._admin_tx():
-            app._end_session(
-                sid,
-                now_ts,
-                status="revoked",
-                reason="admin revoked session",
-                audit_outcome="admin_session_revoke",
-            )
-        app.cancel_escalations("session_revoked", sid)
-        return 200, {"ok": True, "session_id": sid, "revoked": True}
-    if action in ("reset", "token"):
-        sid = _require_sid(raw_sid)
-        out = _upsert_session(app, sid, now_ts, mode=action)
-        if action == "reset":
-            app.cancel_escalations("session_reset", sid)
-        return 200, out
+        return app.end_session(
+            parts[1], reason="admin revoked session", status="revoked", outcome="admin_session_revoke"
+        )
+    if action == "reset":
+        return _reset_session(app, _require_sid(parts[1]))
+    if action == "token":
+        return _issue_session_token(app, _require_sid(parts[1]))
     if action == "untaint":
-        sid = _require_sid(raw_sid)
-        with app._admin_tx(lock_eval=True):
+        sid = _require_sid(parts[1])
+        with app.admin_change():
             was_tainted = app.vault.is_tainted(sid)
             app.vault.untaint(sid)
-            app._audit_admin("admin_session_update", sid, "admin untainted session")
+            app.log_admin("admin_session_update", "admin untainted session", sid=sid)
         return 200, {"ok": True, "session_id": sid, "tainted": False, "cleared": was_tainted}
     if len(parts) != 2:
         raise _err(404, "not_found")
+    return _grant_session(app, parts[1], body)
+
+
+def _grant_session(app: Any, raw_sid: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     extra_fields = set(body) - SESSION_FIELDS
     if extra_fields:
         raise _err(400, "unknown_fields", fields=sorted(_safe_field_label(k) for k in extra_fields))
-    return 200, _upsert_session(app, _require_sid(raw_sid), now_ts, mode="grants", body=body)
+    sid, now_ts = _require_sid(raw_sid), app.now().timestamp()
+    with app.admin_change():
+        session = app.sessions.grant(sid, body, now_ts, session_revoke_window(app.laws.load()))
+        fields = ",".join(sorted(body)) or "none"
+        app.log_admin("admin_session_update", f"admin updated session fields={fields}", sid=sid)
+    app.sessions.touch(sid, now_ts)
+    return 200, _dump(session)
+
+
+def _reset_session(app: Any, sid: str) -> tuple[int, dict[str, Any]]:
+    with app.admin_change():
+        app.sessions.reset(sid, app.now().timestamp(), session_revoke_window(app.laws.load()))
+        app.vault.drop_handles(sid)
+        app.log_admin("admin_session_reset", "admin reset session", sid=sid)
+    app.vault.forget(sid)
+    app.sessions.forget(sid)
+    app.cancel_escalations("session_reset", sid)
+    return 200, {"ok": True, "session_id": sid, "reset": True}
+
+
+def _issue_session_token(app: Any, sid: str) -> tuple[int, dict[str, Any]]:
+    token, now_ts = secrets.token_urlsafe(32), app.now().timestamp()
+    with app.admin_change():
+        window = session_revoke_window(app.laws.load())
+        app.sessions.issue_token(sid, _hash_token(token.encode()), now_ts, window)
+        app.log_admin("admin_session_token", "admin issued session token", sid=sid)
+    if window is not None:
+        app.sessions.touch(sid, now_ts)
+    return 200, {"session_id": sid, "token": token}
 
 
 def _post_tools_route(app: Any, action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    if action == "resolve":
+    with app.admin_change():
         try:
-            app.load_registry()
-            rep = app.state.verify_all()
-            resolved = resolve_tool(str(body.get("span") or ""), app.registry)
-            return 200, {**resolved, "state_valid": rep.all_valid}
-        except TamperError:
-            raise _err(403, "registry_tampered", ok=False) from None
-        except ValueError as exc:
-            raise _err(400, "invalid_tool", detail=_safe_error_detail(exc, "invalid tool descriptor")) from None
-    with app._admin_tx():
-        try:
+            if action == "resolve":
+                return 200, {**resolve_tool(str(body.get("span") or ""), app.registry), "state_valid": True}
             tools = body.get("tools")
             if not isinstance(tools, list):
                 raise _err(400, "tools must be a list")
             return 200, {"ok": True, **app.sync_tools(tools)}
-        except TamperError as exc:
-            raise _err(403, _tamper_error_code(exc), ok=False) from None
         except ValueError as exc:
             raise _err(400, "invalid_tool", detail=_safe_error_detail(exc, "invalid tool descriptor")) from None
 
 
 def _post_warrant(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    with app._admin_tx():
+    with app.admin_change():
         raw_sid = body.get("session_id", "default")
         if not isinstance(raw_sid, str):
             raise _err(400, "invalid_session_id")
@@ -598,11 +508,9 @@ def _post_warrant(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
             "tool": body.get("tool", ""), "args": body.get("args", {}),
             "channel": body.get("channel", "tool"), "target_agent": body.get("target_agent"), "session_id": sid,
         })
-        rec = app.runtime.read()["sessions"].get(sid)
-        if app._is_comp(sid) or (rec and rec.get("status") in ("revoked", "compromised")):
-            raise _err(409, "session_revoked", ok=False)
-        if rec is not None and not _is_active_session(rec):
-            raise _err(409, "session_ended", ok=False)
+        blocked = app.sessions.blocked(sid)
+        if blocked is not None:
+            raise _err(409, blocked[0], ok=False)
         digest = call_hash(call)
         ts = app.now()
         try:
@@ -612,7 +520,7 @@ def _post_warrant(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
             ttl = float(raw_ttl)
             if not math.isfinite(ttl):
                 raise ValueError("warrant ttl_s must be a finite number")
-            gen = app._session_meta(sid)[0] or 1
+            gen = app.sessions.generation(sid) or 1
             esc_id = str(body.get("escalation_id") or f"warrant-{secrets.token_hex(6)}")
             raw_law_ids = body.get("law_ids")
             if raw_law_ids is None:
@@ -629,15 +537,15 @@ def _post_warrant(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
                 "invalid warrant parameters"
             )
             raise _err(400, "invalid_warrant_request", detail=detail) from None
-        app._audit_admin(
-            "warrant_issued", sid, f"admin issued warrant ttl_s={ttl:g}", ts.isoformat(),
-            adv=None, tool=app.sanitize_tool_label(call.tool), warrant_id=warrant.warrant_id, call_hash=digest,
+        app.log_admin(
+            "warrant_issued", f"admin issued warrant ttl_s={ttl:g}", sid=sid,
+            tool=app.sanitize_tool_label(call.tool), warrant_id=warrant.warrant_id, call_hash=digest,
         )
         return 200, {"ok": True, "warrant": _dump(warrant)}
 
 
 def _post_honeytokens(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    with app._admin_tx():
+    with app.admin_change():
         try:
             if "tokens" in body:
                 raw_tokens = body.get("tokens")
@@ -656,7 +564,7 @@ def _post_honeytokens(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, An
             "<redacted_token_id>" if _has_sensitive_identifier(item["token_id"]) else item["token_id"]
             for item in added
         )
-        app._audit_admin("honeytoken_planted", "__admin__", f"planted honeytokens={planted_ids}")
+        app.log_admin("honeytoken_planted", f"planted honeytokens={planted_ids}")
         return 200, {"ok": True, "added": added, "total": len(app.honeytokens.list_metadata())}
 
 
@@ -685,74 +593,44 @@ def dispatch_admin_post(app: Any, parts: list[str], body: dict[str, Any]) -> tup
     raise _err(404, "not_found")
 
 
-def _load_honeytoken_meta(app: Any) -> list[dict[str, Any]]:
-    if app.state.honeytokens_deleted:
-        raise TamperError("deleted")
-    return app.honeytokens.list_metadata()
+def _export_tests(app: Any) -> str:
+    try:
+        from enforcer.testgen import generate_pytest
+    except ModuleNotFoundError:
+        raise _err(501, "testgen_unavailable") from None
+    return generate_pytest(app.load_laws())
 
 
-def _admin_get_data(app: Any, key: tuple[str, ...]) -> tuple[str, Any, dict[str, Any]]:
-    extra: dict[str, Any] = {}
-    if key == ("laws",):
-        return "rules", [_dump(rule) for rule in app.load_laws()], extra
-    if key == ("laws", "openshell"):
-        return "yaml", to_openshell_yaml(app.load_laws()), extra
-    if key == ("laws", "export-tests"):
-        return "pytest_code", app._export_tests(), extra
-    if key == ("tools",):
-        return "tools", {name: _dump(tool) for name, tool in sorted(app.load_registry().items())}, extra
-    if key == ("honeytokens",):
-        with app.lock:
-            extra["compromised_sessions"] = sorted(app.compromised_sessions)
-        return "tokens", _load_honeytoken_meta(app), extra
-    if key == ("taint",):
-        return "sessions", app.vault.all_tainted(), extra
-    raise _err(404, "not_found")
-
-
-_ADMIN_GET_DEFAULTS: dict[tuple[str, ...], tuple[str, Any]] = {
-    ("laws",): ("rules", []),
-    ("laws", "openshell"): ("yaml", ""),
-    ("laws", "export-tests"): ("pytest_code", ""),
-    ("tools",): ("tools", {}),
-    ("honeytokens",): ("tokens", []),
-    ("taint",): ("sessions", {}),
+# route -> (response field, value when the state cannot be trusted, reader)
+_ADMIN_READS: dict[tuple[str, ...], tuple[str, Any, Callable[[Any], Any]]] = {
+    ("laws",): ("rules", [], lambda app: [_dump(rule) for rule in app.laws.load()]),
+    ("laws", "openshell"): ("yaml", "", lambda app: to_openshell_yaml(app.laws.load())),
+    ("laws", "export-tests"): ("pytest_code", "", _export_tests),
+    ("tools",): ("tools", {}, lambda app: {name: _dump(tool) for name, tool in sorted(app.registry.load().items())}),
+    ("honeytokens",): ("tokens", [], lambda app: app.honeytokens.list_metadata()),
+    ("taint",): ("sessions", {}, lambda app: app.vault.all_tainted()),
+    ("audit",): ("entries", [], lambda app: [_dump(entry) for entry in app.state.entries()]),
+    ("escalations",): ("pending", [], lambda app: app.pending_escalations()),
 }
 
 
 def dispatch_admin_get(app: Any, parts: list[str]) -> tuple[int, dict[str, Any]]:
-    """Dispatch read-only GET /admin/* routes with uniform global state_valid."""
-    key = tuple(parts)
-    if key == ("escalations",):
-        pending = app.pending_escalations()
-        rep = app.state.verify_all()
-        return 200, {"state_valid": rep.all_valid, "pending": pending}
-    if key == ("audit",):
-        try:
-            entries = [_dump(entry) for entry in app.audit.entries()]
-        except TamperError:
-            entries = []
-        rep = app.state.verify_all()
-        return 200, {
-            "valid": rep.audit_valid and rep.witness_valid, "witness_valid": rep.witness_valid,
-            "state_valid": rep.all_valid, "entries": entries,
-        }
-    spec = _ADMIN_GET_DEFAULTS.get(key)
-    if spec is None:
+    """Dispatch read-only GET /admin/* routes. State that fails verification is reported, never shown."""
+    if tuple(parts) not in _ADMIN_READS:
         raise _err(404, "not_found")
-    field, empty_value = spec
-    extra: dict[str, Any] = {}
-    if key == ("honeytokens",):
-        with app.lock:
-            extra["compromised_sessions"] = sorted(app.compromised_sessions)
+    field, data, read = _ADMIN_READS[tuple(parts)]
+    compromised: list[str] = []
     try:
-        _, data, _ = _admin_get_data(app, key)
-        valid = True
+        with app.state.transaction():
+            data, compromised, valid = read(app), app.sessions.compromised(), True
     except TamperError:
-        data = empty_value
         valid = False
-    rep = app.state.verify_all()
-    return 200, {"valid": valid, "state_valid": rep.all_valid, field: data, **extra}
+    out = {"valid": valid, "state_valid": valid, field: data}
+    if parts == ["audit"]:
+        out["witness_valid"] = valid
+    if parts == ["honeytokens"]:
+        out["compromised_sessions"] = compromised
+    return 200, out
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -876,6 +754,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(code, payload)
         except HttpError as exc:
             self._send(exc.code, exc.body)
+        except TamperError:
+            self._send(403, {"ok": False, "decision": "deny", "error": "state_tampered"})
         except TimeoutError:
             self.close_connection = True
             self._send(408, {"error": "request_timeout"})
@@ -911,19 +791,20 @@ def create_server(
     """Create a configured ThreadingHTTPServer backed by Enforcer."""
     from enforcer.proxy import Enforcer
 
+    key = hmac_key.encode() if isinstance(hmac_key, str) else hmac_key
+    app = Enforcer(
+        state_dir, admin_token, agent_token, key, upstream_url, upstream_token, clock, detector,
+        escalation_timeout_s, honeytokens=honeytokens, upstream_mcp_cmd=upstream_mcp_cmd,
+        upstream_mcp_url=upstream_mcp_url, witness_path=witness_path,
+    )
     srv = _Server((host, port), Handler)
+    srv.app = app
     srv.request_timeout_s = (
         float(http_timeout_s)
         if http_timeout_s is not None and math.isfinite(http_timeout_s) and http_timeout_s > 0
         else _http_timeout_s(os.environ)
     )
     srv.allowed_hosts = allowed_hosts if allowed_hosts is not None else _allowed_hosts(host, os.environ)
-    key = hmac_key.encode() if isinstance(hmac_key, str) else hmac_key
-    srv.app = Enforcer(
-        state_dir, admin_token, agent_token, key, upstream_url, upstream_token, clock, detector,
-        escalation_timeout_s, honeytokens=honeytokens, upstream_mcp_cmd=upstream_mcp_cmd,
-        upstream_mcp_url=upstream_mcp_url, witness_path=witness_path,
-    )
     return srv
 
 
@@ -939,14 +820,16 @@ def main() -> None:
     env = os.environ
     host = env.get("ENFORCER_HOST", "127.0.0.1")
     _check_non_loopback_dev_tokens(host, env)
-    srv = create_server(
-        env.get("ENFORCER_STATE_DIR", "enforcer_state"), env.get("ADMIN_TOKEN", ""), env.get("AGENT_TOKEN", ""),
-        env.get("ENFORCER_HMAC_KEY", ""), host, int(env.get("ENFORCER_PORT", "8095")),
-        env.get("UPSTREAM_URL", ""), env.get("UPSTREAM_TOKEN", ""),
-        upstream_mcp_cmd=env.get("UPSTREAM_MCP_CMD", ""), upstream_mcp_url=env.get("UPSTREAM_MCP_URL", ""),
-        witness_path=env.get("ENFORCER_WITNESS_PATH") or None,
-    )
-    if srv.app.state.witness is None:
+    try:
+        srv = create_server(
+            env.get("ENFORCER_STATE_DIR", "enforcer_state"), env.get("ADMIN_TOKEN", ""), env.get("AGENT_TOKEN", ""),
+            env.get("ENFORCER_HMAC_KEY", ""), host, int(env.get("ENFORCER_PORT", "8095")),
+            env.get("UPSTREAM_URL", ""), env.get("UPSTREAM_TOKEN", ""),
+            upstream_mcp_cmd=env.get("UPSTREAM_MCP_CMD", ""), upstream_mcp_url=env.get("UPSTREAM_MCP_URL", ""),
+        )
+    except LegacyStateError as exc:
+        raise SystemExit(str(exc)) from None
+    if not srv.app.state.has_external_witness:
         print(
             "WARNING: ENFORCER_WITNESS_PATH is unset; standalone runs cannot detect full state-directory wipes.",
             file=sys.stderr, flush=True,

@@ -7,7 +7,10 @@ import urllib.error
 import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from enforcer.store import EventLog, Laws
 
 JLM = ZoneInfo("Asia/Jerusalem")
 ADMIN, AGENT = "admin-test-token-1", "agent-test-token-2"
@@ -103,3 +106,54 @@ def http(base: str, method: str, path: str, token: str | None = None, body=None)
         return status, json.loads(raw or b"{}")
     except json.JSONDecodeError:
         return status, {"_raw": raw.decode(errors="replace")}
+
+
+# --- signed state ---
+
+LOG = "events.jsonl"
+
+
+def enact(app, rules):
+    """Sign typed rules into a running enforcer, without going through the parser."""
+    with app.state.transaction():
+        added = app.laws.append(rules)
+        app.log_admin("law_change", f"enacted {','.join(rule.id for rule in added)}")
+    return added
+
+
+def open_log(folder, key):
+    """Open a state folder a second time, with the witness inside it or next to it."""
+    inside, outside = Path(folder) / "witness.json", Path(folder).parent / "witness.json"
+    return EventLog(folder, key, outside if outside.exists() and not inside.exists() else None)
+
+
+def enact_on_disk(folder, key, rules):
+    """Sign typed rules into a state folder, the way a second enforcer process would."""
+    log = open_log(folder, key)
+    with log.transaction():
+        added = Laws(log).append(rules)
+        log.append(ts="2026-12-15T10:00:00+00:00", tool="__admin__", session_id="__admin__", outcome="law_change",
+                   reason=f"enacted {','.join(rule.id for rule in added)}")
+    return added
+
+
+def read_log(folder, key):
+    """Verify a state folder and return its audit entries. Raises TamperError when it is not valid."""
+    return open_log(folder, key).entries()
+
+
+def saved_state(folder, key):
+    """Return what a restarted enforcer would know, by section."""
+    log = open_log(folder, key)
+    assert log.fault() is None
+    return {name: log.section(name) for name in (
+        "laws", "tools", "honeytokens", "window", "budgets", "warrants", "sessions", "tokens", "vault_meta", "taint",
+    )}
+
+
+def flip_byte(folder, near=None):
+    """Change one byte of the event log, in the middle or at the first occurrence of `near`."""
+    path = Path(folder) / LOG
+    raw = bytearray(path.read_bytes())
+    raw[raw.index(near) if near else len(raw) // 2] ^= 1
+    path.write_bytes(bytes(raw))

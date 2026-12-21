@@ -28,7 +28,7 @@ from enforcer.engine import evaluate
 from enforcer.honeytokens import CANARY_CREDIT_CARD, default_honeytoken_registry
 from enforcer.proxy import create_server
 from enforcer.registry import ToolRegistry
-from enforcer.store import RuntimeStateStore
+from enforcer.store import State
 from enforcer.types import SessionState, ToolCall
 from enforcer.vault import HANDLE_RE, DataVault
 from enforcer.window import SessionWindow, extract_outbound_texts
@@ -73,8 +73,8 @@ def _send_seq_http(tmp_path, messages: list[str]) -> list[int]:
         srv.server_close()
 
 
-def _send_seq_direct(messages: list[str], *, store: RuntimeStateStore | None = None) -> list[str]:
-    win = SessionWindow(runtime_store=store)
+def _send_seq_direct(messages: list[str], *, store: State | None = None) -> list[str]:
+    win = SessionWindow(state=store)
     det = Detector(use_ner=False)
     rules = [DataRule(nl="No PAN or IL_ID externally", lang="en", entities=["CREDIT_CARD", "IL_ID"])]
     outcomes = []
@@ -132,20 +132,15 @@ def test_b1_window_benign_multi_number_messages_zero_fp():
     assert _send_seq_direct(benign) == ["allow"] * len(benign)
 
 
-def test_b1_window_persisted_update_and_clear(tmp_path):
-    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
-    win = SessionWindow(runtime_store=store)
+def test_b1_window_is_stored_per_session():
+    store = State()
+    win = SessionWindow(state=store)
     ts = NOW.timestamp()
     win.record("s1", extract_outbound_texts({"body": "note 101 202 part 45320"}), ts)
     win.record("s1", extract_outbound_texts({"body": "note 303 404 part 15112"}), ts + 1)
     win.record("s2", extract_outbound_texts({"body": "note 101 202 part 45320"}), ts + 2)
     assert any("4532015112830366" in c for c in win.candidates("s1", extract_outbound_texts({"body": "note 505 606 part 830366"}), ts + 3))
-    win.clear("s1")
-    assert win.candidates("s1", extract_outbound_texts({"body": "830366"}), ts + 4) == []
-    assert "s2" in store.read()["window"]
-    win.clear()
-    assert store.read()["window"] == {}
-    win.clear()  # no-op clear stays clean
+    assert set(store.section("window")) == {"s1", "s2"}
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +155,7 @@ def test_b1_window_persisted_update_and_clear(tmp_path):
     ({"p1": "card=4532", "x": "junk", "code": "0151", "y": "junk", "p3": "part: 1283", "p4": "0366"}, "p1"),
 ])
 def test_b2_vault_split_card_shapes_dedup_and_clean_detokenize(tmp_path, payload, lead_key):
-    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
+    store = State()
     vault = DataVault(store)
     plain, _ = vault.scrub_response("s1", "read_crm", {"card": PAN}, active_entities=["CREDIT_CARD"], ts=TS)
     plain_handle = plain["card"]
@@ -176,7 +171,7 @@ def test_b2_vault_split_card_shapes_dedup_and_clean_detokenize(tmp_path, payload
             assert scrubbed[junk_k] == "junk"
 
     # Fresh session with prefixed split card verifies authorized sink receives clean canonical digits
-    reg = ToolRegistry(tmp_path / "reg.json", KEY)
+    reg = ToolRegistry()
     reg.sync_from_mcp([{"name": "charge_card", "description": "Charge card"}], TS)
     reg.approve("charge_card", ["financial"], TS, detokenize_sinks={"card_number": ["CREDIT_CARD"]})
     s2, i2 = vault.scrub_response("s2", "read_crm", dict(payload), active_entities=["CREDIT_CARD"], ts=TS)
@@ -189,7 +184,7 @@ def test_b2_vault_split_card_shapes_dedup_and_clean_detokenize(tmp_path, payload
 
 
 def test_b2_vault_non_adjacent_canary_and_il_id_guard(tmp_path):
-    store = RuntimeStateStore(tmp_path / "runtime_state.json", KEY)
+    store = State()
     vault = DataVault(store)
     ht = default_honeytoken_registry()
     raw_c = CANARY_CREDIT_CARD.split("-")
@@ -213,7 +208,7 @@ def test_b2_vault_non_adjacent_canary_and_il_id_guard(tmp_path):
     {"a": "date: 2026-12-20", "b": "id: 12345678"},
 ])
 def test_b2_vault_benign_metadata_zero_fp(tmp_path, benign):
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     scrubbed, info = vault.scrub_response("s1", "stats", benign, active_entities=["CREDIT_CARD", "IL_ID", "SECRET"], ts=TS)
     assert scrubbed == benign and info["dirty"] is False
 
@@ -252,7 +247,7 @@ def test_b3_detector_and_vault_close_encoding_and_secret_gaps(tmp_path, payload,
         assert ent in {f.entity for f in found}, (use_ner, payload, found)
     assert has_secret_value(payload) is (ent == "SECRET")
 
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     scrubbed, info = vault.scrub_response("s1", "read_crm", {"body": payload}, active_entities=[ent], ts=TS)
     assert info["dirty"] is True and f"<<REF:{ent}:" in scrubbed["body"]
     assert payload not in json.dumps(scrubbed)
@@ -299,7 +294,7 @@ def test_b3_tracking_and_office_address_zero_fp_and_positives_preserved(tmp_path
     assert "HOME_ADDRESS" in {f.entity for f in det.scan({"body": "ship to 221 Baker Street, Apt 4"}, ["HOME_ADDRESS"])}
 
     # Vault matches detector on benign tracking and office address
-    vault = DataVault(RuntimeStateStore(tmp_path / "runtime_state.json", KEY))
+    vault = DataVault(hmac_key=KEY)
     benign = {"t": f"FedEx tracking {IL_ID} delivered.", "addr": "Our office address is 123 Main St, Suite 400"}
     sv, info = vault.scrub_response("s1", "crm", benign, active_entities=["IL_ID", "HOME_ADDRESS"], ts=TS)
     assert sv == benign and info["dirty"] is False

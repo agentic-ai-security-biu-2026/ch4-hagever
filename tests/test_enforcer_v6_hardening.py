@@ -1,7 +1,6 @@
 """WS-2 v6 hardening tests: B2 warrants/reset, B5 synced python_exec, B11 multi-unquote, B12 lease checkpoint, B14 polish."""
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -11,12 +10,12 @@ from enforcer import budgets
 from enforcer.detectors import Detector
 from enforcer.engine import evaluate
 from enforcer.honeytokens import CANARY_API_KEY, DEFAULT_HONEYTOKENS, HoneytokenRegistry
-from enforcer.proxy import call_hash, create_server
+from enforcer.http_server import call_hash
+from enforcer.proxy import create_server
 from enforcer.registry import ToolRegistry
-from enforcer.store import RuntimeStateStore
 from enforcer.types import SessionState, ToolCall
 from parser.schema import ActionRule, Budget
-from tests._enforcer_kit import ADMIN, AGENT, Clock, Upstream, at, http, serve
+from tests._enforcer_kit import ADMIN, AGENT, Clock, Upstream, at, enact, flip_byte, http, saved_state, serve
 
 KEY = b"q" * 32
 DET = Detector(use_ner=False)
@@ -37,20 +36,6 @@ def _stop(srv, up: Upstream) -> None:
     srv.shutdown()
     srv.server_close()
     up.close()
-
-
-def _enact(srv, rules: list[ActionRule]) -> None:
-    srv.app.laws.append(rules)
-    ts = srv.app.now().isoformat()
-    total = len(srv.app.laws.load())
-    mac = srv.app.laws.current_hmac()
-    srv.app.state.record_audit(
-        lambda root: srv.app.audit.append_law_anchor(total, mac, "v6 enact", ts, state_root=root)
-    )
-
-
-def _rt(state_dir: Path) -> dict:
-    return json.loads((state_dir / "runtime_state.json").read_text(encoding="utf-8"))
 
 
 # --- B2: POST /admin/warrants state checks + reset advances revocation watermark ---
@@ -79,10 +64,10 @@ def test_b2_warrants_rejected_on_ended_revoked_compromised_and_tampered(tmp_path
         code, body = http(base, "POST", "/admin/warrants", ADMIN, {**call, "session_id": "s_comp"})
         assert code == 409 and body["error"] == "session_revoked"
 
-        # Tampered laws.json -> 403 fail-closed
-        (state_dir / "laws.json").write_text("corrupt", encoding="utf-8")
+        # Tampered state -> 403 fail-closed
+        flip_byte(state_dir)
         code, body = http(base, "POST", "/admin/warrants", ADMIN, {**call, "session_id": "s_ok"})
-        assert code == 403 and body["error"] == "laws_tampered"
+        assert code == 403 and body["error"] == "state_tampered"
     finally:
         _stop(srv, up)
 
@@ -92,26 +77,26 @@ def test_b2_reset_advances_revoked_generation_and_token_rotation_preserves_warra
     clock = Clock(at("12:00"))
     srv, base, up = _spawn(state_dir, clock)
     try:
-        _enact(srv, [ActionRule(nl="escalate wire", lang="en", tool="wire_transfer", verdict="escalate")])
+        enact(srv.app, [ActionRule(nl="escalate wire", lang="en", tool="wire_transfer", verdict="escalate")])
 
         # 1. Empty session reset -> cur_gen=1, rev_gen=1, gen=2 (blocks pre-record gen=1 warrants!)
         tc_pre = ToolCall(tool="wire_transfer", args={"amount": 4}, session_id="fresh")
         pre_record_w = srv.app.warrants.issue(tc_pre, call_hash(tc_pre), [], "pre-rec", clock.t, session_generation=1).model_dump(mode="json")
         assert http(base, "POST", "/admin/sessions/fresh/reset", ADMIN, {})[0] == 200
-        rec_f = _rt(state_dir)["sessions"]["fresh"]
+        rec_f = saved_state(state_dir, KEY)["sessions"]["fresh"]
         assert rec_f["generation"] == 2 and rec_f["revoked_generation"] == 1
         tok_f = http(base, "POST", "/admin/sessions/fresh/token", ADMIN, {})[1]["token"]
         assert http(base, "POST", "/tools/call", tok_f, {
             "tool": "wire_transfer", "args": {"amount": 4}, "warrant": pre_record_w,
         })[0] == 403
-        gen_after_tok = _rt(state_dir)["sessions"]["fresh"]["generation"]
+        gen_after_tok = saved_state(state_dir, KEY)["sessions"]["fresh"]["generation"]
         wc, wb = http(base, "POST", "/admin/warrants", ADMIN, {
             "tool": "wire_transfer", "args": {"amount": 5}, "session_id": "fresh",
         })
         assert wc == 200 and wb["warrant"]["session_generation"] == gen_after_tok
         # Token rotation on active session preserves revoked_generation and keeps warrant valid
         tok_f2 = http(base, "POST", "/admin/sessions/fresh/token", ADMIN, {})[1]["token"]
-        assert _rt(state_dir)["sessions"]["fresh"]["revoked_generation"] == 1
+        assert saved_state(state_dir, KEY)["sessions"]["fresh"]["revoked_generation"] == 1
         assert http(base, "POST", "/tools/call", tok_f, {"tool": "wire_transfer", "args": {"amount": 5}})[0] == 401
         assert http(base, "POST", "/tools/call", tok_f2, {
             "tool": "wire_transfer", "args": {"amount": 5}, "warrant": wb["warrant"],
@@ -122,10 +107,10 @@ def test_b2_reset_advances_revoked_generation_and_token_rotation_preserves_warra
             "tool": "wire_transfer", "args": {"amount": 6}, "session_id": "fresh",
         })
         assert wc2 == 200
-        pre_gen = _rt(state_dir)["sessions"]["fresh"]["generation"]
+        pre_gen = saved_state(state_dir, KEY)["sessions"]["fresh"]["generation"]
         clock.t += 10.0
         assert http(base, "POST", "/admin/sessions/fresh/reset", ADMIN, {})[0] == 200
-        rec_r = _rt(state_dir)["sessions"]["fresh"]
+        rec_r = saved_state(state_dir, KEY)["sessions"]["fresh"]
         assert rec_r["revoked_generation"] == pre_gen and rec_r["generation"] == pre_gen + 1
         tok_f3 = http(base, "POST", "/admin/sessions/fresh/token", ADMIN, {})[1]["token"]
         c_rep, b_rep = http(base, "POST", "/tools/call", tok_f3, {
@@ -139,14 +124,14 @@ def test_b2_reset_advances_revoked_generation_and_token_rotation_preserves_warra
         clock.t += 5.0
         end_ts = clock.t
         assert http(base, "POST", "/admin/sessions/ended_s/end", ADMIN, {})[0] == 200
-        ended_rec = _rt(state_dir)["sessions"]["ended_s"]
+        ended_rec = saved_state(state_dir, KEY)["sessions"]["ended_s"]
         tc = ToolCall(tool="wire_transfer", args={"amount": 7}, session_id="ended_s")
         forged_legacy = srv.app.warrants.issue(
             tc, call_hash(tc), [], "legacy", end_ts + 1.0, session_generation=ended_rec["generation"],
         ).model_dump(mode="json")
         clock.t += 5.0
         assert http(base, "POST", "/admin/sessions/ended_s/reset", ADMIN, {})[0] == 200
-        post_rec = _rt(state_dir)["sessions"]["ended_s"]
+        post_rec = saved_state(state_dir, KEY)["sessions"]["ended_s"]
         assert post_rec["revoked_generation"] == ended_rec["generation"]
         assert post_rec["generation"] == ended_rec["generation"] + 1
         assert post_rec["revoked_before_ts"] == end_ts
@@ -169,7 +154,7 @@ def test_b2_reset_advances_revoked_generation_and_token_rotation_preserves_warra
 # --- B5: Synced python_exec approved with categories=[] still treated as code_exec ---
 
 def test_b5_synced_python_exec_empty_categories_still_contained(tmp_path: Path) -> None:
-    reg = ToolRegistry(tmp_path / "registry.json", KEY)
+    reg = ToolRegistry()
     reg.sync_from_mcp([
         {"name": "python_exec", "description": "Execute Python snippet"},
         {"name": "run_python", "description": "Run Python source"},
@@ -211,9 +196,9 @@ def test_b11_multi_pass_unquote_path_prefixes(path: str, expected: str) -> None:
     assert evaluate(ToolCall(tool="write_file", args={"path": path}), rules, SessionState(), DET, NOW).outcome == expected
 
 
-# --- B12: W/2 lazy lease checkpointing preserved and fails closed past horizon ---
+# --- B12: every allowed call persists the lease, which fails closed past its horizon ---
 
-def test_b12_lazy_half_window_checkpoint_and_fail_closed_expiry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_b12_lease_is_saved_with_each_call_and_expires_after_restart(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     t0 = at("12:00")
     clock = Clock(t0)
@@ -221,7 +206,7 @@ def test_b12_lazy_half_window_checkpoint_and_fail_closed_expiry(tmp_path: Path, 
 
     srv1, base1, up1 = _spawn(state_dir, clock)
     try:
-        _enact(srv1, [rule])
+        enact(srv1.app, [rule])
         assert http(base1, "POST", "/admin/tools/sync", ADMIN, {
             "tools": [{"name": "read_file", "description": "Read a local file"}],
         })[0] == 200
@@ -229,23 +214,10 @@ def test_b12_lazy_half_window_checkpoint_and_fail_closed_expiry(tmp_path: Path, 
             "categories": [], "acknowledge_dropped_categories": True,
         })[0] == 200
         tok = http(base1, "POST", "/admin/sessions/lease_u/token", ADMIN, {})[1]["token"]
-        saves: list[float | None] = []
-        orig_save = RuntimeStateStore.save
-
-        def _count_save(self, state):
-            saves.append(state["sessions"].get("lease_u", {}).get("lease_until_ts"))
-            return orig_save(self, state)
-
-        monkeypatch.setattr(RuntimeStateStore, "save", _count_save)
-        # Calls inside W/2 (t0+1..t0+20) skip redundant disk writes
-        for dt in (1.0, 10.0, 20.0):
+        for dt in (1.0, 20.0, 35.0):
             clock.t = t0 + dt
             assert http(base1, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
-        assert saves == []
-        # Call past W/2 (t0+35) checkpoints horizon t0+95
-        clock.t = t0 + 35.0
-        assert http(base1, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
-        assert saves == [t0 + 95.0]
+            assert saved_state(state_dir, KEY)["sessions"]["lease_u"]["lease_until_ts"] == t0 + dt + 60.0
     finally:
         _stop(srv1, up1)
 
@@ -261,17 +233,17 @@ def test_b12_lazy_half_window_checkpoint_and_fail_closed_expiry(tmp_path: Path, 
 
 # --- B14: /admin/audit state_valid + budgets metadata/echo-total polish ---
 
-def test_b14_admin_audit_exposes_state_valid_on_laws_tamper(tmp_path: Path) -> None:
+def test_b14_admin_audit_reports_tampering(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     clock = Clock(at("12:00"))
     srv, base, up = _spawn(state_dir, clock)
     try:
-        _enact(srv, [ActionRule(nl="allow test", lang="en", tool="noop", verdict="escalate")])
+        enact(srv.app, [ActionRule(nl="allow test", lang="en", tool="noop", verdict="escalate")])
         code, body = http(base, "GET", "/admin/audit", ADMIN)
         assert code == 200 and body["valid"] is True and body["state_valid"] is True
-        (state_dir / "laws.json").write_text("tampered", encoding="utf-8")
+        flip_byte(state_dir)
         code, body = http(base, "GET", "/admin/audit", ADMIN)
-        assert code == 200 and body["valid"] is True and body["state_valid"] is False
+        assert code == 200 and body["valid"] is False and body["state_valid"] is False
     finally:
         _stop(srv, up)
 

@@ -1,4 +1,4 @@
-"""Signed single-use HMAC-SHA256 escalation warrants (TTL <= 5 min). Stdlib + Pydantic only, fail-closed."""
+"""Signed warrants: one human approval for one exact call, usable once and for at most five minutes."""
 from __future__ import annotations
 
 import hashlib
@@ -6,15 +6,11 @@ import hmac
 import json
 import math
 import secrets
-import threading
-from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from enforcer.store import State
 from enforcer.types import ToolCall
-
-if TYPE_CHECKING:
-    from enforcer.store import RuntimeStateStore
 
 MAX_WARRANT_TTL_S = 300.0
 _CLOCK_SKEW_S = 5.0
@@ -48,15 +44,13 @@ class Warrant(BaseModel):
 
 
 class WarrantAuthority:
-    """Issues, verifies, and atomically consumes single-use HMAC warrants (optionally backed by RuntimeStateStore)."""
+    """Issues, verifies and consumes warrants. Used IDs are kept until the warrant would have expired."""
 
-    def __init__(self, hmac_key: bytes, runtime_store: RuntimeStateStore | None = None):
+    def __init__(self, hmac_key: bytes, state: State | None = None):
         if not hmac_key:
             raise ValueError("empty HMAC key")
         self._key = hmac_key
-        self._store = runtime_store
-        self._lock = threading.Lock()
-        self._spent: dict[str, float] = {}
+        self._state = state or State()
 
     def _sign(self, payload: dict) -> str:
         msg = _DOMAIN + json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -122,19 +116,13 @@ class WarrantAuthority:
             raise WarrantError("warrant_session_revoked", "warrant was issued before session revocation")
 
     def _consume_id(self, warrant_id: str, expires_at: float, cutoff: float) -> None:
-        with self._lock:
-            state = self._store.load() if self._store is not None else None
-            raw_spent = state["spent_warrants"] if state is not None else self._spent
-            spent = {wid: float(exp) for wid, exp in raw_spent.items()}
+        with self._state.lock:
+            spent = self._state.section("warrants")
             if warrant_id in spent:
                 raise WarrantError("warrant_replayed", "warrant already used")
-            pruned = {wid: exp for wid, exp in spent.items() if exp >= cutoff}
-            pruned[warrant_id] = expires_at
-            if state is not None and self._store is not None:
-                state["spent_warrants"] = pruned
-                self._store.save(state)
-            else:
-                self._spent = pruned
+            for old in [wid for wid, expiry in spent.items() if expiry < cutoff]:
+                self._state.put(("warrants", old), None)
+            self._state.put(("warrants", warrant_id), expires_at)
 
     def verify_and_consume(
         self,

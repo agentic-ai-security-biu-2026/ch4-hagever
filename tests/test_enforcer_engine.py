@@ -140,7 +140,7 @@ def test_review_before_enable(tmp_path):
     assert run({"tool": "new_plugin"}, rule, SessionState(reviewed_tools=["new_plugin"])).outcome == "allow"
 
     # Tools approved in registry.json carry recorded provenance and are allowed under review_before_enable
-    reg = ToolRegistry(tmp_path / "registry.json", b"k" * 32)
+    reg = ToolRegistry()
     reg.sync_from_mcp([
         {"name": "read_inbox", "description": "Read inbox"},
         {"name": "new_plugin", "description": "Untrusted plugin"},
@@ -351,7 +351,7 @@ def test_data_classes_pre_call_enforcement(tmp_path):
     from enforcer.detectors import Detector
     from enforcer.registry import ToolRegistry
 
-    reg = ToolRegistry(tmp_path / "registry.json", b"k" * 32)
+    reg = ToolRegistry()
     assert reg.data_classes_for("read_customer_record") == set()
     reg.sync_from_mcp([
         {"name": "read_customer_record", "description": "Read customer CRM row", "data_classes": ["pii"]},
@@ -457,7 +457,7 @@ def test_path_prefix_enforcement_and_traversal_blocking(tmp_path):
     assert run({"tool": "write_file", "args": {"path": str(escape)}}, real_rule).outcome == "deny"
 
     # Registry destructive tool with path arg is constrained; non-path destructive DB tool is not falsely blocked
-    reg = ToolRegistry(tmp_path / "reg.json", b"k" * 32)
+    reg = ToolRegistry()
     reg.sync_from_mcp([{"name": "fs_mutator"}, {"name": "delete_db_row"}], "2026-12-19T12:00:00+00:00")
     reg.approve("fs_mutator", ["destructive"], "2026-12-19T12:00:01+00:00")
     reg.approve("delete_db_row", ["destructive"], "2026-12-19T12:00:01+00:00")
@@ -610,7 +610,7 @@ def test_synced_code_execution_passes_capability(tmp_path):
     """HIGH-1 & LOW-2: evaluate() passes is_code_tool to scan_code_call."""
     from enforcer.registry import ToolRegistry
 
-    reg = ToolRegistry(tmp_path / "reg.json", b"k" * 32)
+    reg = ToolRegistry()
     names = ("exec_snippet", "run_node", "shell_exec_v2", "run_bash_script", "python_exec")
     reg.sync_from_mcp([{"name": n} for n in names], "2026-12-19T12:00:00+00:00")
     for n in names:

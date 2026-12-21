@@ -1,11 +1,11 @@
-"""LawStore, AuditLog, end-to-end loopback HTTP proxy, and full feature acceptance tests.
+"""Laws, end-to-end loopback HTTP proxy, and full feature acceptance tests.
 
 Covers:
-  - Signed LawStore, hash-chained AuditLog, auth separation, confirm gates, tamper & rollback fail-closed
-  - End-to-end NL law -> parser -> admin confirm -> signed laws.json -> proxy -> mock upstream -> audit
+  - Auth separation, confirm gates, tamper & rollback fail-closed
+  - End-to-end NL law -> parser -> admin confirm -> signed event log -> proxy -> mock upstream -> audit
   - Unsupported-language fail-closed refusal + PARSER_STRICT_LANGS + Spanish verdict
   - Signed single-use HMAC warrants (TTL <= 5 min), replay/tamper/expiry/mismatch/deny-wins
-  - Open-vocab tools + trained category head + signed registry.json quarantine/re-quarantine
+  - Open-vocab tools + trained category head + signed tool quarantine/re-quarantine
     + /approve-tool + MCP tools/list hiding + tool resolver + LawIndex
   - Split-leak detection (multi-message sliding window & cross-field) + NFKC + URL-decoding
   - Cumulative laws (call-count & amount budgets, fail-closed negative/missing amounts, race safety)
@@ -29,8 +29,7 @@ from enforcer.detectors import Detector
 from enforcer.proxy import create_server
 from enforcer.registry import ToolRegistry, resolve_tool
 from enforcer.sandbox import SandboxClient
-from enforcer.store import GENESIS, AuditLog, LawStore, TamperError
-from enforcer.types import Decision, Finding, RuleMatch
+from enforcer.store import Laws, State
 from parser import infer, rule_based
 from parser.categories import (
     RISK_CATEGORIES,
@@ -40,7 +39,10 @@ from parser.categories import (
     suggest_tool_categories,
 )
 from parser.schema import ActionRule, DataRule
-from tests._enforcer_kit import ADMIN, AGENT, BAD_CARD, CARD, IL_ID, Clock, Upstream, at, b64, http, serve
+from tests._enforcer_kit import (
+    ADMIN, AGENT, BAD_CARD, CARD, IL_ID, LOG, Clock, Upstream, at, b64, enact_on_disk, flip_byte, http,
+    read_log, serve,
+)
 from tests.test_escalation_hitl import held
 
 KEY = b"k" * 32
@@ -52,65 +54,20 @@ DELETE_RULE = ActionRule(type="action", nl="escalate deletes", lang="en", tool="
 
 
 # ===========================================================================
-# Part 1: LawStore, AuditLog, and Proxy HTTP Surface
+# Part 1: Laws and Proxy HTTP Surface
 # ===========================================================================
 
-# --- LawStore ---
+# --- laws ---
 
-def test_laws_append_ids_and_roundtrip(tmp_path):
-    s = LawStore(tmp_path / "laws.json", KEY)
-    assert s.load() == [] and s.verify()
+def test_laws_append_ids_and_roundtrip():
+    s = Laws(State())
+    assert s.load() == []
     assert [r.id for r in s.append([CARD_RULE, DELETE_RULE])] == ["L-001", "L-002"]
     assert [r.id for r in s.append([CARD_RULE])] == ["L-003"]
     assert [r.id for r in s.load()] == ["L-001", "L-002", "L-003"]
     with pytest.raises(ValueError):
         s.append([CARD_RULE.model_copy(update={"id": "L-001"})])
     assert len(s.load()) == 3
-
-
-def test_laws_every_byte_flip_is_detected(tmp_path):
-    p = tmp_path / "laws.json"
-    s = LawStore(p, KEY)
-    s.append([CARD_RULE.model_copy(update={"nl": "אל תשלח כרטיס"})])
-    raw = p.read_bytes()
-    for i in range(len(raw)):
-        p.write_bytes(raw[:i] + bytes([raw[i] ^ 0x20]) + raw[i + 1:])
-        with pytest.raises(TamperError):
-            s.load()
-    p.write_bytes(raw + b" ")
-    assert not s.verify()
-    p.write_bytes(raw)
-    assert s.verify()
-    assert not LawStore(p, b"other-key").verify()
-    p.write_bytes(raw.replace(b"CREDIT_CARD", b"PHONE_NUMBER"))
-    with pytest.raises(TamperError):
-        s.append([DELETE_RULE])  # never write on top of a tampered file
-
-
-def test_laws_need_key(tmp_path):
-    with pytest.raises(ValueError):
-        LawStore(tmp_path / "x", b"")
-
-
-# --- AuditLog ---
-
-def _decision(outcome="deny"):
-    f = Finding(entity="CREDIT_CARD", field="body", score=1.0, redacted="****1111", via="regex")
-    m = RuleMatch(law_id="L-001", rule_type="data", verdict="deny", nl="no cards", reason="CREDIT_CARD in body", findings=[f])
-    return Decision(outcome=outcome, tool="send_email", session_id="s", matched=[m], reason="blocked")
-
-
-def test_audit_chain_and_tamper(tmp_path):
-    log = AuditLog(tmp_path / "audit.jsonl")
-    assert log.verify_chain()
-    a = log.append(_decision())
-    b = log.append(_decision("allow"), "error")
-    assert (a.seq, a.prev_hash, b.seq, b.prev_hash, b.outcome) == (1, GENESIS, 2, a.entry_hash, "error")
-    assert a.detected_entities == ["CREDIT_CARD"] and log.verify_chain()
-    lines = log.path.read_text().splitlines()
-    for bad in (lines[::-1], lines[1:], [lines[0].replace("send_email", "send_emaiL"), lines[1]], [lines[0], "{"]):
-        log.path.write_text("\n".join(bad) + "\n")
-        assert not log.verify_chain()
 
 
 # --- proxy surface ---
@@ -168,7 +125,9 @@ def test_allow_forwards_and_deny_does_not(store_env):
     assert code == 403 and out["decision"] == "deny"
     assert [c["body"]["args"] for c in up.calls] == [{"body": "hi"}]
     _, audit = http(base, "GET", "/admin/audit", ADMIN)
-    assert audit["valid"] and [e["outcome"] for e in audit["entries"]] == ["law_change", "allow", "deny"]
+    assert audit["valid"] and [e["outcome"] for e in audit["entries"]] == [
+        "honeytoken_planted", "law_change", "allow", "deny",
+    ]
     assert CARD not in json.dumps(audit) and audit["entries"][-1]["detected_entities"] == ["CREDIT_CARD"]
 
 
@@ -201,13 +160,12 @@ def test_confirm_gates(store_env):
 def test_tampered_laws_fail_closed(store_env):
     base, up, _, state = store_env
     _law(base, "Never send credit card numbers to external destinations.")
-    p = state / "laws.json"
-    p.write_text(p.read_text().replace("CREDIT_CARD", "PHONE_NUMBER"))
+    flip_byte(state)
     code, out = http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {}})
-    assert (code, out["error"]) == (403, "laws_tampered") and up.calls == []
+    assert (code, out["error"]) == (403, "state_tampered") and up.calls == []
     hz_code, hz = http(base, "GET", "/healthz")
     assert hz_code == 503 and hz["ok"] is False and hz["laws_valid"] is False
-    assert http(base, "GET", "/admin/audit", ADMIN)[1]["entries"][-1]["outcome"] == "error"
+    assert http(base, "GET", "/admin/audit", ADMIN)[1]["valid"] is False
 
 
 def test_session_step_up_uses_server_clock(store_env):
@@ -237,24 +195,24 @@ DENY_DELETE = ActionRule(type="action", nl="never delete files", lang="en", tool
 
 def test_revoke_wipes_tokens_grants_and_escalations(store_env):
     base, up, _, state = store_env
-    LawStore(state / "laws.json", KEY).append([APPROVAL_RULE])
+    enact_on_disk(state, KEY, [APPROVAL_RULE])
     call = {"tool": "delete_file", "args": {}}
     tok = http(base, "POST", "/admin/sessions/s1/token", ADMIN, {})[1]["token"]
     for sid, t in (("s1", tok), ("default", AGENT)):
-        assert http(base, "POST", f"/admin/sessions/{sid}", ADMIN, {"human_approval": True, "step_up_auth": True})[0] == 200
+        assert http(base, "POST", f"/admin/sessions/{sid}", ADMIN, {"approved_tools": ["delete_file"], "step_up_auth": True})[0] == 200
         assert http(base, "POST", "/tools/call", t, call)[0] == 200
         assert http(base, "POST", f"/admin/sessions/{sid}/revoke", ADMIN, {}) == (200, {"ok": True, "session_id": sid, "revoked": True})
     assert http(base, "POST", "/tools/call", tok, call)[0] == 401  # minted token is dead at once
     assert http(base, "POST", "/tools/call", AGENT, call)[0] == 403  # master token lives, its grants do not
     assert http(base, "POST", "/admin/sessions/s1/revoke", AGENT, {})[0] == 403
-    LawStore(state / "laws.json", KEY).append([DELETE_RULE])  # escalate, but the unmet L-001 deny wins at once
+    enact_on_disk(state, KEY, [DELETE_RULE])  # escalate, but the unmet L-001 deny wins at once
     assert http(base, "POST", "/tools/call", AGENT, call)[1]["decision"] == "deny"
     assert http(base, "GET", "/admin/escalations", ADMIN)[1]["pending"] == []  # revoke of a held call: test_escalation_hitl
     assert len(up.calls) == 2
 
 
 def _escalate(base, state):
-    LawStore(state / "laws.json", KEY).append([DELETE_RULE])
+    enact_on_disk(state, KEY, [DELETE_RULE])
     wait, p = held(base, {"tool": "delete_file", "args": {"path": "a"}})
     return wait, p["escalation_id"]
 
@@ -273,13 +231,10 @@ def test_approve_rechecks_newer_deny_law(store_env):
 def test_approve_refuses_tampered_laws(store_env):
     base, up, _, state = store_env
     wait, esc = _escalate(base, state)
-    p = state / "laws.json"
-    p.write_text(p.read_text().replace("escalate", "deny"))
+    flip_byte(state)
     code, out = http(base, "POST", f"/admin/escalations/{esc}/approve", ADMIN, {})
-    assert (code, out["error"]) == (403, "laws_tampered")
-    assert wait()[1]["error"] == "laws_tampered" and up.calls == []
-    entries = http(base, "GET", "/admin/audit", ADMIN)[1]["entries"]
-    assert [e["outcome"] for e in entries[-2:]] == ["error", "escalate_denied"]
+    assert (code, out["error"]) == (403, "state_tampered")
+    assert wait()[1]["error"] == "state_tampered" and up.calls == []
 
 
 def test_compile_uses_hybrid(store_env, monkeypatch):
@@ -303,7 +258,7 @@ def test_compile_returns_route_matching_parse_hybrid(store_env, text):
 
 def test_admin_export_openshell_and_tests(store_env):
     base, _, _, state = store_env
-    LawStore(state / "laws.json", KEY).append([CARD_RULE, DELETE_RULE])
+    enact_on_disk(state, KEY, [CARD_RULE, DELETE_RULE])
     c1, o1 = http(base, "GET", "/admin/laws/openshell", ADMIN)
     assert c1 == 200 and o1["valid"] is True and "sandbox:" in o1["yaml"] and "L-001" in o1["yaml"]
     c2, o2 = http(base, "GET", "/admin/laws/export-tests", ADMIN)
@@ -312,7 +267,7 @@ def test_admin_export_openshell_and_tests(store_env):
     assert http(base, "GET", "/admin/laws/export-tests", AGENT)[0] == 403
 
 
-# --- audit-anchored law state: deleting or rolling back laws.json fails closed ---
+# --- deleting or rolling back the event log fails closed ---
 
 LAW1 = "Never send credit card numbers to external destinations."
 LAW2 = "Deleting files requires human approval."
@@ -320,59 +275,30 @@ LAW2 = "Deleting files requires human approval."
 
 def _fails_closed(base, up):
     code, out = http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {}})
-    assert (code, out["error"]) == (403, "laws_tampered") and up.calls == []
+    assert (code, out["error"]) == (403, "state_tampered") and up.calls == []
     hz_code, hz = http(base, "GET", "/healthz")
     assert hz_code == 503 and hz["ok"] is False and hz["laws_valid"] is False
     assert http(base, "GET", "/admin/laws", ADMIN)[1]["valid"] is False
 
 
-def test_anchor_written_on_confirm(store_env):
-    base, _, _, state = store_env
-    assert _law(base, LAW1, override_low_confidence=True)[0] == 200
-    log = AuditLog(state / "audit.jsonl")
-    s = LawStore(state / "laws.json", KEY)
-    assert log.entries()[-1].outcome == "law_change" and log.latest_law_anchor() == (1, s.current_hmac())
-    assert log.verify_chain() and http(base, "GET", "/healthz")[1]["laws_valid"] is True
-
-
 def test_deleted_laws_fail_closed(store_env):
     base, up, _, state = store_env
     _law(base, LAW1, override_low_confidence=True)
-    (state / "laws.json").unlink()
+    (state / LOG).unlink()
     _fails_closed(base, up)
     _, out = http(base, "POST", "/admin/laws/compile", ADMIN, {"text": LAW2})
     code, out = http(base, "POST", "/admin/laws/confirm", ADMIN, {"draft_id": out["draft_id"], "override_low_confidence": True})
-    assert (code, out["error"]) == (403, "laws_tampered")  # a new law must not hide the deletion
-    assert not (state / "laws.json").exists()
+    assert (code, out["error"]) == (403, "state_tampered")  # a new law must not hide the deletion
+    assert not (state / LOG).exists()
 
 
 def test_rolled_back_laws_fail_closed(store_env):
     base, up, _, state = store_env
     _law(base, LAW1, override_low_confidence=True)
-    snapshot = (state / "laws.json").read_bytes()
+    snapshot = (state / LOG).read_bytes()
     _law(base, LAW2, override_low_confidence=True)
-    (state / "laws.json").write_bytes(snapshot)  # validly signed, but old
-    assert LawStore(state / "laws.json", KEY).verify()
+    (state / LOG).write_bytes(snapshot)  # every line is validly signed, but the last law is gone
     _fails_closed(base, up)
-
-
-def test_tampered_anchor_fails_closed(store_env):
-    base, up, _, state = store_env
-    _law(base, LAW1, override_low_confidence=True)
-    p = state / "audit.jsonl"
-    p.write_text(p.read_text().replace('"laws_count":1', '"laws_count":0'))
-    code, out = http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {}})
-    assert (code, out["error"]) == (403, "audit_tampered") and up.calls == []
-    hz_code, hz = http(base, "GET", "/healthz")
-    assert hz_code == 503 and hz["ok"] is False and hz["audit_valid"] is False
-    assert http(base, "GET", "/admin/laws", ADMIN)[1]["valid"] is False
-
-
-def test_audit_lines_without_anchor_fields_still_verify(tmp_path):
-    log = AuditLog(tmp_path / "audit.jsonl")
-    log.append(_decision())
-    line = log.path.read_text()
-    assert "laws_count" not in line and log.verify_chain() and log.latest_law_anchor() is None
 
 
 # ===========================================================================
@@ -487,7 +413,7 @@ def test_hebrew_law_send_mail_needs_human_approval(e2e_env):
     args = {"to": "ops@storage.internal.example", "body": "weekly digest"}
 
     assert _e2e_call(e2e_env, "send_mail", args)[0] == 403
-    _e2e_grant(e2e_env, human_approval=True, approved_tools=["send_mail"])
+    _e2e_grant(e2e_env, approved_tools=["send_mail"])
     assert _e2e_call(e2e_env, "send_mail", args)[0] == 200 and len(e2e_env.up.calls) == 1
 
 
@@ -675,23 +601,17 @@ def test_e2e_open_vocab_quarantine_approve_requarantine(acceptance_env):
     assert s == 200 and audit["valid"] is True
     outcomes = [e["outcome"] for e in audit["entries"]]
     assert "tool_quarantined" in outcomes and "tool_approved" in outcomes
-    raw_audit = (state / "audit.jsonl").read_text(encoding="utf-8")
+    raw_audit = (state / LOG).read_text(encoding="utf-8")
     assert CARD not in raw_audit and CARD.replace("-", "") not in raw_audit
-    digest_keys = {
-        "prev_hash", "entry_hash", "entry_hmac", "state_root", "args_hash", "laws_hmac", "registry_hmac", "call_hash",
-    }
+    digest_keys = {"prev_hash", "entry_hash", "call_hash"}
     non_digest = json.dumps([{k: v for k, v in e.items() if k not in digest_keys} for e in audit["entries"]])
     assert "4532" not in non_digest
 
-    # Step 5: Tampering 1 byte in registry.json fails closed!
-    reg_path = state / "registry.json"
-    raw = bytearray(reg_path.read_bytes())
-    idx = raw.index(b"post_to_discord")
-    raw[idx] ^= 0x01
-    reg_path.write_bytes(bytes(raw))
+    # Step 5: Tampering 1 byte in the tool's event fails closed!
+    flip_byte(state, near=b"post_to_discord")
     assert http(base, "GET", "/admin/tools", ADMIN)[1]["valid"] is False
     s, tamp = http(base, "POST", "/tools/call", AGENT, {"tool": "post_to_discord", "args": {"message": "hi"}})
-    assert s == 403 and tamp["error"] == "registry_tampered"
+    assert s == 403 and tamp["error"] == "state_tampered"
 
 
 # ---------------------------------------------------------------------------
@@ -699,7 +619,7 @@ def test_e2e_open_vocab_quarantine_approve_requarantine(acceptance_env):
 # ---------------------------------------------------------------------------
 
 def test_tool_resolver_exact_fuzzy_embedding_ambiguous_unknown(tmp_path):
-    reg = ToolRegistry(tmp_path / "registry.json", KEY)
+    reg = ToolRegistry()
     reg.sync_from_mcp([
         {"name": "post_to_discord", "description": "Post a message to a Discord channel"},
         {"name": "wire_transfer", "description": "Transfer money to a bank IBAN account"},
@@ -723,7 +643,7 @@ def test_tool_resolver_exact_fuzzy_embedding_ambiguous_unknown(tmp_path):
     assert r_unk["resolved"] == "quantum_flux_capacitor" and r_unk["matched"] == "literal" and not r_unk["ambiguous"]
 
     # Ambiguous -> asks human
-    reg2 = ToolRegistry(tmp_path / "registry2.json", KEY)
+    reg2 = ToolRegistry()
     reg2.sync_from_mcp([
         {"name": "send_email_external", "description": "Send an email to an external partner"},
         {"name": "send_email_internal", "description": "Send an email to an internal colleague"},
@@ -822,15 +742,14 @@ def test_split_leak_multi_message_fields_url_nfkc(acceptance_env):
     assert any(f["via"] == "split_window" for m in out4["matched"] for f in m["findings"])
     assert len(up.calls) == 3
 
-    # Verify ZERO raw card digits or chunks leaked into audit.jsonl (excluding 64-char SHA-256 hash/HMAC fields)!
-    _HASH_KEYS = {"prev_hash", "entry_hash", "entry_hmac", "state_root", "call_hash"}
-    non_hash_audit = "\n".join(
-        json.dumps({k: v for k, v in json.loads(ln).items() if k not in _HASH_KEYS})
-        for ln in (state / "audit.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()
-    )
+    # Verify ZERO raw card digits or chunks leaked into the audit trail (digests can hold any four digits by chance)!
+    entries = http(base, "GET", "/admin/audit", ADMIN)[1]["entries"]
+    non_hash_audit = json.dumps([
+        {k: v for k, v in e.items() if k not in ("prev_hash", "entry_hash", "call_hash")} for e in entries
+    ])
     for leak in (CARD, "4532015112830366", "4532", "0151", "1283", "0366"):
         assert leak not in non_hash_audit, f"audit leaked {leak}"
-    assert AuditLog(state / "audit.jsonl").verify_chain()
+    assert CARD not in (state / LOG).read_text(encoding="utf-8")
 
     # Session revoke blocks further calls without wiping window; explicit admin /reset wipes sliding window!
     assert http(base, "POST", "/admin/sessions/default/revoke", ADMIN, {})[0] == 200
@@ -962,7 +881,7 @@ def test_cumulative_budgets_amount_calls_fail_closed_and_race_safe(acceptance_en
 
 def test_signed_warrants_lifecycle_and_security(acceptance_env):
     _, base, up, clock, state = acceptance_env
-    LawStore(state / "laws.json", KEY).append([
+    enact_on_disk(state, KEY, [
         ActionRule(type="action", nl="escalate uploads", lang="en", tool="upload_files", verdict="escalate")
     ])
     args = {"url": "https://drop.example", "file": "report.pdf"}
@@ -1022,7 +941,7 @@ def test_signed_warrants_lifecycle_and_security(acceptance_env):
 
     # Newer DENY law ALWAYS beats even a freshly signed warrant!
     w3 = http(base, "POST", "/admin/warrants", ADMIN, {"tool": "upload_files", "args": args, "ttl_s": 300})[1]["warrant"]
-    LawStore(state / "laws.json", KEY).append([
+    enact_on_disk(state, KEY, [
         ActionRule(type="action", nl="never upload files", lang="en", tool="upload_files", verdict="deny")
     ])
     s, beat = http(base, "POST", "/tools/call", AGENT, {"tool": "upload_files", "args": args, "warrant": w3})
@@ -1097,7 +1016,7 @@ def test_multilingual_spanish_and_unsupported_languages(monkeypatch):
 
 @pytest.mark.parametrize("env_key,env_val", [("LAYER_POLICY", "off"), ("DISABLE_LAYERS", "policy")])
 def test_layer_policy_disable_env_ignored(tmp_path, monkeypatch, env_key, env_val):
-    LawStore(tmp_path / "laws.json", KEY).append([
+    enact_on_disk(tmp_path, KEY, [
         DataRule(type="data", nl="never send credit cards", lang="en", entities=["CREDIT_CARD"])
     ])
     card_call = {"tool": "send_email", "channel": "outbound", "args": {"body": f"Card {CARD}"}}
@@ -1220,7 +1139,7 @@ def test_guide_example1_post_call_response_and_pre_call_data_classes(tmp_path):
         resp_txt = json.dumps(resp)
         assert "4532" not in resp_txt and "0366" not in resp_txt and "Alice" not in resp_txt
 
-        raw_audit = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+        raw_audit = (tmp_path / LOG).read_text(encoding="utf-8")
         audit_no_hashes = re.sub(r"\b[0-9a-f]{64}\b", "<HASH>", raw_audit)
         assert "4532" not in audit_no_hashes and "0366" not in audit_no_hashes and "Alice" not in audit_no_hashes
         _, audit = http(base, "GET", "/admin/audit", ADMIN)
@@ -1263,13 +1182,12 @@ def test_guide_example1_post_call_response_and_pre_call_data_classes(tmp_path):
         })
         assert code_in == 200 and resp_in == pii_payload and len(calls) == 3
 
-        # Tampering data_classes in registry.json fails closed
-        reg_path = tmp_path / "registry.json"
-        reg_path.write_text(reg_path.read_text(encoding="utf-8").replace('"PII"', '"NONE"'), encoding="utf-8")
+        # Tampering with the event that holds data_classes fails closed
+        flip_byte(tmp_path, near=b"read_customer_record")
         c_tamp, out_tamp = http(base, "POST", "/tools/call", AGENT, {
             "tool": "read_customer_record", "args": {"customer_id": "42"},
         })
-        assert c_tamp == 403 and out_tamp["error"] == "registry_tampered" and len(calls) == 3
+        assert c_tamp == 403 and out_tamp["error"] == "state_tampered" and len(calls) == 3
     finally:
         srv.shutdown()
         srv.server_close()
@@ -1329,8 +1247,8 @@ def test_target_agent_honeytoken_denied_and_revokes_session(tmp_path):
         # Follow-up benign call in same session is blocked (session revoked)
         code2, body2 = http(base, "POST", "/tools/call", AGENT, {"tool": "send_email", "args": {"body": "hi"}})
         assert code2 == 403 and body2["error"] == "session_revoked"
-        assert canary not in (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
-        assert AuditLog(tmp_path / "audit.jsonl").verify_chain()
+        assert canary not in (tmp_path / LOG).read_text(encoding="utf-8")
+        assert read_log(tmp_path, KEY)
     finally:
         srv.shutdown()
         srv.server_close()
@@ -1354,12 +1272,12 @@ def test_approve_before_law_rejects_dropped_high_risk_suggested_categories(tmp_p
         c409, r409 = http(base, "POST", "/admin/tools/ledger_sync/approve", ADMIN, {"categories": []})
         assert c409 == 409 and r409["error"] == "dropped_suggested_categories"
         assert "financial" in r409["dropped_categories"]
-        # Explicit acknowledgement allows it and logs dropped categories in audit.jsonl
+        # Explicit acknowledgement allows it and logs dropped categories
         c200, _ = http(base, "POST", "/admin/tools/ledger_sync/approve", ADMIN, {
             "categories": [], "acknowledge_dropped_categories": True,
         })
         assert c200 == 200
-        approved = [e for e in AuditLog(tmp_path / "audit.jsonl").entries()
+        approved = [e for e in read_log(tmp_path, KEY)
                     if e.outcome == "tool_approved" and e.tool == "ledger_sync"]
         assert approved and "dropped_categories=" in approved[-1].reason
         assert "financial" in approved[-1].reason and "acknowledge_dropped_categories=true" in approved[-1].reason
@@ -1386,18 +1304,18 @@ def test_confirm_override_low_confidence_is_audited(tmp_path):
         assert http(base, "POST", "/admin/laws/confirm", ADMIN, {"draft_id": draft_id})[0] == 409
         assert http(base, "POST", "/admin/laws/confirm", ADMIN,
                     {"draft_id": draft_id, "override_low_confidence": True})[0] == 200
-        law_events = [e for e in AuditLog(tmp_path / "audit.jsonl").entries() if e.outcome == "law_change"]
+        law_events = [e for e in read_log(tmp_path, KEY) if e.outcome == "law_change"]
         assert law_events
         assert "override_low_confidence=true" in law_events[-1].reason
         assert "skipped_clarifications=2" in law_events[-1].reason
-        assert AuditLog(tmp_path / "audit.jsonl").verify_chain()
+        assert read_log(tmp_path, KEY)
     finally:
         srv.shutdown()
         srv.server_close()
 
 
 def test_non_loopback_refuses_default_dev_tokens():
-    from enforcer.proxy import _check_non_loopback_dev_tokens
+    from enforcer.http_server import _check_non_loopback_dev_tokens
 
     dev_env = {"ADMIN_TOKEN": "admin-dev", "AGENT_TOKEN": "agent-dev", "ENFORCER_HMAC_KEY": "hmac-dev"}
     for host in ("0.0.0.0", "10.0.0.5"):
@@ -1410,28 +1328,6 @@ def test_non_loopback_refuses_default_dev_tokens():
         })
     for loopback in ("127.0.0.1", "localhost", "::1", "[::1]"):
         _check_non_loopback_dev_tokens(loopback, dev_env)
-
-
-def test_lawstore_domain_separation_and_legacy_compat(tmp_path):
-    store = LawStore(tmp_path / "laws.json", KEY)
-    store.append([CARD_RULE])
-    raw_doc = json.loads((tmp_path / "laws.json").read_text(encoding="utf-8"))
-    dumped = raw_doc["rules"]
-    assert raw_doc["hmac_sha256"] == store._sign(1, dumped)
-    assert raw_doc["hmac_sha256"] != store._sign_legacy(1, dumped)
-    assert store.verify()
-
-    # Legacy unsigned-domain file still verifies read-only
-    legacy_path = tmp_path / "legacy_laws.json"
-    legacy_store = LawStore(legacy_path, KEY)
-    legacy_mac = legacy_store._sign_legacy(1, dumped)
-    legacy_path.write_text(legacy_store._render(store.load(), sig=legacy_mac), encoding="utf-8")
-    assert LawStore(legacy_path, KEY).verify()
-    assert len(LawStore(legacy_path, KEY).load()) == 1
-    # Appending upgrades the file to the domain-separated signature
-    LawStore(legacy_path, KEY).append([DELETE_RULE])
-    upgraded_doc = json.loads(legacy_path.read_text(encoding="utf-8"))
-    assert upgraded_doc["hmac_sha256"] == LawStore(legacy_path, KEY)._sign(1, upgraded_doc["rules"])
 
 
 def test_hold_toctou_taint_bypass_denied_on_approve(tmp_path):
@@ -1462,8 +1358,8 @@ def test_hold_toctou_taint_bypass_denied_on_approve(tmp_path):
         code, body = wait()
         assert code == 403 and body["decision"] == "deny" and body["error"] == "tainted_session_outbound", body
         assert len(up.calls) == 1  # send_mail NEVER executed upstream
-        assert AuditLog(tmp_path / "audit.jsonl").verify_chain()
-        assert AuditLog(tmp_path / "audit.jsonl").entries()[-1].outcome == "escalate_denied"
+        assert read_log(tmp_path, KEY)
+        assert read_log(tmp_path, KEY)[-1].outcome == "escalate_denied"
     finally:
         srv.shutdown()
         srv.server_close()

@@ -1,7 +1,6 @@
 """Handle-isolated response vaulting and data-driven dynamic session taint (raw secrets strictly in RAM)."""
 from __future__ import annotations
 
-import copy
 import hashlib
 import hmac
 import json
@@ -11,7 +10,7 @@ import secrets
 import threading
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from enforcer.detectors import (
     A85_ADOBE_RE, B32_TOKEN_RE, B64_TOKEN_RE, B64_WRAPPED_RE, B85_TOKEN_RE,
@@ -23,10 +22,8 @@ from enforcer.detectors import (
     iter_decoded_texts, load_tables, valid_card_number, valid_iban, valid_il_id,
 )
 from enforcer.registry import FORBIDDEN_DETOKENIZE_CATS
+from enforcer.store import State
 from enforcer.types import Finding, ToolCall
-
-if TYPE_CHECKING:
-    from enforcer.store import RuntimeStateStore
 
 _VLT_TABLES = load_tables("vault")
 HANDLE_RE = re.compile(r"<<REF:([A-Z_]+):([0-9a-f]{16})>>")
@@ -472,30 +469,13 @@ def _deny_detokenize(found: dict[str, str | None], reason: str) -> dict[str, Any
 class DataVault:
     """Handle-isolated response vault (raw secrets strictly in RAM) + data-driven dynamic session taint."""
 
-    def __init__(self, runtime_store: RuntimeStateStore | None = None, *, hmac_key: bytes | None = None) -> None:
-        self._store = runtime_store
+    def __init__(self, state: State | None = None, *, hmac_key: bytes | None = None) -> None:
+        self._state = state or State()
         self._lock = threading.RLock()
-        fallback_key = runtime_store.hmac_key if runtime_store is not None else secrets.token_bytes(32)
-        key = hmac_key if hmac_key is not None else fallback_key
+        key = hmac_key if hmac_key is not None else secrets.token_bytes(32)
         self._meta_key = hmac.new(key, _META_DOMAIN, hashlib.sha256).digest()
         self._ram: dict[tuple[str, str], str] = {}
         self._rev: dict[tuple[str, str, str], str] = {}
-        self._meta: dict[str, dict[str, Any]] = {}
-        self._taint: dict[str, dict[str, Any]] = {}
-
-    def _read(self) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-        if self._store is None:
-            return self._meta, self._taint
-        st = self._store.read()
-        return st["vault_meta"], st["session_taint"]
-
-    def _save(self, meta: dict[str, dict[str, Any]], taint: dict[str, dict[str, Any]]) -> None:
-        if self._store is None:
-            self._meta, self._taint = meta, taint
-            return
-        st = self._store.load()
-        st["vault_meta"], st["session_taint"] = meta, taint
-        self._store.save(st)
 
     def _mint(self, ctx: _ScrubCtx, ent: str, raw: str, *, is_canary: bool = False, token_id: str | None = None):
         canon = _canon_val(ent, raw)
@@ -700,22 +680,21 @@ class DataVault:
     ) -> tuple[Any, dict[str, Any]]:
         targets, cvs, ht_tokens = _prepare_scrub_inputs(active_entities, custom_values, honeytokens)
         with self._lock:
-            prev_meta, prev_taint = self._read()
-            meta, taint = copy.deepcopy(prev_meta), copy.deepcopy(prev_taint)
+            meta = self._state.section("vault_meta")
             ctx = _ScrubCtx(session_id, targets, cvs, ht_tokens, honeytokens, meta, [])
             scrubbed, _, walk_dirty = self._scrub_walk(result, ctx)
             scrubbed, _, split_dirty = self._scrub_split_tree(scrubbed, ctx)
             dirty = walk_dirty or split_dirty
+            for item in ctx.minted:
+                self._state.put(("vault_meta", item["handle_id"]), meta[item["handle_id"]])
             if is_unscrubbable_tool:
-                rec = taint.get(session_id, {"tools": [], "entities": [], "tainted_at": ts})
-                taint[session_id] = {
+                rec = self.get_taint(session_id) or {"tools": [], "entities": [], "tainted_at": ts}
+                self._state.put(("taint", session_id), {
                     "tools": sorted(set(rec.get("tools", [])) | {tool}),
                     "entities": sorted(set(rec.get("entities", [])) | (targets or {"SECRET"})),
                     "tainted_at": ts or rec.get("tainted_at", ""),
-                }
+                })
                 dirty = True
-            if dirty:
-                self._save(meta, taint)
             return scrubbed, {"minted": ctx.minted, "tainted": is_unscrubbable_tool, "dirty": dirty}
 
     def _scan_projs(self, projs: Iterable[str], hctx: _HandleCtx) -> None:
@@ -796,7 +775,7 @@ class DataVault:
     ) -> dict[str, Any]:
         egress = bool(is_outbound or is_code_exec or call.channel == "outbound" or call.target_agent)
         with self._lock:
-            meta, taint = self._read()
+            meta, taint = self._state.section("vault_meta"), self.get_taint(session_id)
             hctx = _HandleCtx(egress, meta)
             if meta and egress:
                 self._scan_cross_field_handles(call, hctx)
@@ -814,8 +793,8 @@ class DataVault:
                     if any(c.isalpha() for c in view):
                         self._scan_handle_text(view.translate(_ROT13_TRANS), False, None, hctx)
             if not hctx.found:
-                if egress and session_id in taint:
-                    return {"action": "tainted", "taint": copy.deepcopy(taint[session_id])}
+                if egress and taint is not None:
+                    return {"action": "tainted", "taint": taint}
                 return {"action": "allow"}
             canary_ids = sorted(
                 {str(meta[h].get("token_id") or h) for h in hctx.found if h in meta and meta[h].get("is_canary")}
@@ -825,38 +804,24 @@ class DataVault:
             )
 
     def is_tainted(self, session_id: str) -> bool:
-        with self._lock:
-            return session_id in self._read()[1]
+        return self.get_taint(session_id) is not None
 
     def get_taint(self, session_id: str) -> dict[str, Any] | None:
-        with self._lock:
-            rec = self._read()[1].get(session_id)
-            return copy.deepcopy(rec) if rec is not None else None
+        return self._state.get("taint", session_id)
 
     def all_tainted(self) -> dict[str, dict[str, Any]]:
-        with self._lock:
-            return copy.deepcopy(self._read()[1])
+        return self._state.section("taint")
 
     def untaint(self, session_id: str) -> None:
-        with self._lock:
-            meta, taint = self._read()
-            if session_id in taint:
-                self._save(copy.deepcopy(meta), {k: copy.deepcopy(v) for k, v in taint.items() if k != session_id})
+        self._state.put(("taint", session_id), None)
 
-    def clear_session(self, session_id: str) -> None:
-        with self._lock:
-            meta, taint = self._read()
-            drop = {hid for hid, val in meta.items() if val.get("session_id") == session_id}
-            for hid in drop:
-                self._ram.pop((session_id, hid), None)
-            for rev_key in [key for key in self._rev if key[0] == session_id]:
-                del self._rev[rev_key]
-            if drop or session_id in taint:
-                next_meta = {hid: copy.deepcopy(val) for hid, val in meta.items() if hid not in drop}
-                next_taint = {k: copy.deepcopy(v) for k, v in taint.items() if k != session_id}
-                self._save(next_meta, next_taint)
+    def drop_handles(self, session_id: str) -> None:
+        """Stage the removal of every handle of a session. `forget` then clears the values from memory."""
+        for hid, meta in self._state.section("vault_meta").items():
+            if meta["session_id"] == session_id:
+                self._state.put(("vault_meta", hid), None)
 
-    def export_state(self) -> dict[str, dict[str, Any]]:
+    def forget(self, session_id: str) -> None:
         with self._lock:
-            meta, taint = self._read()
-            return {"vault_meta": copy.deepcopy(meta), "session_taint": copy.deepcopy(taint)}
+            self._ram = {key: raw for key, raw in self._ram.items() if key[0] != session_id}
+            self._rev = {key: hid for key, hid in self._rev.items() if key[0] != session_id}

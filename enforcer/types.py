@@ -7,7 +7,7 @@ import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from parser.schema import Rule, Verdict
+from parser.schema import Verdict
 
 
 class _Model(BaseModel):
@@ -84,15 +84,25 @@ class Decision(_Model):
     )
 
 
-class SignedLaws(_Model):
-    """HMAC-SHA256 signed append-only law store (laws.json)."""
-    version: int = 1
-    rules: list[Rule] = Field(default_factory=list)
-    hmac_sha256: str
+class ReceiptClause(_Model):
+    """One clause of the law text and the laws it became."""
+    text: str
+    rule_ids: list[str] = Field(default_factory=list)
+
+
+class Receipt(_Model):
+    """What the administrator compiled and signed. All text is masked before it gets here."""
+    source: str
+    clauses: list[ReceiptClause]
+    readback: str
+    route: str
+    model: str | None = None  # SHA-256 of the parser model, or None when no model was used
+    questions: list[str] = Field(default_factory=list)
+    overridden: bool = False
 
 
 class AuditEntry(_Model):
-    """Hash-chained, PII-redacted JSONL audit record."""
+    """One readable event of the log. It names entity types, laws and hashes, never raw values."""
     seq: int = Field(ge=1)
     ts: str
     tool: str
@@ -105,15 +115,10 @@ class AuditEntry(_Model):
                      "response_denied", "code_scan_denied"]
     matched_law_ids: list[str] = Field(default_factory=list)
     matched_nl: list[str] = Field(default_factory=list)
-    detected_entities: list[str] = Field(default_factory=list)  # entity types only, NEVER raw values
+    detected_entities: list[str] = Field(default_factory=list)  # entity types only
     reason: str
     prev_hash: str
-    entry_hash: str
-    entry_hmac: str | None = None  # HMAC-SHA256 over entry_hash when AuditLog is initialized with hmac_key
-    laws_count: int | None = None  # set on "law_change" anchors only
-    laws_hmac: str | None = None
-    registry_count: int | None = None  # set on tool_quarantined / tool_approved anchors
-    registry_hmac: str | None = None
-    state_root: str | None = None  # composite HMAC-SHA256 root over all 4 persistent stores
-    call_hash: str | None = None  # escalations: SHA-256 of the held call, never the call itself
-    warrant_id: str | None = None  # signed single-use warrant id on warrant-approved calls
+    entry_hash: str  # HMAC-SHA256 over the previous entry_hash and this event
+    call_hash: str | None = None  # SHA-256 of a held call, never the call itself
+    warrant_id: str | None = None
+    receipt: Receipt | None = None  # set on "law_change"

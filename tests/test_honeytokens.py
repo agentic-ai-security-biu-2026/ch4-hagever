@@ -20,8 +20,11 @@ from enforcer.honeytokens import (
     default_honeytoken_registry,
 )
 from enforcer.proxy import create_server
-from enforcer.store import AuditLog
-from tests._enforcer_kit import ADMIN, AGENT, CARD, IL_ID, Clock, Upstream, at, b64, http, serve
+from enforcer.store import EventLog
+from tests._enforcer_kit import (
+    ADMIN, AGENT, CARD, IL_ID, LOG, Clock, Upstream, at, flip_byte, http, read_log, saved_state,
+    serve,
+)
 from tests.test_escalation_hitl import held
 
 KEY = b"h" * 32
@@ -212,10 +215,10 @@ def test_proxy_honeytoken_trip_denies_revokes_session_and_audits_cleanly(env):
     audit = http(base, "GET", "/admin/audit", ADMIN)[1]
     assert audit["valid"] is True
     assert any(e["outcome"] == "honeytoken_tripped" for e in audit["entries"])
-    raw_audit = (state / "audit.jsonl").read_text(encoding="utf-8")
+    raw_audit = (state / LOG).read_text(encoding="utf-8")
     for secret in (CANARY_CREDIT_CARD, CANARY_IL_ID, CANARY_API_KEY, CANARY_CUSTOMER_TOKEN, CANARY_IBAN, custom_val):
         assert secret not in raw_audit and secret.replace("-", "") not in raw_audit
-    assert AuditLog(state / "audit.jsonl").verify_chain()
+    assert read_log(state, KEY)
 
 
 def test_proxy_honeytoken_split_window_mcp_session_isolation_and_escalation_cancel(env):
@@ -272,19 +275,17 @@ def test_proxy_honeytoken_split_window_mcp_session_isolation_and_escalation_canc
     assert CANARY_API_KEY not in json.dumps(mcp_out)
     assert http(base, "POST", "/tools/call", bob_tok, {"tool": "read_calendar", "args": {}})[0] == 401
 
-    # Verify audit chain has zero raw canary digits or base64 blobs (exclude hex hash/HMAC fields to avoid random 4-hex collisions)
-    hash_keys = {"prev_hash", "entry_hash", "entry_hmac", "laws_hmac", "registry_hmac", "state_root", "call_hash"}
-    audit_path = state / "audit.jsonl"
-    raw_audit = audit_path.read_text(encoding="utf-8")
-    non_hash_audit = "\n".join(
-        json.dumps({k: v for k, v in json.loads(line).items() if k not in hash_keys})
-        for line in raw_audit.splitlines() if line.strip()
-    )
+    # The log holds no canary value in any form; digests are left out of the check for the short chunks
+    raw_audit = (state / LOG).read_text(encoding="utf-8")
+    entries = http(base, "GET", "/admin/audit", ADMIN)[1]
+    assert entries["valid"] is True
+    non_hash_audit = json.dumps([
+        {k: v for k, v in e.items() if k not in ("prev_hash", "entry_hash", "call_hash")} for e in entries["entries"]
+    ])
     for leak in (CANARY_CREDIT_CARD, "4929881122334454", CANARY_API_KEY, _b64(CANARY_API_KEY)):
         assert leak not in raw_audit
     for chunk in ("4929", "8811"):
         assert chunk not in non_hash_audit
-    assert AuditLog(audit_path).verify_chain()
 
 
 # ---------------------------------------------------------------------------
@@ -324,7 +325,7 @@ def test_plain_proxy_has_default_canaries(plain_proxy, monkeypatch):
     s, r = _send_with_session(base, f"id={CANARY_CUSTOMER_TOKEN}", "s1")
     assert (s, r["error"], up.calls) == (403, "honeytoken_tripped", [])
     assert _send_with_session(base, "hello", "s2")[0] == 200
-    assert CANARY_CUSTOMER_TOKEN not in (state / "audit.jsonl").read_text()
+    assert CANARY_CUSTOMER_TOKEN not in (state / LOG).read_text()
 
 
 def test_admin_canary_survives_restart_and_reaches_stdio_plugin(plain_proxy, monkeypatch):
@@ -346,34 +347,32 @@ def test_admin_canary_survives_restart_and_reaches_stdio_plugin(plain_proxy, mon
         out = handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                       "params": {"name": "send_email", "arguments": {"body": f"id={secret}"}}})
         assert out["result"]["isError"] is True and secret not in json.dumps(out)
-    assert up.calls == [] and _PERSIST_CANARY not in (state / "audit.jsonl").read_text()
+    assert up.calls == [] and _PERSIST_CANARY not in (state / LOG).read_text()
 
 
 @pytest.mark.parametrize("tamper", ["edit", "delete"])
-def test_tampered_canary_file_fails_closed(plain_proxy, tamper):
+def test_tampered_canary_fails_closed(plain_proxy, tamper):
     start, up, state = plain_proxy
-    base, path = start(), state / "honeytokens.json"
+    base = start()
     tok = http(base, "POST", "/admin/sessions/s1/token", ADMIN)[1]["token"]
     if tamper == "edit":
-        doc = json.loads(path.read_text())
-        doc["tokens"].pop("HT-CUST-01")
-        path.write_text(json.dumps(doc))
+        flip_byte(state, near=b"honeytoken_planted")
     else:
-        path.unlink()
+        (state / LOG).unlink()
     ts, tr = http(base, "POST", "/admin/sessions/s2/token", ADMIN)
-    assert (ts, tr["error"]) == (403, "honeytokens_tampered")
+    assert (ts, tr["error"]) == (403, "state_tampered")
     s, r = http(base, "POST", "/tools/call", tok, {"tool": "send_email", "args": {"body": "hello"}})
-    assert (s, r["error"], up.calls) == (403, "honeytokens_tampered", [])
+    assert (s, r["error"], up.calls) == (403, "state_tampered", [])
 
 
 def test_fresh_state_dir_generates_unique_checksum_valid_random_canaries(tmp_path, monkeypatch):
     monkeypatch.delenv("ENFORCER_DEMO_CANARIES", raising=False)
     d1, d2 = tmp_path / "inst1", tmp_path / "inst2"
-    r1 = HoneytokenRegistry(path=d1 / "honeytokens.json", hmac_key=_PERSIST_KEY)
-    r2 = HoneytokenRegistry(path=d2 / "honeytokens.json", hmac_key=_PERSIST_KEY)
+    for folder in (d1, d2):
+        create_server(folder, ADMIN, AGENT, _PERSIST_KEY, detector=Detector(use_ner=False)).server_close()
 
-    raw1 = json.loads((d1 / "honeytokens.json").read_text(encoding="utf-8"))["tokens"]
-    raw2 = json.loads((d2 / "honeytokens.json").read_text(encoding="utf-8"))["tokens"]
+    raw1, raw2 = (saved_state(folder, _PERSIST_KEY)["honeytokens"] for folder in (d1, d2))
+    r1 = HoneytokenRegistry(state=EventLog(d1, _PERSIST_KEY))
     assert set(raw1) == {"HT-CARD-01", "HT-ILID-01", "HT-APIKEY-01", "HT-CUST-01", "HT-IBAN-01"}
     for raw in (raw1, raw2):
         assert valid_luhn(raw["HT-CARD-01"]["value"].replace("-", ""))
@@ -387,8 +386,8 @@ def test_fresh_state_dir_generates_unique_checksum_valid_random_canaries(tmp_pat
     assert r1.scan({"body": CANARY_CUSTOMER_TOKEN}) == []
     assert [h["token_id"] for h in r1.scan({"body": raw1["HT-CUST-01"]["value"]})] == ["HT-CUST-01"]
     # Restarting on the same state dir preserves the install's generated canaries
-    r1_reload = HoneytokenRegistry(path=d1 / "honeytokens.json", hmac_key=_PERSIST_KEY)
-    assert r1_reload.list_metadata() == r1.list_metadata()
+    create_server(d1, ADMIN, AGENT, _PERSIST_KEY, detector=Detector(use_ner=False)).server_close()
+    assert saved_state(d1, _PERSIST_KEY)["honeytokens"] == raw1
 
 
 def test_confirm_law_with_secret_value_binds_arbitrary_secret_without_leaking(plain_proxy, monkeypatch):
@@ -407,7 +406,7 @@ def test_confirm_law_with_secret_value_binds_arbitrary_secret_without_leaking(pl
     })
     assert s_bad == 400 and bad["error"] == "invalid_secret_value"
 
-    # Valid arbitrary bank-specific secret binds into signed honeytokens.json
+    # Valid arbitrary bank-specific secret is planted as a honeytoken
     s_ok, ok = http(base, "POST", "/admin/laws/confirm", ADMIN, {
         "draft_id": comp["draft_id"], "secret_value": bank_secret,
     })
@@ -415,8 +414,7 @@ def test_confirm_law_with_secret_value_binds_arbitrary_secret_without_leaking(pl
     assert ok["bound_secret"]["token_id"] == "HT-SECRET-L-001"
     assert ok["bound_secret"]["category"] == "bound_secret"
     assert bank_secret not in json.dumps(ok)
-    assert bank_secret not in (state / "laws.json").read_text(encoding="utf-8")
-    assert bank_secret not in (state / "audit.jsonl").read_text(encoding="utf-8")
+    assert bank_secret not in (state / LOG).read_text(encoding="utf-8")
 
     # Outbound exfil of raw AND base64-encoded secret is blocked & revokes session
     s_raw, out_raw = _send_with_session(base, f"internal key: {bank_secret}", "s1")
@@ -431,8 +429,8 @@ def test_confirm_law_with_secret_value_binds_arbitrary_secret_without_leaking(pl
     base2 = start()
     s_r, out_r = _send_with_session(base2, f"leak={bank_secret}", "s3")
     assert (s_r, out_r["error"]) == (403, "honeytoken_tripped")
-    assert bank_secret not in (state / "audit.jsonl").read_text(encoding="utf-8")
-    assert AuditLog(state / "audit.jsonl", hmac_key=_PERSIST_KEY).verify_chain()
+    assert bank_secret not in (state / LOG).read_text(encoding="utf-8")
+    assert read_log(state, _PERSIST_KEY)
 
 
 def test_registry_detects_gzip_zlib_padded_and_fails_closed_on_bombs():
@@ -458,22 +456,3 @@ def test_registry_detects_gzip_zlib_padded_and_fails_closed_on_bombs():
     hits_deep = reg.scan({"blob": deep})
     assert [h["token_id"] for h in hits_deep] == ["HT-TRUNCATED"]
     assert hits_deep[0]["via"] == "decode_depth_exceeded"
-
-
-def test_signed_document_envelope_noncanonical_and_deletion_fail_closed(tmp_path):
-    from enforcer.store import TamperError
-
-    p = tmp_path / "honeytokens.json"
-    reg = HoneytokenRegistry(path=p, hmac_key=_PERSIST_KEY)
-    mac = reg.current_hmac()
-    assert len(mac) == 64
-    doc = json.loads(p.read_text(encoding="utf-8"))
-    assert doc["version"] == 1 and "tokens" in doc and doc["hmac_sha256"] == mac
-    # Non-canonical whitespace fails closed
-    p.write_text(p.read_text(encoding="utf-8") + " ", encoding="utf-8")
-    with pytest.raises(TamperError):
-        reg.scan({"body": "hello"})
-    # Deleting file after load fails closed
-    p.unlink()
-    with pytest.raises(TamperError):
-        reg.current_hmac()

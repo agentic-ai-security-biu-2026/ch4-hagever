@@ -211,7 +211,7 @@ def test_mcp_plugin_strict_jsonrpc_and_missing_proc_error():
 
 
 def test_registry_rejects_falsy_non_dict_schema_and_annotations(tmp_path: Path):
-    reg = registry.ToolRegistry(tmp_path / "reg.json", b"k" * 32)
+    reg = registry.ToolRegistry()
     with pytest.raises(ValueError, match="objects"):
         reg.sync_from_mcp([{"name": "ok", "annotations": []}], "2026-12-21T00:00:00Z")
     with pytest.raises(ValueError, match="objects"):

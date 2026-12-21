@@ -1,6 +1,5 @@
 """Synthetic canary honeytokens with zero-false-positive outbound tripwire scanning.
 
-Backed by `SignedDocument` (`honeytokens.json`) and shared `iter_decoded_texts()`.
 Raw canary values are NEVER returned in scan hits, exceptions, or audit logs.
 """
 from __future__ import annotations
@@ -10,16 +9,13 @@ import hashlib
 import os
 import re
 import secrets
-import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from enforcer.detectors import CHUNK_OVERLAP, DecodeMeta, _clean_text, _extract_strings, iter_decoded_texts
-from enforcer.store import SignedDocument, TamperError
+from enforcer.store import Parsed, State
 
-_DOMAIN = b"policy-compiler/honeytokens/v1\n"
 CANARY_CREDIT_CARD = "4929-8811-2233-4454"
 CANARY_IL_ID = "384729158"
 CANARY_API_KEY = "sk-canary-LevTech-9918273645abcdef"
@@ -81,8 +77,10 @@ def generate_random_honeytokens() -> tuple[dict[str, str], ...]:
     )
 
 
-def _use_demo_canaries() -> bool:
-    return os.environ.get("ENFORCER_DEMO_CANARIES", "").strip().lower() in ("1", "true", "yes", "on")
+def starting_honeytokens() -> tuple[dict[str, str], ...]:
+    """Tokens for a new state folder: random ones, or the published demo set when the operator asks for it."""
+    demo = os.environ.get("ENFORCER_DEMO_CANARIES", "").strip().lower() in ("1", "true", "yes", "on")
+    return DEFAULT_HONEYTOKENS if demo else generate_random_honeytokens()
 
 
 @dataclass(frozen=True)
@@ -261,59 +259,21 @@ def _scan_with_decoders(
     return hits
 
 
-class HoneytokenRegistry:
-    """Thread-safe registry of synthetic canary honeytokens; backed by `SignedDocument` when persistent."""
+def _parse_tokens(raw: dict[str, dict[str, str]]) -> list[_PlantedToken]:
+    return [_build_token(**raw[token_id]) for token_id in sorted(raw)]
 
-    def __init__(
-        self,
-        initial: Iterable[dict[str, str]] = (),
-        path: Path | None = None,
-        hmac_key: bytes = b"",
-    ) -> None:
-        self._lock = threading.Lock()
-        self._tokens: dict[str, _PlantedToken] = {}
-        self._specs: dict[str, dict[str, str]] = {}
-        self._doc: SignedDocument | None = None
-        self._sig = ""
-        if path is not None:
-            self._doc = SignedDocument(Path(path), hmac_key, _DOMAIN, version=1, label="honeytokens")
-            if not self._doc.path.exists() and not initial:
-                initial = DEFAULT_HONEYTOKENS if _use_demo_canaries() else generate_random_honeytokens()
+
+class HoneytokenRegistry:
+    """Planted canary values. They are secrets, so the event log stores them sealed."""
+
+    def __init__(self, initial: Iterable[dict[str, str]] = (), state: State | None = None) -> None:
+        self._state = state or State()
+        self._view = Parsed(self._state, "honeytokens", _parse_tokens)
         if initial:
             self.register_many(initial)
 
-    def _sync(self) -> None:
-        if self._doc is None:
-            raise TamperError("honeytokens store not initialized")
-        p = self._doc.load()
-        if p is None:
-            raise TamperError("honeytokens file deleted")
-        if set(p) != {"tokens"} or not isinstance(p["tokens"], dict):
-            raise TamperError("bad honeytokens structure")
-        specs = p["tokens"]
-        if not set(self._specs) <= set(specs):
-            raise TamperError("canary removed")
-        sig = self._doc.current_hmac()
-        if sig != self._sig:
-            try:
-                self._tokens = {
-                    k: _build_token(s["token_id"], s["category"], s["value"])
-                    for k, s in specs.items()
-                }
-            except (KeyError, TypeError, ValueError) as e:
-                raise TamperError(f"honeytokens file failed verification: {type(e).__name__}") from None
-            self._specs = dict(specs)
-            self._sig = sig
-
     def register(self, token_id: str, category: str, value: str) -> dict[str, str]:
         return self.register_many([{"token_id": token_id, "category": category, "value": value}])[0]
-
-    def current_hmac(self) -> str:
-        with self._lock:
-            if self._doc is None:
-                return ""
-            self._sync()
-            return self._sig
 
     def register_many(self, tokens: Iterable[dict[str, str]]) -> list[dict[str, str]]:
         built: list[tuple[_PlantedToken, dict[str, str]]] = []
@@ -322,28 +282,18 @@ class HoneytokenRegistry:
                 raise ValueError("each honeytoken must be an object with token_id, category, value")
             spec = {k: str(it.get(k, "") or "").strip() for k in ("token_id", "category", "value")}
             built.append((_build_token(**spec), spec))
-        with self._lock:
-            if self._doc is not None and (self._sig or self._doc.path.exists()):
-                self._sync()
-            for tok, spec in built:
-                self._tokens[tok.token_id] = tok
-                self._specs[tok.token_id] = spec
-            if self._doc is not None:
-                self._sig = self._doc.save({"tokens": self._specs})
-        return [tok.metadata() for tok, _ in built]
+        for token, spec in built:
+            self._state.put(("honeytokens", token.token_id), spec)
+        return [token.metadata() for token, _ in built]
 
     def list_metadata(self) -> list[dict[str, str]]:
         return [t.metadata() for t in self.snapshot_tokens()]
 
     def snapshot_tokens(self) -> list[_PlantedToken]:
-        with self._lock:
-            if self._doc is not None:
-                self._sync()
-            return [self._tokens[k] for k in sorted(self._tokens)]
+        return self._view.load()
 
     def has_tokens(self) -> bool:
-        with self._lock:
-            return self._doc is not None or bool(self._tokens)
+        return bool(self.snapshot_tokens())
 
     def scan(self, args: dict[str, Any], session_window_candidates: Sequence[str] = ()) -> list[dict[str, str]]:
         tokens = self.snapshot_tokens()

@@ -1,8 +1,7 @@
 """GUIDE-4 (session_revoke) + GUIDE-3 (code_scan) enforcement integration tests.
 
-Verifies all 5 adversarial session revocation attacks, the zero-fsync-per-allow
-invariant, mid-flight response drop, MCP stdio EOF teardown, code_scan wiring
-through the proxy, testgen/regressions support, and end-to-end
+Verifies all 5 adversarial session revocation attacks, mid-flight response drop, MCP stdio EOF teardown,
+code_scan wiring through the proxy, testgen/regressions support, and end-to-end
 GUIDE-4 compilation via parse_hybrid() + Enforcer.
 """
 from __future__ import annotations
@@ -21,11 +20,10 @@ from enforcer import regressions, testgen
 from enforcer.detectors import Detector
 from enforcer.engine import evaluate
 from enforcer.proxy import create_server
-from enforcer.store import AuditLog, RuntimeStateStore
 from enforcer.types import SessionState, ToolCall
 from parser import infer
 from parser.schema import ActionRule
-from tests._enforcer_kit import ADMIN, AGENT, Clock, Upstream, at, http, serve
+from tests._enforcer_kit import ADMIN, AGENT, Clock, Upstream, at, enact, http, read_log, saved_state, serve
 from tests.test_escalation_hitl import held
 
 KEY = b"s" * 32
@@ -52,28 +50,13 @@ def _stop(srv, up: Upstream | None = None) -> None:
         up.close()
 
 
-def _enact_rules(srv, rules: list[ActionRule]) -> list:
-    added = srv.app.laws.append(rules)
-    ts = srv.app.now().isoformat()
-    total = len(srv.app.laws.load())
-    mac = srv.app.laws.current_hmac()
-    srv.app.state.record_audit(
-        lambda root: srv.app.audit.append_law_anchor(total, mac, "test enact", ts, state_root=root)
-    )
-    return added
-
-
-def _rt(state_dir: Path) -> dict:
-    return json.loads((state_dir / "runtime_state.json").read_text(encoding="utf-8"))
-
-
 def test_explicit_end_revokes_in_0ms_and_cancels_escalations(tmp_path):
     state_dir = tmp_path / "state"
     witness = tmp_path / "witness.json"
     clock = Clock(at("12:00"))
     srv, base, up = _spawn(state_dir, clock, witness_path=witness)
     try:
-        _enact_rules(srv, [
+        enact(srv.app, [
             ActionRule(nl="revoke on end", lang="en", tool=None, require="session_revoke", within_s=60),
             ActionRule(nl="wire needs approval", lang="en", tool="wire_transfer", require="human_approval"),
             ActionRule(nl="wire needs step up", lang="en", tool="wire_transfer", require="step_up_auth", within_s=300),
@@ -81,10 +64,10 @@ def test_explicit_end_revokes_in_0ms_and_cancels_escalations(tmp_path):
         ])
         tok = http(base, "POST", "/admin/sessions/alice/token", ADMIN, {})[1]["token"]
         assert http(base, "POST", "/admin/sessions/alice", ADMIN, {
-            "human_approval": True, "step_up_auth": True,
+            "approved_tools": ["wire_transfer"], "step_up_auth": True,
         })[0] == 200
         assert http(base, "POST", "/admin/sessions/default", ADMIN, {
-            "human_approval": True, "step_up_auth": True,
+            "approved_tools": ["wire_transfer"], "step_up_auth": True,
         })[0] == 200
         assert http(base, "POST", "/tools/call", tok, {"tool": "wire_transfer", "args": {"amount": 10}})[0] == 200
         assert http(base, "POST", "/tools/call", AGENT, {"tool": "wire_transfer", "args": {"amount": 10}})[0] == 200
@@ -102,9 +85,9 @@ def test_explicit_end_revokes_in_0ms_and_cancels_escalations(tmp_path):
         # Minted token dead immediately (401); admin update on ended session rejected (409)
         assert http(base, "POST", "/tools/call", tok, {"tool": "wire_transfer", "args": {"amount": 10}})[0] == 401
         assert http(base, "POST", "/admin/sessions/alice", ADMIN, {"step_up_auth": True})[0] == 409
-        rec = _rt(state_dir)["sessions"]["alice"]
+        rec = saved_state(state_dir, KEY)["sessions"]["alice"]
         assert rec["status"] == "ended" and rec["ended_at"] == clock.t and rec["revoked_before_ts"] == clock.t
-        assert rec["grants"]["human_approval"] is False and rec["grants"]["last_step_up_ts"] is None
+        assert rec["grants"] == {}
 
         # Master AGENT token ending 'default' yields immediate 403 (session_ended + grants wiped)
         assert http(base, "POST", "/admin/sessions/default/end", ADMIN, {})[0] == 200
@@ -112,7 +95,7 @@ def test_explicit_end_revokes_in_0ms_and_cancels_escalations(tmp_path):
         assert dc == 403 and db["error"] == "session_ended"
         assert "session_ended" in db["reason"]
 
-        # Audit + WitnessHead remain intact and record admin_session_end
+        # Audit + witness remain intact and record admin_session_end
         audit = http(base, "GET", "/admin/audit", ADMIN)[1]
         assert audit["valid"] is True
         assert any(e["outcome"] == "admin_session_end" and e["session_id"] == "alice" for e in audit["entries"])
@@ -135,10 +118,10 @@ def test_replay_pre_end_grants_and_warrant_blocked_across_reset_and_restart(tmp_
 
     srv1, base1, up1 = _spawn(state_dir, clock, witness_path=witness)
     try:
-        _enact_rules(srv1, rules)
+        enact(srv1.app, rules)
         tok1 = http(base1, "POST", "/admin/sessions/bob/token", ADMIN, {})[1]["token"]
         assert http(base1, "POST", "/admin/sessions/bob", ADMIN, {
-            "human_approval": True, "step_up_auth": True,
+            "approved_tools": ["wire_transfer"], "step_up_auth": True,
         })[0] == 200
         wc, wbody = http(base1, "POST", "/admin/warrants", ADMIN, {**wire_call, "ttl_s": 300})
         assert wc == 200
@@ -156,7 +139,7 @@ def test_replay_pre_end_grants_and_warrant_blocked_across_reset_and_restart(tmp_
         clock.t += 5.0
         assert http(base1, "POST", "/admin/sessions/bob/reset", ADMIN, {})[0] == 200
         tok2 = http(base1, "POST", "/admin/sessions/bob/token", ADMIN, {})[1]["token"]
-        rec = _rt(state_dir)["sessions"]["bob"]
+        rec = saved_state(state_dir, KEY)["sessions"]["bob"]
         assert rec["status"] == "active" and rec["ended_at"] is None
         assert rec["generation"] >= 3 and rec["revoked_before_ts"] == end_ts
 
@@ -166,7 +149,7 @@ def test_replay_pre_end_grants_and_warrant_blocked_across_reset_and_restart(tmp_
 
         # Re-grant fresh approvals, then replay pre-end warrant -> BLOCKED (warrant_session_revoked)
         assert http(base1, "POST", "/admin/sessions/bob", ADMIN, {
-            "human_approval": True, "step_up_auth": True,
+            "approved_tools": ["wire_transfer"], "step_up_auth": True,
         })[0] == 200
         c_rep, b_rep = http(base1, "POST", "/tools/call", tok2, {
             "tool": "wire_transfer", "args": {"amount": 25}, "warrant": pre_warrant,
@@ -201,7 +184,7 @@ def test_idle_lease_expiry_wall_and_monotonic_triggers_durable_end(tmp_path, mon
     clock = Clock(at("12:00"))
     srv, base, up = _spawn(state_dir, clock, witness_path=witness)
     try:
-        _enact_rules(srv, [ActionRule(nl="revoke 60s", lang="en", tool=None, require="session_revoke", within_s=60)])
+        enact(srv.app, [ActionRule(nl="revoke 60s", lang="en", tool=None, require="session_revoke", within_s=60)])
         tok = http(base, "POST", "/admin/sessions/carol/token", ADMIN, {})[1]["token"]
         assert http(base, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
         clock.t += 60.0  # exact boundary -> still allowed
@@ -209,7 +192,7 @@ def test_idle_lease_expiry_wall_and_monotonic_triggers_durable_end(tmp_path, mon
         clock.t += 61.0  # > 60s idle -> blocked + durable _end_session
         c, b = http(base, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})
         assert c == 403 and b["error"] == "session_lease_expired" and b["session_revoked"] is True
-        rec = _rt(state_dir)["sessions"]["carol"]
+        rec = saved_state(state_dir, KEY)["sessions"]["carol"]
         assert rec["status"] == "ended" and rec["ended_at"] == clock.t and rec["revoked_before_ts"] == clock.t
         assert http(base, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 401
         audit = http(base, "GET", "/admin/audit", ADMIN)[1]
@@ -227,7 +210,7 @@ def test_idle_lease_expiry_wall_and_monotonic_triggers_durable_end(tmp_path, mon
         mono[0] += 61.0
         cm, bm = http(base, "POST", "/tools/call", tok_m, {"tool": "read_file", "args": {"path": "a"}})
         assert cm == 403 and bm["error"] == "session_lease_expired"
-        assert _rt(state_dir)["sessions"]["mono"]["status"] == "ended"
+        assert saved_state(state_dir, KEY)["sessions"]["mono"]["status"] == "ended"
     finally:
         _stop(srv, up)
 
@@ -241,9 +224,9 @@ def test_crash_restart_enforces_persisted_lease_and_revoked_before(tmp_path):
     # Server 1: mint token at t0 -> lease_until_ts = t0 + 60
     srv1, base1, up1 = _spawn(state_dir, clock, witness_path=witness)
     try:
-        _enact_rules(srv1, [rule])
+        enact(srv1.app, [rule])
         tok = http(base1, "POST", "/admin/sessions/dave/token", ADMIN, {})[1]["token"]
-        assert _rt(state_dir)["sessions"]["dave"]["lease_until_ts"] == clock.t + 60.0
+        assert saved_state(state_dir, KEY)["sessions"]["dave"]["lease_until_ts"] == clock.t + 60.0
         clock.t += 25.0
         assert http(base1, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
     finally:
@@ -255,7 +238,7 @@ def test_crash_restart_enforces_persisted_lease_and_revoked_before(tmp_path):
     try:
         assert http(base2, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
         expected_horizon = clock.t + 60.0  # t0 + 115
-        assert _rt(state_dir)["sessions"]["dave"]["lease_until_ts"] == expected_horizon
+        assert saved_state(state_dir, KEY)["sessions"]["dave"]["lease_until_ts"] == expected_horizon
     finally:
         _stop(srv2, up2)
 
@@ -265,7 +248,7 @@ def test_crash_restart_enforces_persisted_lease_and_revoked_before(tmp_path):
     try:
         c, b = http(base3, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})
         assert c == 403 and b["error"] == "session_lease_expired"
-        revoked_ts = _rt(state_dir)["sessions"]["dave"]["revoked_before_ts"]
+        revoked_ts = saved_state(state_dir, KEY)["sessions"]["dave"]["revoked_before_ts"]
         assert revoked_ts == clock.t
     finally:
         _stop(srv3, up3)
@@ -273,7 +256,7 @@ def test_crash_restart_enforces_persisted_lease_and_revoked_before(tmp_path):
     # Server 4: revoked_before_ts survives restart
     srv4, base4, up4 = _spawn(state_dir, clock, witness_path=witness)
     try:
-        assert _rt(state_dir)["sessions"]["dave"]["revoked_before_ts"] == revoked_ts
+        assert saved_state(state_dir, KEY)["sessions"]["dave"]["revoked_before_ts"] == revoked_ts
         assert http(base4, "GET", "/healthz", "")[0] == 200
     finally:
         _stop(srv4, up4)
@@ -284,59 +267,13 @@ def test_clock_rollback_blocked(tmp_path):
     clock = Clock(at("12:00"))
     srv, base, up = _spawn(state_dir, clock)
     try:
-        _enact_rules(srv, [ActionRule(nl="revoke 60s", lang="en", tool=None, require="session_revoke", within_s=60)])
+        enact(srv.app, [ActionRule(nl="revoke 60s", lang="en", tool=None, require="session_revoke", within_s=60)])
         tok = http(base, "POST", "/admin/sessions/eve/token", ADMIN, {})[1]["token"]
         assert http(base, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
         clock.t -= 6.0  # rollback beyond 5.0s skew tolerance
         c, b = http(base, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})
         assert c == 403 and b["error"] == "session_clock_rollback"
         assert "session_clock_rollback" in b["reason"]
-    finally:
-        _stop(srv, up)
-
-
-def test_zero_fsync_per_allow_and_lazy_half_window_checkpoint(tmp_path, monkeypatch):
-    state_dir = tmp_path / "state"
-    clock = Clock(at("12:00"))
-    srv, base, up = _spawn(state_dir, clock)
-    try:
-        _enact_rules(srv, [ActionRule(nl="revoke 60s", lang="en", tool=None, require="session_revoke", within_s=60)])
-        assert http(base, "POST", "/admin/tools/sync", ADMIN, {
-            "tools": [{"name": "read_file", "description": "Read a local file"}],
-        })[0] == 200
-        assert http(base, "POST", "/admin/tools/read_file/approve", ADMIN, {
-            "categories": [], "acknowledge_dropped_categories": True,
-        })[0] == 200
-        tok = http(base, "POST", "/admin/sessions/frank/token", ADMIN, {})[1]["token"]
-        rt_path = state_dir / "runtime_state.json"
-        st_before = os.stat(rt_path)
-        saves = []
-        orig_save = RuntimeStateStore.save
-
-        def _counting_save(self, state):
-            saves.append(state["sessions"].get("frank", {}).get("lease_until_ts"))
-            return orig_save(self, state)
-
-        monkeypatch.setattr(RuntimeStateStore, "save", _counting_save)
-
-        # 20 consecutive allowed calls within W/2 (30s): ZERO runtime_state.json writes!
-        for _ in range(20):
-            clock.t += 1.0  # t0+1 .. t0+20 (remaining lease 59..40 >= 30)
-            assert http(base, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
-        st_after = os.stat(rt_path)
-        assert saves == [], f"expected 0 runtime_state saves, got {len(saves)}"
-        assert (st_before.st_ino, st_before.st_mtime_ns) == (st_after.st_ino, st_after.st_mtime_ns)
-
-        # Advance past W/2 (t0+35 -> remaining 25 < 30): exactly ONE checkpoint save
-        clock.t += 15.0
-        assert http(base, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
-        assert saves == [clock.t + 60.0]
-
-        # Next 10 calls within new W/2 window: ZERO saves again
-        for _ in range(10):
-            clock.t += 1.0
-            assert http(base, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
-        assert len(saves) == 1
     finally:
         _stop(srv, up)
 
@@ -371,7 +308,7 @@ def test_guide4_e2e_compile_and_enforce(tmp_path):
         clock.t += 61.0
         c2, b2 = http(base, "POST", "/tools/call", tok2, {"tool": "read_file", "args": {"path": "a"}})
         assert c2 == 403 and b2["error"] == "session_lease_expired"
-        assert _rt(state_dir)["sessions"]["heidi"]["status"] == "ended"
+        assert saved_state(state_dir, KEY)["sessions"]["heidi"]["status"] == "ended"
         assert http(base, "GET", "/healthz", "")[0] == 200
     finally:
         _stop(srv, up)
@@ -395,7 +332,7 @@ def test_self_end_endpoint_and_mcp_stdio_eof(tmp_path):
             cwd=str(Path(__file__).resolve().parent.parent),
         )
         assert proc.returncode == 0 and json.loads(proc.stdout)["result"] == {}
-        assert _rt(state_dir)["sessions"]["mcp-s"]["status"] == "ended"
+        assert saved_state(state_dir, KEY)["sessions"]["mcp-s"]["status"] == "ended"
         assert http(base, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 401
     finally:
         _stop(srv, up)
@@ -451,12 +388,12 @@ def test_code_scan_denial_is_audited_and_code_never_reaches_the_upstream(tmp_pat
     state_dir, script = tmp_path / "state", tmp_path / "calc.py"
     srv, base, up = _spawn(state_dir, Clock(at("12:00")))
     try:
-        _enact_rules(srv, [ActionRule(nl="scan code", lang="en", tool=None, require="code_scan")])
+        enact(srv.app, [ActionRule(nl="scan code", lang="en", tool=None, require="code_scan")])
         code, body = http(base, "POST", "/tools/call", AGENT, {
             "tool": "run_python", "args": {"code": "import os; os.system('id')"},
         })
         assert code == 403 and body["error"] == "code_scan_denied"
-        assert any(e.outcome == "code_scan_denied" for e in AuditLog(state_dir / "audit.jsonl").entries())
+        assert any(e.outcome == "code_scan_denied" for e in read_log(state_dir, KEY))
         code, body = http(base, "POST", "/tools/call", AGENT, {"tool": "run_python", "args": {"code": "print(4)"}})
         assert body.get("executed") == "sandbox" if code == 200 else body["error"] == "no_code_runner"
         assert up.calls == []
@@ -497,7 +434,7 @@ def test_testgen_and_regressions_support_code_scan_and_session_revoke(tmp_path):
     clock = Clock(at("12:00"))
     srv, base, up = _spawn(state_dir, clock)
     try:
-        _enact_rules(srv, [
+        enact(srv.app, [
             ActionRule(nl="scan python", lang="en", tool="run_python", require="code_scan"),
             ActionRule(nl="revoke 60s", lang="en", tool=None, require="session_revoke", within_s=60),
         ])
@@ -511,7 +448,7 @@ def test_testgen_and_regressions_support_code_scan_and_session_revoke(tmp_path):
 
     out_py = tmp_path / "test_reg.py"
     reg_src = regressions.export_regressions(
-        state_dir / "audit.jsonl", state_dir / "laws.json", out_path=out_py, hmac_key=KEY,
+        state_dir, out_path=out_py, hmac_key=KEY.decode(),
     )
     assert "test_regression_" in reg_src
     run = subprocess.run(
@@ -533,12 +470,12 @@ def test_post_restart_clock_rollback_blocked(tmp_path):
     # Server 1: mint token (persists last_active_wall=t0), then checkpoint at t0+35 (persists t0+35)
     srv1, base1, up1 = _spawn(state_dir, clock, witness_path=witness)
     try:
-        _enact_rules(srv1, [rule])
+        enact(srv1.app, [rule])
         tok = http(base1, "POST", "/admin/sessions/mallory/token", ADMIN, {})[1]["token"]
-        assert _rt(state_dir)["sessions"]["mallory"]["last_active_wall"] == t0
+        assert saved_state(state_dir, KEY)["sessions"]["mallory"]["last_active_wall"] == t0
         clock.t = t0 + 35.0
         assert http(base1, "POST", "/tools/call", tok, {"tool": "read_file", "args": {"path": "a"}})[0] == 200
-        assert _rt(state_dir)["sessions"]["mallory"]["last_active_wall"] == t0 + 35.0
+        assert saved_state(state_dir, KEY)["sessions"]["mallory"]["last_active_wall"] == t0 + 35.0
     finally:
         _stop(srv1, up1)
 

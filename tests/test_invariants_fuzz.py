@@ -22,7 +22,7 @@ from parser import infer
 from parser import rule_based as rb
 from parser.labels import HEADS
 from parser.schema import ActionRule, Budget, DataRule, ParseResult, Rule
-from tests._enforcer_kit import ADMIN, AGENT, Clock, at, http, il_id_complete, luhn_complete
+from tests._enforcer_kit import ADMIN, AGENT, LOG, Clock, at, http, il_id_complete, luhn_complete
 
 KEY = b"z" * 32
 DET = Detector(use_ner=False)
@@ -367,7 +367,7 @@ _READ_ONLY_ROUTES: tuple[list[str], ...] = (
 
 def _mutating_calls(draft_id: str) -> list[tuple[list[str], dict[str, Any]]]:
     return [
-        (["sessions", "s1"], {"human_approval": True}),
+        (["sessions", "s1"], {"approved_tools": ["ping"]}),
         (["sessions", "s1", "token"], {}),
         (["sessions", "s1", "reset"], {}),
         (["sessions", "s1", "end"], {}),
@@ -412,7 +412,7 @@ def test_exhaustive_tamper_lockdown_matrix(tmp_path: Path) -> None:
             ["honeytokens"],
             {"token_id": "HT-CUSTOM-1", "category": "api_key", "value": "sk-proj-CustomCanary11223344"},
         )
-        app.admin_post(["sessions", "s1"], {"human_approval": True})
+        app.admin_post(["sessions", "s1"], {"approved_tools": ["ping"]})
 
         # Healthy baseline check across every read-only route and healthz
         assert app.healthz()["ok"] is True
@@ -420,35 +420,24 @@ def test_exhaustive_tamper_lockdown_matrix(tmp_path: Path) -> None:
             code, body = app.admin_get(route)
             assert code == 200 and body["state_valid"] is True, (route, code, body)
 
-        # Snapshot all 6 integrity stores
-        store_paths = {
-            "laws.json": state_dir / "laws.json",
-            "registry.json": state_dir / "registry.json",
-            "honeytokens.json": state_dir / "honeytokens.json",
-            "runtime_state.json": state_dir / "runtime_state.json",
-            "audit.jsonl": state_dir / "audit.jsonl",
-            "witness.json": witness_path,
-        }
+        store_paths = {LOG: state_dir / LOG, "witness.json": witness_path}
         originals = {name: p.read_bytes() for name, p in store_paths.items()}
-        assert all(originals.values())
+        tamper_ops = [
+            (LOG, lambda p, orig: p.write_bytes(_flip_one_byte(orig))),
+            (LOG, lambda p, orig: p.write_bytes(orig[:orig.rindex(b"\n", 0, -1) + 1])),
+            (LOG, lambda p, orig: p.unlink()),
+            ("witness.json", lambda p, orig: p.write_bytes(_flip_one_byte(orig))),
+            ("witness.json", lambda p, orig: p.unlink()),
+        ]
 
-        tamper_ops = {
-            "laws.json": lambda p, orig: p.write_bytes(_flip_one_byte(orig)),
-            "registry.json": lambda p, orig: p.write_bytes(_flip_one_byte(orig)),
-            "honeytokens.json": lambda p, orig: p.write_bytes(_flip_one_byte(orig)),
-            "runtime_state.json": lambda p, orig: p.write_bytes(_flip_one_byte(orig)),
-            "audit.jsonl": lambda p, orig: p.write_bytes(_flip_one_byte(orig)),
-            "witness.json": lambda p, orig: p.unlink(),
-        }
-
-        for idx, (name, tamper_fn) in enumerate(tamper_ops.items()):
+        for idx, (name, tamper_fn) in enumerate(tamper_ops):
             tamper_fn(store_paths[name], originals[name])
             try:
                 assert app.healthz()["ok"] is False, name
                 if idx == 0:
                     hz_code, hz_body = http(base, "GET", "/healthz")
                     assert hz_code == 503 and hz_body["ok"] is False
-                    m_code, _ = http(base, "POST", "/admin/sessions/s1", ADMIN, {"human_approval": True})
+                    m_code, _ = http(base, "POST", "/admin/sessions/s1", ADMIN, {"approved_tools": ["ping"]})
                     assert m_code == 403
 
                 for route in _READ_ONLY_ROUTES:

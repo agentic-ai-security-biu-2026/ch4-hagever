@@ -190,7 +190,7 @@ def test_benign_calls_stay_allowed_under_combined_rules():
 # --- 4. ToolRegistry fs_write provenance wiring + synced containment ---
 
 def test_registry_wires_suggest_fs_write_and_synced_enforcement(tmp_path):
-    reg = ToolRegistry(tmp_path / "registry.json", b"k" * 32)
+    reg = ToolRegistry()
     reg.sync_from_mcp([
         {"name": "fs_write", "description": "Write bytes to disk"},
         {"name": "persist_blob", "description": "Persist a blob to local storage"},

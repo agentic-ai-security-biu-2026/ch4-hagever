@@ -1,16 +1,14 @@
-"""Signed MCP tool provenance registry (registry.json), quarantine, capability invariants, and tool resolver."""
+"""Tool approvals: quarantine for new or changed tools, capability limits, and the tool-name resolver."""
 from __future__ import annotations
 
 import hashlib
-import threading
 from difflib import SequenceMatcher
-from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from enforcer.store import SignedDocument, _canon
+from enforcer.store import Parsed, State, _canon
 from parser.categories import (
     RISK_CATEGORIES,
     canonicalize_categories,
@@ -22,7 +20,6 @@ from parser.categories import (
 from parser.normalize import tool_name
 from parser.schema import RiskCategory
 
-_DOMAIN = b"registry:v1:"
 FORBIDDEN_DETOKENIZE_CATS = frozenset({
     "code_execution",
     "outbound",
@@ -120,29 +117,21 @@ def _parse_tools(raw_tools: dict[str, Any]) -> dict[str, ToolRecord]:
 
 
 class ToolRegistry:
-    """HMAC-SHA256 signed tool provenance store backed by SignedDocument."""
+    """Known tools and their approval status."""
 
-    def __init__(self, path: Path, hmac_key: bytes):
-        self._doc = SignedDocument(path, hmac_key, _DOMAIN, version=1, label="registry")
-        self.path = self._doc.path
-        self._lock = threading.Lock()
-        self._tools_cache: tuple[str, dict[str, ToolRecord]] | None = None
+    def __init__(self, state: State | None = None):
+        self._state = state or State()
+        self._view = Parsed(self._state, "tools", _parse_tools)
 
     def load(self) -> dict[str, ToolRecord]:
-        self._tools_cache, tools = self._doc.load_collection(
-            self._tools_cache, "tools", dict, _parse_tools, dict, dict, "unreadable"
-        )
-        return tools
-
-    def current_hmac(self) -> str:
-        return self._doc.current_hmac()
+        """Return the shared mapping of known tools. Callers must not change it."""
+        return self._view.load()
 
     def has_tools(self) -> bool:
         return bool(self.load())
 
-    def _save(self, tools: dict[str, ToolRecord]) -> None:
-        mac = self._doc.save({"tools": {k: tools[k].model_dump(mode="json") for k in sorted(tools)}})
-        self._tools_cache = (mac, dict(tools))
+    def _put(self, record: ToolRecord) -> None:
+        self._state.put(("tools", record.name), record.model_dump(mode="json"))
 
     def _build_quarantined_record(
         self, raw_t: dict[str, Any], name: str, schema: dict[str, Any], ann: dict[str, Any],
@@ -157,8 +146,8 @@ class ToolRegistry:
 
     def sync_from_mcp(self, tools: list[dict[str, Any]], now_iso: str) -> dict[str, Any]:
         """Sync MCP tools/list descriptors. New or changed tools are quarantined with all 10 risk categories."""
-        with self._lock:
-            existing = self.load()
+        with self._state.lock:
+            existing = dict(self.load())
             quarantined: list[str] = []
             re_quarantined: list[str] = []
             unchanged: list[str] = []
@@ -181,7 +170,8 @@ class ToolRegistry:
                 data_classes = dc if (prev is None or raw_dc is not None) else list(prev.data_classes)
                 existing[name] = self._build_quarantined_record(raw_t, name, schema, ann, s_hash, data_classes, now_iso)
                 (quarantined if prev is None else re_quarantined).append(name)
-            self._save(existing)
+            for name in dict.fromkeys([*quarantined, *re_quarantined]):
+                self._put(existing[name])
             return {
                 "quarantined": quarantined, "re_quarantined": re_quarantined, "unchanged": unchanged,
                 "tools": {k: v.model_dump(mode="json") for k, v in sorted(existing.items())},
@@ -207,9 +197,8 @@ class ToolRegistry:
         for flag_name, flag_val in (("fs_write", fs_write), ("unscrubbable_secret", unscrubbable_secret)):
             if flag_val is not None and not isinstance(flag_val, bool):
                 raise ValueError(f"{flag_name} must be a boolean")
-        with self._lock:
-            existing = self.load()
-            rec = existing.get(name)
+        with self._state.lock:
+            rec = self.load().get(name)
             if rec is None:
                 raise KeyError(name)
             eff_fs_write = rec.fs_write if fs_write is None else fs_write
@@ -232,8 +221,7 @@ class ToolRegistry:
             if unscrubbable_secret is not None:
                 upd["unscrubbable_secret"] = unscrubbable_secret
             updated = rec.model_copy(update=upd)
-            existing[name] = updated
-            self._save(existing)
+            self._put(updated)
             return updated
 
     def visible_tools(self) -> list[dict[str, Any]]:

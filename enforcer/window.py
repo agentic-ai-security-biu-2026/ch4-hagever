@@ -1,15 +1,12 @@
-"""Per-session sliding window for multi-message split-leak detection (optionally backed by RuntimeStateStore)."""
+"""Recent outbound messages of each session, to find a secret that was split across several messages."""
 from __future__ import annotations
 
 import math
 import re
-import threading
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from enforcer.detectors import BENIGN_LABEL_NUM_RE, BENIGN_LABEL_WORD_RE, _extract_strings, canonicalize_text
-
-if TYPE_CHECKING:
-    from enforcer.store import RuntimeStateStore
+from enforcer.store import State
 
 _ISO_DATE_RE = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\b")
 _DIGIT_GROUP_RE = re.compile(r"(?<![A-Za-z0-9:])\d{4}(?![A-Za-z0-9:])")
@@ -169,39 +166,22 @@ def extract_outbound_texts(args: Any) -> OutboundTexts:
 
 
 class SessionWindow:
-    """Thread-safe per-session outbound sliding window (in-memory or persisted in runtime_state.json)."""
+    """Sliding window of outbound messages. Each message is one state entry, so an append stays small."""
 
     def __init__(
         self, max_messages: int = 16, max_chars: int = 4096, ttl_s: float = 600.0,
-        runtime_store: RuntimeStateStore | None = None,
+        state: State | None = None,
     ):
         self.max_messages = max_messages
         self.max_chars = max_chars
         self.ttl_s = ttl_s
-        self._store = runtime_store
-        self._lock = threading.Lock()
-        self._history: dict[str, list[list[Any]]] = {}
+        self._state = state or State()
 
-    def _prune_entries(self, entries: list[list[Any]], now_ts: float) -> list[list[Any]]:
-        return [item for item in entries if now_ts - self.ttl_s <= item[0] <= now_ts + 5.0][-self.max_messages:]
-
-    def _update(self, session_id: str | None, now_ts: float = 0.0, entry: list[Any] | None = None) -> None:
-        if entry is not None and session_id is None:
-            return
-        with self._lock:
-            state = self._store.load() if self._store is not None else None
-            win = state["window"] if state is not None else self._history
-            changed = True
-            if entry is not None and session_id is not None:
-                pruned = self._prune_entries(win.get(session_id, []), now_ts)
-                win[session_id] = [*pruned, entry][-self.max_messages:]
-            elif session_id is None:
-                changed = bool(win)
-                win.clear()
-            else:
-                changed = win.pop(session_id, None) is not None
-            if state is not None and self._store is not None and changed:
-                self._store.save(state)
+    def _recent(self, session_id: str, now_ts: float) -> list[tuple[str, list[Any]]]:
+        """Return the messages that still count, oldest first, with their entry numbers."""
+        stored = self._state.section("window", session_id)
+        ordered = [(number, stored[number]) for number in sorted(stored, key=int)]
+        return [item for item in ordered if now_ts - self.ttl_s <= item[1][0] <= now_ts + 5.0][-self.max_messages:]
 
     def _channel_candidates(
         self, entries: list[list[Any]], idx: int, g_idx: int, s_idx: int, cur: list[str], cur_g4: list[str],
@@ -237,9 +217,7 @@ class SessionWindow:
         cur_vals, cur_keys = _clean_pair(current_texts)
         if not cur_vals and not cur_keys:
             return []
-        with self._lock:
-            table = self._store.read()["window"] if self._store is not None else self._history
-            entries = self._prune_entries(table.get(session_id, []), now_ts)
+        entries = [message for _, message in self._recent(session_id, now_ts)]
         if not entries:
             return []
 
@@ -283,7 +261,10 @@ class SessionWindow:
             _extract_short_chunks(val_text) if val_text else [],
             _extract_short_chunks(key_text) if key_text else [],
         ]
-        self._update(session_id, now_ts, entry)
-
-    def clear(self, session_id: str | None = None) -> None:
-        self._update(session_id)
+        with self._state.lock:
+            stored = self._state.section("window", session_id)
+            keep = {number for number, _ in self._recent(session_id, now_ts)[1 - self.max_messages:]}
+            for number in stored.keys() - keep:
+                self._state.put(("window", session_id, number), None)
+            newest = max(map(int, stored), default=0)
+            self._state.put(("window", session_id, str(newest + 1)), entry)

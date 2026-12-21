@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import ast
-import json
 from pathlib import Path
 
 import pytest
 
 yaml = pytest.importorskip("yaml")
 
-from enforcer.store import LawStore
+from enforcer.store import TamperError
 from parser.export_openshell import main as openshell_main, to_openshell_yaml
 from parser.schema import ActionRule, Budget, DataRule
+from tests._enforcer_kit import enact_on_disk, flip_byte
 
 # --- 1. OpenShell YAML exporter ---
 
@@ -160,22 +160,20 @@ def test_empty_rules():
     assert sb["data_guards"] == [] and sb["tools"]["deny"] == [] and sb["egress"]["default"] == "allow"
 
 
-def test_cli_signed_store(tmp_path, monkeypatch, capsys):
-    path = tmp_path / "laws.json"
-    LawStore(path, b"k" * 32).append([r.model_copy(update={"id": "auto"}) for r in _rules()[:3]])
+def test_cli_signed_state(tmp_path, monkeypatch, capsys):
+    folder, key = tmp_path / "state", "k" * 32
+    enact_on_disk(folder, key.encode(), [r.model_copy(update={"id": "auto"}) for r in _rules()[:3]])
     out = tmp_path / "out.yaml"
-    monkeypatch.setenv("ENFORCER_HMAC_KEY", "k" * 32)
-    openshell_main([str(path), "-o", str(out)])
+    monkeypatch.setenv("ENFORCER_HMAC_KEY", key)
+    openshell_main([str(folder), "-o", str(out)])
     assert [e["law_id"] for e in yaml.safe_load(out.read_text())["sandbox"]["data_guards"]] == ["L-001", "L-002", "L-003"]
 
-    doc = json.loads(path.read_text())  # tampering is refused, never exported
-    doc["rules"][0]["entities"] = ["PERSON"]
-    path.write_text(json.dumps(doc))
-    with pytest.raises(Exception, match="signature|canonical"):
-        openshell_main([str(path)])
+    flip_byte(folder)  # tampering is refused, never exported
+    with pytest.raises(TamperError, match="signature"):
+        openshell_main([str(folder)])
     monkeypatch.delenv("ENFORCER_HMAC_KEY")
     with pytest.raises(SystemExit):
-        openshell_main([str(path)])
+        openshell_main([str(folder)])
 
 
 def test_cli_policy_markdown(tmp_path, capsys):

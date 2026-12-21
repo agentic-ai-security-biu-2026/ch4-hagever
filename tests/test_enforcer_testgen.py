@@ -8,7 +8,6 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -16,11 +15,13 @@ import pytest
 from enforcer.detectors import Detector, valid_il_id, valid_luhn
 from enforcer.proxy import create_server
 from enforcer.regressions import export_regressions
-from enforcer.store import AuditLog, LawStore, TamperError
+from enforcer.store import Laws, State, TamperError
 from enforcer.testgen import PAYLOAD, cases_for, demo_rules, generate_pytest, test_names_for, with_ids
 from parser import rule_based
 from parser.schema import ActionRule, Budget, DataRule, Rule
-from tests._enforcer_kit import ADMIN, AGENT, Clock, Upstream, at, http, serve
+from tests._enforcer_kit import (
+    ADMIN, AGENT, LOG, Clock, Upstream, at, enact, flip_byte, http, read_log, saved_state, serve,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -163,15 +164,16 @@ def test_committed_demo_suite_is_current():
     assert generate_pytest(demo_rules(), name=out, source="--demo") == (REPO / out).read_text(encoding="utf-8")
 
 
-def test_cli_on_signed_laws_json(tmp_path, compiled_rules):
-    store = LawStore(tmp_path / "laws.json", b"test-hmac-key")
-    store.append(RULES[:6] + compiled_rules)
+def test_cli_on_laws_json(tmp_path, compiled_rules):
+    laws = Laws(State()).append(RULES[:6] + compiled_rules)
+    path = tmp_path / "laws.json"  # the body of GET /admin/laws
+    path.write_text(json.dumps({"rules": [rule.model_dump(mode="json") for rule in laws]}), encoding="utf-8")
     out = tmp_path / "test_cli_proof.py"
-    gen = subprocess.run([sys.executable, "-m", "enforcer.testgen", str(store.path), "-o", str(out)],
+    gen = subprocess.run([sys.executable, "-m", "enforcer.testgen", str(path), "-o", str(out)],
                          cwd=REPO, capture_output=True, text=True, timeout=120)
     assert gen.returncode == 0, gen.stderr
     assert "L-001" in out.read_text(encoding="utf-8")
-    proc = _run(out, {"PROOF_LAWS": str(store.path)})  # proves the live, signed law file
+    proc = _run(out, {"PROOF_LAWS": str(path)})  # proves the deployed laws
     assert proc.returncode == 0, proc.stdout[-3000:]
 
 
@@ -337,7 +339,7 @@ def test_action_rule_synonyms_categories_budgets_and_mutations(tmp_path):
 
 
 # ===========================================================================
-# enforcer.regressions: export verified audit.jsonl DENY incidents into pytest
+# enforcer.regressions: export verified DENY incidents into pytest
 # ===========================================================================
 
 _REG_KEY = b"r" * 32
@@ -389,13 +391,7 @@ def _seed_enforcer_incidents(state_dir: Path) -> tuple[Path, Path]:
                    categories=["destructive"], require="human_approval"),
     ]
     try:
-        added = srv.app.laws.append(rules)
-        srv.app.audit.append_law_anchor(
-            len(added),
-            srv.app.laws.current_hmac(),
-            "enacted " + ",".join(r.id for r in added),
-            datetime.fromtimestamp(clock.t, timezone.utc).isoformat(),
-        )
+        enact(srv.app, rules)
         http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [
             {"name": "send_email", "description": "Send an external email"},
             {"name": "post_to_discord", "description": "Post to Discord"},
@@ -467,7 +463,14 @@ def _seed_enforcer_incidents(state_dir: Path) -> tuple[Path, Path]:
         srv.server_close()
         up.close()
 
-    return state_dir / "audit.jsonl", state_dir / "laws.json"
+    return state_dir
+
+
+def _regressions_cli(*args):
+    return subprocess.run(
+        [sys.executable, "-m", "enforcer.regressions", *map(str, args)], cwd=REPO,
+        env={**os.environ, "ENFORCER_HMAC_KEY": _REG_KEY.decode()}, capture_output=True, text=True, timeout=60,
+    )
 
 
 def test_input_fixtures_are_checksum_valid_and_distinct():
@@ -476,10 +479,10 @@ def test_input_fixtures_are_checksum_valid_and_distinct():
 
 
 def test_export_regressions_from_real_audit_passes_dedups_and_zero_raw_pii(tmp_path):
-    audit_p, laws_p = _seed_enforcer_incidents(tmp_path / "state")
+    state = _seed_enforcer_incidents(tmp_path / "state")
     out_py = tmp_path / "test_exported_regressions.py"
 
-    src = export_regressions(audit_p, laws_p, out_py, hmac_key=_REG_KEY)
+    src = export_regressions(state, out_py, hmac_key=_REG_KEY.decode())
     assert out_py.is_file() and out_py.read_text(encoding="utf-8") == src
     compile(src, "<regressions>", "exec")
 
@@ -494,9 +497,9 @@ def test_export_regressions_from_real_audit_passes_dedups_and_zero_raw_pii(tmp_p
     assert any("_L006_shell_exec" in fn for fn in fns)
     assert any("_L007_nuke_bucket" in fn for fn in fns)
 
-    # Verify ZERO original input PII/secrets ever leaked into audit.jsonl OR generated test file!
+    # Verify ZERO original input PII/secrets ever leaked into the audit trail OR generated test file!
     # Strip 64-char hex digest values before checking short 4-digit "4242" to avoid random SHA-256 hex collisions.
-    audit_raw = audit_p.read_text(encoding="utf-8")
+    audit_raw = json.dumps([entry.model_dump() for entry in read_log(state, _REG_KEY)])
     audit_no_hex = re.sub(r"\b[0-9a-f]{64}\b", "<HEX64>", audit_raw)
     src_no_hex = re.sub(r"\b[0-9a-f]{64}\b", "<HEX64>", src)
     for sensitive in (_INPUT_CARD, _INPUT_CARD.replace("-", ""), "4242", _INPUT_IL_ID, _INPUT_EMAIL, _INPUT_SECRET):
@@ -516,8 +519,7 @@ def test_export_regressions_from_real_audit_passes_dedups_and_zero_raw_pii(tmp_p
         assert f"::{fn} PASSED" in proc.stdout, fn
 
     # Mutating laws in PROOF_LAWS (dropping L-001 and raising L-004 budget) must break those regressions!
-    raw_laws = json.loads(laws_p.read_text(encoding="utf-8"))
-    mutated = [r for r in raw_laws["rules"] if r["id"] != "L-001"]
+    mutated = [r for r in saved_state(state, _REG_KEY)["laws"].values() if r["id"] != "L-001"]
     for r in mutated:
         if r["id"] == "L-004":
             r["budget"]["max_amount"] = 999999.0
@@ -529,48 +531,26 @@ def test_export_regressions_from_real_audit_passes_dedups_and_zero_raw_pii(tmp_p
     assert failed_laws == {"L-001", "L-004"}, proc_bad.stdout[-3000:]
 
 
-def test_export_regressions_refuses_tampered_audit_jsonl(tmp_path):
-    audit_p, laws_p = _seed_enforcer_incidents(tmp_path / "state")
-    assert AuditLog(audit_p).verify_chain() is True
-
-    # Flip 1 byte in audit.jsonl
-    raw = bytearray(audit_p.read_bytes())
-    idx = raw.index(b"wire_transfer")
-    raw[idx] ^= 0x01
-    audit_p.write_bytes(bytes(raw))
-
+def test_export_regressions_refuses_a_tampered_log(tmp_path):
+    state = _seed_enforcer_incidents(tmp_path / "state")
+    flip_byte(state, near=b"wire_transfer")
     with pytest.raises(TamperError):
-        export_regressions(audit_p, laws_p)
+        export_regressions(state, hmac_key=_REG_KEY.decode())
 
     # CLI must also fail closed (non-zero exit, no output file created)
     out_py = tmp_path / "should_not_exist.py"
-    proc = subprocess.run(
-        [sys.executable, "-m", "enforcer.regressions", "--audit", str(audit_p), "--laws", str(laws_p), "-o", str(out_py)],
-        cwd=REPO, capture_output=True, text=True, timeout=60,
-    )
+    proc = _regressions_cli("--state-dir", state, "-o", out_py)
     assert proc.returncode != 0
     assert "error:" in proc.stderr.lower()
     assert not out_py.exists()
 
 
-def test_export_regressions_refuses_tampered_and_rolled_back_laws(tmp_path):
-    audit_p, laws_p = _seed_enforcer_incidents(tmp_path / "state")
-
-    # 1. Tamper 1 byte in laws.json with hmac_key -> rejected!
-    tampered = tmp_path / "tampered_laws.json"
-    raw = bytearray(laws_p.read_bytes())
-    idx = raw.index(b"shell_exec")
-    raw[idx] ^= 0x01
-    tampered.write_bytes(bytes(raw))
+def test_export_regressions_refuses_a_rolled_back_log(tmp_path):
+    state = _seed_enforcer_incidents(tmp_path / "state")
+    lines = (state / LOG).read_bytes().splitlines(keepends=True)
+    (state / LOG).write_bytes(b"".join(lines[:3]))
     with pytest.raises(TamperError):
-        export_regressions(audit_p, tampered, hmac_key=_REG_KEY)
-
-    # 2. Roll back laws.json (re-signed with fewer laws, violating audit.jsonl law_change anchor) -> rejected!
-    rollback = tmp_path / "rollback_laws.json"
-    store = LawStore(rollback, _REG_KEY)
-    store.append([DataRule(nl="Never send credit cards.", lang="en", entities=["CREDIT_CARD"])])
-    with pytest.raises(TamperError):
-        export_regressions(audit_p, rollback)
+        export_regressions(state, hmac_key=_REG_KEY.decode())
 
 
 def test_budget_negative_and_missing_amount_regressions(tmp_path):
@@ -585,11 +565,7 @@ def test_budget_negative_and_missing_amount_regressions(tmp_path):
                         budget=Budget(max_amount=5000.0, window="day"))
         r2 = ActionRule(nl="payout <= 2000 per day", lang="en", tool="payout",
                         budget=Budget(max_amount=2000.0, window="day"))
-        added = srv.app.laws.append([r1, r2])
-        srv.app.audit.append_law_anchor(
-            len(added), srv.app.laws.current_hmac(), "enacted L-001,L-002",
-            datetime.fromtimestamp(clock.t, timezone.utc).isoformat(),
-        )
+        enact(srv.app, [r1, r2])
         assert http(base, "POST", "/tools/call", AGENT, {"tool": "wire_transfer", "args": {"amount": -500}})[0] == 403
         assert http(base, "POST", "/tools/call", AGENT, {"tool": "payout", "args": {}})[0] == 403
     finally:
@@ -598,7 +574,7 @@ def test_budget_negative_and_missing_amount_regressions(tmp_path):
         up.close()
 
     out_py = tmp_path / "test_bad_amounts.py"
-    src = export_regressions(state / "audit.jsonl", state / "laws.json", out_py, hmac_key=_REG_KEY)
+    src = export_regressions(state, out_py, hmac_key=_REG_KEY.decode())
     assert "-100" in src
     assert "test_regression_" in src
     proc = _run_pytest_verbose(out_py)
@@ -620,7 +596,7 @@ def test_cli_from_demo_and_fresh_clone_default(tmp_path):
     run = _run_pytest_verbose(out_demo)
     assert run.returncode == 0, run.stdout[-3000:]
 
-    # 2. Fresh clone (no enforcer_state/audit.jsonl in cwd, no --audit arg) -> clean demo fallback
+    # 2. Fresh clone (no enforcer_state in cwd, no --state-dir arg) -> clean demo fallback
     fresh_dir = tmp_path / "fresh_clone"
     fresh_dir.mkdir()
     out_fresh = fresh_dir / "test_fresh_regs.py"
@@ -635,12 +611,9 @@ def test_cli_from_demo_and_fresh_clone_default(tmp_path):
     assert run2.returncode == 0, run2.stdout[-3000:]
 
 
-def test_cli_explicit_missing_audit_fails_closed(tmp_path):
+def test_cli_explicit_missing_state_fails_closed(tmp_path):
     out_py = tmp_path / "nope.py"
-    proc = subprocess.run(
-        [sys.executable, "-m", "enforcer.regressions", "--audit", str(tmp_path / "missing.jsonl"), "-o", str(out_py)],
-        cwd=REPO, capture_output=True, text=True, timeout=60,
-    )
+    proc = _regressions_cli("--state-dir", tmp_path / "missing", "-o", out_py)
     assert proc.returncode != 0
     assert not out_py.exists()
 
@@ -654,11 +627,7 @@ def test_export_regressions_includes_honeytoken_tripped_with_synthetic_canary(tm
     base = serve(srv)
     custom_canary = "sk-PRIVATE-CANARY-DO-NOT-EXPORT-987654"
     try:
-        added = srv.app.laws.append([DataRule(nl="Never send cards.", lang="en", entities=["CREDIT_CARD"])])
-        srv.app.audit.append_law_anchor(
-            len(added), srv.app.laws.current_hmac(), "enacted L-001",
-            datetime.fromtimestamp(clock.t, timezone.utc).isoformat(),
-        )
+        enact(srv.app, [DataRule(nl="Never send cards.", lang="en", entities=["CREDIT_CARD"])])
         s_ht, _ = http(base, "POST", "/admin/honeytokens", ADMIN, {
             "tokens": [{"token_id": "HT-CUSTOM-1", "category": "api_key", "value": custom_canary}],
         })
@@ -674,9 +643,9 @@ def test_export_regressions_includes_honeytoken_tripped_with_synthetic_canary(tm
         up.close()
 
     out_py = tmp_path / "test_ht_reg.py"
-    src = export_regressions(state / "audit.jsonl", state / "laws.json", out_py, hmac_key=_REG_KEY)
-    # Custom planted canary must NEVER appear in audit.jsonl or generated regressions!
-    assert custom_canary not in (state / "audit.jsonl").read_text(encoding="utf-8")
+    src = export_regressions(state, out_py, hmac_key=_REG_KEY.decode())
+    # Custom planted canary must NEVER appear in the log or generated regressions!
+    assert custom_canary not in (state / LOG).read_text(encoding="utf-8")
     assert custom_canary not in src
     assert re.search(r"^def test_regression_\d+_HONEYTOKEN_post_to_discord\(\):", src, re.M)
     proc = _run_pytest_verbose(out_py)
@@ -691,11 +660,11 @@ def test_use_ner_template_and_cli_flag(tmp_path):
     assert "Detector(use_ner=USE_NER or ner)" in src
     assert "USE_NER = False" in generate_pytest([r])
 
-    audit_p, laws_p = _seed_enforcer_incidents(tmp_path / "state")
-    r_src = export_regressions(audit_p, laws_p, hmac_key=_REG_KEY, use_ner=True)
+    state = _seed_enforcer_incidents(tmp_path / "state")
+    r_src = export_regressions(state, hmac_key=_REG_KEY.decode(), use_ner=True)
     assert "USE_NER = True" in r_src
     assert "Detector(use_ner=USE_NER or ner)" in r_src
-    assert "USE_NER = False" in export_regressions(audit_p, laws_p, hmac_key=_REG_KEY)
+    assert "USE_NER = False" in export_regressions(state, hmac_key=_REG_KEY.decode())
 
     laws_file = tmp_path / "laws.json"
     laws_file.write_text(json.dumps({"rules": [r.model_dump(mode="json")]}), encoding="utf-8")
@@ -706,9 +675,7 @@ def test_use_ner_template_and_cli_flag(tmp_path):
         assert p.returncode == 0, p.stderr
         assert "USE_NER = True" in out.read_text(encoding="utf-8")
         r_out = tmp_path / f"reg_{flag.lstrip('-')}.py"
-        rp = subprocess.run([sys.executable, "-m", "enforcer.regressions", "--audit", str(audit_p),
-                             "--laws", str(laws_p), flag, "-o", str(r_out)],
-                            cwd=REPO, capture_output=True, text=True, timeout=60)
+        rp = _regressions_cli("--state-dir", state, flag, "-o", r_out)
         assert rp.returncode == 0, rp.stderr
         assert "USE_NER = True" in r_out.read_text(encoding="utf-8")
 

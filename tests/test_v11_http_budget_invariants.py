@@ -16,18 +16,16 @@ import pytest
 
 from enforcer.budgets import BudgetLedger, _check_currency, extract_amount
 from enforcer.detectors import Detector
-from enforcer.honeytokens import HoneytokenRegistry
 from enforcer.http_server import (
     _allowed_hosts,
     _parse_host_header,
     _require_sid,
-    _tamper_error_code,
+    
     create_server,
 )
-from enforcer.store import TamperError
 from enforcer.types import ToolCall
 from parser.schema import ActionRule, Budget, DataRule
-from tests._enforcer_kit import ADMIN, AGENT, CARD, IL_ID, Clock, Upstream, http, serve
+from tests._enforcer_kit import ADMIN, AGENT, CARD, IL_ID, LOG, Clock, Upstream, enact, http, serve
 
 KEY = b"w" * 32
 SECRET_TOK = "sk-live-abcdef1234567890"
@@ -67,17 +65,6 @@ def _stop(srv, up) -> None:
     srv.shutdown()
     srv.server_close()
     up.close()
-
-
-def _enact_direct(srv, rules) -> None:
-    added = srv.app.laws.append(list(rules))
-    total = len(srv.app.laws.load())
-    mac = srv.app.laws.current_hmac()
-    ts = srv.app.now().isoformat()
-    srv.app.state.record_audit(
-        lambda root: srv.app.audit.append_law_anchor(total, mac, "test init", ts, state_root=root)
-    )
-    return added
 
 
 def _raw_http(base: str, payload: bytes, timeout: float = 3.0) -> tuple[bytes, int]:
@@ -128,15 +115,15 @@ def test_currency_mismatch_never_leaks_untrusted_value(tmp_path: Path, bad_val: 
 
     srv, base, up = _spawn(tmp_path / "state")
     try:
-        _enact_direct(
-            srv,
+        enact(
+            srv.app,
             [ActionRule(nl="wire <= 1000 ILS/day", lang="en", tool="wire",
                         budget=Budget(max_amount=1000.0, currency="ILS", window="day"))],
         )
         code, body = http(base, "POST", "/tools/call", AGENT, {"tool": "wire", "args": {"amount": 10, "currency": bad_val}})
         assert code == 403 and up.calls == []
         assert bad_val not in json.dumps(body)
-        audit_text = (tmp_path / "state" / "audit.jsonl").read_text(encoding="utf-8")
+        audit_text = (tmp_path / "state" / LOG).read_text(encoding="utf-8")
         assert bad_val not in audit_text
     finally:
         _stop(srv, up)
@@ -165,15 +152,15 @@ def test_ambiguous_amount_keys_never_leak_untrusted_key_names(tmp_path: Path, ba
 
     srv, base, up = _spawn(tmp_path / "state")
     try:
-        _enact_direct(
-            srv,
+        enact(
+            srv.app,
             [ActionRule(nl="wire <= 1000 ILS/day", lang="en", tool="wire",
                         budget=Budget(max_amount=1000.0, currency="ILS", window="day"))],
         )
         code, body = http(base, "POST", "/tools/call", AGENT, {"tool": "wire", "args": {"amount": 10, bad_key: 20}})
         assert code == 403 and up.calls == []
         assert bad_key not in json.dumps(body)
-        audit_text = (tmp_path / "state" / "audit.jsonl").read_text(encoding="utf-8")
+        audit_text = (tmp_path / "state" / LOG).read_text(encoding="utf-8")
         assert bad_key not in audit_text
     finally:
         _stop(srv, up)
@@ -204,7 +191,7 @@ def test_session_id_rejects_pii_and_secrets_with_zero_audit_leak(tmp_path: Path,
             code, body = http(base, "POST", f"/admin/sessions/{encoded}{suffix}", ADMIN, {})
             assert code == 400 and body["error"] == "invalid_session_id", (bad_sid, suffix, code, body)
             assert bad_sid not in json.dumps(body)
-        audit_path = tmp_path / "state" / "audit.jsonl"
+        audit_path = tmp_path / "state" / LOG
         audit_text = audit_path.read_text(encoding="utf-8") if audit_path.exists() else ""
         assert bad_sid not in audit_text and CARD not in audit_text and SECRET_TOK not in audit_text
 
@@ -269,7 +256,7 @@ def test_adjacent_http_error_details_never_leak_pii_or_secrets(tmp_path: Path) -
             base, "POST", "/admin/tools/sync", ADMIN,
             {"tools": [{"name": f"send_{CARD}", "description": "send email"}]},
         )[0] == 200
-        _enact_direct(srv, [DataRule(nl="no cards", lang="en", categories=["outbound"], entities=["CREDIT_CARD"])])
+        enact(srv.app, [DataRule(nl="no cards", lang="en", categories=["outbound"], entities=["CREDIT_CARD"])])
         code_d, body_d = http(base, "POST", f"/admin/tools/send_{CARD}/approve", ADMIN, {"categories": []})
         assert code_d == 409 and body_d["error"] == "dropped_suggested_categories"
         assert CARD not in json.dumps(body_d)
@@ -280,7 +267,7 @@ def test_adjacent_http_error_details_never_leak_pii_or_secrets(tmp_path: Path) -
             {"token_id": f"HT-{CARD}", "category": "custom", "value": "CANARY-SUPER-SECRET-9999"},
         )
         assert code_ht == 200
-        audit_text = (tmp_path / "state" / "audit.jsonl").read_text(encoding="utf-8")
+        audit_text = (tmp_path / "state" / LOG).read_text(encoding="utf-8")
         assert CARD not in audit_text
         assert "<redacted_token_id>" in audit_text
     finally:
@@ -315,7 +302,7 @@ def test_day_budget_clock_rollback_fails_closed(tmp_path: Path) -> None:
             id="B-DAY", nl="wire <= 100 ILS/day", lang="en", tool="wire",
             budget=Budget(max_amount=100.0, currency="ILS", window="day"),
         )
-        _enact_direct(srv, [rule])
+        enact(srv.app, [rule])
         assert http(base, "POST", "/tools/call", AGENT, {"tool": "wire", "args": {"amount": 100}})[0] == 200
         # Exhausted on day 2026-12-21
         assert http(base, "POST", "/tools/call", AGENT, {"tool": "wire", "args": {"amount": 1}})[0] == 403
@@ -369,42 +356,13 @@ def test_hour_budget_clock_rollback_and_dst_fallback() -> None:
 
 # --- Bug Class 3: Accurate tamper error classification (Finding #14a) ---
 
-@pytest.mark.parametrize("msg,expected", [
-    ("audit chain broken", "audit_tampered"),
-    ("unreadable audit log: JSONDecodeError", "audit_tampered"),
-    ("audit_wiped: witness head missing", "audit_wiped"),
-    ("audit_wiped: audit log behind witness head", "audit_wiped"),
-    ("audit_wiped: witness tail hash mismatch", "audit_wiped"),
-    ("witness rollback refused", "audit_wiped"),
-    ("invalid witness head", "audit_wiped"),
-    ("witness state root mismatch", "state_tampered"),
-    ("invalid law file structure", "laws_tampered"),
-    ("bad law signature", "laws_tampered"),
-    ("law file deleted", "laws_tampered"),
-    ("laws rollback or deletion detected", "laws_tampered"),
-    ("laws.json does not match audit law_change anchor", "laws_tampered"),
-    ("invalid registry file structure", "registry_tampered"),
-    ("unreadable registry file: ValidationError", "registry_tampered"),
-    ("registry rollback or deletion detected", "registry_tampered"),
-    ("honeytokens file deleted", "honeytokens_tampered"),
-    ("bad honeytokens structure", "honeytokens_tampered"),
-    ("canary removed", "honeytokens_tampered"),
-    ("honeytokens file failed verification: ValueError", "honeytokens_tampered"),
-    ("invalid runtime state structure", "state_tampered"),
-    ("runtime state root mismatch", "state_tampered"),
-    ("state verification failed", "state_tampered"),
-])
-def test_tamper_error_code_mapping_complete(msg: str, expected: str) -> None:
-    assert _tamper_error_code(TamperError(msg)) == expected
-
-
-def test_corrupt_audit_jsonl_returns_audit_tampered_over_http(tmp_path: Path) -> None:
+def test_corrupt_log_returns_state_tampered_over_http(tmp_path: Path) -> None:
     srv, base, up = _spawn(tmp_path / "state")
     try:
-        _enact_direct(srv, [DataRule(nl="no cards", lang="en", entities=["CREDIT_CARD"])])
-        (tmp_path / "state" / "audit.jsonl").write_text("{corrupt\n", encoding="utf-8")
+        enact(srv.app, [DataRule(nl="no cards", lang="en", entities=["CREDIT_CARD"])])
+        (tmp_path / "state" / LOG).write_text("{corrupt\n", encoding="utf-8")
         code, body = http(base, "POST", "/tools/call", AGENT, {"tool": "ping", "args": {}})
-        assert code == 403 and body["error"] == "audit_tampered" and up.calls == []
+        assert code == 403 and body["error"] == "state_tampered" and up.calls == []
     finally:
         _stop(srv, up)
 
@@ -542,8 +500,8 @@ def test_http_request_smuggling_and_malformed_json_guards(tmp_path: Path) -> Non
 def test_held_escalation_unaffected_by_http_socket_timeout(tmp_path: Path) -> None:
     srv, base, up = _spawn(tmp_path / "state", http_timeout_s=0.2)
     try:
-        _enact_direct(
-            srv,
+        enact(
+            srv.app,
             [ActionRule(nl="wire needs approval", lang="en", tool="wire", verdict="escalate", require="human_approval")],
         )
         result: dict = {}

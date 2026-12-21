@@ -22,7 +22,6 @@ from enforcer.honeytokens import DEFAULT_HONEYTOKENS
 from enforcer.honeytokens import HoneytokenRegistry
 from enforcer.proxy import Enforcer
 from enforcer.registry import ToolRegistry
-from enforcer.store import TamperError
 from enforcer.types import SessionState
 from enforcer.types import ToolCall
 from parser.schema import ActionRule
@@ -305,7 +304,7 @@ def test_read_file_path_prefixes_enforced_and_composes_with_write_rule(tmp_path:
     assert _eval("shell_exec", {"cmd": "ls"}, both).outcome == "deny"
 
     # Synced ToolRegistry mode
-    reg = ToolRegistry(tmp_path / "registry.json", HMAC_KEY)
+    reg = ToolRegistry()
     reg.sync_from_mcp(
         [
             {"name": "read_file", "description": "Read file"},
@@ -329,41 +328,15 @@ def test_read_file_path_prefixes_enforced_and_composes_with_write_rule(tmp_path:
 # --- Finding #14b: Lazy fail-closed HoneytokenRegistry startup ---
 
 
-@pytest.mark.parametrize(
-    "corrupt_content",
-    [
-        "",
-        "{truncated",
-        "not json at all",
-        json.dumps({"version": 1, "tokens": {}, "hmac_sha256": "0" * 64}),
-    ],
-)
-def test_corrupt_honeytokens_boots_lazily_and_fails_closed(tmp_path: Path, corrupt_content: str):
-    ht_path = tmp_path / "honeytokens.json"
-    ht_path.write_text(corrupt_content, encoding="utf-8")
-
-    # Direct registry init must not crash and must stay fail-closed
-    reg = HoneytokenRegistry(path=ht_path, hmac_key=HMAC_KEY)
-    assert reg.has_tokens() is True
-    with pytest.raises(TamperError):
-        reg.current_hmac()
-    with pytest.raises(TamperError):
-        reg.snapshot_tokens()
-    with pytest.raises(TamperError):
-        reg.scan({"a": "hello"})
-    # register_many must NEVER silently overwrite a corrupt existing file
-    with pytest.raises(TamperError):
-        reg.register_many(DEFAULT_HONEYTOKENS)
-    assert ht_path.read_text(encoding="utf-8") == corrupt_content
-
-    # Enforcer init must not crash; verify_all and healthz must report unhealthy
-    enf = _make_enforcer(tmp_path)
-    rep = enf.state.verify_all()
-    assert rep.all_valid is False
-    assert rep.state_valid is False
+@pytest.mark.parametrize("corrupt_content", ["{truncated\n", "not json at all\n", "0" * 64 + " {}\n"])
+def test_corrupt_log_boots_and_fails_closed(tmp_path: Path, corrupt_content: str):
+    path = tmp_path / "events.jsonl"
+    path.write_text(corrupt_content, encoding="utf-8")
+    enf = _make_enforcer(tmp_path)  # must not crash, and must not write over the corrupt file
     hz = enf.healthz()
     assert hz["ok"] is False
     assert hz["state_valid"] is False
+    assert path.read_text(encoding="utf-8") == corrupt_content
 
 
 # --- AST / Style gate on owned production modules ---

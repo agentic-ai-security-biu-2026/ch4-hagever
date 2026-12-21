@@ -4,7 +4,7 @@ Stdlib-only YAML emitter: deterministic, every string double-quoted, so the outp
 YAML 1.1/1.2 parser. The file is a declarative view for review and for sandboxes; enforcer/engine.py
 remains the runtime authority. Each entry keeps its law_id and the original law text (nl).
 
-    python -m parser.export_openshell <laws.json | policy.md> [-o out.yaml]
+    python -m parser.export_openshell <state folder | policy.md> [-o out.yaml]
 """
 from __future__ import annotations
 
@@ -454,12 +454,12 @@ def to_openshell_yaml(rules: list[Rule]) -> str:
 
 
 def _load(path: Path) -> list[Rule]:
-    if path.suffix == ".json":  # signed store: verify before export, fail closed
-        from enforcer.store import LawStore
-        key = os.environ.get("ENFORCER_HMAC_KEY", "")
+    if path.is_dir():  # signed event log: verify before export, fail closed
+        from enforcer.store import Laws, open_existing
+        key, witness = os.environ.get("ENFORCER_HMAC_KEY", ""), os.environ.get("ENFORCER_WITNESS_PATH") or None
         if not key:
-            sys.exit("ENFORCER_HMAC_KEY is not set: cannot verify the signed law file")
-        return LawStore(path, key.encode()).load()
+            sys.exit("ENFORCER_HMAC_KEY is not set: cannot verify the signed laws")
+        return Laws(open_existing(path, key, witness)).load()
     from parser import rule_based
     from parser.infer import parse_hybrid
     rules = []
@@ -475,7 +475,7 @@ def _load(path: Path) -> list[Rule]:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("source", type=Path, help="signed laws.json, or a text/Markdown policy file")
+    ap.add_argument("source", type=Path, help="enforcer state folder, or a text/Markdown policy file")
     ap.add_argument("-o", "--out", type=Path, help="output file (default: stdout)")
     a = ap.parse_args(argv)
     text = to_openshell_yaml(_load(a.source))
