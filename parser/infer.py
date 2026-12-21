@@ -11,7 +11,9 @@ import re
 from typing import Literal
 import numpy as np
 
-from parser import lang_packs, normalize as N, rule_based
+from parser import lang_packs
+from parser import normalize as N
+from parser import rule_based
 from parser.assemble import (
     _oos_reject as _rej, _shell_meta_reject, assemble, audit_semantic_conservation,
     has_shell_metachar_identifier, is_vague_catchall,
@@ -59,7 +61,10 @@ def _model_path() -> tuple[str, str] | None:
 @cache
 def _model_meta() -> dict:
     found = _model_path()
-    if found is None or not os.path.isfile(mp := os.path.join(found[0], "meta.json")):
+    if found is None:
+        return {}
+    mp = os.path.join(found[0], "meta.json")
+    if not os.path.isfile(mp):
         return {}
     with open(mp, encoding="utf-8") as f:
         return json.load(f)
@@ -133,6 +138,10 @@ def _softmax(x):
     e = np.exp(x - x.max(-1, keepdims=True))
     return e / e.sum(-1, keepdims=True)
 
+def _span_index(item: tuple[str, int, int]) -> int:
+    return item[1]
+
+
 def _predict(text: str, sess, tok) -> tuple[dict, list[dict], dict]:
     enc = tok.encode(text)
     if enc.overflowing:
@@ -155,8 +164,10 @@ def _predict(text: str, sess, tok) -> tuple[dict, list[dict], dict]:
     real = np.array([s != e for s, e in enc.offsets])
     tags = np.where(real, p.argmax(-1), IGNORE_INDEX).tolist()
     conf["spans"] = float(p.max(-1)[real].min()) if real.any() else 1.0
-    spans = [{"start": enc.offsets[a][0], "end": enc.offsets[b][1], "tag": tag}
-             for tag, a, b in sorted(bio_spans(tags), key=lambda s: s[1])]
+    spans = [
+        {"start": enc.offsets[a][0], "end": enc.offsets[b][1], "tag": tag}
+        for tag, a, b in sorted(bio_spans(tags), key=_span_index)
+    ]
     return labels, spans, conf
 
 def predict_spans(text: str) -> list[dict]:
@@ -203,30 +214,46 @@ def _reconcile_model_result(text: str, res: ParseResult) -> tuple[ParseResult, b
             b = Budget(**budget)
             upd = [r.model_copy(update={"budget": b}) if r.budget is None else r for r in res.rules]
             return audit_semantic_conservation(text, res.model_copy(update={"rules": upd})), False
-        return (rb, True) if (rb := rule_based.parse(text)).rules else (audit_semantic_conservation(text, res), False)
-    if cat_law and not det_ents and (rb := rule_based.parse(text)).rules:
-        return rb, True
+        rb = rule_based.parse(text)
+        return (rb, True) if rb.rules else (audit_semantic_conservation(text, res), False)
+    if cat_law and not det_ents:
+        rb = rule_based.parse(text)
+        if rb.rules:
+            return rb, True
     if res.rejected and res.rejected.reason == "out_of_scope" and (
-        rule_based.is_review_before_enable_law(text) or rule_based.has_slash_tool(text)
+        rule_based.is_review_before_enable_law(text)
+        or rule_based.has_slash_tool(text)
         or (det_ents and bool(rule_based.TIGHTEN.search(text)))
     ):
-        return (rb, True) if (rb := rule_based.parse(text)).rules else (res, False)
-    if (res.rejected and res.rejected.reason == "loosening" and not rule_based.loosening_veto(text)
-            and _TIGHTEN_NO_STOP.search(text) and not _STOP_GERUND_RE.search(text)
-            and ((N.TOOL_ID.search(text) and N.hours(text)) or det_ents or rule_based.has_arg_constraint(text))):
-        return (rb, True) if (rb := rule_based.parse(text)).rules else (res, False)
+        rb = rule_based.parse(text)
+        return (rb, True) if rb.rules else (res, False)
+    if (
+        res.rejected
+        and res.rejected.reason == "loosening"
+        and not rule_based.loosening_veto(text)
+        and _TIGHTEN_NO_STOP.search(text)
+        and not _STOP_GERUND_RE.search(text)
+        and ((N.TOOL_ID.search(text) and N.hours(text)) or det_ents or rule_based.has_arg_constraint(text))
+    ):
+        rb = rule_based.parse(text)
+        return (rb, True) if rb.rules else (res, False)
     return audit_semantic_conservation(text, res), False
+
 
 def _parse_traced(text: str) -> _TracedParse:
     text = rule_based.sanitize(text or "")
-    if veto := rule_based.loosening_veto(text):
+    veto = rule_based.loosening_veto(text)
+    if veto:
         return _TracedParse(veto, "hard_veto:loosening")
-    if rej := rule_based.affirmative_directive_reject(text):
+    rej = rule_based.affirmative_directive_reject(text)
+    if rej:
         return _TracedParse(rej, "hard_veto:affirmative_directive")
     if has_shell_metachar_identifier(text):
         return _TracedParse(_shell_meta_reject(text), "hard_veto:shell_metachar")
-    if unsup := detect_unsupported_lang(text):
-        if unsup == "unsupported Latin" and (loaded := _model()) is not None and text.strip() and len(text) <= MAX_TEXT:
+    unsup = detect_unsupported_lang(text)
+    if unsup:
+        loaded = _model() if unsup == "unsupported Latin" else None
+        if loaded is not None and text.strip() and len(text) <= MAX_TEXT:
             try:
                 cand = assemble(text, *_predict(text, *loaded))
                 if cand.rejected and cand.rejected.reason == "nonsense" and _min_conf(cand) >= HYBRID_THRESHOLD:
@@ -235,17 +262,22 @@ def _parse_traced(text: str) -> _TracedParse:
                 pass
         msg = _MSG["unsup_lang"].format(unsup=unsup, display=SUPPORTED_DISPLAY)
         return _TracedParse(_rej(text, msg), "hard_veto:unsupported_lang")
-    if _strict_langs_enabled() and (lang := detect_lang(text)) in SUPPORTED_PACKS:
-        pm, enabled = _packs()
-        if lang not in enabled or pm.get_adapter(lang) is None:
-            msg = _MSG["strict_lang"].format(lang=lang, LANG=lang.upper())
-            return _TracedParse(_rej(text, msg), "hard_veto:strict_lang")
-    if rej := rule_based.unsupported_pii_reject(text):
+    if _strict_langs_enabled():
+        lang = detect_lang(text)
+        if lang in SUPPORTED_PACKS:
+            pm, enabled = _packs()
+            if lang not in enabled or pm.get_adapter(lang) is None:
+                msg = _MSG["strict_lang"].format(lang=lang, LANG=lang.upper())
+                return _TracedParse(_rej(text, msg), "hard_veto:strict_lang")
+    rej = rule_based.unsupported_pii_reject(text)
+    if rej:
         return _TracedParse(rej, "hard_veto:unsupported_pii")
-    if len(clauses := rule_based.split_clauses(text)) > 1:
+    clauses = rule_based.split_clauses(text)
+    if len(clauses) > 1:
         merged = rule_based.merge_clause_results(text, [_parse_traced(c).result for c in clauses])
         return _TracedParse(merged, "compound")
-    if (loaded := _model()) is None:
+    loaded = _model()
+    if loaded is None:
         return _TracedParse(rule_based.parse(text), "rule_based:fallback")
     if not text.strip() or len(text) > MAX_TEXT:
         return _TracedParse(assemble(text, {"type": "reject"}, []), "hard_veto:bounds")
@@ -271,8 +303,10 @@ def _rb_if_veto(text: str) -> tuple[ParseResult, bool]:
 def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseResult, str]:
     """Unified ONNX parse with typed provenance dispatch, conservation gate, and safe recovery."""
     text = rule_based.sanitize(text or "")
-    if len(clauses := rule_based.split_clauses(text)) > 1:
-        if veto := rule_based.loosening_veto(text):
+    clauses = rule_based.split_clauses(text)
+    if len(clauses) > 1:
+        veto = rule_based.loosening_veto(text)
+        if veto:
             return veto, "hybrid → deterministic guard (loosening)"
         merged = rule_based.merge_clause_results(text, [parse_hybrid(c, threshold)[0] for c in clauses])
         return merged, f"hybrid → compound ({len(clauses)} clauses)"

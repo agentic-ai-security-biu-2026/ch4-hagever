@@ -55,7 +55,10 @@ def save_config(path: Path = DEFAULT_CONFIG, enabled: list[str] = (), pruned: bo
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
+        while True:
+            block = f.read(1 << 20)
+            if not block:
+                break
             h.update(block)
     return h.hexdigest()
 

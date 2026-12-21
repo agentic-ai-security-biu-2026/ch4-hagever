@@ -75,7 +75,10 @@ def detect_lang(text: str) -> str:
             score[lang] += w in words
         for lang in SHARED.get(w, ()):
             score[lang] += 1
-    best = max(SUPPORTED_PACKS[2:], key=lambda lang: (score[lang], -SUPPORTED_PACKS.index(lang)))
+    def _score_key(lang: str) -> tuple[int, int]:
+        return (score[lang], -SUPPORTED_PACKS.index(lang))
+
+    best = max(SUPPORTED_PACKS[2:], key=_score_key)
     return best if score[best] >= MIN_SCORE and score[best] > score["en"] else "en"
 
 
@@ -100,12 +103,15 @@ def _script_profile(clean: str) -> tuple[str | None, int, int, int, int]:
             cyr += 1
         elif 0x0621 <= o <= 0x063A or 0x0640 <= o <= 0x064A or o == 0x0671:
             arab += 1
-        elif label := next(
-            (k for k, rs, cs in _DISALLOWED_SCRIPTS if ch in cs or any(lo <= o <= hi for lo, hi in rs)), None
-        ):
-            flags.add(label)
         else:
-            other += 1
+            label = next(
+                (k for k, rs, cs in _DISALLOWED_SCRIPTS if ch in cs or any(lo <= o <= hi for lo, hi in rs)),
+                None,
+            )
+            if label:
+                flags.add(label)
+            else:
+                other += 1
     bad = next((k for k, _, _ in _DISALLOWED_SCRIPTS if k in flags), "unsupported script" if other >= 2 else None)
     return bad, latin, heb, cyr, arab
 
@@ -125,10 +131,14 @@ def _check_non_latin_unsup(clean: str, cyr: int, arab: int) -> str | None:
     return "Persian/Urdu" if phits >= 2 or (phits >= 1 and any(w in _PERSIAN_STRONG for w in awords)) else None
 
 
+def _fold_match(m: re.Match[str]) -> str:
+    return fold_mixed_word(m[0])
+
+
 def detect_unsupported_lang(text: str) -> str | None:
     """Closed-world allowlist language gate over {en, he, ru, ar, de, fr, es}."""
     stripped = _LRX["NON_PROSE"].sub(" ", _INVISIBLE.sub("", text or ""))
-    clean = _MIXED_WORD.sub(lambda m: fold_mixed_word(m[0]), stripped)
+    clean = _MIXED_WORD.sub(_fold_match, stripped)
     if any(LATIN.search(tok) and CYRILLIC.search(tok) for tok in re.findall(r"[^\W_]+", clean)):
         return "mixed-script obfuscation"
     bad, latin, heb, cyr, arab = _script_profile(clean)
@@ -142,15 +152,17 @@ def detect_unsupported_lang(text: str) -> str | None:
         return _check_non_latin_unsup(clean, cyr, arab)
     if len(words) < 2:
         return None
-    best_lang = max(CORE_WORDS, key=lambda l: sum(w in CORE_WORDS[l] for w in words))
-    best_rate = sum(w in CORE_WORDS[best_lang] for w in words) / len(words)
+    best_rate = max(sum(w in CORE_WORDS[lang] for w in words) for lang in CORE_WORDS) / len(words)
     unsup_hits = {name: sum(w in vocab for w in words) for name, vocab in UNSUP_WORDS.items()}
     top_unsup = max(unsup_hits, key=unsup_hits.get)
     if dom_non_lat:
         return top_unsup if len(words) >= 4 and unsup_hits[top_unsup] >= 2 and best_rate < 0.50 else None
     if len(words) >= 4:
-        return (top_unsup if unsup_hits[top_unsup] >= 1 else "unsupported Latin") if best_rate < 0.25 else (
-            top_unsup if unsup_hits[top_unsup] >= 2 and best_rate < 0.85 else None)
+        if best_rate < 0.25:
+            return top_unsup if unsup_hits[top_unsup] >= 1 else "unsupported Latin"
+        if unsup_hits[top_unsup] >= 2 and best_rate < 0.85:
+            return top_unsup
+        return None
     if best_rate == 0.0 and (unsup_hits[top_unsup] >= 2 or (len(words) == 3 and unsup_hits[top_unsup] >= 1)):
         return top_unsup
     return None

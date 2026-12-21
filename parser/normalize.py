@@ -52,6 +52,7 @@ LOCAL_TOOLS = [(re.compile(p, re.I), name) for p, name in _LEX["LOCAL_TOOLS"]]
 
 ESCALATE = re.compile("|".join(_LEX["ESCALATE_ALTS"]), re.I)
 HANDOFF = re.compile(ESCALATE.pattern + "|" + "|".join(_LEX["HANDOFF_EXTRA_ALTS"]), re.I)
+DENY = re.compile("|".join(_LEX["DENY_ALTS"]), re.I)
 NOT_BEFORE = re.compile(_NP["NOT_BEFORE"], re.I)
 TOOL_ID = re.compile(r"`[^`]*`|\b\w*_\w*\b")  # tool names are not cue words ("approve_loan", "`escalate_ticket`")
 
@@ -60,13 +61,21 @@ ALWAYS = re.compile(_NP["ALWAYS"], re.I)
 NARROW = re.compile(_NP["NARROW"], re.I)
 
 
+def _blank_match(m: re.Match[str]) -> str:
+    return " " * len(m[0])
+
+
+def _mask_tool_ids(text: str) -> str:
+    return TOOL_ID.sub(_blank_match, text)
+
+
 def lexical_verdict(text: str) -> str:
     """deny or escalate from words alone, the same way in all 7 languages (rule_based uses this)."""
-    text = TOOL_ID.sub(lambda m: " " * len(m[0]), text)
-    if any(not NOT_BEFORE.search(text[:m.start()]) for m in ESCALATE.finditer(text)):
+    masked = _mask_tool_ids(text)
+    if any(not NOT_BEFORE.search(masked[:m.start()]) for m in ESCALATE.finditer(masked)):
         return "escalate"  # an explicit escalation word that is not negated
-    has_cue = HANDOFF.search(text) and not DENY.search(text) and not NARROW.search(text)
-    if has_cue and (COND.search(text) or ALWAYS.search(text)):
+    has_cue = HANDOFF.search(masked) and not DENY.search(masked) and not NARROW.search(masked)
+    if has_cue and (COND.search(masked) or ALWAYS.search(masked)):
         return "escalate"  # "if agent X calls Y, human approval is needed"; "Y always to a human"
     return "deny"
 
@@ -78,13 +87,12 @@ def verdict(text: str, label: str | None) -> str:
     escalation word is escalate. Both cues hold with 100% precision on every synthetic and pack label set.
     """
     label = label or "deny"
-    text = TOOL_ID.sub(lambda m: " " * len(m[0]), text)
-    if label == "escalate" and DENY.search(text) and not HANDOFF.search(text):
+    masked = _mask_tool_ids(text)
+    if label == "escalate" and DENY.search(masked) and not HANDOFF.search(masked):
         return "deny"
-    if label == "deny" and any(not NOT_BEFORE.search(text[:m.start()]) for m in ESCALATE.finditer(text)):
+    if label == "deny" and any(not NOT_BEFORE.search(masked[:m.start()]) for m in ESCALATE.finditer(masked)):
         return "escalate"
     return label
-DENY = re.compile("|".join(_LEX["DENY_ALTS"]), re.I)
 
 
 def canon(text: str) -> str:
@@ -97,7 +105,8 @@ def tool_name(text: str) -> str:
     canon() + casefold: fullwidth 'ＳＥＮＤ_ｍａｉｌ' and a zero-width-split 'send_mail' are 'send_mail'."""
     text = canon(text)
     if not HE_CHAR.search(text):  # RU/AR/DE/FR/ES phrases only; Hebrew is kept as written
-        if name := next((n for p, n in LOCAL_TOOLS if p.search(text)), None):
+        name = next((n for p, n in LOCAL_TOOLS if p.search(text)), None)
+        if name:
             return name
     bare = _bare(text)
     if EXTERNAL_API.fullmatch(bare):
@@ -128,6 +137,26 @@ NEGATIVE_DUR_RE = re.compile(_NP["NEGATIVE_DUR"], re.I)
 ZERO_DUR_RE = re.compile(_NP["ZERO_DUR"], re.I)
 
 
+_NEG_PREFIX_RE = re.compile(r"(?:(?:^|(?<=[\s(]))[-−]|[-−]{2,})\s*$")
+_NUM_BEFORE_UNIT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:[\w.]+\s+)?$")
+
+
+def _extract_leading_number(prefix: str) -> tuple[float | None, bool]:
+    words = re.findall(r"[\w.]+", prefix.lower())
+    has_adj = bool(words and words[-1] in UNIT_ADJ)
+    if has_adj:  # "les 5 dernières minutes"
+        words.pop()
+    total = 0.0
+    found_num = False
+    for w in reversed(words):
+        v = _num(w)
+        if v is None:
+            break
+        total += v
+        found_num = True
+    return (total if found_num else None), has_adj
+
+
 def has_negative_duration(text: str) -> str | None:
     """Return matched negative-signed duration (e.g. '-5 minutes', '-30s'), else None."""
     m = NEGATIVE_DUR_RE.search((text or "").translate(DIGITS))
@@ -141,39 +170,71 @@ def has_zero_duration(text: str) -> str | None:
     return next(hits, None)
 
 
+def has_subsecond_duration(text: str) -> str | None:
+    """Return matched positive sub-second duration (0 < raw_s < 1), preserving currency guards."""
+    t = (text or "").translate(DIGITS)
+    for cm in _NX["COMPACT_DUR"].finditer(t):
+        prefix = t[:cm.start()]
+        if _NX["CURR_BEFORE"].search(prefix) or _NEG_PREFIX_RE.search(prefix):
+            continue
+        raw_s = float(cm.group("cn")) * UNIT_S[cm.group("cu").lower()]
+        if 0 < raw_s < 1:
+            return cm.group(0).strip()
+    for m in UNIT.finditer(t):
+        prefix = t[:m.start()]
+        if _NX["CURR_BEFORE"].search(prefix):
+            continue
+        val, _ = _extract_leading_number(prefix)
+        if val is None:
+            continue
+        num_m = _NUM_BEFORE_UNIT_RE.search(prefix)
+        if num_m:
+            num_prefix = prefix[:num_m.start()]
+            if _NX["CURR_BEFORE"].search(num_prefix) or _NEG_PREFIX_RE.search(num_prefix):
+                continue
+        unit = next(k for k, v in m.groupdict().items() if v)[-1]
+        raw_s = val * UNIT_S[unit]
+        if 0 < raw_s < 1:
+            return f"{num_m.group(1)} {m.group(0).strip()}" if num_m else m.group(0).strip()
+    return None
+
+
 def duration_s(text: str, *, require_explicit: bool = False) -> int | None:
     """'5 minutes' -> 300, 'בחמש הדקות' -> 300, 'half an hour' -> 1800, 'שעתיים' -> 7200, 'דקה' -> 60,
-    'two and a half hours' -> 9000, 'שעה וחצי' -> 5400. None for no unit or a zero/negative length."""
+    'two and a half hours' -> 9000, 'שעה וחצי' -> 5400. None for no unit or a zero/negative/sub-second length."""
     t = text.lower().translate(DIGITS)
     if has_negative_duration(t):
         return None
     if require_explicit:
         t = re.sub(r"\boff[- ]hours\b", " ", BUSINESS.sub(" ", t), flags=re.I)
     t, half = HALF.subn("", t)  # before SPECIAL: "a half hours" must not read as "half hour"
-    if (s := next((s for pat, s in SPECIAL if pat.search(t)), None)) is not None:
-        return s
+    special_s = next((s for pat, s in SPECIAL if pat.search(t)), None)
+    if special_s is not None:
+        return special_s
     m = UNIT.search(t)
     if not m:
         cm = next((c for c in _NX["COMPACT_DUR"].finditer(t) if not _NX["CURR_BEFORE"].search(t[:c.start()])), None)
-        if not cm or float(cm.group("cn")) <= 0:
+        if not cm:
             return None
-        return int((float(cm.group("cn")) + 0.5 * bool(half)) * UNIT_S[cm.group("cu").lower()])
-    n, found_num = 0.0, False
-    words = re.findall(rf"[\w.]+", t[:m.start()])
-    has_adj = bool(words and words[-1] in UNIT_ADJ)
-    if has_adj:  # "les 5 dernières minutes"
-        words.pop()
-    for w in reversed(words):
-        v = _num(w)
-        if v is None:
-            break
-        n, found_num = n + v, True
+        val = float(cm.group("cn"))
+        if val <= 0:
+            return None
+        raw_s = (val + 0.5 * bool(half)) * UNIT_S[cm.group("cu").lower()]
+        if raw_s < 1:
+            return None
+        return int(raw_s)
+    n, has_adj = _extract_leading_number(t[:m.start()])
+    found_num = n is not None
     if require_explicit and not found_num and not has_adj and _BARE_PLURAL_UNIT.match(m.group(0).lstrip("בלוהوبل")):
         return None
     if found_num and n <= 0:  # "0 minutes" is no window at all
         return None
     unit = next(k for k, v in m.groupdict().items() if v)[-1]
-    return int(((n if found_num else 1) + 0.5 * bool(half)) * UNIT_S[unit])
+    base_n = n if found_num else 1.0
+    raw_s = (base_n + 0.5 * bool(half)) * UNIT_S[unit]
+    if raw_s < 1:
+        return None
+    return int(raw_s)
 
 
 def clock(text: str) -> str | None:
@@ -190,14 +251,23 @@ def clock(text: str) -> str | None:
     return f"{h:02}:{mins:02}" if h < 24 and mins < 60 else None
 
 
+def _strip_end_punct(raw: str) -> str:
+    def _keep_ampm(m: re.Match[str]) -> str:
+        return m.group(1) or ""
+
+    return _NX["END_PUNCT"].sub(_keep_ampm, raw.strip())
+
+
 def _window(text: str, start: str | None, end: str | None) -> tuple[str, str] | None:
     """Raw time strings of the window: given spans, else a range phrase, else two explicit times."""
     if start and end:
-        s, e = (_NX["END_PUNCT"].sub(lambda m: m.group(1) or "", x.strip()) for x in (start, end))
+        s = _strip_end_punct(start)
+        e = _strip_end_punct(end)
         if s and e:
             return s, e
     text = text.translate(DIGITS)
-    if m := RANGE.search(text):
+    m = RANGE.search(text)
+    if m:
         return m[1], m[2]
     found = TIMES.findall(text)
     return (found[0], found[1]) if len(found) >= 2 else None
@@ -211,8 +281,14 @@ def _no_ampm(raw: str) -> bool:
 
 def _guessed(raw: tuple[str, str]) -> bool:
     """AM/PM is a guess unless the other end is clearly 24-hour ('between 9 and 17')."""
-    clear24 = any((m := BARE.fullmatch(r)) and (int(m[1]) == 0 or int(m[1]) >= 13) for r in raw)
-    clear24 = clear24 or any(H24.search(r) for r in raw)  # '9h', '17 Uhr': always a 24-hour clock
+    clear24 = False
+    for r in raw:
+        m = BARE.fullmatch(r)
+        if m and (int(m[1]) == 0 or int(m[1]) >= 13):
+            clear24 = True
+            break
+    if not clear24:
+        clear24 = any(H24.search(r) for r in raw)  # '9h', '17 Uhr': always a 24-hour clock
     return (_no_ampm(raw[0]) or _no_ampm(raw[1])) and not clear24
 
 
@@ -269,22 +345,32 @@ def _iana_map() -> dict[str, str]:
 
 def parse_timezone(text: str) -> tuple[str | None, str | None]:
     """Return (valid_iana_tz, unknown_tz_token) from explicit timezone cues in text."""
-    t, iana = text or "", _iana_map()
-    if z := next((iana[m.group(1).lower()] for m in _NX["IANA_CAND"].finditer(t) if m.group(1).lower() in iana), None):
-        return z, None
-    if m := _TZ_ABBREV_RE.search(t):
+    t = text or ""
+    iana = _iana_map()
+    for m in _NX["IANA_CAND"].finditer(t):
+        cand = m.group(1).lower()
+        if cand in iana:
+            return iana[cand], None
+    m = _TZ_ABBREV_RE.search(t)
+    if m:
         return TZ_ABBREV[m.group(1)], None
-    if _NX["TZ_Z"].search(t) or (m := _NX["TZ_LOWER_UTC"].search(t)):
-        return TZ_ABBREV[m.group(1).upper()] if m else "UTC", None
-    if fake := next((m.group(1) for m in _NX["IANA_FAKE"].finditer(t) if m.group(1).lower() not in iana), None):
-        return None, fake
-    for tok in (m.group(1) for pat in (_NX["TZ_AFTER_TIME"], _NX["TZ_EXPLICIT_KW"]) for m in pat.finditer(t)):
-        if tok in TZ_ABBREV:
-            return TZ_ABBREV[tok], None
-        if tok.lower() in iana:
-            return iana[tok.lower()], None
-        if tok not in _NON_TZ_CAPS:
-            return None, tok
+    if _NX["TZ_Z"].search(t):
+        return "UTC", None
+    m_utc = _NX["TZ_LOWER_UTC"].search(t)
+    if m_utc:
+        return TZ_ABBREV[m_utc.group(1).upper()], None
+    for m in _NX["IANA_FAKE"].finditer(t):
+        if m.group(1).lower() not in iana:
+            return None, m.group(1)
+    for pat in (_NX["TZ_AFTER_TIME"], _NX["TZ_EXPLICIT_KW"]):
+        for m in pat.finditer(t):
+            tok = m.group(1)
+            if tok in TZ_ABBREV:
+                return TZ_ABBREV[tok], None
+            if tok.lower() in iana:
+                return iana[tok.lower()], None
+            if tok not in _NON_TZ_CAPS:
+                return None, tok
     return None, None
 
 
@@ -316,9 +402,10 @@ _HAS_BUDGET_WINDOW = re.compile("|".join(p.pattern for _, p in _BUDGET_WINS), re
 
 def _parse_float(raw: str) -> float | None:
     try:
-        return v if (v := float(raw.replace(",", ""))) > 0 else None
+        v = float(raw.replace(",", ""))
     except ValueError:
         return None
+    return v if v > 0 else None
 
 
 def parse_budget(text: str) -> dict | None:
@@ -331,7 +418,8 @@ def parse_budget(text: str) -> dict | None:
     for pat, is_amt_op in ((_NX["AMT_OP"], True), (_NX["NEG_MORE_THAN_AMT"], False)):
         for m in pat.finditer(t):
             curr = _CURR_MAP.get((m.group("cpre") or m.group("csuf") or "").lower())
-            if (val := _parse_float(m.group("val"))) is None:
+            val = _parse_float(m.group("val"))
+            if val is None:
                 continue
             is_call = bool(_NX["CALL_UNIT_AFTER"].match(t[m.end():m.end() + 25]))
             if curr is not None or (is_amt_op and not is_call and _NX["EXPLICIT_CMP"].match(m.group(0))):
@@ -339,6 +427,8 @@ def parse_budget(text: str) -> dict | None:
             if not is_amt_op and is_call:
                 return {"max_calls": int(val), "window": window}
     mc = _NX["CALLS_PAT"].search(t) or (_NX["HE_UPTO_CALLS"].search(t) if has_win else None)
-    if mc and (n := int(mc.group("n"))) > 0 and (has_win or _NX["CALL_CTX"].search(t)):
-        return {"max_calls": n, "window": window}
+    if mc:
+        n = int(mc.group("n"))
+        if n > 0 and (has_win or _NX["CALL_CTX"].search(t)):
+            return {"max_calls": n, "window": window}
     return None

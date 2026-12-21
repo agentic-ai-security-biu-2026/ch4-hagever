@@ -27,11 +27,18 @@ OUTBOUND = ("all_outbound", "target_agent")
 ANY_TOOL = "*"
 
 
+def _escape_yaml_char(ch: str) -> str:
+    if ch in '"\\':
+        return "\\" + ch
+    if ch.isprintable() and ch not in "\u2028\u2029\ufeff":
+        return ch
+    code = ord(ch)
+    return f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}"
+
+
 def _q(s: str) -> str:
     """YAML double-quoted scalar. Escape quotes, backslashes and anything YAML may not print."""
-    esc = lambda ch: ("\\" + ch if ch in '"\\' else ch if (ch.isprintable() and ch not in "\u2028\u2029\ufeff")
-                      else f"\\u{ord(ch):04x}" if ord(ch) < 0x10000 else f"\\U{ord(ch):08x}")
-    return '"' + "".join(esc(ch) for ch in s) + '"'
+    return '"' + "".join(_escape_yaml_char(ch) for ch in s) + '"'
 
 
 def _scalar(v) -> str:
@@ -82,26 +89,46 @@ def _entry(r: Rule) -> dict:
     return e | {"verdict": r.verdict, "nl": r.nl}
 
 
+def _port_match(a: str | int, b: str | int) -> str | int | None:
+    if a == "*" or (a == "default" and b in (80, 443)):
+        return b
+    if b in ("*", a) or (b == "default" and a in (80, 443)):
+        return a
+    return None
+
+
 def _intersect_host_allowlists(host_lists: list[list[str]]) -> list[str]:
     acc: dict[str, set[str | int]] | None = None
     for items in host_lists:
         cur: dict[str, set[str | int]] = {}
-        for s in (_norm_host_entry(x) for x in items):
-            h, p = (s[1:].split("]:", 1) if s.startswith("[") and "]:" in s
-                    else s.split(":", 1) if s.count(":") == 1 else (s.strip("[]"), ""))
-            cur.setdefault(h, set()).add("default" if not p else "*" if p == "*" else int(p))
+        for raw in items:
+            s = _norm_host_entry(raw)
+            if s.startswith("[") and "]:" in s:
+                h, p = s[1:].split("]:", 1)
+            elif s.count(":") == 1:
+                h, p = s.split(":", 1)
+            else:
+                h, p = s.strip("[]"), ""
+            port_key: str | int = "default" if not p else "*" if p == "*" else int(p)
+            cur.setdefault(h, set()).add(port_key)
         if acc is None:
             acc = cur
             continue
-        def _pm(a, b):
-            if a == "*" or (a == "default" and b in (80, 443)):
-                return b
-            return a if b in ("*", a) or (b == "default" and a in (80, 443)) else None
-        acc = {h: ms for h in acc.keys() & cur.keys()
-               if (ms := {m for a in acc[h] for b in cur[h] if (m := _pm(a, b)) is not None})}
+        next_acc: dict[str, set[str | int]] = {}
+        for h in acc.keys() & cur.keys():
+            matched: set[str | int] = set()
+            for a in acc[h]:
+                for b in cur[h]:
+                    port = _port_match(a, b)
+                    if port is not None:
+                        matched.add(port)
+            if matched:
+                next_acc[h] = matched
+        acc = next_acc
     return sorted(
         h if p == "default" else f"[{h}]:{p}" if ":" in h else f"{h}:{p}"
-        for h, ps in (acc or {}).items() for p in ps
+        for h, ps in (acc or {}).items()
+        for p in ps
     )
 
 
@@ -120,66 +147,211 @@ def _intersect_path_prefixes(prefix_lists: list[list[str]]) -> list[str]:
     return sorted({p for p in (acc or ()) if not any(q != p and _under(p, q) for q in acc)})
 
 
+def _is_conditional(r: ActionRule) -> bool:
+    return r.require != "none" or r.allowed_hours is not None or r.budget is not None
+
+
+def _cond_key(r: ActionRule) -> tuple:
+    budget_key = tuple(sorted(_budget_dict(r.budget).items())) if r.budget is not None else ()
+    return (r.require, r.allowed_hours, r.tz, budget_key)
+
+
+def _conditional_constraint(r: ActionRule, hosts: list[str]) -> dict:
+    entry: dict = {"law_id": r.id, "allow_hosts": list(hosts)}
+    if r.require != "none":
+        entry["require"] = r.require
+    if r.allowed_hours is not None:
+        entry["allowed_hours"] = list(r.allowed_hours)
+        entry["tz"] = r.tz
+    if r.budget is not None:
+        entry["budget"] = _budget_dict(r.budget)
+    return entry
+
+
+def _target_sections(
+    r: ActionRule,
+    approvals: dict[str, list],
+    code_scan_rules: list,
+    session_revoke_rules: list,
+    budgets: list,
+    fs_write: list,
+    egress: list,
+) -> list[list]:
+    hits: list[list] = []
+    gate = GATES.get(r.require)
+    if gate is not None:
+        hits.append(approvals[gate])
+    if r.require == "code_scan":
+        hits.append(code_scan_rules)
+    if r.require == "session_revoke":
+        hits.append(session_revoke_rules)
+    if r.budget is not None:
+        hits.append(budgets)
+    if r.path_prefixes:
+        hits.append(fs_write)
+    if r.host_allowlist:
+        hits.append(egress)
+    return hits
+
+
+def _resolve_egress_allowlists(
+    host_rules: list[ActionRule],
+) -> tuple[list[str], list[str], list[dict], list[dict]]:
+    """Compute sound unconditional/conditional host allowlists and explicit conflict markers."""
+    if not host_rules:
+        return [], [], [], []
+    uncond = [r.host_allowlist for r in host_rules if not _is_conditional(r)]
+    cond_rules = [r for r in host_rules if _is_conditional(r)]
+    constraints: list[dict] = []
+    conflicts: list[dict] = []
+
+    if not uncond:
+        allow_hosts = _intersect_host_allowlists([r.host_allowlist for r in host_rules])
+        cond_hosts = list(allow_hosts)
+        constraints = [_conditional_constraint(r, list(r.host_allowlist)) for r in cond_rules]
+        groups: dict[tuple, list[ActionRule]] = {}
+        for r in cond_rules:
+            groups.setdefault(_cond_key(r), []).append(r)
+        for grp in groups.values():
+            if len(grp) >= 2 and not _intersect_host_allowlists([r.host_allowlist for r in grp]):
+                conflicts.append({
+                    "law_ids": [r.id for r in grp],
+                    "hosts": sorted({h for r in grp for h in r.host_allowlist}),
+                    "reason": "unsatisfiable: empty intersection across conditional host_allowlist rules",
+                })
+        if len(cond_rules) >= 2 and not allow_hosts and not conflicts:
+            conflicts.append({
+                "law_ids": [r.id for r in cond_rules],
+                "hosts": sorted({h for r in cond_rules for h in r.host_allowlist}),
+                "reason": "unsatisfiable: empty joint intersection across conditional host_allowlist rules",
+            })
+        return allow_hosts, cond_hosts, constraints, conflicts
+
+    allow_hosts = _intersect_host_allowlists(uncond)
+    satisfiable: list[tuple[ActionRule, list[str]]] = []
+    for r in cond_rules:
+        r_inter = _intersect_host_allowlists([allow_hosts, r.host_allowlist])
+        constraints.append(_conditional_constraint(r, r_inter))
+        if not r_inter:
+            conflicts.append({
+                "law_ids": [r.id],
+                "hosts": list(r.host_allowlist),
+                "reason": "unsatisfiable: empty intersection with unconditional host_allowlist",
+            })
+        else:
+            satisfiable.append((r, r_inter))
+    groups_sat: dict[tuple, list[tuple[ActionRule, list[str]]]] = {}
+    for pair in satisfiable:
+        groups_sat.setdefault(_cond_key(pair[0]), []).append(pair)
+    group_inters: list[list[str]] = []
+    for grp in groups_sat.values():
+        grp_inter = _intersect_host_allowlists([ri for _, ri in grp])
+        if len(grp) >= 2 and not grp_inter:
+            conflicts.append({
+                "law_ids": [r.id for r, _ in grp],
+                "hosts": sorted({h for _, ri in grp for h in ri}),
+                "reason": "unsatisfiable: empty intersection across conditional host_allowlist rules",
+            })
+        group_inters.append(grp_inter)
+    cond_hosts = sorted({h for grp_inter in group_inters for h in grp_inter})
+    return allow_hosts, cond_hosts, constraints, conflicts
+
+
 def build(rules: list[Rule]) -> dict:
     """Project rules orthogonally into every applicable sandbox section."""
     approvals = {name: [] for name in GATES.values()} | {"escalate_tools": []}
     deny, windows, budgets, egress, fs_write, guards = [], [], [], [], [], []
     code_scan_rules, session_revoke_rules = [], []
-    hits_map = lambda r: [sec for cond, sec in (  # noqa: E731
-        (r.require in GATES, approvals.get(GATES.get(r.require))),
-        (r.require == "code_scan", code_scan_rules), (r.require == "session_revoke", session_revoke_rules),
-        (r.budget is not None, budgets), (bool(r.path_prefixes), fs_write), (bool(r.host_allowlist), egress),
-    ) if cond]
     for r in rules:
         e = _entry(r)
         if isinstance(r, DataRule):
             guards.append(e)
             continue
-        hits = hits_map(r)
+        hits = _target_sections(r, approvals, code_scan_rules, session_revoke_rules, budgets, fs_write, egress)
         if r.require == "time_window" and hits:
             hits.append(windows)
         if not hits:
-            hits.append(egress if (r.scope in OUTBOUND or r.tool in ("external_api", "external_apis"))
-                        else approvals["escalate_tools"] if r.verdict == "escalate"
-                        else windows if r.require == "time_window" else deny)
+            if r.scope in OUTBOUND or r.tool in ("external_api", "external_apis"):
+                hits.append(egress)
+            elif r.verdict == "escalate":
+                hits.append(approvals["escalate_tools"])
+            elif r.require == "time_window":
+                hits.append(windows)
+            else:
+                hits.append(deny)
         for sec in hits:
             sec.append(e)
-    blanket = any(e["tool"] in (ANY_TOOL, "external_api", "external_apis") and "allowed_hours" not in e
-                  and not ({"categories", "budget", "host_allowlist", "target"} & e.keys())
-                  and e.get("scope") != "target_agent" and e["verdict"] == "deny" for e in egress)
+    blanket = any(
+        e["tool"] in (ANY_TOOL, "external_api", "external_apis")
+        and "allowed_hours" not in e
+        and not ({"categories", "budget", "host_allowlist", "target"} & e.keys())
+        and e.get("scope") != "target_agent"
+        and e["verdict"] == "deny"
+        for e in egress
+    )
     host_rules = [r for r in rules if isinstance(r, ActionRule) and r.host_allowlist]
-    is_cond = lambda r: r.require != "none" or r.allowed_hours is not None or r.budget is not None  # noqa: E731
-    uncond = [r.host_allowlist for r in host_rules if not is_cond(r)]
-    raw_cond = sorted({h for r in host_rules if is_cond(r) for h in r.host_allowlist})
-    allow_hosts = _intersect_host_allowlists(uncond or [r.host_allowlist for r in host_rules]) if host_rules else []
-    cond_hosts = (sorted({x for h in raw_cond for x in _intersect_host_allowlists([allow_hosts, [h]])})
-                  if uncond else raw_cond)
-    gated_ext = any(isinstance(r, ActionRule) and r.require in GATES and r.tool in ("external_api", "external_apis")
-                    and r.verdict == "deny" for r in rules)
-    egress_doc = {
-        "default": ("escalate" if egress and all(e["verdict"] == "escalate" for e in egress) else "deny_external"
-                    if blanket else "deny" if host_rules else "deny_without_approval" if gated_ext else "allow"),
+    allow_hosts, cond_hosts, conditional_constraints, egress_conflicts = _resolve_egress_allowlists(host_rules)
+    gated_ext = any(
+        isinstance(r, ActionRule)
+        and r.require in GATES
+        and r.tool in ("external_api", "external_apis")
+        and r.verdict == "deny"
+        for r in rules
+    )
+    if egress and all(e["verdict"] == "escalate" for e in egress):
+        egress_default = "escalate"
+    elif blanket:
+        egress_default = "deny_external"
+    elif host_rules:
+        egress_default = "deny"
+    elif gated_ext:
+        egress_default = "deny_without_approval"
+    else:
+        egress_default = "allow"
+    egress_doc: dict = {
+        "default": egress_default,
         "internal_hosts": sorted(INTERNAL_HOSTS) + [f"*{s}" for s in INTERNAL_HOST_SUFFIXES],
-        "rules": egress, **({"allow_hosts": allow_hosts} if host_rules else {}),
-        **({"conditional_allow_hosts": cond_hosts} if cond_hosts else {})}
-    sandbox = {"credentials": {"provider_keys_in_agent": False}, "approvals": approvals,
-               "tools": {"deny": deny, "time_windows": windows, "budgets": budgets},
-               "egress": egress_doc, "data_guards": guards}
+        "rules": egress,
+    }
+    if host_rules:
+        egress_doc["allow_hosts"] = allow_hosts
+    if cond_hosts:
+        egress_doc["conditional_allow_hosts"] = cond_hosts
+    if conditional_constraints:
+        egress_doc["conditional_constraints"] = conditional_constraints
+    if egress_conflicts:
+        egress_doc["egress_conflicts"] = egress_conflicts
+    sandbox = {
+        "credentials": {"provider_keys_in_agent": False},
+        "approvals": approvals,
+        "tools": {"deny": deny, "time_windows": windows, "budgets": budgets},
+        "egress": egress_doc,
+        "data_guards": guards,
+    }
     if fs_write:
         fs_all = [r for r in rules if isinstance(r, ActionRule) and r.path_prefixes]
-        ap = _intersect_path_prefixes(
-            [r.path_prefixes for r in fs_all if not is_cond(r)] or [r.path_prefixes for r in fs_all])
-        sandbox["filesystem"] = {"write": {
-            "default": "escalate" if all(e["verdict"] == "escalate" for e in fs_write) else "deny",
-            "allow_prefixes": ap, "rules": fs_write}}
+        fs_uncond = [r.path_prefixes for r in fs_all if not _is_conditional(r)]
+        ap = _intersect_path_prefixes(fs_uncond or [r.path_prefixes for r in fs_all])
+        sandbox["filesystem"] = {
+            "write": {
+                "default": "escalate" if all(e["verdict"] == "escalate" for e in fs_write) else "deny",
+                "allow_prefixes": ap,
+                "rules": fs_write,
+            }
+        }
     if code_scan_rules:
         sandbox["code_scan"] = {
-            "required": True, "rules": code_scan_rules,
-            "on_failure": "deny" if any(e["verdict"] == "deny" for e in code_scan_rules) else "escalate"}
+            "required": True,
+            "rules": code_scan_rules,
+            "on_failure": "deny" if any(e["verdict"] == "deny" for e in code_scan_rules) else "escalate",
+        }
     if session_revoke_rules:
         delays = [e["within_s"] for e in session_revoke_rules if e.get("within_s") is not None]
-        sandbox["session_lifecycle"] = {"revoke_on_end": True, "max_revoke_delay_s": min(delays) if delays else None,
-                                        "rules": session_revoke_rules}
+        sandbox["session_lifecycle"] = {
+            "revoke_on_end": True,
+            "max_revoke_delay_s": min(delays) if delays else None,
+            "rules": session_revoke_rules,
+        }
     return {"sandbox": sandbox}
 
 
@@ -216,7 +388,10 @@ def main(argv=None) -> None:
     ap.add_argument("-o", "--out", type=Path, help="output file (default: stdout)")
     a = ap.parse_args(argv)
     text = to_openshell_yaml(_load(a.source))
-    a.out.write_text(text, encoding="utf-8") if a.out else sys.stdout.write(text)
+    if a.out:
+        a.out.write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ Standalone CLI targets also generate compliance tests (`make generated-tests`) a
 The runtime policy core is compact and separated from the verification suite (`tests/` and `redteam/`):
 
 - **Policy IR and compiler:** `parser/schema.py`, `parser/lang_router.py`, `parser/assemble.py`, `parser/rule_based.py`, `parser/infer.py`, `parser/readback.py`
-- **Runtime enforcement core:** `enforcer/engine.py`, `enforcer/store.py`, `enforcer/vault.py`, `enforcer/proxy.py`, `enforcer/detectors.py`, `enforcer/mcp_plugin.py`
+- **Runtime enforcement core:** `enforcer/engine.py`, `enforcer/store.py`, `enforcer/vault.py`, `enforcer/proxy.py`, `enforcer/http_server.py`, `enforcer/detectors.py`, `enforcer/mcp_plugin.py`
 - **Defense controls:** `enforcer/registry.py`, `enforcer/honeytokens.py`, `enforcer/window.py`, `enforcer/budgets.py`, `enforcer/warrants.py`
 
 #### 5-File Judge Audit Path
@@ -45,9 +45,9 @@ The runtime policy core is compact and separated from the verification suite (`t
 
 | Layer | Paths | Approx. SLOC |
 |---|---|---:|
-| Runtime enforcement & compiler core | `parser/` + core `enforcer/` (excl. `testgen`/`regressions`/`sandbox`) | **~7.5k** *(7,467 SLOC / 8,567 raw lines)* |
+| Runtime enforcement & compiler core | `parser/` + core `enforcer/` (excl. `testgen`/`regressions`/`sandbox`) | **~11.0k** *(10,985 SLOC / 12,494 raw lines)* |
 | Admin CLI, demo, and test-export tooling | `chat_ui.py`, `demo.py`, `enforcer/{testgen,regressions,sandbox}.py` | ~2.3k *(2,255 SLOC / 2,572 raw lines)* |
-| Verification & red-team suites | `redteam/`, `tests/` | ~19.4k *(19,370 SLOC / 24,080 raw lines)* |
+| Verification & red-team suites | `redteam/`, `tests/` | ~20.6k *(20,593 SLOC / 25,527 raw lines)* |
 
 ---
 

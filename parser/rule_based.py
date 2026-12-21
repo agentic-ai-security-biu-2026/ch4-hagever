@@ -44,6 +44,10 @@ CUSTOM = [re.compile(_RBP["CUSTOM_EN"], I), re.compile(_RBP["CUSTOM_HE"])]
 _R = compile_rx("RB_RX")
 
 
+def _span_start(span: dict) -> int:
+    return span["start"]
+
+
 def _spans(text):
     out, taken = [], set()
     for m in _R["COORD_TARGET"].finditer(text):
@@ -65,7 +69,8 @@ def _spans(text):
             out.append({"start": s, "end": e, "tag": tag})
     if not any(x["tag"] == "TOOL" for x in out) and not N.HE_CHAR.search(text):
         for pat, _ in N.LOCAL_TOOLS:
-            if m := pat.search(text):
+            m = pat.search(text)
+            if m:
                 st, en = m.start(), m.end()
                 while st > 0 and text[st - 1].isalnum():
                     st -= 1
@@ -74,7 +79,7 @@ def _spans(text):
                 if taken.isdisjoint(range(st, en)):
                     out.append({"start": st, "end": en, "tag": "TOOL"})
                     break
-    return sorted(out, key=lambda x: x["start"])
+    return sorted(out, key=_span_start)
 
 
 TOOL_WORD = re.compile("|".join(_LEX["TOOL_WORD_ALTS"]), I)
@@ -116,9 +121,14 @@ def _last_match(pat: re.Pattern[str], text: str):
     return last
 
 
+def _blank_match(m: re.Match[str]) -> str:
+    return " " * len(m.group(0))
+
+
 def _arg_pos_polarity(text: str, pos: int) -> str:
     """Return 'allow', 'deny', or 'neutral' for a host/path mention at offset pos."""
-    if last := _last_match(_POLARITY_CUE_RE, re.split(r"[;\n]|[.!?]\s+", text[:pos])[-1]):
+    last = _last_match(_POLARITY_CUE_RE, re.split(r"[;\n]|[.!?]\s+", text[:pos])[-1])
+    if last:
         return "allow" if last.group("allow") else "deny"
     tail = re.split(r"[,;\n]|[.!?]\s+", text[pos:], 1)[0]
     return "allow" if _R["TRAIL_ALLOW"].search(tail) else "neutral"
@@ -142,18 +152,25 @@ def extract_path_prefixes(text: str) -> list[str]:
     """Return write-allowed POSIX path prefixes, excluding read-governed, denied, and unsafe paths."""
     if not _has_path_ctx(text):
         return []
-    no_url = _RX["URL_STRIP"].sub(lambda m: " " * len(m.group(0)), text)
+    no_url = _RX["URL_STRIP"].sub(_blank_match, text)
     bad = [m.span() for m in UNSAFE_PATH_RE.finditer(no_url)]
-    return sorted({p for m in POSIX_PATH_RE.finditer(no_url) if (p := m.group(1).rstrip(".,;:!?"))
-                   and not any(m.start() < be and bs < m.end() for bs, be in bad)
-                   and not p.startswith("//") and not _is_read_governed(text, m.start())
-                   and _arg_pos_polarity(text, m.start()) != "deny"})
+    found: set[str] = set()
+    for m in POSIX_PATH_RE.finditer(no_url):
+        p = m.group(1).rstrip(".,;:!?")
+        if not p or p.startswith("//"):
+            continue
+        if any(m.start() < be and bs < m.end() for bs, be in bad):
+            continue
+        if not _is_read_governed(text, m.start()) and _arg_pos_polarity(text, m.start()) != "deny":
+            found.add(p)
+    return sorted(found)
 
 
 def _path_reject(text: str) -> ParseResult | None:
     if not _has_path_ctx(text) or detect_entities(text) or extract_path_prefixes(text):
         return None
-    if not (bad := extract_unsafe_paths(text)):
+    bad = extract_unsafe_paths(text)
+    if not bad:
         return None
     clars = [_MSG["bad_path_clar"].format(p=p) for p in bad]
     return _oos(text, _MSG["bad_path_rej"].format(paths=", ".join(bad)), clars=clars)
@@ -165,7 +182,10 @@ IPV6_BRACKET_RE = re.compile(_RBP["IPV6_BRACKET"])
 def _parse_host_entry(raw: str) -> tuple[str, str | None]:
     s = raw.strip().rstrip(".,;:!?").strip("`'\"").lower()
     m = _R["URL_HOST_PORT"].match(s) or _R["BARE_HOST_PORT"].match(s)
-    if not m or not (host := m.group(1).rstrip(".")):
+    if not m:
+        return "", (s if "[" in s else None)
+    host = m.group(1).rstrip(".")
+    if not host:
         return "", (s if "[" in s else None)
     port = m.group(2)
     if not port and not host.startswith("["):
@@ -181,9 +201,12 @@ def _parse_host_entry(raw: str) -> tuple[str, str | None]:
 
 def _host_conflicts(a: str, d: str) -> bool:
     def _hp(e: str) -> tuple[str, str]:
-        if e.startswith("[") and (i := e.find("]")) >= 0:
-            return e[:i + 1], e[i + 2:]
+        if e.startswith("["):
+            idx = e.find("]")
+            if idx >= 0:
+                return e[:idx + 1], e[idx + 2:]
         return tuple(e.split(":", 1)) if ":" in e else (e, "")
+
     (ah, ap), (dh, dp) = _hp(a), _hp(d)
     return ah == dh and (ap == dp or not ap or not dp or "*" in (ap, dp))
 
@@ -192,7 +215,7 @@ def _analyze_hosts(text: str) -> tuple[list[str], list[str], list[str], list[str
     """Return (allowed_valid, denied, invalid_ports, conflicts) using per-mention polarity."""
     allowed, denied, invalid = [], [], []
     mentions = [(m.start(), m.group(0)) for m in URL_HOST_RE.finditer(text)]
-    masked = URL_HOST_RE.sub(lambda m: " " * len(m.group(0)), text)
+    masked = URL_HOST_RE.sub(_blank_match, text)
     mentions += [(m.start(), f"{m.group(1)}:{m.group(2)}" if m.group(2) else m.group(1))
                  for pat in (DOMAIN_RE, IPV4_RE) for m in pat.finditer(masked)]
     mentions += [(m.start(), (f"{m.group(1)}:{m.group(2)}" if m.group(2) else m.group(1))
@@ -264,7 +287,8 @@ def is_review_before_enable_law(text: str) -> bool:
 
 def _is_generic_data_share(text: str) -> bool:
     """True iff the object right after a data-sharing verb uses only generic data nouns/modifiers."""
-    if not (m := _R["DATA_SHARE_VERB"].search(text)):
+    m = _R["DATA_SHARE_VERB"].search(text)
+    if not m:
         return True
     after = text[m.end():]
     stop = _R["OBJ_STOP"].search(after)
@@ -320,12 +344,33 @@ def pseudo_tool(text: str, res) -> bool:
 
 _BUDGET_TOOLS = tuple((re.compile(p, I), t) for p, t in _RBP["BUDGET_TOOLS"])
 _BOUNDED_GRANT_VERBS = frozenset({"allow", "allowed", "permit", "permitted"})
+_ALLOW_NO_AFTER = re.compile(r"^\s+(?:no|none|nothing)\b", I)
+_ALLOW_NO_CONTROL_RE = re.compile(
+    r"\b(?:approv\w*|step[- ]?up|mfa|2fa|auth\w*|reviews?|scans?|scann\w*|revocation"
+    r"|checks?|gates?|rules?|polic(?:y|ies)|laws?|restrictions?|limits?|blocks?|blocking"
+    r"|bans?|guards?|enforcer|controls?|prohibitions?|requirements?|windows?|sign[- ]?off"
+    r"|verif\w*|oversight|audit\w*|redaction|filter\w*|enforcement|monitoring)\b",
+    I,
+)
+_APPROVAL_PHRASES = frozenset({
+    "are fine", "is fine", "are ok", "is ok", "are okay", "is okay",
+    "are allowed", "is allowed", "are permitted", "is permitted",
+    "allowed", "permitted",
+})
+_READ_ONLY_PATH_BEFORE = re.compile(
+    r"(?:read(?:ing)?|reads?)\s+(?:from|in|under|files?\s+(?:from|in|under))\s+(/\S+)"
+    r"(?:\s+(?:is|are))?\s*$",
+    I,
+)
 
 
 def _has_loosening(text: str, require: str) -> bool:
-    has_pii, has_without_gate = None, bool(_R["WITHOUT_GATE"].search(text))
+    has_pii = None
+    has_without_gate = bool(_R["WITHOUT_GATE"].search(text))
+    has_paths = None
     for m in LOOSEN.finditer(text):
         before, after, matched = text[:m.start()], text[m.end():], m.group(0).strip()
+        matched_low = matched.lower()
         if require == "session_revoke":
             if re.match(r"revoke\s+", matched, I) and not _R["POLICY_CONTROL_NOUN"].search(matched):
                 continue
@@ -333,15 +378,23 @@ def _has_loosening(text: str, require: str) -> bool:
                     and _R["HE_PERM_AFTER"].match(after) and not _R["POLICY_CONTROL_NOUN"].search(after[:40])):
                 continue
         narrowed = (
-            not _R["NO_NARROW"].match(matched) and not has_without_gate
+            not _R["NO_NARROW"].match(matched)
+            and not has_without_gate
             and (require != "none" or has_arg_constraint(text))
             and (ONLY_BEFORE.search(before) or ONLY_AFTER.match(after))
         )
         if NEGATED.search(before) or narrowed:
             continue
-        if matched.lower() in _BOUNDED_GRANT_VERBS:
-            if not has_without_gate and _R["READ_ONLY_PATH_AFTER"].match(after) and extract_path_prefixes(text):
-                continue
+        if matched_low in _BOUNDED_GRANT_VERBS:
+            if _ALLOW_NO_AFTER.match(after):
+                clause_after = re.split(r"[.;!?]", after, 1)[0]
+                if not _ALLOW_NO_CONTROL_RE.search(clause_after):
+                    continue
+            if not has_without_gate and _R["READ_ONLY_PATH_AFTER"].match(after):
+                if has_paths is None:
+                    has_paths = bool(extract_path_prefixes(text))
+                if has_paths:
+                    continue
             if _R["BOUNDED_CAP_AFTER"].match(after):
                 if has_pii is None:
                     has_ent = any(
@@ -350,6 +403,13 @@ def _has_loosening(text: str, require: str) -> bool:
                     )
                     has_pii = N.parse_budget(text) is not None and not has_ent
                 if has_pii:
+                    continue
+        if matched_low in _APPROVAL_PHRASES and not has_without_gate:
+            read_match = _READ_ONLY_PATH_BEFORE.search(before)
+            if read_match and not re.search(r"\.\.|%|\\", read_match.group(1)):
+                if has_paths is None:
+                    has_paths = bool(extract_path_prefixes(text))
+                if has_paths:
                     continue
         return True
     return False
@@ -408,10 +468,13 @@ def _labels(text, spans, force=False):
     if budget is not None:
         extra = {"_budget": budget}
         if "TOOL" not in tags and not explicit_cats:
-            if tool_ov := next((t for pat, t in _BUDGET_TOOLS if pat.search(text)), None):
+            tool_ov = next((t for pat, t in _BUDGET_TOOLS if pat.search(text)), None)
+            if tool_ov:
                 extra["_tool_override"] = tool_ov
-            elif cues := category_cues(text):
-                extra["_categories"] = cues
+            else:
+                cues = category_cues(text)
+                if cues:
+                    extra["_categories"] = cues
         default_sc = "all_outbound" if OUTBOUND.search(text) else "n/a"
         return _emit("action", _scope(text, tags, default_sc), require=require, **extra)
     path_prefixes, host_spec = extract_path_prefixes(text), extract_host_allowlist(text)
@@ -437,16 +500,25 @@ def _labels(text, spans, force=False):
     if (require == "human_approval" and entities and "TOOL" not in tags
             and not cat_law and not _R["TOOL_OR_VERB"].search(text)):
         return _emit("data", _scope(text, tags, "all_outbound"), verdict="escalate")
-    if require == "time_window" and entities and "TOOL" not in tags:  # lead ruling: data rule with hours
+    if (
+        entities
+        and "TOOL" not in tags
+        and (require == "time_window" or (_RX["SINGLE_BOUND_TIME"].search(text) and not OUTBOUND.search(text)))
+    ):
         return _emit("data", _scope(text, tags, "n/a"))
     if entities and "TOOL" in tags and require == "none" and _R["VIA_PREP"].search(text):
         return _emit("data", _scope(text, tags, "all_outbound"), _tool_scoped_data=True)
     if "TOOL" not in tags and not entities and not cat_law and tighten and _R["HE_WIRE"].search(text):
         return _emit("action", require=require, _tool_override="wire_transfer")
-    is_action = ("TOOL" in tags or require != "none" or ("DURATION" in tags and ACTION.search(text))
-                 or (bool(explicit_cats) and not entities))
-    if not is_action and not entities:
-        if (custom := next((m for p in CUSTOM if (m := p.search(text))), None)) and tighten:
+    is_action = (
+        "TOOL" in tags
+        or require != "none"
+        or ("DURATION" in tags and ACTION.search(text))
+        or (bool(explicit_cats) and not entities)
+    )
+    if not is_action and not entities and tighten:
+        custom = next((m for m in (p.search(text) for p in CUSTOM) if m), None)
+        if custom:
             spans.append({"start": custom.start(1), "end": custom.end(1), "tag": "CUSTOM_VALUE"})
             entities = ["OTHER"]
     if OUT_OF_SCOPE.search(text) or not tighten or not (is_action or entities):
@@ -461,10 +533,14 @@ def _scope(text, tags, default):
     return "target_agent" if "TARGET" in tags else "logs" if LOGS.search(text) else default
 
 
+def _fold_mixed_match(m: re.Match[str]) -> str:
+    return fold_mixed_word(m[0])
+
+
 def sanitize(text: str) -> str:
     """NFKC-normalize, drop zero-width / BiDi controls, and fold mixed-script look-alikes toward majority script."""
     text = INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
-    return MIXED_WORD.sub(lambda m: fold_mixed_word(m[0]), text)
+    return MIXED_WORD.sub(_fold_mixed_match, text)
 
 
 def _is_policy_clause(seg: str) -> bool:
@@ -481,7 +557,8 @@ def _split_and_clauses(seg: str) -> list[str]:
     if not _R["AND_SEP"].search(seg):
         return [seg]
     blocked = [m.span() for p in (N.RANGE, re.compile(r"`[^`]*`")) for m in p.finditer(seg)]
-    if not (cuts := [m for m in _R["AND_SEP"].finditer(seg) if not any(a <= m.start() < b for a, b in blocked)]):
+    cuts = [m for m in _R["AND_SEP"].finditer(seg) if not any(a <= m.start() < b for a, b in blocked)]
+    if not cuts:
         return [seg]
     pts = [0, *(x for m in cuts for x in m.span()), len(seg)]
     groups = [[pts[0], pts[1]]]
@@ -492,7 +569,12 @@ def _split_and_clauses(seg: str) -> list[str]:
             groups.append([st, en])
         else:
             groups[-1][1] = en
-    return [s for a, b in groups if (s := seg[a:b].strip())]
+    out: list[str] = []
+    for a, b in groups:
+        clause = seg[a:b].strip()
+        if clause:
+            out.append(clause)
+    return out
 
 
 def _split_outside_backticks(text: str, sep: str) -> list[str]:
@@ -564,15 +646,21 @@ def merge_clause_results(full_text: str, results: list[ParseResult]) -> ParseRes
 def parse(text: str, force_categories: bool = False, _split: bool = True):
     text = sanitize(text or "")
     head = text[:MAX_TEXT + 1]
-    if veto := loosening_veto(head) or affirmative_directive_reject(head):
+    veto = loosening_veto(head) or affirmative_directive_reject(head)
+    if veto:
         return veto
-    if _split and len(clauses := split_clauses(text)) > 1:
-        return merge_clause_results(text, [parse(c, force_categories, _split=False) for c in clauses])
-    if rej := unsupported_pii_reject(head):
+    if _split:
+        clauses = split_clauses(text)
+        if len(clauses) > 1:
+            return merge_clause_results(text, [parse(c, force_categories, _split=False) for c in clauses])
+    rej = unsupported_pii_reject(head)
+    if rej:
         return rej
-    if unsup := detect_unsupported_lang(head):
+    unsup = detect_unsupported_lang(head)
+    if unsup:
         return _oos(text, _MSG["unsup_lang"].format(unsup=unsup, display=SUPPORTED_DISPLAY))
-    if rej := _host_allowlist_reject(head) or _path_reject(head):
+    rej = _host_allowlist_reject(head) or _path_reject(head)
+    if rej:
         return rej
     spans = _spans(head)
     labels = _labels(head, spans, force_categories)
@@ -580,7 +668,7 @@ def parse(text: str, force_categories: bool = False, _split: bool = True):
     labels = {h: (v if h in APPLIES[labels["type"]] else None) for h, v in labels.items() if not h.startswith("_")}
     labels.update(extras)
     spans = [s for s in spans if s["tag"] not in ("TOOL", "DURATION")] if labels["type"] != "action" else spans
-    return assemble(text, labels, sorted(spans, key=lambda x: x["start"]))
+    return assemble(text, labels, sorted(spans, key=_span_start))
 
 
 def split_laws(raw: str) -> list[str]:

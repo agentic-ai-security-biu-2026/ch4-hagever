@@ -86,8 +86,14 @@ def _shell_meta_reject(text: str) -> ParseResult:
 def _guard_reject(nl: str) -> ParseResult | None:
     if has_shell_metachar_identifier(nl):
         return _shell_meta_reject(nl)
-    for kind, fn in (("negative", N.has_negative_duration), ("zero", N.has_zero_duration)):
-        if dur := fn(nl):
+    checks = (
+        ("negative", N.has_negative_duration),
+        ("zero", N.has_zero_duration),
+        ("sub-second", N.has_subsecond_duration),
+    )
+    for kind, fn in checks:
+        dur = fn(nl)
+        if dur:
             return _oos_reject(nl, _MSG["bad_dur"].format(kind=kind, dur=dur))
     return None
 
@@ -113,9 +119,11 @@ def _reject(text: str, reason: str, conf: dict, questions: list[str] = ()) -> Pa
 
 
 def _scopes(labels: dict, found: dict[str, list[str]], default: str, nl: str = "") -> list[dict]:
-    if (scope := labels.get("scope") or default) != "target_agent":
+    scope = labels.get("scope") or default
+    if scope != "target_agent":
         return [{"scope": scope, "target": None}]
-    targets = list(dict.fromkeys(t for raw in found.get("TARGET", ()) if (t := N.target(raw.strip(QUOTES + ",;: ")))))
+    raw_targets = [N.target(raw.strip(QUOTES + ",;: ")) for raw in found.get("TARGET", ())]
+    targets = list(dict.fromkeys(t for t in raw_targets if t))
     if not targets:
         return [{"scope": "all_outbound", "target": None}]
     out = [{"scope": "target_agent", "target": t} for t in targets]
@@ -127,12 +135,19 @@ def _target_question(rule) -> list[str]:
     return [f"Is the agent '{t[1:]}' or '{t}'?"] if len(t) > 2 and t[0] in "לב" and N.HE_CHAR.match(t) else []
 
 
+def _is_id_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
 def _is_subword_fragment(text: str, start: int, end: int) -> bool:
-    if not (frag := text[start:end].strip()):
+    frag = text[start:end].strip()
+    if not frag:
         return True
-    s, e = (idx := text.index(frag, start)), idx + len(frag)
-    id_c = lambda c: c.isalnum() or c == "_"  # noqa: E731
-    return (s > 0 and id_c(text[s - 1]) and id_c(text[s])) or (e < len(text) and id_c(text[e]) and id_c(text[e - 1]))
+    s = text.index(frag, start)
+    e = s + len(frag)
+    left_join = s > 0 and _is_id_char(text[s - 1]) and _is_id_char(text[s])
+    right_join = e < len(text) and _is_id_char(text[e]) and _is_id_char(text[e - 1])
+    return left_join or right_join
 
 
 def _is_bt_wrap(text: str, start: int, end: int) -> bool:
@@ -175,16 +190,27 @@ def _check_requirements(nl: str, rules: list, has_hours: bool, clars: list[str])
     if not act:
         return False
     masked = N.TOOL_ID.sub(" ", nl)
-    hits = {req: m.group(0) for req, pat in _REQ_CUES if (m := pat.search(masked))}
-    cued = set(hits) | ({"time_window"} if N.RANGE.search(masked) or N.BUSINESS.search(masked)
-                         or len(N.TIMES.findall(masked.translate(N.DIGITS))) >= 2 else set())
-    compiled = ({r.require for r in act} | ({"time_window"} if has_hours else set())
-                | ({"human_approval"} if any(r.verdict == "escalate" for r in act) else set()))
-    if not (missing := sorted(cued - compiled)):
+    hits: dict[str, str] = {}
+    for req, pat in _REQ_CUES:
+        m = pat.search(masked)
+        if m:
+            hits[req] = m.group(0)
+    cued = set(hits)
+    if N.RANGE.search(masked) or N.BUSINESS.search(masked) or len(N.TIMES.findall(masked.translate(N.DIGITS))) >= 2:
+        cued.add("time_window")
+    compiled = {r.require for r in act}
+    if has_hours:
+        compiled.add("time_window")
+    if any(r.verdict == "escalate" for r in act):
+        compiled.add("human_approval")
+    missing = sorted(cued - compiled)
+    if not missing:
         return False
-    swap = (("human_approval", "step_up_auth", True) if cued == {"step_up_auth"} and missing == ["step_up_auth"]
-            else ("step_up_auth", "human_approval", False)
-            if cued == {"human_approval"} and missing == ["human_approval"] else None)
+    swap = None
+    if cued == {"step_up_auth"} and missing == ["step_up_auth"]:
+        swap = ("human_approval", "step_up_auth", True)
+    elif cued == {"human_approval"} and missing == ["human_approval"]:
+        swap = ("step_up_auth", "human_approval", False)
     if swap and all(r.require == swap[0] and (not swap[2] or r.verdict == "deny") for r in act):
         win_s = N.duration_s(nl, require_explicit=True) if swap[2] else None
         for idx, r in enumerate(rules):
@@ -193,12 +219,16 @@ def _check_requirements(nl: str, rules: list, has_hours: bool, clars: list[str])
                 rules[idx] = r.model_copy(update=upd)
         return True
     if len(cued) >= 2 and _RX["CONJUNCTIVE_REQ"].search(masked) and not _RX["DISJUNCTIVE_REQ"].search(masked):
-        changed, primary = False, [r for r in act if r.require == act[0].require]
+        changed = False
+        primary = [r for r in act if r.require == act[0].require]
         seen = {(r.tool, tuple(r.categories), r.scope, r.target, r.require) for r in act}
-        for m_req in (m for m in missing if m != "time_window"):
+        for m_req in missing:
+            if m_req == "time_window":
+                continue
             win_s = N.duration_s(nl, require_explicit=True) if m_req in ("step_up_auth", "session_revoke") else None
             for b in primary:
-                if (key := (b.tool, tuple(b.categories), b.scope, b.target, m_req)) not in seen:
+                key = (b.tool, tuple(b.categories), b.scope, b.target, m_req)
+                if key not in seen:
                     seen.add(key)
                     upd = {"require": m_req, "within_s": win_s, "allowed_hours": None, "assumed": False}
                     rules.append(b.model_copy(update=upd))
@@ -243,15 +273,20 @@ def _drop_denied_hosts(nl: str, rules: list, denied: list[str], conflicts, clars
 
 
 def _audit_exceptions(nl: str, rules: list, chosts: set[str], cpaths: set[str], clars: list[str]):
-    triggers, changed = list(_EXC_TRIGGER.finditer(nl)), False
+    triggers = list(_EXC_TRIGGER.finditer(nl))
+    changed = False
     for i, m in enumerate(triggers):
-        tail = nl[m.end():triggers[i + 1].start() if i + 1 < len(triggers) else len(nl)]
+        end_pos = triggers[i + 1].start() if i + 1 < len(triggers) else len(nl)
+        tail = nl[m.end():end_pos]
         cut = re.search(r"[,;!?]|\.(?!\w)", tail)
         span = (tail[:cut.start()] if cut else tail).strip()
         if span and not _span_witnessed(span, rules, chosts, cpaths):
             prefix = f"Exception '{m.group(0)} {span}' is not fully represented in the compiled rule;"
             if not any(c.startswith(prefix) for c in clars):
-                inv = _broaden_target(rules, lambda r, s=span: bool(r.target and _target_in_span(r.target, s)))
+                def _in_exc_span(r, s=span):
+                    return bool(r.target and _target_in_span(r.target, s))
+
+                inv = _broaden_target(rules, _in_exc_span)
                 changed = changed or inv
                 clars.append(f"{prefix} {_MSG['exc_broadened' if inv else 'exc_confirm']}")
     return triggers, changed
@@ -259,14 +294,28 @@ def _audit_exceptions(nl: str, rules: list, chosts: set[str], cpaths: set[str], 
 
 def _audit_target_polarity(nl: str, rules: list, scoped: bool, triggers: list, clars: list[str]):
     plain = re.sub(r"[\u064b-\u0652]", "", nl)
+    has_allowlist_clar = any("allowlist" in c.lower() for c in clars)
     has_td = any(r.type == "data" and r.scope == "target_agent" and r.verdict == "deny" for r in rules)
     fail_gate = has_td and (not _RX["EXPLICIT_PROHIB"].search(plain) or _RX["EXCLUSIVITY_CUE"].search(plain))
-    only_hit = (not triggers and not scoped and not any("allowlist" in c.lower() for c in clars)
-                and bool(_EXC_ONLY.search(plain)))
-    if not (fail_gate or only_hit):
+    only_hit = not triggers and not scoped and not has_allowlist_clar and bool(_EXC_ONLY.search(plain))
+    has_all_out_deny = any(r.type == "data" and r.scope == "all_outbound" and r.verdict == "deny" for r in rules)
+    excl_data_hit = (
+        not scoped
+        and not triggers
+        and has_all_out_deny
+        and not _RX["EXPLICIT_PROHIB"].search(plain)
+        and bool(_RX["EXCLUSIVITY_CUE"].search(plain))
+        and not has_allowlist_clar
+    )
+    if not (fail_gate or only_hit or excl_data_hit):
         return rules, False
-    pred = (lambda r: r.verdict == "deny") if only_hit else (lambda r: r.type == "data" and r.verdict == "deny")
-    changed = _broaden_target(rules, pred)
+
+    def _should_broaden(r) -> bool:
+        if only_hit:
+            return r.verdict == "deny"
+        return r.type == "data" and r.verdict == "deny"
+
+    changed = _broaden_target(rules, _should_broaden)
     if changed:
         rules = list({r.model_dump_json(): r for r in rules}.values())
     clars.append(_MSG["excl_broadened" if changed else "excl_confirm"])
@@ -277,30 +326,40 @@ def _audit_outside(nl: str, no_url: str, rules: list, chosts: set[str], denied: 
     changed = False
     for m in _OUTSIDE_HOST_RE.finditer(nl):
         h = m.group(1).lower().rstrip(".")
-        changed = _broaden_target(
-            rules, lambda r, hh=h: bool(r.target and _target_in_span(r.target.lstrip("@"), hh))
-        ) or changed
+
+        def _matches_outside(r, host=h) -> bool:
+            return bool(r.target and _target_in_span(r.target.lstrip("@"), host))
+
+        changed = _broaden_target(rules, _matches_outside) or changed
         if h in chosts or h.split(":", 1)[0] in {ch.split(":", 1)[0] for ch in chosts}:
             continue
         if "@" in h:
             clars.append(_MSG["outside_email"].format(h=h))
-        elif not (acts := [i for i, r in enumerate(rules) if _is_net_action(r)]):
-            tools = ", ".join(dict.fromkeys(r.tool for r in rules if r.type == "action"
-                                            and not r.path_prefixes and r.tool))
+            continue
+        acts = [i for i, r in enumerate(rules) if _is_net_action(r)]
+        if not acts:
+            tools = ", ".join(
+                dict.fromkeys(r.tool for r in rules if r.type == "action" and not r.path_prefixes and r.tool)
+            )
             clars.append(_MSG["outside_non_net" if tools else "outside_data"].format(h=h, tool=tools))
         else:
             for idx in acts:
-                rules[idx] = rules[idx].model_copy(
-                    update={"host_allowlist": sorted(set(rules[idx].host_allowlist) | {h})})
+                merged_hosts = sorted(set(rules[idx].host_allowlist) | {h})
+                rules[idx] = rules[idx].model_copy(update={"host_allowlist": merged_hosts})
             chosts.add(h)
             changed = True
     clars += [_MSG["bad_host"].format(hp=hp) for hp in inv]
     if chosts:
-        clars += [_MSG["denied_host"].format(dh=dh) for dh in denied
-                  if not any(dh in c or dh.split(":", 1)[0] in c for c in clars)]
-    dom_runs, prev_end = [], 0
+        clars += [
+            _MSG["denied_host"].format(dh=dh)
+            for dh in denied
+            if not any(dh in c or dh.split(":", 1)[0] in c for c in clars)
+        ]
+    dom_runs: list[list[str]] = []
+    prev_end = 0
     for m in DOMAIN_RE.finditer(no_url):
-        h, port = m.group(1).lower().rstrip("."), m.group(2)
+        h = m.group(1).lower().rstrip(".")
+        port = m.group(2)
         if dom_runs and _RX["CONJ_SEP"].fullmatch(no_url[prev_end:m.start()]):
             dom_runs[-1].append(h)
         else:
@@ -313,7 +372,8 @@ def _audit_outside(nl: str, no_url: str, rules: list, chosts: set[str], denied: 
     for r in targets:
         tgt = r.target.strip("`'\" @").lower()
         for dh in (h for dr in dom_runs if len(dr) >= 2 and tgt in dr for h in dr):
-            if (key := (tuple(r.entities), r.custom_value, dh)) not in seen_dt:
+            key = (tuple(r.entities), r.custom_value, dh)
+            if key not in seen_dt:
                 seen_dt.add(key)
                 rules.append(r.model_copy(update={"target": dh}))
                 changed = True
@@ -325,9 +385,11 @@ def _audit_paths(nl: str, no_url: str, rules: list, cpaths: set[str], has_req: b
     nl_d = nl.translate(N.DIGITS)
     for m in _THRESH_RE.finditer(nl_d):
         mag = (m.group("mag") or "").lower()
-        val = float(m.group("val").replace(",", "")) * (1000 if mag == "k" else 1e6 if mag == "m" else 1)
+        scale = 1000 if mag == "k" else 1e6 if mag == "m" else 1
+        val = float(m.group("val").replace(",", "")) * scale
         is_amt = bool(m.group("cpre") or m.group("csuf")) or (
-            _RX["AMT_NOUN"].search(nl_d) and not _RX["NON_MONEY_UNIT"].match(nl_d[m.end():]))
+            bool(_RX["AMT_NOUN"].search(nl_d)) and not _RX["NON_MONEY_UNIT"].match(nl_d[m.end():])
+        )
         if is_amt and not (not has_req and val in amts and m.group("op").lower().rstrip("-") in _BUDGET_EXCL_OPS):
             clars.append(_MSG["thresh"].format(val=m.group(0).strip()))
     bad_m = list(UNSAFE_PATH_RE.finditer(no_url))
@@ -336,7 +398,8 @@ def _audit_paths(nl: str, no_url: str, rules: list, cpaths: set[str], has_req: b
     for m in POSIX_PATH_RE.finditer(no_url):
         if any(m.start() < be and bs < m.end() for bs, be in bad_spans):
             continue
-        p, np = (s := m.group(1).rstrip(".,;:!?")), posixpath.normpath(s.replace("\\", "/"))
+        p = m.group(1).rstrip(".,;:!?")
+        np = posixpath.normpath(p.replace("\\", "/"))
         if not p.startswith("//") and ".." in p.replace("\\", "/").split("/"):
             clars.append(_MSG["path_trav"].format(p=p, np=np))
         if not p.startswith("//") and np not in cpaths:
@@ -346,19 +409,33 @@ def _audit_paths(nl: str, no_url: str, rules: list, cpaths: set[str], has_req: b
 
 def _audit_pii_coord(nl: str, rules: list, cents: set[str], detect_entities, clars: list[str]) -> None:
     tnames = {r.tool for r in rules if r.type == "action" and r.tool}
-    pii_nl = (re.sub(r"`([^`]+)`", lambda m: " " * len(m.group(0)) if N.tool_name(m.group(1)) in tnames
-                     and _RX["TOOL_INVOKE_PREFIX"].search(nl[:m.start()]) else m.group(0), nl) if tnames else nl)
-    if missing_pii := [e for e in detect_entities(pii_nl) if e in _CONSERVED_PII and e not in cents]:
+
+    def _mask_tool_bt(m: re.Match[str]) -> str:
+        if N.tool_name(m.group(1)) in tnames and _RX["TOOL_INVOKE_PREFIX"].search(nl[:m.start()]):
+            return " " * len(m.group(0))
+        return m.group(0)
+
+    pii_nl = re.sub(r"`([^`]+)`", _mask_tool_bt, nl) if tnames else nl
+    missing_pii = [e for e in detect_entities(pii_nl) if e in _CONSERVED_PII and e not in cents]
+    if missing_pii:
         clars.append(_MSG["missing_pii"].format(ents=", ".join(missing_pii)))
     cov = " ".join(x.lower() for r in rules for x in ((r.custom_value if r.type == "data" else None), r.target) if x)
-    coords = ([(r.custom_value, "Coordinated object") for r in rules
-               if r.type == "data" and "OTHER" in r.entities and r.custom_value]
-              + [(r.target, "Coordinated target") for r in rules if r.target])
+    coords = (
+        [(r.custom_value, "Coordinated object") for r in rules
+         if r.type == "data" and "OTHER" in r.entities and r.custom_value]
+        + [(r.target, "Coordinated target") for r in rules if r.target]
+    )
     for val, label in coords:
-        pat = re.compile(re.escape(val) + rf"`?{_COORD_LIST_SEP}`?([^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*){{0,2}}?)"
-                         rf"(?=\s+{_COORD_STOP}(?!\w)|[,;.!?]|$)", I)
+        pat = re.compile(
+            re.escape(val) + rf"`?{_COORD_LIST_SEP}`?([^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*){{0,2}}?)"
+            rf"(?=\s+{_COORD_STOP}(?!\w)|[,;.!?]|$)",
+            I,
+        )
         cm = pat.search(nl)
-        if cm and (bl := cm.group(1).strip().lower()) not in cov and not (
+        if not cm:
+            continue
+        bl = cm.group(1).strip().lower()
+        if bl not in cov and not (
             _COORD_STOP_RE.fullmatch(bl) or any(e in cents for e in detect_entities(cm.group(1)))
         ):
             clars.append(_MSG["coord_miss"].format(label=label, found=cm.group(1).strip(), val=val))
@@ -367,8 +444,11 @@ def _audit_pii_coord(nl: str, rules: list, cents: set[str], detect_entities, cla
 def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     """Verify exception spans, requirements, calendar, quorum, thresholds, paths, ports, PII, and OTHER."""
     nl = (text or "").strip()
-    if not (res.rejected and res.rejected.reason == "loosening") and (rej := _guard_reject(nl)):
-        return rej
+    is_loosening = bool(res.rejected and res.rejected.reason == "loosening")
+    if not is_loosening:
+        rej = _guard_reject(nl)
+        if rej:
+            return rej
     if not res.rules:
         return res
     from parser.rule_based import _analyze_hosts, _host_conflicts, _is_read_governed, detect_entities
@@ -388,8 +468,10 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
         if r.type == "action" and r.require == "session_revoke" and r.within_s is not None and r.within_s > 3600:
             clars.append(_MSG["revoke_long"].format(within_s=r.within_s))
         if r.type == "action" and r.require in ("step_up_auth", "session_revoke") and r.within_s is None:
-            if (recovered := N.duration_s(nl, require_explicit=True)) is not None:
-                rules[idx], changed = r.model_copy(update={"within_s": recovered}), True
+            recovered = N.duration_s(nl, require_explicit=True)
+            if recovered is not None:
+                rules[idx] = r.model_copy(update={"within_s": recovered})
+                changed = True
             elif r.require == "step_up_auth" and _RX["STEPUP_TTL_CUE"].search(nl):
                 clars.append(_MSG["stepup_ttl"])
     clars += [_MSG["wildcard_host"].format(h=h) for h in sorted(chosts) if h.startswith("*.")]
@@ -397,8 +479,10 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     rules, pol_changed = _audit_target_polarity(nl, rules, scoped, triggers, clars)
     no_url = _RX["URL_STRIP"].sub(" ", nl)
     changed = changed or pol_changed or _audit_outside(nl, no_url, rules, chosts, denied, invalid, clars)
-    clars += [_MSG[mk].format(val=m.group(0)) for rk, mk in (("CALENDAR", "calendar"), ("QUORUM", "quorum"))
-              if (m := _RX[rk].search(nl))]
+    for rk, mk in (("CALENDAR", "calendar"), ("QUORUM", "quorum")):
+        m = _RX[rk].search(nl)
+        if m:
+            clars.append(_MSG[mk].format(val=m.group(0)))
     _audit_paths(nl, no_url, rules, cpaths, has_req, _is_read_governed, clars)
     _audit_pii_coord(nl, rules, cents, detect_entities, clars)
     clars += [_MSG["empty_hours"].format(a=r.allowed_hours[0], b=r.allowed_hours[1])
@@ -437,9 +521,11 @@ def _build_data_rules(nl: str, base: dict, labels: dict, found: dict, explicit_c
     extra = customs[1:] if "OTHER" in entities else extract_secret_assets(nl)
     rules += _other_rules(base, scopes, extra, explicit_cats) if extra else []
     eb = {"nl": nl, "lang": base["lang"], "verdict": base["verdict"]}
-    if extra_pp := list(labels.get("_extra_path_prefixes") or ()):
+    extra_pp = list(labels.get("_extra_path_prefixes") or ())
+    if extra_pp:
         rules.append(ActionRule(**eb, tool="write_file", path_prefixes=extra_pp))
-    if extra_hl := _filter_hosts(labels.get("_extra_host_allowlist") or (), questions):
+    extra_hl = _filter_hosts(labels.get("_extra_host_allowlist") or (), questions)
+    if extra_hl:
         rules.append(ActionRule(**eb, tool="external_apis", host_allowlist=extra_hl))
     questions += [_MSG["tool_scoped_data"]] if labels.get("_tool_scoped_data") else []
     return rules
@@ -449,7 +535,10 @@ def _classify_tool_spans(text: str, nl: str, spans: list[dict]):
     cat_spans, ent_tools, secret_tools, tool_spans = extract_explicit_category_spans(text), [], [], []
     for s in spans:
         st, en = s["start"], s["end"]
-        if s["tag"] != "TOOL" or _is_subword_fragment(text, st, en) or not (raw_t := text[st:en].strip()):
+        if s["tag"] != "TOOL" or _is_subword_fragment(text, st, en):
+            continue
+        raw_t = text[st:en].strip()
+        if not raw_t:
             continue
         is_bt, ident = _is_bt_wrap(text, st, en), raw_t.strip("`'\" ")
         if ident.upper() in LITERAL_ENTITY_SET and not (is_bt and _RX["TOOL_INVOKE_PREFIX"].search(text[:st])):
@@ -551,10 +640,13 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
     first = {tag: vals[0] for tag, vals in found.items()}
     if kind == "reject":
         rsn = labels.get("reject_reason")
-        if rsn != "loosening" and (rej := _guard_reject(nl)):
-            return rej
+        if rsn != "loosening":
+            rej = _guard_reject(nl)
+            if rej:
+                return rej
         return _reject(nl, rsn if rsn not in (None, "none") else "out_of_scope", conf, questions)
-    if rej := _guard_reject(nl):
+    rej = _guard_reject(nl)
+    if rej:
         return rej
     times = (nl, first.get("TIME_START"), first.get("TIME_END"))
     hrs, (tz_name, unknown_tz) = N.hours(*times), N.parse_timezone(nl)
@@ -563,7 +655,8 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
     base |= {"allowed_hours": hrs[:2], "assumed": hrs[2] or bool(unknown_tz), **tz_kw} if hrs else {}
     explicit_cats = extract_explicit_categories(nl)
     if kind == "data":
-        if not (rules := _build_data_rules(nl, base, labels, found, explicit_cats, questions)):
+        rules = _build_data_rules(nl, base, labels, found, explicit_cats, questions)
+        if not rules:
             return _reject(nl, "out_of_scope", conf, questions or [QUESTION["entity"]])
     else:
         rules, rej = _build_action_rules(

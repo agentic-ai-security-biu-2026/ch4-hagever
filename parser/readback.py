@@ -29,7 +29,8 @@ def _hours(r) -> str:
 
 
 def _budget(r) -> str:
-    if not (b := getattr(r, "budget", None)):
+    b = getattr(r, "budget", None)
+    if not b:
         return ""
     parts = ([f"max {b.max_calls} call{'s' if b.max_calls != 1 else ''}"] if b.max_calls is not None else [])
     if b.max_amount is not None:
