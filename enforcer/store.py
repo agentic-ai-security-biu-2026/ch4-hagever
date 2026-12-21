@@ -42,7 +42,6 @@ _RUNTIME_KEYS = frozenset({
     "session_taint",
     "vault_meta",
     "sessions",
-    "code_provenance",
 })
 _RULES = TypeAdapter(list[Rule])
 _StatSig = tuple[int, int, int, int, int]
@@ -285,7 +284,7 @@ class LawStore:
 
 
 class RuntimeStateStore:
-    """Unified runtime_state.json: budgets, spent_warrants, window, tokens, taint, vault_meta, sessions, provenance."""
+    """Unified runtime_state.json: budgets, spent_warrants, window, tokens, taint, vault_meta, sessions."""
 
     def __init__(self, path: Path, hmac_key: bytes):
         self._doc = SignedDocument(path, hmac_key, _RUNTIME_DOMAIN, version=2, label="runtime state")

@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from enforcer.budgets import BudgetLedger
+from enforcer.codescan import CodeRejected
 from enforcer.detectors import Detector, SECRET_HINT_RE, _clean_text, decode_layers, has_secret_value
 from enforcer.engine import (
-    LawIndex, _is_code_exec_tool, _is_outbound, _is_write_file_tool,
-    _match_key, evaluate, evaluate_response, matching_budget_rules,
+    LawIndex, _is_code_exec_tool, _is_outbound,
+    code_to_sandbox, evaluate, evaluate_response, matching_budget_rules,
 )
 from enforcer.honeytokens import HoneytokenRegistry
 from enforcer.http_server import (
@@ -25,6 +26,7 @@ from enforcer.http_server import (
     forward_upstream_http, main, run,
 )
 from enforcer.mcp_plugin import UpstreamMCPClient, UpstreamMCPError, _validate_upstream_url
+from enforcer.runner import RunnerUnavailable, run_code
 from enforcer.session_ops import (
     SESSION_FIELDS, _GRANT_KEYS, _decision_deny_meta, _default_grants, _grants_from_dict,
     _max_wall, _min_session_revoke_window, _session_rec, _strip_session_entries,
@@ -205,31 +207,6 @@ class Enforcer:
         state["sessions"][sid] = cur
         self.runtime.save(state)
 
-    def _record_code_provenance(self, call: ToolCall, rules: list) -> None:
-        key = _match_key(call.tool)
-        is_write = (key == "fs_write" or _is_write_file_tool(key)
-                    or (self.registry.has_tools() and self.registry.fs_write_for(call.tool)))
-        if not is_write:
-            return
-        try:
-            from enforcer.codescan import extract_write_provenance, record_written_file
-        except ModuleNotFoundError:
-            if any(getattr(rule, "require", None) == "code_scan" for rule in rules):
-                raise
-            return
-        realpaths, content, ambiguous = extract_write_provenance(call.args)
-        if not realpaths:
-            return
-        if ambiguous or content is None:
-            mut = self.runtime.load()
-            stale = [path for path in realpaths if mut["code_provenance"].pop(path, None) is not None]
-            if stale:
-                self.runtime.save(mut)
-            return
-        mut = self.runtime.load()
-        mut["code_provenance"][realpaths[0]] = record_written_file(realpaths[0], content, call.session_id)
-        self.runtime.save(mut)
-
     def _end_session(
         self, sid: str, now_ts: float, *, status: str = "ended", reason: str = "session ended",
         audit_outcome: str = "admin_session_end", full_reset: bool = False,
@@ -379,6 +356,16 @@ class Enforcer:
         return (code, {**(out if isinstance(out, dict) else {"result": out}), **extra}) if extra else (code, out)
 
     def execute(self, call: ToolCall) -> tuple[int, dict]:
+        try:
+            source = code_to_sandbox(call, self.laws.load(), self.registry)
+            if source is not None:
+                result = run_code(source)
+                return 200, {"ok": result["exit_code"] == 0, "decision": "allow", "tool": call.tool,
+                             "executed": "sandbox", "result": result}
+        except CodeRejected as exc:
+            return self._policy_deny(call, self.now(), "code_not_runnable", f"code_not_runnable: {exc}", adv=None)
+        except RunnerUnavailable as exc:
+            return self._policy_deny(call, self.now(), "no_code_runner", f"no_code_runner: {exc}", adv=None)
         if self.upstream_mcp is not None:
             try:
                 res = self.upstream_mcp.tools_call(call.tool, call.args)
@@ -456,7 +443,6 @@ class Enforcer:
         budget_rules = matching_budget_rules(call, rules, registry=self.registry, index=self._law_index(rules))
         if budget_rules:
             self.budgets.commit(call.session_id, budget_rules, call, now)
-        self._record_code_provenance(call, rules)
         self._maybe_checkpoint_lease(call.session_id, rules, now_ts)
         rec = self.runtime.read()["sessions"].get(call.session_id)
         if (rec is not None and _is_active(rec) and now_ts > float(rec.get("last_active_wall") or 0.0)
@@ -490,12 +476,11 @@ class Enforcer:
                 denied = Decision(outcome="deny", tool=REDACTED_TOOL_LABEL, session_id=call.session_id,
                                   evaluated_at=now.isoformat(), reason=reason)
                 return denied, []
-            prov = self.runtime.read()["code_provenance"] or None
             rules = self.laws.load()
             decision = evaluate(
                 call, rules, self._hydrate_session(call.session_id), self.detector, now=now,
                 registry=self.registry, window=self.window, budget_ledger=self.budgets,
-                index=self._law_index(rules), code_provenance=prov, live_mono=time.monotonic(),
+                index=self._law_index(rules), live_mono=time.monotonic(),
             )
             return decision, rules
         except Exception as exc:

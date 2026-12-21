@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from enforcer.codescan import scan_code_call, scan_python_source
+from enforcer.codescan import scan_code_call
 from enforcer.detectors import Detector, has_secret_value
 from enforcer.engine import _is_code_exec_tool, evaluate
 from enforcer.honeytokens import CANARY_API_KEY, CANARY_CREDIT_CARD, DEFAULT_HONEYTOKENS, HoneytokenRegistry
@@ -278,51 +278,3 @@ def test_ascii_code_decoder_catches_cards_and_secrets_with_zero_benign_fp() -> N
         DET.scan(sample, ["PII", "SECRET"])
         times.append((time.perf_counter() - t0) * 1000)
     assert statistics.median(times) < 50, times
-
-
-# --- 6b: Static Constant-DoS Guard in enforcer/codescan.py ---
-
-@pytest.mark.parametrize(("source", "expected_reason"), [
-    ("x = 2 ** 3 ** 4", "code_scan_dos_power"),
-    ("x = (2 ** 3) ** 4", "code_scan_dos_power"),
-    ("x = 2 ** 1001", "code_scan_dos_power"),
-    ("x = 2 ** -1001", "code_scan_dos_power"),
-    ("x = 2 ** (500 + 600)", "code_scan_dos_power"),
-    ("x = pow(2, 1001)", "code_scan_dos_power"),
-    ("x = pow(2, -1001)", "code_scan_dos_power"),
-    ("x = pow(base=2, exp=1001)", "code_scan_dos_power"),
-    ("x = pow(2, pow(2, 20))", "code_scan_dos_power"),
-    ("x = pow(pow(2, 20), 2)", "code_scan_dos_power"),
-    ("x = pow(2, 1001, mod=None)", "code_scan_dos_power"),
-    ("x = 'a' * 100001", "code_scan_dos_alloc"),
-    ("x = b'x' * (10 ** 6)", "code_scan_dos_alloc"),
-    ("x = [0] * (1000 * 1000)", "code_scan_dos_alloc"),
-    ("x = (1,) * 200000", "code_scan_dos_alloc"),
-    ("x = 200000 * 'a'", "code_scan_dos_alloc"),
-    ("x = 'a' * pow(10, 8)", "code_scan_dos_alloc"),
-    ("while True:\n    x = 1", "code_scan_infinite_loop"),
-    ("while 1:\n    pass", "code_scan_infinite_loop"),
-    ("while True:\n    for i in [1]:\n        break", "code_scan_infinite_loop"),
-    ("while True:\n    def f():\n        return 1", "code_scan_infinite_loop"),
-])
-def test_codescan_static_dos_bombs_blocked(source: str, expected_reason: str) -> None:
-    assert scan_python_source(source) == (False, expected_reason), source
-
-
-@pytest.mark.parametrize("source", [
-    "x = 2 ** 10",
-    "x = 10 ** 1000",
-    "x = pow(2, 65537, 1000000007)",
-    "x = pow(2, 65537, mod=1000000007)",
-    "x = pow(2, 10)",
-    "x = 'a' * 100000",
-    "x = [0] * 1000",
-    "x = 2 * (10 ** 6)",
-    "while True:\n    if True:\n        break",
-    "def f(xs):\n    while True:\n        return xs",
-    "while True:\n    raise ValueError('stop')",
-    "while True:\n    for i in [1, 2]:\n        if i == 2:\n            return i",
-    "while False:\n    pass",
-])
-def test_codescan_benign_power_alloc_and_loops_allowed(source: str) -> None:
-    assert scan_python_source(source) == (True, "code_scan_ok"), source

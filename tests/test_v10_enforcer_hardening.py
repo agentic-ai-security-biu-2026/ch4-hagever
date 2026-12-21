@@ -11,7 +11,6 @@ import pytest
 
 import enforcer.codescan as cs
 from enforcer.codescan import scan_code_call
-from enforcer.codescan import scan_python_source
 from enforcer.detectors import Detector
 from enforcer.engine import evaluate
 from enforcer.registry import ToolRegistry
@@ -226,96 +225,6 @@ def test_benign_non_code_tools_stay_allowed(tool: str, args: dict[str, object]) 
     assert scan_code_call(tool, args) == (True, "code_scan_not_code_tool")
 
 
-# --- 4. All 14 Audit #19 static constant-DoS patterns ---
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "x = '%999999999s' % 'a'",
-        "x = '%*s' % (999999999, 'a')",
-        "x = b'%01000000d' % 1",
-        "x = b'%*s' % (1000000, b'a')",
-        "x = ('\\t' * 1000).expandtabs(100000)",
-        "x = ('\\t' * 1000).expandtabs(tabsize=100000)",
-        "x = '\\t'.expandtabs(100001)",
-        "x = int('9' * 3000 + '9' * 3000)",
-        "x = 'a' * 60000 + 'b' * 60000",
-        "import math\nx = math.factorial(n=10000)",
-        "import math\nx = math.factorial(x=10000)",
-        "import math\nx = math.perm(n=10000, k=2)",
-        "import math\nx = math.comb(n=10000, k=2)",
-        "for _ in range(10**9):\n    pass",
-        "x = sum(range(10**9))",
-        "x = min(range(10**9))",
-        "x = max(range(10**9))",
-        "x = any(range(10**9))",
-        "x = all(range(10**9))",
-        "x = sorted(range(10**9))",
-        "x = enumerate(range(10**9))",
-        "x = reversed(range(10**9))",
-        "x = zip(range(10**9), [1])",
-        "x = map(str, range(10**9))",
-        "x = filter(bool, range(10**9))",
-        "while 1 + 1:\n    pass",
-        "while 1 < 2 < 3:\n    pass",
-        "import itertools\nx = list(itertools.repeat(0, 10**8))",
-        "import itertools\nx = list(itertools.repeat(0, times=10**8))",
-        "import itertools\nx = list(itertools.repeat(0))",
-        "import itertools\nx = list(itertools.cycle([1]))",
-        "import itertools\nx = sum(itertools.count())",
-        "import itertools\nfor _ in itertools.count():\n    pass",
-        "import itertools\nx = list(itertools.product(range(1000), repeat=4))",
-        "import itertools\nx = list(itertools.permutations(range(10)))",
-        "import itertools\nx = list(itertools.combinations(range(1000), 3))",
-        "import itertools\nx = list(itertools.combinations_with_replacement(range(100), 3))",
-        "import functools\nf = functools.partial(pow, 2, 1000000)\nf()",
-        "import functools, math\nf = functools.partial(math.factorial, n=10000)\nf()",
-        "import functools\nf = functools.partial(range, 10**9)",
-        "x = (1 << 900) * (1 << 900)",
-        "x = dict.fromkeys(range(10**7))",
-        "import itertools\nx = dict.fromkeys(itertools.count())",
-    ],
-)
-def test_audit_19_constant_dos_patterns_blocked(source: str) -> None:
-    ok, reason = scan_python_source(source)
-    assert not ok, (source, reason)
-    assert reason.startswith("code_scan_"), (source, reason)
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "x = 'a\\tb'.expandtabs(4)",
-        "x = 'a\\tb'.expandtabs()",
-        "x = '%08d' % 42",
-        "x = '100%% of 99999999' % ()",
-        "x = '%d' % 123456789",
-        "x = 1000 * 1000",
-        "x = 10**18 * 10**18",
-        "x = 'a' * 100 + 'b' * 100",
-        "x = sum(range(100))",
-        "x = dict.fromkeys(range(100))",
-        "while 1 - 1:\n    pass",
-        "while 1 < 3 < 2:\n    pass",
-        "import itertools\nx = list(itertools.product('ab', '12', repeat=2))",
-        "import itertools\nx = list(itertools.combinations(range(10), 3))",
-        "import itertools\nx = list(itertools.islice(itertools.count(), 5))",
-        "import itertools\nx = zip(range(5), itertools.count())",
-        "import itertools\nfor i in itertools.count():\n    if i > 3:\n        break",
-        "import functools\nf = functools.partial(pow, 2, 10)\nf()",
-    ],
-)
-def test_benign_constants_and_iterators_allowed(source: str) -> None:
-    assert scan_python_source(source) == (True, "code_scan_ok"), source
-
-
-def test_codescan_docstring_documents_static_os_boundary() -> None:
-    doc = cs.__doc__ or ""
-    assert "Rice's Theorem" in doc
-    assert "mem_limit" in doc
-    assert "pids_limit" in doc
-
-
 def test_audit_jsonl_survives_unicode_line_separators_and_rejects_bad_sid(tmp_path) -> None:
     from enforcer.http_server import HttpError
     from enforcer.proxy import Enforcer
@@ -437,46 +346,3 @@ def test_healthz_state_valid_false_on_laws_tamper(tmp_path) -> None:
     assert bad_health["laws_valid"] is False
     assert bad_health["state_valid"] is False
     assert bad_health["ok"] is False
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "n = 10000000\nx = 2 ** n",
-        "n = 10000000\nx = 1 << n",
-        "s = 'a' * 1000\ny = s * 1000",
-        "w = 999999999\nx = f'{1:{w}}'",
-        "spec = '999999999'\nx = format(1, spec)",
-        "w = 999999999\nx = '%*s' % (w, 'a')",
-        "p = pow\nx = p(2, 1000000)",
-        "import functools\nf = functools.partial(pow, 2)\nx = f(1000000)",
-        "import functools\nimport itertools\nx = list(functools.partial(itertools.repeat, 'a')(10**9))",
-        "x = [*range(10**8)]",
-        "x = (*range(10**8),)",
-        "x = {*range(10**8)}",
-        "import collections\nimport itertools\nx = collections.deque(itertools.count())",
-        "import heapq\nimport itertools\nx = heapq.nlargest(5, itertools.count())",
-        "import itertools\nx = list(itertools.islice(itertools.count(), 10**8))",
-        "while True:\n    if False:\n        break",
-        "flag = False\nwhile True:\n    if flag:\n        break",
-    ],
-)
-def test_codescan_const_prop_aliasing_and_dead_breaks_blocked(source: str) -> None:
-    ok, reason = scan_python_source(source)
-    assert not ok, (source, reason)
-    assert reason.startswith("code_scan_"), (source, reason)
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "n = 5\nx = 2 ** n",
-        "def f(n):\n    return 2 ** n",
-        "n = 10\nn = 5\nx = 2 ** n",
-        "import collections\nx = collections.deque(range(100), maxlen=10)",
-        "import heapq\nx = heapq.nlargest(3, range(100))",
-        "x = [*range(50)]",
-    ],
-)
-def test_codescan_benign_const_prop_and_containers_allowed(source: str) -> None:
-    assert scan_python_source(source) == (True, "code_scan_ok"), source

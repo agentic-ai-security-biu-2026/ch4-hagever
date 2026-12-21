@@ -229,7 +229,8 @@
       "Counter",
       "OrderedDict",
       "defaultdict",
-      "deque"
+      "deque",
+      "namedtuple"
     ],
     "functools": [
       "cache",
@@ -363,6 +364,31 @@
       "timegm",
       "weekday",
       "weekheader"
+    ],
+    "dataclasses": [
+      "dataclass",
+      "field"
+    ],
+    "enum": [
+      "Enum",
+      "IntEnum",
+      "StrEnum",
+      "auto",
+      "unique"
+    ],
+    "typing": [
+      "Any",
+      "Callable",
+      "Dict",
+      "Iterable",
+      "Iterator",
+      "List",
+      "NamedTuple",
+      "Optional",
+      "Sequence",
+      "Set",
+      "Tuple",
+      "Union"
     ]
   },
   "SAFE_BUILTINS": [
@@ -462,6 +488,7 @@
     "im_func",
     "im_self",
     "mro",
+    "obj",
     "tb_frame",
     "tb_next",
     "with_traceback"
@@ -516,53 +543,29 @@
       "python",
       "python3"
     ],
-    "_WRITE_CONTENT_KEYS": [
-      "body",
-      "code",
-      "content",
-      "contents",
-      "data",
-      "replacement",
+    "_PURE_CODE_VERBS": [
+      "compile",
+      "deno",
+      "eval",
+      "evaluate",
+      "exec",
+      "interpret",
+      "interpreter",
+      "lua",
+      "rce",
+      "repl",
       "script",
-      "source",
-      "text",
-      "value"
+      "shell",
+      "wasm"
     ],
-    "_META_OUTSIDE_SINGLE": [
-      "\u0000",
-      "\n",
-      "\r",
-      "!",
-      "$",
-      "&",
-      "*",
-      ";",
-      "<",
-      ">",
-      "?",
-      "\\",
-      "`",
-      "|",
-      "~"
+    "_OVERLOADED_RUN_VERBS": [
+      "execute",
+      "run"
     ],
-    "_META_UNQUOTED_ONLY": [
-      "#",
-      "(",
-      ")",
-      "[",
-      "]",
-      "{",
-      "}"
-    ]
-  },
-  "tuples": {
-    "_ALWAYS_CODE_KEYS": [
-      "code",
-      "source",
-      "script",
-      "expr",
-      "program",
-      "cells"
+    "_QUERY_KEYS": [
+      "query",
+      "sql",
+      "statement"
     ],
     "_INLINE_CODE_KEYS": [
       "code",
@@ -574,29 +577,47 @@
       "snippet",
       "cell"
     ],
-    "_PATH_KEYS": [
-      "path",
-      "file",
-      "script_path"
-    ],
-    "_SHELL_CMD_KEYS": [
-      "cmd",
-      "command"
-    ],
     "_LANGUAGE_KEYS": [
       "language",
       "lang",
       "runtime"
-    ],
-    "_WRITE_PATH_KEYS": [
-      "path",
-      "file",
-      "filepath",
-      "file_path",
-      "target_path",
-      "dest",
-      "destination",
-      "filename"
     ]
-  }
+  },
+  "tuples": {
+    "_ALWAYS_CODE_KEYS": [
+      "code",
+      "source",
+      "script",
+      "expr",
+      "program",
+      "cells"
+    ],
+    "_SHELL_CMD_KEYS": [
+      "cmd",
+      "command"
+    ]
+  },
+  "SAFE_METHODS": [
+    "__add__",
+    "__bool__",
+    "__call__",
+    "__contains__",
+    "__eq__",
+    "__ge__",
+    "__getitem__",
+    "__gt__",
+    "__hash__",
+    "__init__",
+    "__iter__",
+    "__le__",
+    "__len__",
+    "__lt__",
+    "__mul__",
+    "__ne__",
+    "__next__",
+    "__repr__",
+    "__setitem__",
+    "__str__",
+    "__sub__"
+  ]
 }

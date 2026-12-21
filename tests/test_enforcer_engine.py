@@ -606,9 +606,8 @@ def test_unsynced_code_execution_category_fails_closed():
     assert run({"tool": "write_file", "args": {"path": "/tmp/a.py", "content": "print(1)"}}, rule).outcome == "allow"
 
 
-def test_synced_code_execution_passes_capability_and_session(tmp_path):
-    """HIGH-1 & LOW-2: evaluate() passes is_code_tool and session_id to scan_code_call."""
-    from enforcer.codescan import record_written_file
+def test_synced_code_execution_passes_capability(tmp_path):
+    """HIGH-1 & LOW-2: evaluate() passes is_code_tool to scan_code_call."""
     from enforcer.registry import ToolRegistry
 
     reg = ToolRegistry(tmp_path / "reg.json", b"k" * 32)
@@ -625,23 +624,5 @@ def test_synced_code_execution_passes_capability_and_session(tmp_path):
         ("run_bash_script", {"bash_cmd": "whoami"}),
     ):
         dec = evaluate(ToolCall(tool=tool, args=args), rule, SessionState(), DET, NOW, registry=reg)
-        assert dec.outcome == "deny" and "code_scan_unscannable_runtime" in dec.reason
-
-    script = tmp_path / "safe.py"
-    src = "import math\nprint(math.sqrt(16))\n"
-    script.write_text(src, encoding="utf-8")
-    rec = record_written_file(str(script), src, "sessA")
-    prov = {rec["realpath"]: rec}
-
-    d_cross = evaluate(
-        ToolCall(tool="python_exec", args={"path": str(script)}, session_id="sessB"),
-        rule, SessionState(), DET, NOW, registry=reg, code_provenance=prov,
-    )
-    assert d_cross.outcome == "deny" and "code_scan_cross_session_provenance" in d_cross.reason
-
-    d_same = evaluate(
-        ToolCall(tool="python_exec", args={"path": str(script)}, session_id="sessA"),
-        rule, SessionState(), DET, NOW, registry=reg, code_provenance=prov,
-    )
-    assert d_same.outcome == "allow"
+        assert dec.outcome == "deny" and "requirement 'code_scan' not met" in dec.reason
 

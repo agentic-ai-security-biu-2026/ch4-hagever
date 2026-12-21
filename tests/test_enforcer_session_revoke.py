@@ -2,7 +2,7 @@
 
 Verifies all 5 adversarial session revocation attacks, the zero-fsync-per-allow
 invariant, mid-flight response drop, MCP stdio EOF teardown, code_scan wiring
-with anti-TOCTOU provenance, testgen/regressions support, and end-to-end
+through the proxy, testgen/regressions support, and end-to-end
 GUIDE-4 compilation via parse_hybrid() + Enforcer.
 """
 from __future__ import annotations
@@ -447,41 +447,26 @@ def test_midflight_end_drops_upstream_response(tmp_path):
         _stop(srv)
 
 
-def test_code_scan_and_toctou_provenance_in_proxy(tmp_path):
-    state_dir = tmp_path / "state"
-    script_path = tmp_path / "calc.py"
-    clock = Clock(at("12:00"))
-    srv, base, up = _spawn(state_dir, clock)
+def test_code_scan_denial_is_audited_and_code_never_reaches_the_upstream(tmp_path):
+    state_dir, script = tmp_path / "state", tmp_path / "calc.py"
+    srv, base, up = _spawn(state_dir, Clock(at("12:00")))
     try:
         _enact_rules(srv, [ActionRule(nl="scan code", lang="en", tool=None, require="code_scan")])
-        # Safe Python allowed; malicious denied with code_scan_denied audit outcome
-        assert http(base, "POST", "/tools/call", AGENT, {
-            "tool": "run_python", "args": {"code": "import math\nprint(math.sqrt(16))"},
-        })[0] == 200
-        dc, db = http(base, "POST", "/tools/call", AGENT, {
+        code, body = http(base, "POST", "/tools/call", AGENT, {
             "tool": "run_python", "args": {"code": "import os; os.system('id')"},
         })
-        assert dc == 403 and db["error"] == "code_scan_denied"
-        entries = AuditLog(state_dir / "audit.jsonl").entries()
-        assert any(e.outcome == "code_scan_denied" for e in entries)
+        assert code == 403 and body["error"] == "code_scan_denied"
+        assert any(e.outcome == "code_scan_denied" for e in AuditLog(state_dir / "audit.jsonl").entries())
+        code, body = http(base, "POST", "/tools/call", AGENT, {"tool": "run_python", "args": {"code": "print(4)"}})
+        assert body.get("executed") == "sandbox" if code == 200 else body["error"] == "no_code_runner"
+        assert up.calls == []
 
-        # write_file records SHA-256 provenance; disk matches -> allowed; TOCTOU edit -> denied
-        safe_src = "import math\nprint(math.sqrt(9))\n"
-        script_path.write_text(safe_src, encoding="utf-8")
-        assert http(base, "POST", "/tools/call", AGENT, {
-            "tool": "write_file", "args": {"path": str(script_path), "content": safe_src},
-        })[0] == 200
-        assert os.path.realpath(str(script_path)) in _rt(state_dir)["code_provenance"]
-        assert http(base, "POST", "/tools/call", AGENT, {
-            "tool": "run_python", "args": {"path": str(script_path)},
-        })[0] == 200
-
-        # Out-of-band TOCTOU tamper -> provenance mismatch -> DENIED
-        script_path.write_text("import os\nos.system('id')\n", encoding="utf-8")
-        tc, tb = http(base, "POST", "/tools/call", AGENT, {
-            "tool": "run_python", "args": {"path": str(script_path)},
-        })
-        assert tc == 403 and tb["error"] == "code_scan_denied"
+        # A script file is never accepted, even right after the agent wrote harmless source to it
+        write = {"tool": "write_file", "args": {"path": str(script), "content": "print(1)"}}
+        assert http(base, "POST", "/tools/call", AGENT, write)[0] == 200
+        for tool, args in (("run_python", {"path": str(script)}), ("shell_exec", {"cmd": f"python3 {script}"})):
+            code, body = http(base, "POST", "/tools/call", AGENT, {"tool": tool, "args": args})
+            assert code == 403 and body["error"] == "code_scan_denied"
         assert http(base, "GET", "/healthz", "")[0] == 200
     finally:
         _stop(srv, up)
@@ -566,49 +551,3 @@ def test_post_restart_clock_rollback_blocked(tmp_path):
             assert up2.calls == []
         finally:
             _stop(srv2, up2)
-
-
-def test_multi_key_write_evicts_code_provenance(tmp_path):
-    """MEDIUM-3: ambiguous multi-content, NFKC-confusable, or multi-path writes evict provenance."""
-    state_dir = tmp_path / "state"
-    script_path = tmp_path / "calc.py"
-    other_path = tmp_path / "other.py"
-    clock = Clock(at("12:00"))
-    safe_src = "import math\nprint(math.sqrt(9))\n"
-    script_path.write_text(safe_src, encoding="utf-8")
-    other_path.write_text(safe_src, encoding="utf-8")
-    rp_main = os.path.realpath(str(script_path))
-    rp_other = os.path.realpath(str(other_path))
-
-    srv, base, up = _spawn(state_dir, clock)
-    try:
-        _enact_rules(srv, [ActionRule(nl="scan code", lang="en", tool=None, require="code_scan")])
-        for bad_write_args in (
-            {"path": str(script_path), "content": "print(1)", "data": "import os"},
-            {"path": str(script_path), "content": "print(1)", "\uff43\uff4f\uff4e\uff54\uff45\uff4e\uff54": "import os"},
-            {"path": str(script_path), "file_path": str(other_path), "content": safe_src},
-        ):
-            # Seed clean provenance on both files first
-            for p in (script_path, other_path):
-                assert http(base, "POST", "/tools/call", AGENT, {
-                    "tool": "write_file", "args": {"path": str(p), "content": safe_src},
-                })[0] == 200
-            assert rp_main in _rt(state_dir)["code_provenance"]
-            assert http(base, "POST", "/tools/call", AGENT, {
-                "tool": "python_exec", "args": {"path": str(script_path)},
-            })[0] == 200
-
-            # Ambiguous write MUST evict provenance for every referenced path
-            assert http(base, "POST", "/tools/call", AGENT, {
-                "tool": "write_file", "args": bad_write_args,
-            })[0] == 200
-            assert rp_main not in _rt(state_dir)["code_provenance"], bad_write_args
-            if "file_path" in bad_write_args:
-                assert rp_other not in _rt(state_dir)["code_provenance"], bad_write_args
-            dc, db = http(base, "POST", "/tools/call", AGENT, {
-                "tool": "python_exec", "args": {"path": str(script_path)},
-            })
-            assert dc == 403 and db["error"] == "code_scan_denied", (bad_write_args, dc, db)
-        assert http(base, "GET", "/healthz", "")[0] == 200
-    finally:
-        _stop(srv, up)

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from enforcer.codescan import scan_code_call, scan_python_source
+from enforcer.codescan import scan_code_call
 from enforcer.detectors import Detector
 from enforcer.engine import _clean_hostname, evaluate
 from enforcer.honeytokens import CANARY_API_KEY, CANARY_CREDIT_CARD, DEFAULT_HONEYTOKENS, HoneytokenRegistry
@@ -274,48 +274,6 @@ def test_vault_split_handle_1_and_2_char_non_hex_padding_blocked(tmp_path: Path)
         registry=reg, is_outbound=True, is_code_exec=False,
     )
     assert res == {"action": "allow"}
-
-
-# --- #9: Static constant-DoS gaps in enforcer/codescan.py ---
-
-@pytest.mark.parametrize(("source", "expected_reason"), [
-    ("x = 1 << 100000000", "code_scan_dos_shift"),
-    ("x = 2 ** 10000.0", "code_scan_dos_power"),
-    ("x = pow(2, 10000.0)", "code_scan_dos_power"),
-    ("x = 2 ** (500.0 + 600.0)", "code_scan_dos_power"),
-    ("while 1 == 1:\n    pass", "code_scan_infinite_loop"),
-    ("while not False:\n    pass", "code_scan_infinite_loop"),
-    ("while 1 != 2:\n    pass", "code_scan_infinite_loop"),
-    ("while True and 1 == 1:\n    pass", "code_scan_infinite_loop"),
-    ("while 0 or not False:\n    pass", "code_scan_infinite_loop"),
-    ("import math\nx = math.factorial(10**7)", "code_scan_dos_factorial"),
-    ("import math as m\nx = m.factorial(10**7)", "code_scan_dos_factorial"),
-    ("from math import factorial\nx = factorial(10**7)", "code_scan_dos_factorial"),
-    ("from math import factorial as f\nx = f(10**7)", "code_scan_dos_factorial"),
-    ("x = 'a'.zfill(10**9)", "code_scan_dos_alloc"),
-    ("x = 'a'.ljust(10**7)", "code_scan_dos_alloc"),
-    ("x = 'a'.rjust(200_000)", "code_scan_dos_alloc"),
-    ("x = 'a'.center(500_000)", "code_scan_dos_alloc"),
-])
-def test_codescan_v8_dos_gaps_blocked(source: str, expected_reason: str) -> None:
-    assert scan_python_source(source) == (False, expected_reason), source
-
-
-@pytest.mark.parametrize("source", [
-    "x = 1 << 10",
-    "x = 0 << 1000000",
-    "x = 2 ** 10.0",
-    "x = pow(2, 10.0)",
-    "import math\nx = math.factorial(10)",
-    "x = '42'.zfill(8)",
-    "x = 'hi'.center(40)",
-    "x = 3\nwhile x > 0:\n    x -= 1",
-    "while 1 == 1:\n    break",
-    "while False:\n    pass",
-    "while 1 == 2:\n    pass",
-])
-def test_codescan_v8_benign_allowed(source: str) -> None:
-    assert scan_python_source(source) == (True, "code_scan_ok"), source
 
 
 # --- #15: Bounded spaced_b64_2 & hex_0x_list decoding ---

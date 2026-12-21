@@ -12,9 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from enforcer.codescan import _verify_file_execution
-from enforcer.codescan import extract_write_provenance
-from enforcer.codescan import record_written_file
 from enforcer.engine import _under_os_path
 from enforcer.engine import _under_posix
 from enforcer.engine import evaluate
@@ -227,53 +224,6 @@ def test_simulated_windows_realpath_in_evaluate(monkeypatch):
     assert _eval("write_file", {"path": "/workspace/out/ads.txt"}, rules).outcome == "deny"
 
 
-def test_codescan_windows_dir_filename_join_and_case_provenance(monkeypatch):
-    seen_raw: list[str] = []
-
-    def fake_realpath(p: str) -> str:
-        seen_raw.append(p)
-        return p
-
-    monkeypatch.setattr(os.path, "realpath", fake_realpath)
-    paths, content, ambig = extract_write_provenance(
-        {"dir": r"C:\workspace\out" + "\\", "filename": "calc.py", "content": "print(1)"}
-    )
-    assert ambig is False
-    assert content == "print(1)"
-    assert paths == [r"C:\workspace\out\calc.py"]
-
-    # Mixed-case duplicate paths collapse to single canonical entry
-    paths_dup, content_dup, ambig_dup = extract_write_provenance(
-        {"path": r"C:\workspace\out\calc.py", "file_path": r"c:\WORKSPACE\OUT\calc.py", "content": "print(1)"}
-    )
-    assert ambig_dup is False
-    assert content_dup == "print(1)"
-    assert len(paths_dup) == 1
-
-    # Windows ADS / drive-relative filename with dir is rejected as ambiguous
-    _p, bad_content, bad_ambig = extract_write_provenance(
-        {"dir": r"C:\workspace\out", "filename": "C:evil.py", "content": "print(1)"}
-    )
-    assert bad_ambig is True
-    assert bad_content is None
-
-    # Verify Windows case-insensitive provenance lookup does not lose record (and fails closed on collision)
-    rec = record_written_file(r"c:\WORKSPACE\OUT\calc.py", "print(1)", "sess-w")
-    assert rec["scan_ok"] is True
-    monkeypatch.setattr(os.path, "isabs", lambda p: p.startswith("C:") or p.startswith("c:") or p.startswith("/"))
-    monkeypatch.setattr(os, "open", lambda _p, _f: (_ for _ in ()).throw(OSError("simulated")))
-    # Reaches os.open (meaning provenance entry WAS matched!), not code_scan_missing_provenance
-    ok, reason = _verify_file_execution(r"C:\workspace\out\calc.py", {rec["realpath"]: rec}, session_id="sess-w")
-    assert ok is False
-    assert reason == "code_scan_unreadable_file"
-
-    # Conflicting case-variant provenance keys fail closed
-    prov_collide = {r"C:\workspace\out\calc.py": rec, r"c:\workspace\out\calc.py": rec}
-    ok2, reason2 = _verify_file_execution(r"C:\WORKSPACE\OUT\calc.py", prov_collide, session_id="sess-w")
-    assert ok2 is False
-    assert reason2 == "code_scan_missing_provenance"
-
-
 # --- Finding #5a: Step-up auth & time-window clock rollback / monotonic expiry ---
 
 
@@ -447,25 +397,6 @@ def test_owned_modules_satisfy_ast_and_style_constraints(rel_path: str):
                 names.append(node.module)
             for name in names:
                 assert name.split(".")[0] not in {"presidio_analyzer", "phonenumbers", "tldextract"}
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        'x = "a"\nx *= 10000000',
-        "x = [0]\nx *= 10000000",
-        "x = 2\nx **= 10000000",
-        "x = 1\nx <<= 10000000",
-        "import functools\nfunctools.reduce(lambda a, b: a + b, range(10000000))",
-        "import itertools\na, b = itertools.tee(itertools.count())",
-        "x = list(range(100000))\ny = x + x",
-    ],
-)
-def test_codescan_augassign_reduce_tee_and_list_range_dos_blocked(source):
-    from enforcer.codescan import scan_python_source
-
-    ok, reason = scan_python_source(source)
-    assert not ok and reason.startswith("code_scan_dos_"), (source, ok, reason)
 
 
 def test_host_allowlist_default_port_rejects_non_http_scheme():

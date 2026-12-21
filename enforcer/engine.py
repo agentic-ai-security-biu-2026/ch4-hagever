@@ -18,6 +18,7 @@ from enforcer.codescan import (
     _SHELL_CMD_KEYS,
     PYTHON_EXEC_TOOLS,
     SHELL_EXEC_TOOLS,
+    extract_source,
     looks_like_code_payload,
     scan_code_call,
 )
@@ -510,6 +511,11 @@ def _looks_like_code_exec(call: ToolCall) -> bool:
     return bool(_tool_tokens(call.tool) & _EXEC_VERB_TOKENS) and looks_like_code_payload(call.args)
 
 
+def _executes_code(call: ToolCall, tool_cats: set[str], synced: bool) -> bool:
+    uncategorized = not synced or not tool_cats
+    return _is_code_exec_tool(call.tool, tool_cats, synced) or (uncategorized and _looks_like_code_exec(call))
+
+
 def _is_explicit_fs_write_tool(tool: str) -> bool:
     key = _match_key(tool)
     toks = _tool_tokens(tool)
@@ -927,8 +933,7 @@ def _check_step_up(rule: ActionRule, session: SessionState, now_ts: float, live_
 
 def _unmet(
     rule: ActionRule, call: ToolCall, session: SessionState, now: datetime, registry=None, *,
-    code_provenance: dict[str, dict[str, Any]] | None = None, live_mono: float | None = None,
-    is_code_tool: bool = False, clock_invalid: bool = False,
+    live_mono: float | None = None, is_code_tool: bool = False, clock_invalid: bool = False,
 ) -> str | None:
     req = rule.require
     if req == "none":
@@ -936,9 +941,7 @@ def _unmet(
     if clock_invalid and req in ("session_revoke", "step_up_auth", "time_window"):
         return f"requirement '{req}' not met (invalid_clock)"
     if req == "code_scan":
-        ok, reason = scan_code_call(
-            call.tool, call.args, provenance=code_provenance, is_code_tool=is_code_tool, session_id=call.session_id,
-        )
+        ok, reason = scan_code_call(call.tool, call.args, is_code_tool=is_code_tool)
         return None if ok else f"requirement 'code_scan' not met ({reason})"
     if req == "session_revoke":
         return _check_session_revoke(rule, session, now.timestamp(), live_mono)
@@ -1025,16 +1028,13 @@ def _data_match(rule: DataRule, call: ToolCall, det, tool_dc: set[str], win_cand
 def _eval_action_rule(
     rule: ActionRule, call: ToolCall, session: SessionState, now: datetime, tool_cats: set[str],
     synced: bool, c_ctx: dict[str, Any] | None, *, registry=None, budget_ledger: BudgetLedger | None = None,
-    code_provenance: dict[str, dict[str, Any]] | None = None, live_mono: float | None = None,
-    clock_invalid: bool = False,
+    live_mono: float | None = None, clock_invalid: bool = False,
 ) -> RuleMatch | None:
-    code_tool = c_ctx["is_code"] if c_ctx is not None else _is_code_exec_tool(call.tool, tool_cats, synced)
-    uncat_code = rule.require == "code_scan" and (not synced or not tool_cats) and _looks_like_code_exec(call)
     reasons: list[str] = []
     if rule.require != "none" or not (rule.budget or rule.path_prefixes or rule.host_allowlist):
         why = _unmet(
-            rule, call, session, now, registry=registry, code_provenance=code_provenance,
-            live_mono=live_mono, is_code_tool=(code_tool or uncat_code), clock_invalid=clock_invalid,
+            rule, call, session, now, registry=registry, live_mono=live_mono,
+            is_code_tool=_executes_code(call, tool_cats, synced), clock_invalid=clock_invalid,
         )
         if why:
             reasons.append(why)
@@ -1079,7 +1079,7 @@ def _window_candidates(window, call: ToolCall, now: datetime) -> list[str]:
 def evaluate(
     call: ToolCall, rules: list[Rule], session: SessionState, detector, now: datetime | float | None = None, *,
     registry=None, window=None, budget_ledger: BudgetLedger | None = None, index: LawIndex | None = None,
-    code_provenance: dict[str, dict[str, Any]] | None = None, live_mono: float | None = None,
+    live_mono: float | None = None,
 ) -> Decision:
     """`now`: aware datetime or Unix epoch seconds (injectable clock); default is real UTC time."""
     now, clock_invalid = _parse_now(now)
@@ -1107,8 +1107,7 @@ def evaluate(
                 continue
             hit = _eval_action_rule(
                 rule, call, session, now, tool_cats, synced, c_ctx, registry=registry,
-                budget_ledger=budget_ledger, code_provenance=code_provenance,
-                live_mono=live_mono, clock_invalid=clock_invalid,
+                budget_ledger=budget_ledger, live_mono=live_mono, clock_invalid=clock_invalid,
             )
             if hit is not None:
                 matched.append(hit)
@@ -1126,6 +1125,23 @@ def evaluate(
     verdicts = {m.verdict for m in matched}
     outcome = "deny" if "deny" in verdicts else "escalate" if verdicts else "allow"
     return _build_decision(outcome, call, matched, now)
+
+
+def code_to_sandbox(call: ToolCall, rules: list[Rule], registry=None) -> str | None:
+    """Return the program of an allowed call that a code_scan law covers, or None when the call executes nothing.
+
+    Raise CodeRejected when the call executes something that cannot be named as one Python program, for example a
+    shell command that a human approved.
+    """
+    synced, tool_cats, _, fs_write = _reg_info(call, registry)
+    covered = any(
+        isinstance(rule, ActionRule) and rule.require == "code_scan" and _in_scope(rule, call, tool_cats)
+        and _action_applies(rule, call, tool_cats, synced=synced, fs_write=fs_write)
+        for rule in rules
+    )
+    if not covered:
+        return None
+    return extract_source(call.tool, call.args, is_code_tool=_executes_code(call, tool_cats, synced))
 
 
 def evaluate_response(

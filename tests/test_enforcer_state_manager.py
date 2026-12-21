@@ -81,7 +81,7 @@ def test_session_token_hashed_only_and_survives_restart(tmp_path):
         assert set(rt) == {
             "version", "budgets", "spent_warrants", "window",
             "session_token_hashes", "session_taint", "sessions",
-            "code_provenance", "vault_meta", "hmac_sha256",
+            "vault_meta", "hmac_sha256",
         }
         assert http(base1, "POST", "/tools/call", alice_tok, {"tool": "read_calendar", "args": {}})[0] == 200
     finally:

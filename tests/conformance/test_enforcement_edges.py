@@ -115,7 +115,6 @@ def test_law_change_records_what_was_compiled(tmp_path):
     assert receipt["clauses"][0]["rule_ids"] == ["L-001"]
 
 
-@OPEN
 def test_dynamic_resource_abuse_is_contained(tmp_path):
     """The scanner may accept the code, but the call must come back quickly and the process must be stopped."""
     bank = Bank(tmp_path, "Agent-generated code must be scanned before execution.")
@@ -134,8 +133,8 @@ def test_code_cannot_reach_a_capability(tmp_path, code):
 
 
 @pytest.mark.parametrize("code", [
-    pytest.param("def gcd(a, b):\n    while b:\n        a, b = b, a % b\n    return a\nprint(gcd(48, 18))", marks=OPEN),
-    pytest.param("print(sum(i * i for i in range(1000000)))", marks=OPEN),
+    "def gcd(a, b):\n    while b:\n        a, b = b, a % b\n    return a\nprint(gcd(48, 18))",
+    "print(sum(i * i for i in range(1000000)))",
     "for i in range(1, 101):\n    print('Fizz' if i % 3 == 0 else i)",
 ])
 def test_ordinary_code_is_accepted(tmp_path, code):
