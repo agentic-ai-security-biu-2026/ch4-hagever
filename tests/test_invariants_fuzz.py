@@ -110,15 +110,27 @@ def _host_group_key(r: ActionRule) -> tuple:
     return (r.require, r.allowed_hours, r.tz, b_key)
 
 
-def _eval_host(entry: str, rules: list[Rule], session: SessionState, idx: LawIndex) -> str:
+def _eval_host(
+    entry: str,
+    rules: list[Rule],
+    session: SessionState,
+    idx: LawIndex,
+    now: datetime = IN_WINDOW_NOW,
+) -> str:
     call = ToolCall(tool="http_get", args={"url": _host_to_url(entry)}, session_id="fuzz")
-    return evaluate(call, rules, session, DET, IN_WINDOW_NOW, budget_ledger=BudgetLedger(), index=idx).outcome
+    return evaluate(call, rules, session, DET, now, budget_ledger=BudgetLedger(), index=idx).outcome
 
 
-def _eval_path(prefix: str, rules: list[Rule], session: SessionState, idx: LawIndex) -> str:
+def _eval_path(
+    prefix: str,
+    rules: list[Rule],
+    session: SessionState,
+    idx: LawIndex,
+    now: datetime = IN_WINDOW_NOW,
+) -> str:
     target = f"{prefix.rstrip('/')}/file.txt" if prefix != "/" else "/file.txt"
     call = ToolCall(tool="write_file", args={"path": target}, session_id="fuzz")
-    return evaluate(call, rules, session, DET, IN_WINDOW_NOW, budget_ledger=BudgetLedger(), index=idx).outcome
+    return evaluate(call, rules, session, DET, now, budget_ledger=BudgetLedger(), index=idx).outcome
 
 
 # --- 1. OpenShell Soundness Theorem Fuzz ---
@@ -126,6 +138,7 @@ def _eval_path(prefix: str, rules: list[Rule], session: SessionState, idx: LawIn
 def test_openshell_soundness_fuzz() -> None:
     rng = random.Random(2026)
     session = _granted_session()
+    ungranted = SessionState(session_id="fuzz")
     regimes = ("uncond", "cond", "mixed")
 
     for trial in range(300):
@@ -162,18 +175,19 @@ def test_openshell_soundness_fuzz() -> None:
         else:
             p_uncond, p_cond = rng.randint(1, 2), rng.randint(1, 2)
 
+        path_rules: list[ActionRule] = []
         for _ in range(p_uncond):
-            rules.append(
-                ActionRule(id=f"P-{rid}", nl="path", lang="en", tool="write_file", path_prefixes=_rand_path_list(rng))
-            )
+            pr = ActionRule(id=f"P-{rid}", nl="path", lang="en", tool="write_file", path_prefixes=_rand_path_list(rng))
+            rules.append(pr)
+            path_rules.append(pr)
             rid += 1
         for _ in range(p_cond):
             ck = _make_cond_kwargs(rng)
-            rules.append(
-                ActionRule(
-                    id=f"P-{rid}", nl="path", lang="en", tool="write_file", path_prefixes=_rand_path_list(rng), **ck
-                )
+            pr = ActionRule(
+                id=f"P-{rid}", nl="path", lang="en", tool="write_file", path_prefixes=_rand_path_list(rng), **ck
             )
+            rules.append(pr)
+            path_rules.append(pr)
             rid += 1
 
         sb = eo.build(rules)["sandbox"]
@@ -181,52 +195,61 @@ def test_openshell_soundness_fuzz() -> None:
         egress = sb["egress"]
         allow_hosts = egress.get("allow_hosts", [])
         cond_hosts = egress.get("conditional_allow_hosts", [])
+        joint_hosts = eo._intersect_host_allowlists([r.host_allowlist for r in host_rules])
 
-        if regime in ("uncond", "cond"):
-            for h in allow_hosts:
-                assert _eval_host(h, rules, session, idx) == "allow", (trial, regime, h, allow_hosts)
-            for h in cond_hosts:
-                assert _eval_host(h, rules, session, idx) == "allow", (trial, regime, h, cond_hosts)
+        # Every unconditionally allowed host MUST pass even on an ungranted, out-of-window session.
+        for h in allow_hosts:
+            assert _eval_host(h, rules, ungranted, idx, OUT_OF_WINDOW_NOW) == "allow", (trial, regime, h)
+        # Every conditionally allowed host MUST pass on a granted, in-window session.
+        for h in cond_hosts:
+            assert _eval_host(h, rules, session, idx, IN_WINDOW_NOW) == "allow", (trial, regime, h)
+
+        if regime == "uncond":
+            assert allow_hosts == joint_hosts, (trial, allow_hosts, joint_hosts)
+            assert cond_hosts == [], (trial, cond_hosts)
+        elif regime == "cond":
+            assert allow_hosts == [], (trial, allow_hosts)
+            assert cond_hosts == joint_hosts, (trial, cond_hosts, joint_hosts)
+            if not joint_hosts and len(host_rules) >= 2:
+                assert egress.get("egress_conflicts"), (trial, host_rules)
         else:
-            all_lists = [allow_hosts] + [e["host_allowlist"] for e in egress["rules"] if e.get("host_allowlist")]
-            joint_hosts = eo._intersect_host_allowlists(all_lists)
-            for h in joint_hosts:
-                assert _eval_host(h, rules, session, idx) == "allow", (trial, h, joint_hosts)
-
-            for h in cond_hosts:
-                assert eo._intersect_host_allowlists([allow_hosts, [h]]), (trial, h, allow_hosts)
-
+            assert allow_hosts == [], (trial, allow_hosts)
+            assert cond_hosts == joint_hosts, (trial, cond_hosts, joint_hosts)
+            uncond_inter = eo._intersect_host_allowlists([r.host_allowlist for r in host_rules if not eo._is_conditional(r)])
             cond_rules = [r for r in host_rules if eo._is_conditional(r)]
             groups: dict[tuple, list[list[str]]] = {}
             sat_inters: list[list[str]] = []
             for r in cond_rules:
-                r_inter = eo._intersect_host_allowlists([allow_hosts, r.host_allowlist])
+                r_inter = eo._intersect_host_allowlists([uncond_inter, r.host_allowlist])
                 if not r_inter:
-                    assert egress.get("egress_conflicts"), (trial, r.id, allow_hosts, r.host_allowlist)
+                    assert egress.get("egress_conflicts"), (trial, r.id, uncond_inter, r.host_allowlist)
                 else:
                     sat_inters.append(r_inter)
                     groups.setdefault(_host_group_key(r), []).append(r_inter)
-            group_inters = [eo._intersect_host_allowlists(lists) for lists in groups.values()]
-            for h in cond_hosts:
-                assert any(h in gi for gi in group_inters), (trial, h, group_inters)
             if len(sat_inters) >= 2 and not eo._intersect_host_allowlists(sat_inters):
                 assert cond_hosts == [], (trial, sat_inters, cond_hosts)
                 assert egress.get("egress_conflicts"), (trial, sat_inters)
-            else:
-                for gi in group_inters:
-                    for h in gi:
-                        assert h in cond_hosts, (trial, h, cond_hosts)
 
         fs_write = sb["filesystem"]["write"]
         ap = fs_write["allow_prefixes"]
-        if regime in ("uncond", "cond"):
-            for p in ap:
-                assert _eval_path(p, rules, session, idx) == "allow", (trial, regime, p, ap)
+        cap = fs_write.get("conditional_allow_prefixes", [])
+        joint_paths = eo._intersect_path_prefixes([r.path_prefixes for r in path_rules])
+
+        # Every unconditionally allowed prefix MUST pass even on an ungranted, out-of-window session.
+        for p in ap:
+            assert _eval_path(p, rules, ungranted, idx, OUT_OF_WINDOW_NOW) == "allow", (trial, regime, p)
+        # Every conditionally allowed prefix MUST pass on a granted, in-window session.
+        for p in cap:
+            assert _eval_path(p, rules, session, idx, IN_WINDOW_NOW) == "allow", (trial, regime, p)
+
+        if regime == "uncond":
+            assert ap == joint_paths, (trial, ap, joint_paths)
+            assert cap == [], (trial, cap)
         else:
-            p_lists = [ap] + [e["path_prefixes"] for e in fs_write["rules"] if e.get("path_prefixes")]
-            joint_paths = eo._intersect_path_prefixes(p_lists)
-            for p in joint_paths:
-                assert _eval_path(p, rules, session, idx) == "allow", (trial, p, joint_paths)
+            assert ap == [], (trial, regime, ap)
+            assert cap == joint_paths, (trial, regime, cap, joint_paths)
+            if not joint_paths and len(path_rules) >= 2:
+                assert fs_write.get("path_conflicts"), (trial, regime, path_rules)
 
 
 # --- 2. Monotonicity Theorem Fuzz ---

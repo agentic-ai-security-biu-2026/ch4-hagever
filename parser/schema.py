@@ -10,6 +10,7 @@ from parser.categories import RISK_CATEGORIES
 from parser.labels import HEADS, SPAN_TAGS
 
 MAX_TEXT = 1000  # input is untrusted: cap its length
+MAX_WITHIN_S = 86400 * 365  # cap recency/grace windows at 1 year
 TZ = "Asia/Jerusalem"
 _VALID_TZS = frozenset(zoneinfo.available_timezones()) | {"UTC"}
 
@@ -127,7 +128,7 @@ class ActionRule(_Model):
     lang: Lang
     tool: str | None = None  # None = any tool / unnamed tool class
     require: Require = "none"
-    within_s: int | None = Field(default=None, gt=0)
+    within_s: int | None = Field(default=None, gt=0, le=MAX_WITHIN_S)
     scope: Scope = "n/a"  # v3: where the action sends to ("upload files to 3rd party websites")
     target: str | None = None
     allowed_hours: tuple[HHMM, HHMM] | None = None

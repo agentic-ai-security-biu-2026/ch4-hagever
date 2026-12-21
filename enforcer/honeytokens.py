@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from enforcer.detectors import DecodeMeta, _clean_text, _extract_strings, iter_decoded_texts
+from enforcer.detectors import CHUNK_OVERLAP, DecodeMeta, _clean_text, _extract_strings, iter_decoded_texts
 from enforcer.store import SignedDocument, TamperError
 
 _DOMAIN = b"policy-compiler/honeytokens/v1\n"
@@ -37,8 +37,10 @@ _DIGIT_CHUNK_RE = re.compile(r"\d{2,}")
 _TOKEN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
 _CATEGORY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,47}$")
 _MIN_CANARY_LEN = 6
-_HT_MAX_ITEMS = 4096
+_HT_MAX_ITEMS = 32768
 _HT_MAX_TOTAL_CHARS = 1 << 20
+_HT_WINDOW_SIZE = 32768
+_HT_MIN_WINDOW_OVERLAP = 512
 
 
 def _digits(count: int) -> str:
@@ -199,6 +201,44 @@ def _trunc_hit(field: str, via: str) -> dict[str, str]:
     return {"token_id": "HT-TRUNCATED", "category": "limit_exceeded", "sha256": "0" * 64, "field": field, "via": via}
 
 
+def _iter_windows(text: str, window_size: int, overlap: int) -> Iterable[str]:
+    if len(text) <= window_size:
+        yield text
+        return
+    step = max(1, window_size - overlap)
+    start = 0
+    total = len(text)
+    while start < total:
+        end = start + window_size
+        yield text[start:end]
+        if end >= total:
+            break
+        start += step
+
+
+def _joined_distinct_fields(items: list[tuple[str, str, bool]], *, is_key: bool) -> tuple[str, ...]:
+    field_order: list[str] = []
+    field_parts: dict[str, str] = {}
+    for field, text, item_is_key in items:
+        if item_is_key != is_key:
+            continue
+        if field not in field_parts:
+            field_order.append(field)
+            field_parts[field] = text
+        else:
+            prev = field_parts[field]
+            if CHUNK_OVERLAP > 0 and len(text) >= CHUNK_OVERLAP and prev.endswith(text[:CHUNK_OVERLAP]):
+                field_parts[field] = prev + text[CHUNK_OVERLAP:]
+            else:
+                field_parts[field] = prev + text
+    if len(field_order) < 2:
+        return ()
+    texts = [field_parts[f].strip() for f in field_order]
+    tight = "".join(texts)
+    spaced = " ".join(texts)
+    return (tight, spaced) if tight != spaced else (tight,)
+
+
 def _scan_with_decoders(
     text: str,
     tokens: list[_PlantedToken],
@@ -240,9 +280,7 @@ class HoneytokenRegistry:
         self._sig = ""
         if path is not None:
             self._doc = SignedDocument(Path(path), hmac_key, _DOMAIN, version=1, label="honeytokens")
-            if self._doc.path.exists():
-                self._sync()
-            elif not initial:
+            if not self._doc.path.exists() and not initial:
                 initial = DEFAULT_HONEYTOKENS if _use_demo_canaries() else generate_random_honeytokens()
         if initial:
             self.register_many(initial)
@@ -287,7 +325,7 @@ class HoneytokenRegistry:
             spec = {k: str(it.get(k, "") or "").strip() for k in ("token_id", "category", "value")}
             built.append((_build_token(**spec), spec))
         with self._lock:
-            if self._doc is not None and self._sig:
+            if self._doc is not None and (self._sig or self._doc.path.exists()):
                 self._sync()
             for tok, spec in built:
                 self._tokens[tok.token_id] = tok
@@ -321,22 +359,14 @@ class HoneytokenRegistry:
             max_total_chars=_HT_MAX_TOTAL_CHARS,
         )
         all_hits: list[dict[str, str]] = []
-        vals: list[str] = []
-        keys: list[str] = []
-        for field, text, is_key in items:
-            if is_key:
-                keys.append(text)
-            else:
-                vals.append(text)
+        for field, text, _is_key in items:
             all_hits.extend(_scan_with_decoders(text, tokens, field, "exact"))
-        for grp in (vals, keys):
-            if len(grp) < 2:
-                continue
-            tight = "".join(t.strip() for t in grp)
-            spaced = " ".join(t.strip() for t in grp)
-            joined_forms = (tight, spaced) if tight != spaced else (tight,)
-            for joined in joined_forms:
-                all_hits.extend(_scan_with_decoders(joined, tokens, "args(split_fields)", "split_fields"))
+        max_tok_len = max(len(t.norm_lower) for t in tokens)
+        win_overlap = min(_HT_WINDOW_SIZE // 2, max(_HT_MIN_WINDOW_OVERLAP, max_tok_len + 64))
+        for is_key_grp in (False, True):
+            for joined in _joined_distinct_fields(items, is_key=is_key_grp):
+                for window in _iter_windows(joined, _HT_WINDOW_SIZE, win_overlap):
+                    all_hits.extend(_scan_with_decoders(window, tokens, "args(split_fields)", "split_fields"))
         for cand in session_window_candidates:
             all_hits.extend(_scan_with_decoders(cand, tokens, "session_window", "split_window", True))
         if truncated and not all_hits:

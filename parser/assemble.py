@@ -4,6 +4,7 @@ Shared by the neural model (infer.py) and rule_based.py. The model never writes 
 builds every field and verifies every exception span, path, port, day-of-week, quorum, per-call threshold,
 backticked identifier, PII mention, and coordinated OTHER object has an explicit witness.
 """
+import ipaddress
 import posixpath
 import re
 
@@ -90,11 +91,13 @@ def _guard_reject(nl: str) -> ParseResult | None:
         ("negative", N.has_negative_duration),
         ("zero", N.has_zero_duration),
         ("sub-second", N.has_subsecond_duration),
+        ("excessive", N.has_excessive_duration),
     )
     for kind, fn in checks:
         dur = fn(nl)
         if dur:
-            return _oos_reject(nl, _MSG["bad_dur"].format(kind=kind, dur=dur))
+            msg_key = "bad_dur_max" if kind == "excessive" else "bad_dur"
+            return _oos_reject(nl, _MSG[msg_key].format(kind=kind, dur=dur))
     return None
 
 
@@ -451,10 +454,43 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
             return rej
     if not res.rules:
         return res
-    from parser.rule_based import _analyze_hosts, _host_conflicts, _is_read_governed, detect_entities
+    from parser.rule_based import (
+        _analyze_hosts, _host_conflicts, _is_read_governed, detect_entities, extract_cidr_mentions,
+    )
     rules, clars = list(res.rules), list(res.clarifications)
+    cidrs = extract_cidr_mentions(nl)
+    changed = False
+    if cidrs:
+        cidr_addrs = {str(ipaddress.ip_network(c, strict=False).network_address) for c in cidrs}
+        cidr_clars = [
+            f"CIDR range '{c}' is not representable as a single host_allowlist entry; "
+            f"specify explicit hostnames or IP addresses."
+            for c in cidrs
+        ]
+        clars += cidr_clars
+        kept_cidr = []
+        for r in rules:
+            if r.type == "action" and r.host_allowlist:
+                bad_c = [h for h in r.host_allowlist if h.split(":", 1)[0].strip("[]") in cidr_addrs]
+                if bad_c:
+                    rem = [h for h in r.host_allowlist if h not in bad_c]
+                    changed = True
+                    if not rem and r.tool in (None, "external_apis") and not (
+                        r.path_prefixes or r.budget or r.categories or r.require != "none"
+                    ):
+                        continue
+                    r = r.model_copy(update={"host_allowlist": rem})
+            kept_cidr.append(r)
+        if not kept_cidr:
+            msg = (
+                f"Rejected: CIDR ranges ({', '.join(cidrs)}) cannot be compiled into single "
+                f"host_allowlist entries; specify explicit hostnames or IP addresses."
+            )
+            return _oos_reject(nl, msg, clars=list(dict.fromkeys(clars)))
+        rules = kept_cidr
     _, denied, invalid, _ = _analyze_hosts(nl)
-    rules, rej, changed = _drop_denied_hosts(nl, rules, denied, _host_conflicts, clars)
+    rules, rej, deny_changed = _drop_denied_hosts(nl, rules, denied, _host_conflicts, clars)
+    changed = changed or deny_changed
     if rej is not None:
         return rej
     cpaths = {p for r in rules if r.type == "action" for p in r.path_prefixes}
@@ -467,6 +503,8 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     for idx, r in enumerate(rules):
         if r.type == "action" and r.require == "session_revoke" and r.within_s is not None and r.within_s > 3600:
             clars.append(_MSG["revoke_long"].format(within_s=r.within_s))
+        if r.type == "action" and r.require == "step_up_auth" and r.within_s is not None and r.within_s > 86400:
+            clars.append(_MSG["stepup_long"].format(within_s=r.within_s))
         if r.type == "action" and r.require in ("step_up_auth", "session_revoke") and r.within_s is None:
             recovered = N.duration_s(nl, require_explicit=True)
             if recovered is not None:
@@ -570,6 +608,10 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
         dur_raw = dur_raw[1:].lstrip()  # strip at most one Hebrew prefix hyphen (e.g. 'ב-5 דקות')
     within = (N.duration_s(dur_raw) if "DURATION" in first else
               N.duration_s(nl, require_explicit=True) if require in ("step_up_auth", "session_revoke") else None)
+    if "DURATION" in first and within is not None:
+        full_s, full_snip = N.duration_snippet_s(nl, require_explicit=True)
+        if full_s is not None and full_snip and full_s > within and dur_raw.lower().strip() in full_snip:
+            within = full_s
     if "DURATION" in first and within is None:
         is_quorum_count = bool(quorum_m and dur_raw.strip().isdigit() and dur_raw.strip() in quorum_m.group(0))
         if not is_quorum_count:
@@ -616,9 +658,36 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
             cats, _ = predict_categories(nl, threshold=0.80)
         except Exception:
             cats = []
-    rules = [ActionRule(**base, **sc, tool=t or None, require=require, within_s=within, categories=cats,
-                        budget=budget, path_prefixes=path_prefixes, host_allowlist=host_allowlist)
-             for t in tools for sc in scs]
+    split_fs_net = (
+        bool(path_prefixes)
+        and bool(host_allowlist)
+        and len(tools) == 1
+        and (
+            not tool_spans
+            or tools[0] in ("write_file", "write_files", "read_file", "read_files", "external_apis", "external_api")
+        )
+    )
+    if split_fs_net:
+        is_read = tools[0] in ("read_file", "read_files") or labels.get("_tool_override") == "read_file"
+        fs_tool = "read_file" if is_read else "write_file"
+        rules = [
+            ActionRule(**base, **sc, tool=fs_tool, require=require, within_s=within, categories=cats,
+                       budget=budget, path_prefixes=path_prefixes, host_allowlist=[])
+            for sc in scs
+        ]
+        rules += [
+            ActionRule(**base, **sc, tool="external_apis", require=require, within_s=within, categories=[],
+                       budget=budget, path_prefixes=[], host_allowlist=host_allowlist)
+            for sc in scs
+        ]
+    else:
+        rules = [ActionRule(**base, **sc, tool=t or None, require=require, within_s=within, categories=cats,
+                            budget=budget, path_prefixes=path_prefixes, host_allowlist=host_allowlist)
+                 for t in tools for sc in scs]
+    extra_rpp = list(labels.get("_extra_read_path_prefixes") or ())
+    if extra_rpp:
+        eb = {"nl": nl, "lang": base["lang"], "verdict": base["verdict"]}
+        rules.append(ActionRule(**eb, tool="read_file", path_prefixes=extra_rpp))
     rules += [ActionRule(**base, **sc, tool=None, require=require, within_s=within,
                          categories=extra_cats, budget=budget) for sc in scs] if extra_cats else []
     if is_vague_catchall(rules):

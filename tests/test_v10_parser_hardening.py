@@ -149,7 +149,7 @@ def test_openshell_single_conditional_budget_serializes_cleanly():
         ),
     ]
     egress = _load_egress(rules)
-    assert egress["allow_hosts"] == ["b.com"]
+    assert egress["allow_hosts"] == []
     assert egress["conditional_allow_hosts"] == ["b.com"]
     assert "egress_conflicts" not in egress
     assert egress["conditional_constraints"] == [{
@@ -166,7 +166,7 @@ def test_openshell_unsatisfiable_port_with_unconditional_records_conflict():
                    require="approval_flag"),
     ]
     egress = _load_egress(rules)
-    assert egress["allow_hosts"] == ["a.com", "b.com"]
+    assert egress["allow_hosts"] == []
     assert "conditional_allow_hosts" not in egress
     assert egress["conditional_constraints"] == [{
         "law_id": "L-4",
@@ -187,7 +187,7 @@ def test_openshell_same_condition_conflict_under_unconditional():
         ActionRule(id="L-3", nl="t3", lang="en", tool="http_get", host_allowlist=["b.com"], require="approval_flag"),
     ]
     egress = _load_egress(rules)
-    assert egress["allow_hosts"] == ["a.com", "b.com"]
+    assert egress["allow_hosts"] == []
     assert "conditional_allow_hosts" not in egress
     assert egress["egress_conflicts"] == [{
         "law_ids": ["L-2", "L-3"],
@@ -355,7 +355,7 @@ def test_openshell_mixed_mode_disjoint_conditionals_under_unconditional_records_
         ),
     ]
     egress = _load_egress(rules)
-    assert egress["allow_hosts"] == ["a.com", "b.com"]
+    assert egress["allow_hosts"] == []
     assert "conditional_allow_hosts" not in egress
     assert egress["egress_conflicts"] == [{
         "law_ids": ["L-2", "L-3"],

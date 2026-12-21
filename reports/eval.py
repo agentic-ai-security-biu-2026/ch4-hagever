@@ -162,14 +162,20 @@ _V3_OOS_UPGRADES = {
         "reason": "v3 session_revoke upgrade (within_s=60)",
     },
     "GOLD-DE-09": {
-        "lang": "de", "require": "code_scan", "within_s": None, "categories": ["code_execution"],
+        "lang": "de", "tool": None, "require": "code_scan", "within_s": None,
+        "categories": ["code_execution"], "path_prefixes": [],
         "reason": "v3 code_scan upgrade (categories=['code_execution'])",
+    },
+    "GOLD-FR-09": {
+        "lang": "fr", "tool": "write_file", "require": "none", "within_s": None,
+        "categories": [], "path_prefixes": ["/workspace/out"],
+        "reason": "v3 multilingual containment upgrade (path_prefixes=['/workspace/out'])",
     },
 }
 
 
 def v3_upgrade_reason(rec: Record, p_type: str, p_list: list[dict]) -> str | None:
-    """Verify exact deterministic v3 upgrades (code_scan / session_revoke) over frozen v0 gold labels."""
+    """Verify exact deterministic v3 upgrades (code_scan / session_revoke / containment) over frozen v0 gold labels."""
     spec = _V3_OOS_UPGRADES.get(rec.template_id)
     if spec is None:
         return None
@@ -178,10 +184,10 @@ def v3_upgrade_reason(rec: Record, p_type: str, p_list: list[dict]) -> str | Non
         return None
     expected = {
         "type": "action", "nl": g_list[0]["nl"], "lang": spec["lang"],
-        "tool": None, "require": spec["require"], "within_s": spec["within_s"],
+        "tool": spec.get("tool"), "require": spec["require"], "within_s": spec["within_s"],
         "scope": "n/a", "target": None, "allowed_hours": None, "tz": "Asia/Jerusalem",
         "assumed": False, "verdict": "deny", "categories": spec["categories"],
-        "budget": None, "path_prefixes": [], "host_allowlist": [],
+        "budget": None, "path_prefixes": spec.get("path_prefixes", []), "host_allowlist": [],
     }
     return spec["reason"] if p_list[0] == expected else None
 

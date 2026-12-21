@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
+from enforcer.detectors import _RX, has_secret_value
 from enforcer.types import ToolCall
 from parser.normalize import _CURR_MAP
 from parser.schema import TZ, ActionRule
@@ -41,7 +42,42 @@ _SURCHARGE_KEYS = frozenset({
     "shipping_amount",
     "duty_amount",
 })
+_SAFE_ISO3_RE = re.compile(r"^[A-Za-z]{3}$")
+_SAFE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
+_COMMA_NUM_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$")
+_EMAIL_RE = _RX["EMAIL_RE"]
 _WIN_FMT = {"day": "%Y-%m-%d", "hour": "%Y-%m-%dT%H"}
+_WIN_KEY_RE = {
+    "day": re.compile(r"^\d{4}-\d{2}-\d{2}$"),
+    "hour": re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}$"),
+}
+
+
+def _safe_currency_label(raw: str) -> str:
+    if raw.lower() in _CURR_MAP or _SAFE_ISO3_RE.fullmatch(raw):
+        return repr(raw)
+    return "<redacted>"
+
+
+def _safe_key_label(key: str) -> str:
+    if (
+        _SAFE_KEY_RE.fullmatch(key)
+        and sum(ch.isdigit() for ch in key) < 6
+        and not _EMAIL_RE.search(key)
+        and not has_secret_value(key)
+    ):
+        return key
+    return "<redacted_key>"
+
+
+def _has_clock_rollback(law_buckets: dict[str, Any], window: str, bkt: str) -> bool:
+    pat = _WIN_KEY_RE.get(window)
+    if pat is None:
+        return False
+    return any(
+        isinstance(k, str) and k != "session" and len(k) == len(bkt) and pat.fullmatch(k) and k > bkt
+        for k in law_buckets
+    )
 
 
 def bucket_key(window: str, tz_name: str | None, now: datetime) -> str:
@@ -49,7 +85,7 @@ def bucket_key(window: str, tz_name: str | None, now: datetime) -> str:
         return "session"
     fmt = _WIN_FMT.get(window)
     if fmt is None:
-        raise ValueError(f"unknown budget window: {window}")
+        raise ValueError("unknown budget window")
     return now.astimezone(ZoneInfo(tz_name or TZ)).strftime(fmt)
 
 
@@ -94,7 +130,7 @@ def _check_currency(args: dict[str, Any], want_currency: str | None) -> str | No
             )
         )
         if is_c and _CURR_MAP.get(raw.lower(), raw.upper()) != want:
-            return f"currency mismatch: call currency {raw!r} != law currency {want!r}"
+            return f"currency mismatch: call currency {_safe_currency_label(raw)} != law currency {want!r}"
     return None
 
 
@@ -104,22 +140,30 @@ def _parse_num(
     *,
     allow_zero: bool = False,
 ) -> tuple[float | None, str | None]:
+    safe_label = _safe_key_label(label)
     if raw is None or isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
         kind = "boolean" if isinstance(raw, bool) else "non-numeric"
-        return None, f"{kind} {label} rejected (fail-closed)"
+        return None, f"{kind} {safe_label} rejected (fail-closed)"
     if isinstance(raw, str):
-        raw = raw.strip().replace(",", "")
+        raw = raw.strip()
         if not raw:
-            return None, f"empty {label} rejected (fail-closed)"
+            return None, f"empty {safe_label} rejected (fail-closed)"
+        if not raw.isascii() or "_" in raw:
+            return None, f"non-numeric {safe_label} rejected (fail-closed)"
+        if "," in raw:
+            if not _COMMA_NUM_RE.fullmatch(raw):
+                return None, f"non-numeric {safe_label} rejected (fail-closed)"
+            raw = raw.replace(",", "")
     try:
         val = float(raw)
-    except ValueError:
-        return None, f"non-numeric {label} rejected (fail-closed)"
+    except (ValueError, OverflowError):
+        return None, f"non-numeric {safe_label} rejected (fail-closed)"
     if not math.isfinite(val):
-        return None, f"non-finite {label} rejected (fail-closed)"
-    if (val < 0) if allow_zero else (val <= 0):
+        return None, f"non-finite {safe_label} rejected (fail-closed)"
+    is_neg_zero = val == 0 and math.copysign(1.0, val) < 0
+    if (val < 0 or is_neg_zero) if allow_zero else (val <= 0):
         sign_label = "negative" if allow_zero else "non-positive"
-        return None, f"{sign_label} {label} rejected (fail-closed)"
+        return None, f"{sign_label} {safe_label} rejected (fail-closed)"
     return val, None
 
 
@@ -165,10 +209,10 @@ def extract_amount(args: dict[str, Any], amount_field: str = "amount") -> tuple[
                 hits = [hits[0]]
 
     if len(hits) > 1:
-        names = ", ".join(sorted({k for k, _ in hits}))
+        names = ", ".join(sorted({_safe_key_label(k) for k, _ in hits}))
         return None, f"ambiguous multiple amount fields rejected ({names})"
     if not hits or hits[0][1] is None:
-        return None, f"missing numeric amount field ('{amount_field}')"
+        return None, f"missing numeric amount field ('{_safe_key_label(amount_field)}')"
 
     val, err = _parse_num(hits[0][1])
     if err is not None or val is None:
@@ -213,7 +257,11 @@ class BudgetLedger:
             return None
         bkt = bucket_key(budget.window, rule.tz, now)
         with self._lock:
-            used_calls, used_amount = self._get(self._tree()[1], session_id, rule.id, bkt)
+            tree = self._tree()[1]
+            law_buckets = tree.get(session_id, {}).get(rule.id, {})
+            if _has_clock_rollback(law_buckets, budget.window, bkt):
+                return "budget check failed: clock rollback detected"
+            used_calls, used_amount = self._get(tree, session_id, rule.id, bkt)
         if budget.max_calls is not None and used_calls + 1 > budget.max_calls:
             return f"budget exceeded: calls {used_calls + 1} > max {budget.max_calls} per {budget.window}"
         if budget.max_amount is not None:

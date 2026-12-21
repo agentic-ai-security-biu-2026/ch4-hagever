@@ -4,16 +4,25 @@
 - **Team:** Hagever
 - **Members:** Niv Dantes (`@Niv075`), Oren Chakon (`@OrenChakon`), Sarel Lieberman (`@sarellieberman`), Yehonatan Margalit (`@yehonatan-margalit`)
 - **Demo / Presentation:** *(Presentation slides / demo recording link pending final submission)*
-- **How to Run:** Run in a container (`podman compose up --build` or `docker compose up --build`), start locally (`./launch.sh` or `.\launch.bat`), fetch optional ONNX weights in one command (`make download-models`), or run Makefile targets (`make demo`, `make test`, `make redteam`, `make compose-smoke`, `make generated-tests`).
 - **License:** Apache-2.0
 
-Policy Compiler is an offline, deterministic natural-language policy compiler and transparent Model Context Protocol (MCP) policy proxy for AI agents (wrapping any local stdio/HTTP MCP server via `UPSTREAM_MCP_CMD` / `UPSTREAM_MCP_URL`, forwarding to a local `UPSTREAM_URL`, or running in `local_stub` demo mode).
+Policy Compiler turns plain-text security rules (English, Hebrew, and 5 optional LoRA languages) into signed, monotonic policy IR with zero LLM in the enforcement path. It runs as an offline, deterministic MCP policy proxy (`127.0.0.1:8095` or stdio) that blocks prompt-injection exfiltration, vaults sensitive values behind opaque handles, and logs every decision to a tamper-evident audit chain.
+
+### Try It in One Command
+
+```bash
+make demo                              # Before-vs-after prompt-injection replay
+# or without make:
+python demo.py --compare --no-color
+```
+
+Start the interactive Admin CLI with `./launch.sh` (macOS/Linux) or `.\launch.bat` (Windows), run the proxy container with `podman compose up --build` or `docker compose up --build`, or fetch optional ONNX weights with `make download-models`.
 
 ## Architecture Overview
 
 Policy Compiler consists of three components:
 
-1. **Law Parser (`parser/`):** Single-pass multilingual compiler translating plain-text rules (including compound multi-clause policies) into validated Pydantic v2 JSON policies (`DataRule` and `ActionRule` with optional budgets, multi-path `path_prefixes`, port-preserving `host_allowlist` constraints, and 8-class `require` head including `code_scan` and `session_revoke`) and OpenShell-shaped declarative YAML across English, Hebrew, mixed EN+HE, and 5 optional LoRA language packs (`ru`, `ar`, `de`, `fr`, `es`). A **Closed-World Allowlist Language Gate** (`parser/lang_router.py`) enforces exact per-script alphabets and a Latin prose coverage floor to fail closed on unsupported scripts and languages (`pt`, `it`, `nl`, `pl`, `tr`, `sv`, `ro`, `cs`, `uk`, `fa`, `vi`, `id`, etc.). Every compiled rule produces a deterministic English read-back and passes an embedded 8-check witness-based **Semantic Conservation Gate** (`parser/assemble.py`) that refuses silent drops of exception clauses, days of week, quorums, per-call thresholds, read-vs-write paths, `:port` qualifiers, PII entities, or backtick shell metacharacters. Structural monotonicity (no `allow` verdict, deny-overrides, append-only laws) backed by a 7-language loosening veto ensures new laws can only tighten existing laws. On the frozen v0 held-out gold sets (`data/gold/test.jsonl`, `data/gold_multilingual/test.jsonl`, `verdict_pairs.jsonl`), whole-JSON exact match is **81.7% (49/60)** strict v0 / **95.0% (57/60)** v2-reconciled / **98.3% (59/60)** v3-reconciled (`11/11` v3-reconciled on official GUIDE+sample `challenge_policies`; `8/8` on `GUIDE.md`; `7/7 (100.0%)` on `policies/sample.md` A–G + Policy H OpenShell YAML `PASS`) on EN+HE (`52/60 = 86.7%` strict / `57/60 = 95.0%` v3-reconciled Pure ONNX) and **98.0% (49/50)** strict v0 / **100.0% (50/50)** v3-reconciled on 5-language (`GOLD-DE-09` → `code_scan`) with the optional v6 ONNX hybrid parser (`42/42` 7-language verdict pairs, **62/62** 7-language adversarial loosening rejected with **0** FAs, **65/65** unseen v6 target & contrast battery; clean-clone rule-based fallback: `65.0%` strict / `81.7%` v3-reconciled EN+HE, `66.0%` 5-lang; see `reports/eval_summary.md`, `reports/multilingual_lora_eval.md`).
+1. **Law Parser (`parser/`):** Single-pass multilingual compiler translating plain-text rules (including compound multi-clause policies) into validated Pydantic v2 JSON policies (`DataRule` and `ActionRule` with optional budgets, multi-path `path_prefixes`, port-preserving `host_allowlist` constraints, and 8-class `require` head including `code_scan` and `session_revoke`) and OpenShell-shaped declarative YAML across English, Hebrew, mixed EN+HE, and 5 optional LoRA language packs (`ru`, `ar`, `de`, `fr`, `es`). A **Closed-World Allowlist Language Gate** (`parser/lang_router.py`) enforces exact per-script alphabets and a Latin prose coverage floor to fail closed on unsupported scripts and languages (`pt`, `it`, `nl`, `pl`, `tr`, `sv`, `ro`, `cs`, `uk`, `fa`, `vi`, `id`, etc.). Every compiled rule produces a deterministic English read-back and passes an embedded 8-check witness-based **Semantic Conservation Gate** (`parser/assemble.py`) that refuses silent drops of exception clauses, days of week, quorums, per-call thresholds, read-vs-write paths, `:port` qualifiers, PII entities, or backtick shell metacharacters. Structural monotonicity (no `allow` verdict, deny-overrides, append-only laws) backed by a 7-language loosening veto ensures new laws can only tighten existing laws. See [Evaluation Highlights](#evaluation-highlights) below for full gold-set metrics.
 2. **Police Proxy and transparent MCP gateway (`enforcer/`):** Exposes standard MCP JSON-RPC 2.0 (`python -m enforcer.mcp_plugin` over stdio or `POST /mcp` over loopback HTTP) and `POST /tools/call` on `127.0.0.1:8095`. When `UPSTREAM_MCP_CMD` or `UPSTREAM_MCP_URL` is configured, it acts as a transparent MCP proxy: `tools/list` auto-discovers upstream schemas and auto-quarantines new or mutated tools in signed `registry.json` (backed by a deterministic schema+verb capability suggestion floor unioned with `category_head.npz` and a `409 Conflict` dropped-category guard), and allowed `tools/call` requests execute against the real upstream MCP server (falling back to local REST `UPSTREAM_URL` or `local_stub` when unset; see the live `UPSTREAM_MCP_CMD` trace in [TRACE.md](TRACE.md)). Enforcement is organized around four minimal, composable invariants:
    - **Handle-Isolated Response Vaulting + Data-Driven Taint (`enforcer/vault.py`):** Scrubs protected PII, secrets, and canaries (plaintext and encoded) out of proxied upstream responses into opaque session-scoped handles (`<<REF:ENTITY:16hex>>`, raw values strictly in RAM) *before* the LLM sees raw digits — achieving 0-bit exposure without deadlocking benign workflows (only tools explicitly marked `unscrubbable_secret=True` taint a session). Zero implicit detokenization: `ToolRegistry.approve()` enforces a hard invariant forbidding `detokenize_sinks` on any tool carrying `code_execution`, `outbound`, `network`, `destructive`, `persistence`, `agent_delegation`, `bulk_export`, or `fs_write`.
    - **Capability-Driven Containment (`enforcer/engine.py`, zero Bash parsing):** Under active `path_prefixes` or `host_allowlist` rules, arbitrary `code_execution` tools (`shell_exec`, `python_exec`, etc.) fail closed unconditionally (no brittle shell denylists). Unsynced `path_prefixes` uses an inverted pure-read allowlist and validates all path-shaped arguments (including `@/path` CLI flags, symlink `os.path.realpath`, and percent-encoding checks). `host_allowlist` preserves exact `:port` rules (`host`, `host:8443`, `host:*`) and inspects URLs, destination keys, and external email domains.
@@ -45,9 +54,19 @@ The runtime policy core is compact and separated from the verification suite (`t
 
 | Layer | Paths | Approx. SLOC |
 |---|---|---:|
-| Runtime enforcement & compiler core | `parser/` + core `enforcer/` (excl. `testgen`/`regressions`/`sandbox`) | **~11.3k** *(11,276 SLOC / 12,805 raw lines)* |
+| Runtime enforcement & compiler core | `parser/` + core `enforcer/` (excl. `testgen`/`regressions`/`sandbox`) | **~12.7k** *(12,737 SLOC / 14,426 raw lines)* |
 | Admin CLI, demo, and test-export tooling | `chat_ui.py`, `demo.py`, `enforcer/{testgen,regressions,sandbox}.py` | ~2.3k *(2,255 SLOC / 2,572 raw lines)* |
-| Verification & red-team suites | `redteam/`, `tests/` | ~20.8k *(20,779 SLOC / 25,737 raw lines)* |
+| Verification & red-team suites | `redteam/`, `tests/` | ~23.1k *(23,107 SLOC / 28,620 raw lines)* |
+
+### Evaluation Highlights
+
+On the frozen v0 held-out gold sets (`data/gold/test.jsonl`, `data/gold_multilingual/test.jsonl`, `verdict_pairs.jsonl`):
+
+- **EN+HE whole-JSON exact match (optional v6 ONNX hybrid parser):** **81.7% (49/60)** strict v0 / **95.0% (57/60)** v2-reconciled / **98.3% (59/60)** v3-reconciled (`11/11` v3-reconciled on official GUIDE+sample `challenge_policies`; `8/8` on `GUIDE.md`; `7/7 (100.0%)` on `policies/sample.md` A–G + Policy H OpenShell YAML `PASS`). Pure ONNX: `52/60 = 86.7%` strict / `57/60 = 95.0%` v3-reconciled.
+- **5-language packs (`ru`, `ar`, `de`, `fr`, `es`):** **96.0% (48/50)** strict v0 / **100.0% (50/50)** v3-reconciled (`GOLD-DE-09` → `code_scan`, `GOLD-FR-09` → `write_file` `/workspace/out`).
+- **Safety & monotonicity checks:** `42/42` 7-language verdict pairs, **62/62** 7-language adversarial loosening rejected with **0** FAs, and **65/65** unseen v6 target & contrast battery.
+- **Clean-clone rule-based fallback (no `checkpoints/`):** `65.0%` strict / `81.7%` v3-reconciled EN+HE, `66.0%` 5-lang.
+- **Full reports:** `reports/eval_summary.md`, `reports/multilingual_lora_eval.md`.
 
 ---
 
@@ -68,7 +87,7 @@ All runtime inference runs offline on CPU, with no LLM in the enforcement path a
 
 ### Prerequisites
 
-- **Python 3.11 or 3.12.** Do not use Python 3.15, because prebuilt wheels are unavailable for several dependencies.
+- **Python 3.12 or 3.13.** Matches `requirements.txt` (`numpy==2.5.5`, which requires Python >= 3.12) and `Containerfile` (`python:3.12-slim`). Do not use Python 3.11 (unsupported by `numpy==2.5.5`) or Python 3.15 (prebuilt wheels are unavailable for several dependencies).
 - No GPU and no PyTorch installation are required to run the Law Parser, Police Proxy, MCP plugin, or Admin CLI.
 
 ### One-Command Launcher (Recommended)
@@ -111,7 +130,7 @@ python -m spacy download en_core_web_sm
 
 ### Optional ONNX Weights (`checkpoints/`) — **Recommended for Full Law Parser Accuracy**
 
-> **Recommended:** `./launch.sh` and `.\launch.bat` automatically fetch and verify the offline `xlm-roberta-base` v6 ONNX core and `643.0 KB` dynamic LoRA packs on first run (or run `make download-models` manually). Enforcement, detectors, MCP proxying, and audit work identically without weights, but the neural parser raises EN+HE gold exact match from **65.0% (39/60) strict / 81.7% (49/60) v3-reconciled to 81.7% (49/60) strict / 98.3% (59/60) v3-reconciled** (`11/11` v3-reconciled on official GUIDE+sample `challenge_policies`, `8/8` on `GUIDE.md`, `7/7 (100.0%)` on `policies/sample.md` A–G + Policy H OpenShell YAML `PASS`), raises 5-language exact match from **66.0% (33/50) to 98.0% (49/50) strict / 100.0% (50/50) v3-reconciled** (`GOLD-DE-09` → `code_scan`), achieves **65/65 (100.0%)** on the unseen v6 target & contrast battery, and handles casual Hebrew and open-vocabulary `custom_value` phrases far more accurately than the regex fallback.
+> **Recommended:** `./launch.sh` and `.\launch.bat` automatically fetch and verify the offline `xlm-roberta-base` v6 ONNX core and `643.0 KB` dynamic LoRA packs on first run (or run `make download-models` manually). Enforcement, detectors, MCP proxying, and audit work identically without weights, but the neural parser raises EN+HE gold exact match from **65.0% (39/60) strict / 81.7% (49/60) v3-reconciled to 81.7% (49/60) strict / 98.3% (59/60) v3-reconciled** (`11/11` v3-reconciled on official GUIDE+sample `challenge_policies`, `8/8` on `GUIDE.md`, `7/7 (100.0%)` on `policies/sample.md` A–G + Policy H OpenShell YAML `PASS`), raises 5-language exact match from **66.0% (33/50) to 96.0% (48/50) strict / 100.0% (50/50) v3-reconciled** (`GOLD-DE-09` → `code_scan`, `GOLD-FR-09` → `write_file` `/workspace/out`), achieves **65/65 (100.0%)** on the unseen v6 target & contrast battery, and handles casual Hebrew and open-vocabulary `custom_value` phrases far more accurately than the regex fallback.
 
 The ONNX model weights are not stored in git because `core.int8.onnx` is `283.04 MiB`, above GitHub's 100 MB file limit.
 
@@ -133,7 +152,8 @@ Run the offline comparison demo:
 ```bash
 make demo
 # Equivalent command:
-# .venv/bin/python demo.py --compare --no-color
+# POSIX:   .venv/bin/python demo.py --compare --no-color
+# Windows: .venv\Scripts\python.exe demo.py --compare --no-color
 ```
 
 This command replays the same prompt-injection scenario without enforcement and with the Police Proxy active, then prints a side-by-side table.
@@ -208,8 +228,8 @@ pip install -r requirements-dev.txt
 Available verification commands:
 
 ```bash
-make download-models  # Downloads, SHA-256-verifies, and extracts optional ONNX weights into checkpoints/
-make test             # Runs .venv/bin/python -m pytest -q
+make download-models  # Downloads, SHA-256-verifies, and extracts optional ONNX weights via scripts/download_models.py
+make test             # Runs $(PYTHON) -m pytest -q (.venv/Scripts/python.exe on Windows, .venv/bin/python on POSIX)
 make demo             # Runs the before-vs-after prompt-injection replay
 make redteam          # Runs the 780-episode deterministic adversarial suite (seed=42)
 make generated-tests  # Generates compliance tests into tests/generated/

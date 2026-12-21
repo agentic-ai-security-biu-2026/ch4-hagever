@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import ntpath
 import os
 import posixpath
 import re
@@ -86,8 +87,74 @@ def _external(host: str) -> bool:
     return not (host in INTERNAL_HOSTS or host.endswith(INTERNAL_SUFFIXES) or host == "internal.example")
 
 
-def _under(path: str, base: str) -> bool:
-    return path == base or path.startswith("/" if base == "/" else base.rstrip("/") + "/")
+_WIN_ABS_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+_READ_FILE_VERBS = frozenset({"read", "open", "load", "view", "cat", "head", "tail", "ls", "dir", "stat"})
+_READ_FILE_TARGETS = frozenset({"file", "files", "dir", "directory", "disk", "fs", "path"})
+_DIRECT_FS_READ_TOOLS = frozenset({"cat", "head", "tail", "ls", "dir", "stat"})
+
+
+def _under_posix(path: str, base: str) -> bool:
+    if path.startswith("//") or base.startswith("//"):
+        return False
+    norm_path = posixpath.normpath(path)
+    norm_base = posixpath.normpath(base)
+    if norm_path == norm_base:
+        return True
+    prefix = "/" if norm_base == "/" else norm_base.rstrip("/") + "/"
+    return norm_path.startswith(prefix)
+
+
+def _norm_win_path(raw: str) -> str | None:
+    if raw.startswith("\\\\.\\"):
+        return None
+    if raw.startswith("\\\\?\\UNC\\") or raw.startswith("\\\\?\\unc\\"):
+        stripped = "\\\\" + raw[8:]
+    elif raw.startswith("\\\\?\\"):
+        stripped = raw[4:]
+    else:
+        stripped = raw
+    if not _WIN_ABS_RE.match(stripped):
+        return None
+    _drive, tail = ntpath.splitdrive(stripped)
+    if ":" in tail:
+        return None
+    return ntpath.normcase(ntpath.normpath(stripped))
+
+
+def _under_os_path(path: str, base: str) -> bool:
+    is_win = (
+        os.name == "nt"
+        or bool(_WIN_ABS_RE.match(path))
+        or bool(_WIN_ABS_RE.match(base))
+        or "\\" in path
+        or "\\" in base
+    )
+    if is_win:
+        p = _norm_win_path(path)
+        b = _norm_win_path(base)
+        if p is None or b is None:
+            return False
+        try:
+            return ntpath.commonpath([p, b]) == b
+        except ValueError:
+            return False
+    p = os.path.normcase(os.path.normpath(path))
+    b = os.path.normcase(os.path.normpath(base))
+    try:
+        return os.path.commonpath([p, b]) == b
+    except ValueError:
+        return False
+
+
+def _is_file_read_tool(tool: str) -> bool:
+    toks = _tool_tokens(tool)
+    if not (toks & _READ_FILE_VERBS):
+        return False
+    return bool((toks & _READ_FILE_TARGETS) or toks <= _DIRECT_FS_READ_TOOLS)
+
+
+def _is_read_path_rule(rule: ActionRule) -> bool:
+    return bool(rule.path_prefixes and rule.tool is not None and _is_pure_read_tool(rule.tool))
 
 
 def _is_write_file_tool(norm_tool: str) -> bool:
@@ -424,7 +491,7 @@ def _canon_paths(raw: str) -> tuple[str, str] | None:
         if unquote(cur) != cur:
             return None
     cleaned = cur.strip()
-    if not cleaned.startswith("/"):
+    if not cleaned.startswith("/") or cleaned.startswith("//"):
         return None
     lex = posixpath.normpath(cleaned)
     return lex, os.path.realpath(lex)
@@ -437,7 +504,7 @@ def _is_path_outside_bases(path: Any, bases: list[tuple[str, str]]) -> bool:
     if canon_pair is None:
         return True
     lex, real = canon_pair
-    return not any(_under(lex, base_lex) and _under(real, base_real) for base_lex, base_real in bases)
+    return not any(_under_posix(lex, base_lex) and _under_os_path(real, base_real) for base_lex, base_real in bases)
 
 
 def _check_path_prefixes(prefixes: list[str], paths: list[Any], *, require_path: bool) -> str | None:
@@ -484,7 +551,8 @@ def _port_rule_matches(rule_port: str | int, raw_port: int | None, eff_port: int
     if rule_port == eff_port and eff_port is not None:
         return True
     if rule_port == "default":
-        return raw_port is None or (scheme, raw_port) in (("http", 80), ("https", 443))
+        is_default_scheme = raw_port is None and scheme in ("", "http", "https", "mailto")
+        return is_default_scheme or (scheme, raw_port) in (("http", 80), ("https", 443))
     return False
 
 
@@ -553,6 +621,17 @@ def _action_applies(
         if cont["is_code"] or (ext_api and not rule.path_prefixes and cont["cli_override"]):
             return True
         if rule.path_prefixes:
+            if _is_read_path_rule(rule):
+                if _tool_matches(rule.tool, call, tool_cats):
+                    return True
+                if cont["is_fs"] and not _is_file_read_tool(call.tool):
+                    return False
+                if synced:
+                    cat_path = bool(rule.categories and (tool_cats & set(rule.categories)) and cont["paths"])
+                    return _is_file_read_tool(call.tool) or (cont["pure_read"] and bool(cont["paths"])) or cat_path
+                return _is_file_read_tool(call.tool) or (cont["pure_read"] and bool(cont["paths"])) or bool(
+                    cont["paths"]
+                )
             explicit = (
                 rule.tool is not None
                 and not _is_write_file_tool(r_key)
@@ -697,6 +776,14 @@ def _tool_in_list(tool: str, seq: list[str] | set[str] | tuple[str, ...]) -> boo
     return tool in (set(seq) | {tool_name(item) for item in seq})
 
 
+def _clock_rolled_back(session: SessionState, now_ts: float) -> bool:
+    return (
+        session.last_active_wall is not None
+        and math.isfinite(session.last_active_wall)
+        and now_ts < session.last_active_wall - 5.0
+    )
+
+
 def _unmet(
     rule: ActionRule,
     call: ToolCall,
@@ -725,7 +812,7 @@ def _unmet(
         if session.status != "active" or session.ended_at is not None:
             return "requirement 'session_revoke' not met (session_ended)"
         now_ts = now.timestamp()
-        if session.last_active_wall is not None and now_ts < session.last_active_wall - 5.0:
+        if _clock_rolled_back(session, now_ts):
             return "requirement 'session_revoke' not met (session_clock_rollback)"
         expired = False
         if rule.within_s is not None:
@@ -747,9 +834,33 @@ def _unmet(
     if req == "human_approval":
         ok = session.human_approval or _tool_in_list(tool, session.approved_tools)
     elif req == "step_up_auth":
-        age = None if session.last_step_up_ts is None else now.timestamp() - session.last_step_up_ts
-        ok = age is not None and age >= 0 and (rule.within_s is None or age <= rule.within_s)
+        if session.last_step_up_ts is None:
+            return "requirement 'step_up_auth' not met"
+        now_ts = now.timestamp()
+        if not math.isfinite(now_ts) or not math.isfinite(session.last_step_up_ts):
+            return "requirement 'step_up_auth' not met"
+        if now_ts < session.last_step_up_ts:
+            return "requirement 'step_up_auth' not met"
+        if _clock_rolled_back(session, now_ts):
+            return "requirement 'step_up_auth' not met (clock_rollback)"
+        if rule.within_s is not None:
+            if (now_ts - session.last_step_up_ts) > rule.within_s:
+                return "requirement 'step_up_auth' not met"
+            if live_mono is not None and session.last_active_mono is not None:
+                if not math.isfinite(live_mono) or not math.isfinite(session.last_active_mono):
+                    return "requirement 'step_up_auth' not met (step_up_expired_monotonic)"
+                base_wall = (
+                    max(session.last_step_up_ts, session.last_active_wall)
+                    if session.last_active_wall is not None and math.isfinite(session.last_active_wall)
+                    else session.last_step_up_ts
+                )
+                min_elapsed = (base_wall - session.last_step_up_ts) + max(0.0, live_mono - session.last_active_mono)
+                if min_elapsed > rule.within_s:
+                    return "requirement 'step_up_auth' not met (step_up_expired_monotonic)"
+        return None
     elif req == "time_window":
+        if _clock_rolled_back(session, now.timestamp()):
+            return "requirement 'time_window' not met (clock_rollback)"
         ok = rule.allowed_hours is not None and _in_allowed_hours(rule.allowed_hours, rule.tz, now)
     elif req == "approval_flag":
         ok = session.approval_flag is True
@@ -891,7 +1002,11 @@ def evaluate(
                 if c_ctx is not None and c_ctx["is_code"]:
                     why = "code execution disallowed under path_prefixes"
                 else:
-                    why = _check_path_prefixes(rule.path_prefixes, c_ctx["paths"], require_path=c_ctx["is_fs"])
+                    if _is_read_path_rule(rule):
+                        req_path = _tool_matches(rule.tool, call, tool_cats) or _is_file_read_tool(call.tool)
+                    else:
+                        req_path = c_ctx["is_fs"]
+                    why = _check_path_prefixes(rule.path_prefixes, c_ctx["paths"], require_path=req_path)
                 if why:
                     reasons.append(why)
             if rule.host_allowlist:

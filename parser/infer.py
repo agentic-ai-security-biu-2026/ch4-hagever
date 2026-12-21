@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from functools import cache
 import json
 import os
+from pathlib import Path
 import re
 from typing import Literal
 import numpy as np
 
 from parser import lang_packs
+from parser import model_pins
 from parser import normalize as N
 from parser import rule_based
 from parser.assemble import (
@@ -25,12 +27,14 @@ from parser.lang_router import (
 from parser.schema import MAX_TEXT, ActionRule, Budget, ParseResult
 
 _DEFAULT_MODEL_DIR = "checkpoints/best"
+_DEFAULT_CORE_DIR = model_pins.DEFAULT_CORE_DIR
+_DEFAULT_PACKS_DIR = model_pins.DEFAULT_PACKS_DIR
 MODEL_DIR = os.environ.get("PARSER_MODEL", _DEFAULT_MODEL_DIR)
 MODEL_FILE, CORE_FILE = "model.int8.onnx", "core.int8.onnx"
-CORE_DIR = os.environ.get("PARSER_CORE", "checkpoints/core")
-PACKS_DIR = os.environ.get("PARSER_PACKS", "checkpoints/packs")
+CORE_DIR = os.environ.get("PARSER_CORE", _DEFAULT_CORE_DIR)
+PACKS_DIR = os.environ.get("PARSER_PACKS", _DEFAULT_PACKS_DIR)
 LANG_CONFIG = os.environ.get("PARSER_LANG_CONFIG", "checkpoints/lang_config.json")
-LORA_INPUTS = ("lora_A", "lora_B", "heads_delta", "bio_delta")
+LORA_INPUTS = model_pins.REQUIRED_ADAPTER_KEYS
 HYBRID_THRESHOLD = 0.80
 
 Provenance = Literal[
@@ -53,8 +57,35 @@ _STOP_GERUND_RE = re.compile(r"\b(?:stop|cease|quit)\s+\w+ing\b", re.I)
 class TooLong(Exception):
     """The law has more tokens than the model reads. Never truncate a law into a rule."""
 
+def _resolved_core_dir() -> str:
+    if CORE_DIR != _DEFAULT_CORE_DIR:
+        return CORE_DIR
+    return os.environ.get("PARSER_CORE", CORE_DIR)
+
+
+def _resolved_packs_dir() -> str:
+    if PACKS_DIR != _DEFAULT_PACKS_DIR:
+        return PACKS_DIR
+    return os.environ.get("PARSER_PACKS", PACKS_DIR)
+
+
+def _allow_unpinned_models() -> bool:
+    return lang_packs._allow_unpinned()
+
+
+def _expected_pins() -> tuple[str | None, str | None, str | None]:
+    env_core = os.environ.get("PARSER_CORE_SHA256", "").strip()
+    env_tok = os.environ.get("PARSER_TOKENIZER_SHA256", "").strip()
+    env_meta = os.environ.get("PARSER_META_SHA256", "").strip()
+    if env_core or env_tok or env_meta:
+        return (env_core or None), (env_tok or None), (env_meta or None)
+    if _allow_unpinned_models():
+        return None, None, None
+    return model_pins.PINNED_CORE_SHA256, model_pins.PINNED_TOKENIZER_SHA256, model_pins.PINNED_CORE_META_SHA256
+
+
 def _model_path() -> tuple[str, str] | None:
-    d = MODEL_DIR if ("PARSER_MODEL" in os.environ or MODEL_DIR != _DEFAULT_MODEL_DIR) else CORE_DIR
+    d = MODEL_DIR if ("PARSER_MODEL" in os.environ or MODEL_DIR != _DEFAULT_MODEL_DIR) else _resolved_core_dir()
     cands = ((d, CORE_FILE), (MODEL_DIR, MODEL_FILE))
     return next(((a, b) for a, b in cands if os.path.isfile(os.path.join(a, b))), None)
 
@@ -89,14 +120,23 @@ def _model():
     try:
         meta, path = _model_meta(), os.path.join(*found)
         want = meta.get("core_sha256" if found[1] == CORE_FILE else "model_sha256")
-        if not isinstance(want, str) or not want.strip() or lang_packs._sha256(path) != want:
+        got_model = lang_packs._sha256(path)
+        if not lang_packs._digest_ok(got_model, want):
             raise lang_packs.PackTamperError("ONNX model sha256 missing or mismatch")
         tok_path, want_tok = os.path.join(found[0], "tokenizer.json"), meta.get("tokenizer_sha256")
         tok_req = found[1] == CORE_FILE or bool(meta.get("core_sha256"))
-        tok_bad = (not isinstance(want_tok, str) or not want_tok.strip()
-                   or not os.path.isfile(tok_path) or lang_packs._sha256(tok_path) != want_tok)
+        got_tok = lang_packs._sha256(tok_path) if os.path.isfile(tok_path) else None
+        tok_bad = not lang_packs._digest_ok(got_tok, want_tok)
         if (tok_req or want_tok is not None) and tok_bad:
             raise lang_packs.PackTamperError("tokenizer.json sha256 missing or mismatch")
+        pin_core, pin_tok, pin_meta = _expected_pins()
+        if pin_core is not None and not lang_packs._digest_ok(got_model, pin_core):
+            raise lang_packs.PackTamperError("ONNX model sha256 does not match independent pin")
+        if pin_tok is not None and not lang_packs._digest_ok(got_tok, pin_tok):
+            raise lang_packs.PackTamperError("tokenizer.json sha256 does not match independent pin")
+        meta_path = os.path.join(found[0], "meta.json")
+        if pin_meta is not None and not lang_packs._digest_ok(lang_packs._sha256(meta_path), pin_meta):
+            raise lang_packs.PackTamperError("meta.json sha256 does not match independent pin")
         tok = Tokenizer.from_file(tok_path)
         tok.enable_truncation(int(meta["max_len"]))  # _predict raises TooLong when truncated
         return ort.InferenceSession(path, providers=["CPUExecutionProvider"]), tok
@@ -110,7 +150,16 @@ def _packs() -> tuple[lang_packs.PackManager, frozenset]:
     env = os.environ.get("PARSER_ENABLED_LANGS")
     enabled = ([c.strip() for c in env.split(",") if c.strip()] if env is not None
                else lang_packs.load_config(LANG_CONFIG)["enabled"])
-    pm = lang_packs.PackManager(PACKS_DIR, enabled, core_sha256=_model_meta().get("core_sha256"))
+    packs_dir = Path(_resolved_packs_dir())
+    pin_core, _, _ = _expected_pins()
+    verify_pins = not _allow_unpinned_models()
+    core_sha = pin_core if pin_core is not None else _model_meta().get("core_sha256")
+    pm = lang_packs.PackManager(
+        packs_dir,
+        enabled,
+        core_sha256=core_sha,
+        verify_pins=verify_pins,
+    )
     return pm, frozenset(pm.enabled & set(SUPPORTED_PACKS))
 
 def reload() -> None:
@@ -124,8 +173,11 @@ def _adapter(text: str, sess) -> tuple[str | None, dict]:
     arrays = pm.get_adapter(lang) if lang else None
     if arrays is None:
         return None, {k: np.zeros(s, np.float32) for k, s in shapes.items()}
-    if {k: a.shape for k, a in arrays.items()} != shapes:
-        raise lang_packs.PackTamperError(f"{lang}: adapter shapes do not fit this core")
+    if set(arrays) != set(LORA_INPUTS) or {k: a.shape for k, a in arrays.items()} != shapes:
+        raise lang_packs.PackTamperError(f"{lang}: adapter keys or shapes do not fit this core")
+    for k, a in arrays.items():
+        if not isinstance(a, np.ndarray) or a.dtype.kind not in ("f", "i", "u") or not np.isfinite(a).all():
+            raise lang_packs.PackTamperError(f"{lang}: adapter tensor {k!r} is non-numeric or non-finite")
     return lang, arrays
 
 def adapter_lang(text: str) -> str | None:
@@ -317,7 +369,10 @@ def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseR
     if prov == "rule_based:fallback":
         return res, "rule_based (fallback)"
     if prov == "rule_based:reconciled" and res.rejected:
-        return res, "hybrid → rule_based (invalid host/port)"
+        rb_low = res.readback.lower()
+        if any(k in rb_low for k in ("invalid port", "invalid host", "conflicting")):
+            return res, "hybrid → rule_based (invalid host/port)"
+        return res, f"hybrid → rule_based ({res.rejected.reason})"
     if prov == "rule_based:reconciled" and res.rules:
         if rule_based.is_review_before_enable_law(text):
             return res, "hybrid → rule_based (review_before_enable)"

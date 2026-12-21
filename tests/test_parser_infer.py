@@ -157,6 +157,7 @@ def _pack(packs, lang, scale=5.0, core_sha=None, shape_h=H):
 @pytest.fixture
 def lora_env(model_dir, monkeypatch, tmp_path):
     _tiny_core(tmp_path / "core")
+    monkeypatch.setenv("PARSER_ALLOW_UNPINNED_MODELS", "1")
     monkeypatch.setattr(infer, "PACKS_DIR", str(tmp_path / "packs"))
     monkeypatch.setattr(infer, "LANG_CONFIG", str(tmp_path / "lang_config.json"))
     monkeypatch.delenv("PARSER_ENABLED_LANGS", raising=False)
@@ -351,7 +352,7 @@ def _make_pack(root, lang, arrays=None, sha=None):
 
 def test_enabled_pack_loads_once_as_fp32(tmp_path):
     _make_pack(tmp_path, "ru")
-    pm = PackManager(tmp_path, enabled=["ru"])
+    pm = PackManager(tmp_path, enabled=["ru"], verify_pins=False)
     a = pm.get_adapter("ru")
     assert set(a) == {"lora_A", "lora_B", "heads_delta", "bio_delta"} and a["lora_A"].dtype == np.float32
     assert pm.get_adapter("ru") is a
@@ -362,7 +363,7 @@ def test_disabled_pack_is_never_read(tmp_path):
     d = _make_pack(tmp_path, "ar", sha="0" * 64)  # would raise if it were read
     (d / "adapter.npz").chmod(0)
     try:
-        pm = PackManager(tmp_path, enabled=["ru"])
+        pm = PackManager(tmp_path, enabled=["ru"], verify_pins=False)
         assert pm.get_adapter("ar") is None and pm.get_adapter("../ar") is None and pm._cache == {}
     finally:
         (d / "adapter.npz").chmod(0o644)
@@ -374,16 +375,16 @@ def test_tampered_or_pickled_pack_fails_closed(tmp_path):
     raw[len(raw) // 2] ^= 1
     (d / "adapter.npz").write_bytes(raw)
     with pytest.raises(PackTamperError):
-        PackManager(tmp_path, enabled=["de"]).get_adapter("de")
+        PackManager(tmp_path, enabled=["de"], verify_pins=False).get_adapter("de")
     _make_pack(tmp_path, "fr", arrays={"lora_A": np.array([{"x": 1}], dtype=object)})  # correct hash, pickled payload
     with pytest.raises(PackTamperError):
-        PackManager(tmp_path, enabled=["fr"]).get_adapter("fr")
+        PackManager(tmp_path, enabled=["fr"], verify_pins=False).get_adapter("fr")
 
 
 def test_missing_pack_and_listing(tmp_path):
     _make_pack(tmp_path, "ru")
     _make_pack(tmp_path, "ar", sha="0" * 64)
-    pm = PackManager(tmp_path, enabled=["ru", "es"])
+    pm = PackManager(tmp_path, enabled=["ru", "es"], verify_pins=False)
     assert pm.get_adapter("es") is None
     rows = {r["lang"]: r for r in pm.list_installed()}
     assert set(rows) == {"ru", "ar"} and rows["ru"]["verified"] and rows["ru"]["enabled"]

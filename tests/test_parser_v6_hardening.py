@@ -253,10 +253,10 @@ def test_b13_pack_manager_rejects_missing_core_sha256(tmp_path: Path):
     sha = hashlib.sha256(npz_path.read_bytes()).hexdigest()
 
     (ru_dir / "pack.json").write_text(json.dumps({"sha256": sha}), encoding="utf-8")
-    pm = lang_packs.PackManager(tmp_path, enabled=["ru"], core_sha256="expected-core-sha")
+    pm = lang_packs.PackManager(tmp_path, enabled=["ru"], core_sha256="expected-core-sha", verify_pins=False)
     with pytest.raises(lang_packs.PackTamperError, match="missing or trained for another core"):
         pm.get_adapter("ru")
 
     (ru_dir / "pack.json").write_text(json.dumps({"sha256": sha, "core_sha256": "expected-core-sha"}), encoding="utf-8")
-    pm_ok = lang_packs.PackManager(tmp_path, enabled=["ru"], core_sha256="expected-core-sha")
+    pm_ok = lang_packs.PackManager(tmp_path, enabled=["ru"], core_sha256="expected-core-sha", verify_pins=False)
     assert "lora_A" in pm_ok.get_adapter("ru")

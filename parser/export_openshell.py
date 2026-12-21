@@ -41,13 +41,40 @@ def _q(s: str) -> str:
     return '"' + "".join(_escape_yaml_char(ch) for ch in s) + '"'
 
 
+_READ_PATH_TOKENS = frozenset({
+    "cat", "check", "describe", "dir", "doc", "docs", "document", "file", "files", "find",
+    "get", "head", "inspect", "list", "lookup", "ls", "open", "read", "record",
+    "records", "search", "show", "stat", "tail", "text", "view",
+})
+_WRITE_EXEC_PATH_TOKENS = frozenset({
+    "append", "bash", "chmod", "chown", "copy", "cp", "create", "delete", "dump",
+    "edit", "eval", "exec", "export", "mkdir", "modify", "move", "mutate", "mv",
+    "overwrite", "patch", "persist", "put", "remove", "rm", "run", "save", "script",
+    "set", "shell", "touch", "unlink", "update", "write",
+})
+
+
+def _format_float(v: float) -> str:
+    """Format finite floats so YAML 1.1 (PyYAML) and 1.2 both parse them as float, never str."""
+    s = repr(v)
+    if "e" in s or "E" in s:
+        sep = "e" if "e" in s else "E"
+        mant, exp = s.split(sep, 1)
+        if "." not in mant:
+            mant = mant + ".0"
+        return f"{mant}e{exp}"
+    return s
+
+
 def _scalar(v) -> str:
     if v is None:
         return "null"
     if isinstance(v, bool):
         return "true" if v else "false"
-    if isinstance(v, int) or (isinstance(v, float) and math.isfinite(v)):
-        return repr(v) if isinstance(v, float) else str(v)
+    if isinstance(v, float) and math.isfinite(v):
+        return _format_float(v)
+    if isinstance(v, int):
+        return str(v)
     if isinstance(v, (list, tuple)) and all(isinstance(x, str) for x in v):
         return "[" + ", ".join(_q(x) for x in v) + "]"
     return _q(str(v))
@@ -156,8 +183,15 @@ def _cond_key(r: ActionRule) -> tuple:
     return (r.require, r.allowed_hours, r.tz, budget_key)
 
 
-def _conditional_constraint(r: ActionRule, hosts: list[str]) -> dict:
-    entry: dict = {"law_id": r.id, "allow_hosts": list(hosts)}
+def _is_read_path_rule(r: ActionRule) -> bool:
+    if not r.tool:
+        return False
+    toks = {t for t in r.tool.lower().replace("-", "_").split("_") if t}
+    return bool(toks) and toks <= _READ_PATH_TOKENS and not (toks & _WRITE_EXEC_PATH_TOKENS)
+
+
+def _conditional_constraint(r: ActionRule, items: list[str], key: str = "allow_hosts") -> dict:
+    entry: dict = {"law_id": r.id, key: list(items)}
     if r.require != "none":
         entry["require"] = r.require
     if r.allowed_hours is not None:
@@ -175,6 +209,7 @@ def _target_sections(
     session_revoke_rules: list,
     budgets: list,
     fs_write: list,
+    fs_read: list,
     egress: list,
 ) -> list[list]:
     hits: list[list] = []
@@ -188,7 +223,7 @@ def _target_sections(
     if r.budget is not None:
         hits.append(budgets)
     if r.path_prefixes:
-        hits.append(fs_write)
+        hits.append(fs_read if _is_read_path_rule(r) else fs_write)
     if r.host_allowlist:
         hits.append(egress)
     return hits
@@ -202,12 +237,16 @@ def _resolve_egress_allowlists(
         return [], [], [], []
     uncond = [r.host_allowlist for r in host_rules if not _is_conditional(r)]
     cond_rules = [r for r in host_rules if _is_conditional(r)]
+    if not cond_rules:
+        return _intersect_host_allowlists(uncond), [], [], []
+
+    # Under deny-overrides conjunction, any active conditional host rule gates all egress.
+    allow_hosts: list[str] = []
+    cond_hosts = _intersect_host_allowlists([r.host_allowlist for r in host_rules])
     constraints: list[dict] = []
     conflicts: list[dict] = []
 
     if not uncond:
-        allow_hosts = _intersect_host_allowlists([r.host_allowlist for r in host_rules])
-        cond_hosts = list(allow_hosts)
         constraints = [_conditional_constraint(r, list(r.host_allowlist)) for r in cond_rules]
         groups: dict[tuple, list[ActionRule]] = {}
         for r in cond_rules:
@@ -219,7 +258,7 @@ def _resolve_egress_allowlists(
                     "hosts": sorted({h for r in grp for h in r.host_allowlist}),
                     "reason": "unsatisfiable: empty intersection across conditional host_allowlist rules",
                 })
-        if len(cond_rules) >= 2 and not allow_hosts and not conflicts:
+        if len(cond_rules) >= 2 and not cond_hosts and not conflicts:
             conflicts.append({
                 "law_ids": [r.id for r in cond_rules],
                 "hosts": sorted({h for r in cond_rules for h in r.host_allowlist}),
@@ -227,10 +266,10 @@ def _resolve_egress_allowlists(
             })
         return allow_hosts, cond_hosts, constraints, conflicts
 
-    allow_hosts = _intersect_host_allowlists(uncond)
+    uncond_inter = _intersect_host_allowlists(uncond)
     satisfiable: list[tuple[ActionRule, list[str]]] = []
     for r in cond_rules:
-        r_inter = _intersect_host_allowlists([allow_hosts, r.host_allowlist])
+        r_inter = _intersect_host_allowlists([uncond_inter, r.host_allowlist])
         constraints.append(_conditional_constraint(r, r_inter))
         if not r_inter:
             conflicts.append({
@@ -243,7 +282,6 @@ def _resolve_egress_allowlists(
     groups_sat: dict[tuple, list[tuple[ActionRule, list[str]]]] = {}
     for pair in satisfiable:
         groups_sat.setdefault(_cond_key(pair[0]), []).append(pair)
-    group_inters: list[list[str]] = []
     for grp in groups_sat.values():
         grp_inter = _intersect_host_allowlists([ri for _, ri in grp])
         if len(grp) >= 2 and not grp_inter:
@@ -252,32 +290,89 @@ def _resolve_egress_allowlists(
                 "hosts": sorted({h for _, ri in grp for h in ri}),
                 "reason": "unsatisfiable: empty intersection across conditional host_allowlist rules",
             })
-        group_inters.append(grp_inter)
-    joint_inter = _intersect_host_allowlists([ri for _, ri in satisfiable]) if len(satisfiable) >= 2 else None
-    if joint_inter is not None and not joint_inter:
-        if not conflicts:
-            conflicts.append({
-                "law_ids": [r.id for r, _ in satisfiable],
-                "hosts": sorted({h for _, ri in satisfiable for h in ri}),
-                "reason": "unsatisfiable: empty joint intersection across conditional host_allowlist rules",
-            })
-        cond_hosts = []
-    else:
-        cond_hosts = sorted({h for grp_inter in group_inters for h in grp_inter})
+    if len(satisfiable) >= 2 and not _intersect_host_allowlists([ri for _, ri in satisfiable]) and not conflicts:
+        conflicts.append({
+            "law_ids": [r.id for r, _ in satisfiable],
+            "hosts": sorted({h for _, ri in satisfiable for h in ri}),
+            "reason": "unsatisfiable: empty joint intersection across conditional host_allowlist rules",
+        })
     return allow_hosts, cond_hosts, constraints, conflicts
+
+
+def _resolve_path_prefixes(
+    fs_rules: list[ActionRule],
+) -> tuple[list[str], list[str], list[dict], list[dict]]:
+    """Compute sound unconditional/conditional path prefixes and conflict markers."""
+    if not fs_rules:
+        return [], [], [], []
+    uncond = [r.path_prefixes for r in fs_rules if not _is_conditional(r)]
+    cond_rules = [r for r in fs_rules if _is_conditional(r)]
+    if not cond_rules:
+        return _intersect_path_prefixes(uncond), [], [], []
+
+    allow_prefixes: list[str] = []
+    cond_prefixes = _intersect_path_prefixes([r.path_prefixes for r in fs_rules])
+    constraints: list[dict] = []
+    conflicts: list[dict] = []
+
+    if not uncond:
+        constraints = [_conditional_constraint(r, list(r.path_prefixes), "allow_prefixes") for r in cond_rules]
+        if len(cond_rules) >= 2 and not cond_prefixes:
+            conflicts.append({
+                "law_ids": [r.id for r in cond_rules],
+                "prefixes": sorted({p for r in cond_rules for p in r.path_prefixes}),
+                "reason": "unsatisfiable: empty joint intersection across conditional path_prefixes rules",
+            })
+        return allow_prefixes, cond_prefixes, constraints, conflicts
+
+    uncond_inter = _intersect_path_prefixes(uncond)
+    for r in cond_rules:
+        r_inter = _intersect_path_prefixes([uncond_inter, r.path_prefixes])
+        constraints.append(_conditional_constraint(r, r_inter, "allow_prefixes"))
+        if not r_inter:
+            conflicts.append({
+                "law_ids": [r.id],
+                "prefixes": list(r.path_prefixes),
+                "reason": "unsatisfiable: empty intersection with unconditional path_prefixes",
+            })
+    if len(cond_rules) >= 2 and not cond_prefixes and not conflicts:
+        conflicts.append({
+            "law_ids": [r.id for r in cond_rules],
+            "prefixes": sorted({p for r in cond_rules for p in r.path_prefixes}),
+            "reason": "unsatisfiable: empty joint intersection across conditional path_prefixes rules",
+        })
+    return allow_prefixes, cond_prefixes, constraints, conflicts
+
+
+def _build_fs_section(fs_rules: list[ActionRule], fs_entries: list[dict]) -> dict:
+    allow_prefixes, cond_prefixes, cond_constraints, conflicts = _resolve_path_prefixes(fs_rules)
+    sec: dict = {
+        "default": "escalate" if all(e["verdict"] == "escalate" for e in fs_entries) else "deny",
+        "allow_prefixes": allow_prefixes,
+        "rules": fs_entries,
+    }
+    if cond_prefixes:
+        sec["conditional_allow_prefixes"] = cond_prefixes
+    if cond_constraints:
+        sec["conditional_constraints"] = cond_constraints
+    if conflicts:
+        sec["path_conflicts"] = conflicts
+    return sec
 
 
 def build(rules: list[Rule]) -> dict:
     """Project rules orthogonally into every applicable sandbox section."""
     approvals = {name: [] for name in GATES.values()} | {"escalate_tools": []}
-    deny, windows, budgets, egress, fs_write, guards = [], [], [], [], [], []
+    deny, windows, budgets, egress, fs_write, fs_read, guards = [], [], [], [], [], [], []
     code_scan_rules, session_revoke_rules = [], []
     for r in rules:
         e = _entry(r)
         if isinstance(r, DataRule):
             guards.append(e)
             continue
-        hits = _target_sections(r, approvals, code_scan_rules, session_revoke_rules, budgets, fs_write, egress)
+        hits = _target_sections(
+            r, approvals, code_scan_rules, session_revoke_rules, budgets, fs_write, fs_read, egress
+        )
         if r.require == "time_window" and hits:
             hits.append(windows)
         if not hits:
@@ -338,17 +433,19 @@ def build(rules: list[Rule]) -> dict:
         "egress": egress_doc,
         "data_guards": guards,
     }
+    fs_doc: dict = {}
     if fs_write:
-        fs_all = [r for r in rules if isinstance(r, ActionRule) and r.path_prefixes]
-        fs_uncond = [r.path_prefixes for r in fs_all if not _is_conditional(r)]
-        ap = _intersect_path_prefixes(fs_uncond or [r.path_prefixes for r in fs_all])
-        sandbox["filesystem"] = {
-            "write": {
-                "default": "escalate" if all(e["verdict"] == "escalate" for e in fs_write) else "deny",
-                "allow_prefixes": ap,
-                "rules": fs_write,
-            }
-        }
+        fs_write_rules = [
+            r for r in rules if isinstance(r, ActionRule) and r.path_prefixes and not _is_read_path_rule(r)
+        ]
+        fs_doc["write"] = _build_fs_section(fs_write_rules, fs_write)
+    if fs_read:
+        fs_read_rules = [
+            r for r in rules if isinstance(r, ActionRule) and r.path_prefixes and _is_read_path_rule(r)
+        ]
+        fs_doc["read"] = _build_fs_section(fs_read_rules, fs_read)
+    if fs_doc:
+        sandbox["filesystem"] = fs_doc
     if code_scan_rules:
         sandbox["code_scan"] = {
             "required": True,

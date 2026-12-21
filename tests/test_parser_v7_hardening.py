@@ -292,8 +292,9 @@ def test_b9_openshell_escalate_defaults_and_conditional_allow_hosts():
     ]
     sb_m = yaml.safe_load(export_openshell.to_openshell_yaml(mixed_rules))["sandbox"]
     assert sb_m["egress"]["default"] == "deny"
-    assert sb_m["egress"]["allow_hosts"] == ["a.example"]
+    assert sb_m["egress"]["allow_hosts"] == []
     assert "conditional_allow_hosts" not in sb_m["egress"]
+    assert sb_m["egress"]["egress_conflicts"]
 
     narrowed_cond = [
         mixed_rules[0],
@@ -305,11 +306,18 @@ def test_b9_openshell_escalate_defaults_and_conditional_allow_hosts():
         mixed_rules[1],
     ]
     sb_n = yaml.safe_load(export_openshell.to_openshell_yaml(narrowed_cond))["sandbox"]
-    assert sb_n["egress"]["allow_hosts"] == ["a.example"]
-    assert sb_n["egress"]["conditional_allow_hosts"] == ["a.example", "a.example:443"]
+    assert sb_n["egress"]["allow_hosts"] == []
+    assert "conditional_allow_hosts" not in sb_n["egress"]
+    assert sb_n["egress"]["egress_conflicts"]
+
+    sat_mixed = narrowed_cond[:-1]
+    sb_sat = yaml.safe_load(export_openshell.to_openshell_yaml(sat_mixed))["sandbox"]
+    assert sb_sat["egress"]["allow_hosts"] == []
+    assert sb_sat["egress"]["conditional_allow_hosts"] == ["a.example:443"]
 
     cond_only = [mixed_rules[1]]
     sb_c = yaml.safe_load(export_openshell.to_openshell_yaml(cond_only))["sandbox"]
+    assert sb_c["egress"]["allow_hosts"] == []
     assert sb_c["egress"]["conditional_allow_hosts"] == ["b.example"]
 
 

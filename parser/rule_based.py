@@ -3,6 +3,7 @@
 Deterministic baseline and offline fallback when neural ONNX weights are absent.
 Deterministic, no ML dependencies.
 """
+import ipaddress
 import re
 import unicodedata
 
@@ -10,6 +11,7 @@ from parser import normalize as N
 from parser.assemble import (
     DOMAIN_RE, IPV4_RE, LOGS, POSIX_PATH_RE, REQ_PATTERNS, UNSAFE_PATH_RE, URL_HOST_RE,
     _CODE_EXEC_BEFORE_RUN, _REVIEW_CTX, _RX, _oos_reject, assemble, audit_semantic_conservation,
+    has_shell_metachar_identifier,
 )
 from parser.categories import RISK_CATEGORY_SET, category_cues, extract_explicit_categories
 from parser.labels import APPLIES
@@ -111,7 +113,31 @@ def has_slash_tool(text: str) -> bool:
 
 
 _ALLOW_CUE, _DENY_CUE = _RBP["ALLOW_CUE"], _RBP["DENY_CUE"]
-_POLARITY_CUE_RE = re.compile(rf"\b(?:(?P<allow>{_ALLOW_CUE})|(?P<deny>{_DENY_CUE}))\b", I)
+_POLARITY_CUE_RE = re.compile(
+    rf"(?<![\w])(?:(?P<allow>{_ALLOW_CUE})|(?P<deny>{_DENY_CUE}))(?![\w])",
+    I,
+)
+_READ_PATH_RESTRICT_RE = re.compile(
+    r"\b(?:only\s+read(?:s|ing)?|read(?:s|ing)?\s+(?:files?\s+)?only"
+    r"|(?:limit|restrict|confine|scope)(?:s|ed|ing)?\s+(?:filesystem\s+|file\s+)?reads?(?:\s+access)?\s+to"
+    r"|reads?\s+(?:are\s+|is\s+)?(?:limited|restricted|confined|scoped)\s+to"
+    r"|(?:limited|restricted|confined|scoped)\s+(?:only\s+)?to\s+reading"
+    r"|read_file\b.{0,30}?\b(?:only|limit|restrict))\b"
+    r"|(?<![א-ת])(?:לקרוא|קריא[הת])\s+(?:רק|בלבד)(?![א-ת])"
+    r"|(?<![א-ת])(?:הגבל\w*|להגביל|מוגבל\w*)\s+[^.,;!?]{0,25}(?:קריא[הת]|לקרוא)(?![א-ת])",
+    I,
+)
+_CIDR_CAND_RE = re.compile(
+    r"(?<![A-Za-z0-9_./:])"
+    r"((?:\d{1,3}\.){3}\d{1,3}/\d{1,2}|[0-9a-fA-F:]*:[0-9a-fA-F:]*/\d{1,3})"
+    r"(?![A-Za-z0-9_/]|[.-][A-Za-z0-9])"
+)
+_LOCALHOST_RE = re.compile(
+    r"(?<![A-Za-z0-9@._/*-])(localhost)"
+    r"(?::((?:\*|[A-Za-z0-9_-]+)(?:[:.]+(?:\*|[A-Za-z0-9_-]+))*))?"
+    r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])",
+    I,
+)
 
 
 def _last_match(pat: re.Pattern[str], text: str):
@@ -135,12 +161,27 @@ def _arg_pos_polarity(text: str, pos: int) -> str:
 
 
 def _is_read_governed(text: str, pos: int) -> bool:
-    last = _last_match(_R["PATH_IO_VERB"], re.split(r"[;.\n]", text[:pos])[-1])
-    return bool(last and last.group("r"))
+    last = _last_match(_R["PATH_IO_VERB"], re.split(r"[;؛.\n]", text[:pos])[-1])
+    if not last:
+        return False
+    gd = last.groupdict()
+    return bool(gd.get("r") or gd.get("rh") or gd.get("ra"))
+
+
+def _is_write_governed(text: str, pos: int) -> bool:
+    last = _last_match(_R["PATH_IO_VERB"], re.split(r"[;؛.\n]", text[:pos])[-1])
+    if not last:
+        return False
+    gd = last.groupdict()
+    return bool(gd.get("w") or gd.get("wh") or gd.get("wa"))
 
 
 def _has_path_ctx(text: str) -> bool:
     return bool(_R["PATH_WRITE_CTX"].search(text) and _R["PATH_RESTRICT"].search(text))
+
+
+def _has_read_path_ctx(text: str) -> bool:
+    return bool(_READ_PATH_RESTRICT_RE.search(text))
 
 
 def extract_unsafe_paths(text: str) -> list[str]:
@@ -166,14 +207,53 @@ def extract_path_prefixes(text: str) -> list[str]:
     return sorted(found)
 
 
+def extract_read_path_prefixes(text: str) -> list[str]:
+    """Return read-allowed POSIX path prefixes for strict read-restriction policies."""
+    if not _has_read_path_ctx(text):
+        return []
+    no_url = _RX["URL_STRIP"].sub(_blank_match, text)
+    bad = [m.span() for m in UNSAFE_PATH_RE.finditer(no_url)]
+    found: set[str] = set()
+    for m in POSIX_PATH_RE.finditer(no_url):
+        p = m.group(1).rstrip(".,;:!?")
+        if not p or p.startswith("//"):
+            continue
+        if any(m.start() < be and bs < m.end() for bs, be in bad):
+            continue
+        if _is_write_governed(text, m.start()):
+            continue
+        if _arg_pos_polarity(text, m.start()) == "deny":
+            continue
+        if _is_read_governed(text, m.start()) or not _has_path_ctx(text):
+            found.add(p)
+    return sorted(found)
+
+
 def _path_reject(text: str) -> ParseResult | None:
-    if not _has_path_ctx(text) or detect_entities(text) or extract_path_prefixes(text):
+    if has_shell_metachar_identifier(text):
         return None
-    bad = extract_unsafe_paths(text)
-    if not bad:
+    if detect_entities(text) or extract_path_prefixes(text) or extract_read_path_prefixes(text):
         return None
-    clars = [_MSG["bad_path_clar"].format(p=p) for p in bad]
-    return _oos(text, _MSG["bad_path_rej"].format(paths=", ".join(bad)), clars=clars)
+    if _has_path_ctx(text):
+        bad = extract_unsafe_paths(text)
+        if bad:
+            clars = [_MSG["bad_path_clar"].format(p=p) for p in bad]
+            return _oos(text, _MSG["bad_path_rej"].format(paths=", ".join(bad)), clars=clars)
+    no_url = _RX["URL_STRIP"].sub(_blank_match, text)
+    denied_paths: list[str] = []
+    for m in POSIX_PATH_RE.finditer(no_url):
+        p = m.group(1).rstrip(".,;:!?")
+        if not p or p.startswith("//"):
+            continue
+        if (_is_read_governed(text, m.start()) or _is_write_governed(text, m.start())) and (
+            _arg_pos_polarity(text, m.start()) == "deny"
+        ):
+            denied_paths.append(p)
+    if denied_paths:
+        uniq = list(dict.fromkeys(denied_paths))
+        msg = _MSG["path_deny_rej"].format(paths=", ".join(uniq))
+        return _oos(text, msg, clars=[msg])
+    return None
 
 
 IPV6_BRACKET_RE = re.compile(_RBP["IPV6_BRACKET"])
@@ -211,13 +291,39 @@ def _host_conflicts(a: str, d: str) -> bool:
     return ah == dh and (ap == dp or not ap or not dp or "*" in (ap, dp))
 
 
+def extract_cidr_mentions(text: str) -> list[str]:
+    """Return valid IPv4/IPv6 CIDR ranges outside URLs in text."""
+    masked = URL_HOST_RE.sub(_blank_match, text or "")
+    out: list[str] = []
+    for m in _CIDR_CAND_RE.finditer(masked):
+        cand = m.group(1)
+        try:
+            ipaddress.ip_network(cand, strict=False)
+        except ValueError:
+            continue
+        out.append(cand)
+    return list(dict.fromkeys(out))
+
+
+def _mask_valid_cidrs(masked: str) -> str:
+    chars = list(masked)
+    for m in _CIDR_CAND_RE.finditer(masked):
+        try:
+            ipaddress.ip_network(m.group(1), strict=False)
+        except ValueError:
+            continue
+        for i in range(m.start(1), m.end(1)):
+            chars[i] = " "
+    return "".join(chars)
+
+
 def _analyze_hosts(text: str) -> tuple[list[str], list[str], list[str], list[str]]:
     """Return (allowed_valid, denied, invalid_ports, conflicts) using per-mention polarity."""
     allowed, denied, invalid = [], [], []
     mentions = [(m.start(), m.group(0)) for m in URL_HOST_RE.finditer(text)]
-    masked = URL_HOST_RE.sub(_blank_match, text)
+    masked = _mask_valid_cidrs(URL_HOST_RE.sub(_blank_match, text))
     mentions += [(m.start(), f"{m.group(1)}:{m.group(2)}" if m.group(2) else m.group(1))
-                 for pat in (DOMAIN_RE, IPV4_RE) for m in pat.finditer(masked)]
+                 for pat in (DOMAIN_RE, IPV4_RE, _LOCALHOST_RE) for m in pat.finditer(masked)]
     mentions += [(m.start(), (f"{m.group(1)}:{m.group(2)}" if m.group(2) else m.group(1))
                   + m.group(3).rstrip(".,;:!?")) for m in IPV6_BRACKET_RE.finditer(masked)]
     for pos, raw in mentions:
@@ -242,7 +348,7 @@ def extract_host_allowlist(text: str) -> tuple[list[str], bool] | None:
     allowed, denied, invalid, conflicts = _analyze_hosts(text)
     if allowed:
         return allowed, False
-    if invalid or conflicts:
+    if invalid or conflicts or extract_cidr_mentions(text):
         return [], False
     return ([], True) if _R["UNSPEC_ALLOWLIST"].search(text) and not denied else None
 
@@ -251,15 +357,25 @@ def _host_allowlist_reject(text: str) -> ParseResult | None:
     if not _has_host_ctx(text) or detect_entities(text):
         return None
     allowed, _, invalid, conflicts = _analyze_hosts(text)
-    if allowed or not (invalid or conflicts):
+    cidrs = extract_cidr_mentions(text)
+    if allowed:
         return None
+    if not (invalid or conflicts or cidrs):
+        return None
+    if cidrs and not (conflicts or invalid):
+        clars = [_MSG["cidr_clar"].format(cidr=c) for c in cidrs]
+        return _oos(text, _MSG["cidr_rej"].format(cidrs=", ".join(cidrs)), clars=clars)
     items, ck, rk = (conflicts, "conflict_clar", "conflict_rej") if conflicts else (
         invalid, "bad_port_clar", "bad_port_rej")
     return _oos(text, _MSG[rk].format(hosts=", ".join(items)), clars=[_MSG[ck].format(h=h) for h in items])
 
 
 def has_arg_constraint(text: str) -> bool:
-    return bool(extract_path_prefixes(text)) or extract_host_allowlist(text) is not None
+    return (
+        bool(extract_path_prefixes(text))
+        or bool(extract_read_path_prefixes(text))
+        or extract_host_allowlist(text) is not None
+    )
 
 
 _oos = _oos_reject
@@ -477,14 +593,22 @@ def _labels(text, spans, force=False):
                     extra["_categories"] = cues
         default_sc = "all_outbound" if OUTBOUND.search(text) else "n/a"
         return _emit("action", _scope(text, tags, default_sc), require=require, **extra)
-    path_prefixes, host_spec = extract_path_prefixes(text), extract_host_allowlist(text)
-    if path_prefixes or host_spec is not None:
+    path_prefixes = extract_path_prefixes(text)
+    read_prefixes = extract_read_path_prefixes(text)
+    host_spec = extract_host_allowlist(text)
+    if path_prefixes or read_prefixes or host_spec is not None:
         if entities:
             extra = {"_extra_path_prefixes": path_prefixes} if path_prefixes else {}
             extra |= {"_extra_host_allowlist": host_spec[0]} if (host_spec and host_spec[0]) else {}
             extra |= {"_unspecified_host_allowlist": True} if (host_spec and host_spec[1]) else {}
             return _emit("data", _scope(text, tags, "all_outbound"), **extra)
-        extra = {"_path_prefixes": path_prefixes} if path_prefixes else {}
+        extra = {}
+        if path_prefixes:
+            extra["_path_prefixes"] = path_prefixes
+            if read_prefixes:
+                extra["_extra_read_path_prefixes"] = read_prefixes
+        elif read_prefixes:
+            extra["_path_prefixes"] = read_prefixes
         if host_spec is not None:
             host_set = {h.split(":", 1)[0] for h in host_spec[0]} | set(host_spec[0])
             spans[:] = [s for s in spans if not (
@@ -493,7 +617,9 @@ def _labels(text, spans, force=False):
             extra |= {"_host_allowlist": host_spec[0]} if host_spec[0] else {}
             extra |= {"_unspecified_host_allowlist": True} if host_spec[1] else {}
         if "TOOL" not in tags:
-            extra["_tool_override"] = "write_file" if path_prefixes else "external_apis"
+            extra["_tool_override"] = (
+                "write_file" if path_prefixes else ("read_file" if read_prefixes else "external_apis")
+            )
         return _emit("action", require=require, **extra)
     if require == "review_before_enable" and entities and not _REVIEW_CTX.search(text):
         require = "none"
@@ -549,7 +675,8 @@ def _is_policy_clause(seg: str) -> bool:
         or any(p.search(seg) for _, p in ENTITY) or any(p.search(seg) for p in CUSTOM)
         or category_cues(seg) or has_arg_constraint(seg) or N.parse_budget(seg) is not None
         or _R["REVIEW_SUBJ"].search(seg) or URL_HOST_RE.search(seg) or DOMAIN_RE.search(seg)
-        or IPV4_RE.search(seg) or _R["PATH_WRITE_CTX"].search(seg) or POSIX_PATH_RE.search(seg)
+        or IPV4_RE.search(seg) or _R["PATH_WRITE_CTX"].search(seg) or _READ_PATH_RESTRICT_RE.search(seg)
+        or POSIX_PATH_RE.search(seg)
     )
 
 
@@ -577,10 +704,10 @@ def _split_and_clauses(seg: str) -> list[str]:
     return out
 
 
-def _split_outside_backticks(text: str, sep: str) -> list[str]:
+def _split_outside_backticks(text: str, seps: str) -> list[str]:
     parts, buf, in_bt = [], [], False
     for ch in text:
-        if ch == sep and not in_bt:
+        if ch in seps and not in_bt:
             parts, buf = [*parts, "".join(buf)], []
         else:
             in_bt ^= ch == "`"
@@ -589,12 +716,12 @@ def _split_outside_backticks(text: str, sep: str) -> list[str]:
 
 
 def split_clauses(text: str) -> list[str]:
-    """Split compound multi-policy sentences on ';' (outside backticks) or independent 'and' clauses."""
+    """Split compound multi-policy sentences on ';'/'؛' (outside backticks) or independent 'and' clauses."""
     clean = (text or "").strip()
     if not clean or len(clean) > MAX_TEXT:
         return [clean] if clean else []
     semi: list[str] = []
-    for p in _split_outside_backticks(clean, ";"):
+    for p in _split_outside_backticks(clean, ";؛"):
         if not semi:
             semi.append(p)
             continue
@@ -634,7 +761,8 @@ def merge_clause_results(full_text: str, results: list[ParseResult]) -> ParseRes
         reason = "out_of_scope" if oos else "nonsense"
         sub_clars = list(dict.fromkeys(c for r in results for c in r.clarifications))
         rb_msg = next((r.readback for r in results if r.rejected
-                       and any(k in r.readback.lower() for k in ("invalid port", "conflicting"))), REJECT[reason])
+                       and any(k in r.readback.lower() for k in ("invalid port", "conflicting", "cidr", "denylist"))),
+                      REJECT[reason])
         return _oos(nl, rb_msg, reason=reason, low=any(r.low_confidence for r in results) or bool(sub_clars),
                     clars=sub_clars)
     clars = list(dict.fromkeys(clars))

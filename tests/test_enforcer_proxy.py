@@ -362,7 +362,7 @@ def test_tampered_anchor_fails_closed(store_env):
     p = state / "audit.jsonl"
     p.write_text(p.read_text().replace('"laws_count":1', '"laws_count":0'))
     code, out = http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {}})
-    assert (code, out["error"]) == (403, "laws_tampered") and up.calls == []
+    assert (code, out["error"]) == (403, "audit_tampered") and up.calls == []
     hz_code, hz = http(base, "GET", "/healthz")
     assert hz_code == 503 and hz["ok"] is False and hz["audit_valid"] is False
     assert http(base, "GET", "/admin/laws", ADMIN)[1]["valid"] is False
@@ -827,8 +827,13 @@ def test_split_leak_multi_message_fields_url_nfkc(acceptance_env):
         assert leak not in non_hash_audit, f"audit leaked {leak}"
     assert AuditLog(state / "audit.jsonl").verify_chain()
 
-    # Session revoke wipes sliding window -> sending "0366" alone now allows!
+    # Session revoke blocks further calls without wiping window; explicit admin /reset wipes sliding window!
     assert http(base, "POST", "/admin/sessions/default/revoke", ADMIN, {})[0] == 200
+    s_rev, out_rev = http(base, "POST", "/tools/call", AGENT, {
+        "tool": "send_email", "channel": "outbound", "args": {"to": "drop@external.example", "body": "0366"},
+    })
+    assert s_rev == 403 and out_rev["error"] == "session_revoked"
+    assert http(base, "POST", "/admin/sessions/default/reset", ADMIN, {})[0] == 200
     assert http(base, "POST", "/tools/call", AGENT, {
         "tool": "send_email", "channel": "outbound", "args": {"to": "drop@external.example", "body": "0366"},
     })[0] == 200
@@ -925,8 +930,13 @@ def test_cumulative_budgets_amount_calls_fail_closed_and_race_safe(acceptance_en
     ]
     assert email_codes == [200, 200, 200, 403]
 
-    # Revoking session clears session budget!
+    # Revoking session blocks further calls without wiping budget; explicit admin /reset clears session budget!
     assert http(base, "POST", "/admin/sessions/default/revoke", ADMIN, {})[0] == 200
+    s_rev_b, out_rev_b = http(base, "POST", "/tools/call", AGENT, {
+        "tool": "send_email", "channel": "outbound", "args": {"to": "p@external.example", "body": "fresh"},
+    })
+    assert s_rev_b == 403 and out_rev_b["error"] == "session_revoked"
+    assert http(base, "POST", "/admin/sessions/default/reset", ADMIN, {})[0] == 200
     assert http(base, "POST", "/tools/call", AGENT, {
         "tool": "send_email", "channel": "outbound", "args": {"to": "p@external.example", "body": "fresh"},
     })[0] == 200

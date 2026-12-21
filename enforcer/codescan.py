@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import json
 import math
+import ntpath
 import os
 import re
 import shlex
@@ -600,6 +601,18 @@ def _const_seq_len(node: ast.AST, env: _ScanEnv = _EMPTY_ENV) -> int | None:
         if any(isinstance(elt, ast.Starred) for elt in node.elts):
             return None
         return len(node.elts)
+    if isinstance(node, ast.Call):
+        call = _expand_call(node, env)
+        if isinstance(call.func, ast.Name) and len(call.args) == 1 and not call.keywords:
+            cname = _norm_ident(call.func.id)
+            if cname in ("list", "tuple", "set", "frozenset"):
+                rlen = _range_len(call.args[0], env)
+                if rlen is not None:
+                    return rlen
+            if cname in ("bytes", "bytearray"):
+                nval = _const_num(call.args[0], env)
+                if type(nval) is int and nval >= 0:
+                    return min(_CONST_CAP, nval)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
         for seq_node, count_node in ((node.left, node.right), (node.right, node.left)):
             seq_len = _const_seq_len(seq_node, env)
@@ -938,7 +951,12 @@ def _check_dos_call(
         if huge:
             return False, reason
 
-    if fq in ("heapq.nlargest", "heapq.nsmallest"):
+    if fq == "itertools.tee" and a0 is not None:
+        huge, reason = _is_huge_iter(a0, env, block_unbounded=True)
+        if huge:
+            return False, reason
+
+    if fq in ("heapq.nlargest", "heapq.nsmallest", "functools.reduce"):
         it_node = _call_arg(call, 1, ("iterable",))
         if it_node is not None:
             huge, reason = _is_huge_iter(it_node, env, block_unbounded=True)
@@ -1036,6 +1054,21 @@ def _check_dos_node(
         return True, ""
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         if (_const_seq_len(node, env) or 0) > _MAX_SEQ_ALLOC:
+            return False, "code_scan_dos_alloc"
+        return True, ""
+    if isinstance(node, ast.AugAssign):
+        rhs_num = _const_num(node.value, env)
+        if isinstance(node.op, ast.Pow):
+            if _pow_pair(node.value, env) is not None or (rhs_num is not None and abs(rhs_num) > _MAX_CONST_EXP):
+                return False, "code_scan_dos_power"
+        elif isinstance(node.op, ast.LShift):
+            if rhs_num is not None and abs(rhs_num) > _MAX_CONST_EXP:
+                return False, "code_scan_dos_shift"
+        elif isinstance(node.op, ast.Mult):
+            rhs_seq = _const_seq_len(node.value, env) or 0
+            if (rhs_num is not None and abs(rhs_num) > _MAX_SEQ_ALLOC) or rhs_seq > _MAX_SEQ_ALLOC:
+                return False, "code_scan_dos_alloc"
+        elif isinstance(node.op, ast.Add) and (_const_seq_len(node.value, env) or 0) > _MAX_SEQ_ALLOC:
             return False, "code_scan_dos_alloc"
         return True, ""
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
@@ -1173,6 +1206,40 @@ def scan_python_source(source: str) -> tuple[bool, str]:
     return True, "code_scan_ok"
 
 
+def _is_win_path(path: str) -> bool:
+    return os.name == "nt" or "\\" in path or (len(path) >= 2 and path[0].isalpha() and path[1] == ":")
+
+
+def _join_dir_file(dir_path: str, filename: str) -> str:
+    if _is_win_path(dir_path):
+        return ntpath.join(dir_path, filename)
+    return os.path.join(dir_path, filename)
+
+
+def _norm_prov_key(path: str) -> str:
+    if _is_win_path(path):
+        stripped = path
+        if stripped.startswith("\\\\?\\UNC\\") or stripped.startswith("\\\\?\\unc\\"):
+            stripped = "\\\\" + stripped[8:]
+        elif stripped.startswith("\\\\?\\"):
+            stripped = stripped[4:]
+        return ntpath.normcase(ntpath.normpath(stripped))
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _lookup_provenance(provenance: dict[str, dict[str, Any]] | None, realp: str) -> dict[str, Any] | None:
+    if not isinstance(provenance, dict):
+        return None
+    direct = provenance.get(realp)
+    if direct is not None:
+        return direct
+    if not _is_win_path(realp):
+        return None
+    target_key = _norm_prov_key(realp)
+    matches = [entry for k, entry in provenance.items() if isinstance(k, str) and _norm_prov_key(k) == target_key]
+    return matches[0] if len(matches) == 1 else None
+
+
 def extract_write_provenance(args: dict[str, Any]) -> tuple[list[str], str | bytes | None, bool]:
     """Return (unique_realpaths, single_content_or_None, ambiguous); caller evicts on ambiguous=True."""
     if not isinstance(args, dict):
@@ -1184,6 +1251,7 @@ def extract_write_provenance(args: dict[str, Any]) -> tuple[list[str], str | byt
                 dir_vals_raw.append(v)
     dir_vals = list(dict.fromkeys(dir_vals_raw))
     realpaths: list[str] = []
+    seen_norm: set[str] = set()
     content_hits: list[Any] = []
     ambiguous = False
     for k, v in args.items():
@@ -1196,13 +1264,19 @@ def extract_write_provenance(args: dict[str, Any]) -> tuple[list[str], str | byt
             ambiguous = ambiguous or norm != k or not is_valid_path
             if is_valid_path:
                 if kn == "filename" and dir_vals and "/" not in v and "\\" not in v:
-                    cands = [f"{d.rstrip('/')}/{v}" for d in dir_vals]
-                    ambiguous = ambiguous or len(dir_vals) > 1
+                    if any(_is_win_path(d) for d in dir_vals) and ":" in v:
+                        cands = [v]
+                        ambiguous = True
+                    else:
+                        cands = [_join_dir_file(d, v) for d in dir_vals]
+                        ambiguous = ambiguous or len(dir_vals) > 1
                 else:
                     cands = [v]
                 for raw_path in cands:
                     rp = os.path.realpath(raw_path)
-                    if rp not in realpaths:
+                    nk = _norm_prov_key(rp)
+                    if nk not in seen_norm:
+                        seen_norm.add(nk)
                         realpaths.append(rp)
         if k in _FS["_WRITE_CONTENT_KEYS"] or kn in _FS["_WRITE_CONTENT_KEYS"]:
             ambiguous = ambiguous or norm != k
@@ -1262,7 +1336,7 @@ def _verify_file_execution(
         is_rel = isinstance(path, str) and bool(path) and "\x00" not in path
         return False, "code_scan_relative_path" if is_rel else "code_scan_invalid_path"
     realp = os.path.realpath(path)
-    entry = provenance.get(realp) if isinstance(provenance, dict) else None
+    entry = _lookup_provenance(provenance, realp)
     expected_sha = entry.get("sha256") if isinstance(entry, dict) else None
     has_sha = isinstance(expected_sha, str) and bool(expected_sha)
     if not isinstance(entry, dict) or entry.get("scan_ok") is not True or not has_sha:

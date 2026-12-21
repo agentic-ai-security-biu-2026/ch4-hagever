@@ -237,8 +237,9 @@ def test_3a_path_lattice_and_conditional_host_filtering():
     ]
     sb = yaml.safe_load(export_openshell.to_openshell_yaml(rules))["sandbox"]
     assert sb["filesystem"]["write"]["allow_prefixes"] == ["/workspace/out"]
-    assert sb["egress"]["allow_hosts"] == ["a.example"]
-    assert sb["egress"]["conditional_allow_hosts"] == ["a.example:443"]
+    assert sb["egress"]["allow_hosts"] == []
+    assert "conditional_allow_hosts" not in sb["egress"]
+    assert sb["egress"]["egress_conflicts"]
 
 
 def test_3b_schema_makes_invalid_ir_unrepresentable():

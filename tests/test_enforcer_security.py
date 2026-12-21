@@ -603,8 +603,8 @@ def test_honeytoken_padding_truncation_and_separators(tmp_path):
     padded = {"body": ("x" * 130_000) + " " + CANARY_CUSTOMER_TOKEN}
     assert [h["token_id"] for h in reg.scan(padded)] == ["HT-CUST-01"]
 
-    # Oversized >4096 fields with no canary -> fails closed!
-    huge = {f"k{i:04d}": "benign" for i in range(3000)}  # 3000 keys + 3000 values = 6000 items > 4096
+    # Oversized >32768 items with no canary -> fails closed!
+    huge = {f"k{i:05d}": "benign" for i in range(17000)}  # 17000 keys + 17000 values = 34000 items > 32768
     trunc_hits = reg.scan(huge)
     assert trunc_hits and trunc_hits[0]["via"] == "truncated"
 
@@ -1416,13 +1416,13 @@ def test_honeytoken_in_tool_name_anchors_budgets_and_persists_revocation_across_
     s_post, post_body = restarted.tools_call({"tool": "send_email", "args": {"body": "still here"}}, "attacker")
     assert s_post == 403 and post_body["error"] == "session_revoked"
 
-    # Admin /revoke on 'innocent' clears session-scoped cap ONLY, preserving daily cap!
+    # Admin /revoke on 'innocent' blocks immediately and preserves committed daily budget until /reset!
     assert restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 6000}}, "innocent")[0] == 200
     assert restarted.admin_post(["sessions", "innocent", "revoke"], {})[0] == 200
-    # 6000 + 5000 > 10000 daily cap MUST still be denied after /revoke!
     s_day, day_body = restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 5000}}, "innocent")
-    assert s_day == 403 and "budget exceeded" in day_body["reason"]
-    # Explicit /reset clears daily cap too
+    assert s_day == 403 and day_body["error"] == "session_revoked"
+    assert restarted.runtime.read()["budgets"]["innocent"]
+    # Explicit /reset clears daily cap and re-enables session
     assert restarted.admin_post(["sessions", "innocent", "reset"], {})[0] == 200
     assert restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 5000}}, "innocent")[0] == 200
 
@@ -1482,7 +1482,7 @@ def test_audit_log_rewrite_with_recomputed_sha256_rejected_by_entry_hmac(tmp_pat
     assert AuditLog(audit_path).verify_chain() is True
     assert AuditLog(audit_path, hmac_key=key).verify_chain() is False
     s_deny, body_deny = app.tools_call({"tool": "send_mail", "args": {"body": "hello"}}, "default")
-    assert s_deny == 403 and body_deny["error"] == "laws_tampered"
+    assert s_deny == 403 and body_deny["error"] == "audit_tampered"
 
 
 def test_budget_currency_enforcement_and_multi_key_amount_smuggling(tmp_path):

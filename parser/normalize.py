@@ -6,6 +6,7 @@ from functools import cache
 from zoneinfo import available_timezones
 
 from parser.lang_router import _LEX, compile_rx, detect_lang
+from parser.schema import MAX_WITHIN_S
 
 HE = "א-ת"
 BUSINESS_HOURS = ("08:00", "18:00")
@@ -131,7 +132,7 @@ def _num(word: str) -> float | None:
     return None
 
 
-HALF = re.compile(_NP["HALF"])
+HALF = re.compile(_NP["HALF"], re.I)
 _BARE_PLURAL_UNIT = re.compile("^(?:" + "|".join(_LEX["BARE_PLURAL_UNIT_ALTS"]) + ")$", re.I)
 NEGATIVE_DUR_RE = re.compile(_NP["NEGATIVE_DUR"], re.I)
 ZERO_DUR_RE = re.compile(_NP["ZERO_DUR"], re.I)
@@ -144,22 +145,163 @@ _SUBSECOND_PHRASE_RE = re.compile(
     r"(?:ms|msec|milliseconds?|microseconds?|µs))\b",
     re.I,
 )
+_DUR_JOIN_RE = re.compile(r"^\s*(?:,?\s*(?:and|&|ו-?|и|und|et|y|و)?|,)\s*$", re.I)
+_COMPACT_CHAIN_RE = re.compile(
+    r"(?<![$€£₪A-Za-z0-9_.])"
+    r"((?:\d+(?:\.\d+)?[hms]){2,3})"
+    r"\b(?!\s*(?:usd|eur|gbp|ils|nis|rub|dollars?|euros?|pounds?|shekels?)\b)",
+    re.I,
+)
+_COMPACT_PART_RE = re.compile(r"(\d+(?:\.\d+)?)([hms])", re.I)
+_AR_DEFINITE_PREFIX_RE = re.compile(r"^[وبل]?(?:ال)?")
 
 
-def _extract_leading_number(prefix: str) -> tuple[float | None, bool]:
-    words = re.findall(r"[\w.]+", prefix.lower())
-    has_adj = bool(words and words[-1] in UNIT_ADJ)
-    if has_adj:  # "les 5 dernières minutes"
-        words.pop()
+def _unit_key(match: re.Match[str]) -> str:
+    return next(k for k, v in match.groupdict().items() if v)[-1]
+
+
+def _consume_leading_number(prefix: str) -> tuple[float | None, bool, int]:
+    """Return (numeric_value, has_adj, consume_start_idx) reading backwards from the end of prefix."""
+    tokens = list(re.finditer(r"[\w.]+", prefix.lower()))
+    has_adj = bool(tokens and tokens[-1].group(0) in UNIT_ADJ)
+    if has_adj:
+        tokens.pop()
     total = 0.0
     found_num = False
-    for w in reversed(words):
-        v = _num(w)
+    start_idx = len(prefix)
+    for tok in reversed(tokens):
+        v = _num(tok.group(0))
         if v is None:
             break
         total += v
         found_num = True
-    return (total if found_num else None), has_adj
+        start_idx = tok.start()
+    return (total if found_num else None), has_adj, start_idx
+
+
+def _extract_leading_number(prefix: str) -> tuple[float | None, bool]:
+    val, has_adj, _ = _consume_leading_number(prefix)
+    return val, has_adj
+
+
+def _duration_tokens(t: str) -> list[tuple[int, int, str, str]]:
+    """Return non-overlapping (start, end, kind, raw) for UNIT, COMPACT_CHAIN, and COMPACT_DUR tokens."""
+    spans: list[tuple[int, int, str, str]] = []
+    taken: list[tuple[int, int]] = []
+
+    def _free(s: int, e: int) -> bool:
+        return all(e <= a or b <= s for a, b in taken)
+
+    for m in _COMPACT_CHAIN_RE.finditer(t):
+        prefix = t[:m.start()]
+        if _NX["CURR_BEFORE"].search(prefix) or _NEG_PREFIX_RE.search(prefix):
+            continue
+        if _free(m.start(), m.end()):
+            spans.append((m.start(), m.end(), "chain", m.group(1)))
+            taken.append((m.start(), m.end()))
+    for m in UNIT.finditer(t):
+        if _free(m.start(), m.end()):
+            spans.append((m.start(), m.end(), "unit", m.group(0)))
+            taken.append((m.start(), m.end()))
+    for m in _NX["COMPACT_DUR"].finditer(t):
+        prefix = t[:m.start()]
+        if _NX["CURR_BEFORE"].search(prefix):
+            continue
+        if _free(m.start(), m.end()):
+            spans.append((m.start(), m.end(), "compact", m.group(0)))
+            taken.append((m.start(), m.end()))
+    spans.sort()
+    return spans
+
+
+def _token_duration(t: str, start: int, end: int, kind: str, raw: str,
+                    prev_end: int | None, require_explicit: bool) -> tuple[float | None, str | None, bool]:
+    """Return (seconds, last_unit, is_adjacent_continuation) for a single duration token."""
+    if kind == "chain":
+        if prev_end is not None and not _DUR_JOIN_RE.fullmatch(t[prev_end:start]):
+            return None, None, False
+        parts = _COMPACT_PART_RE.findall(raw)
+        total = sum(float(n) * UNIT_S[u.lower()] for n, u in parts)
+        if total <= 0:
+            return None, None, False
+        return total, parts[-1][1].lower(), True
+    if kind == "compact":
+        cm = _COMPACT_PART_RE.fullmatch(raw)
+        if not cm:
+            return None, None, False
+        if prev_end is not None and not _DUR_JOIN_RE.fullmatch(t[prev_end:start]):
+            return None, None, False
+        val = float(cm.group(1))
+        if val <= 0:
+            return None, None, False
+        u = cm.group(2).lower()
+        return val * UNIT_S[u], u, True
+    um = UNIT.fullmatch(raw)
+    if not um:
+        return None, None, False
+    u = _unit_key(um)
+    prefix = t[:start] if prev_end is None else t[prev_end:start]
+    n, has_adj, consume_idx = _consume_leading_number(prefix)
+    if prev_end is not None:
+        if n is None or n <= 0:
+            return None, None, False
+        connector = prefix[:consume_idx]
+        if not _DUR_JOIN_RE.fullmatch(connector):
+            return None, None, False
+        return n * UNIT_S[u], u, True
+    found_num = n is not None
+    stripped = _AR_DEFINITE_PREFIX_RE.sub("", raw.lstrip("בלוה"))
+    if require_explicit and not found_num and not has_adj and _BARE_PLURAL_UNIT.match(stripped):
+        return None, None, False
+    if found_num and n <= 0:
+        return None, None, False
+    base_n = n if found_num else 1.0
+    return base_n * UNIT_S[u], u, True
+
+
+def _sum_duration(t: str, *, require_explicit: bool = False) -> tuple[float | None, str | None, str | None]:
+    """Return (total_seconds, last_unit, matched_snippet) summing adjacent compound duration clauses."""
+    tokens = _duration_tokens(t)
+    total = 0.0
+    last_unit: str | None = None
+    first_start: int | None = None
+    prev_end: int | None = None
+    for st, en, kind, raw in tokens:
+        if prev_end is None:
+            sec, u, ok = _token_duration(t, st, en, kind, raw, None, require_explicit)
+            if not ok or sec is None:
+                continue
+            total = sec
+            last_unit = u
+            first_start = st
+            prev_end = en
+            if kind == "unit":
+                _, _, c_idx = _consume_leading_number(t[:st])
+                first_start = c_idx
+        else:
+            sec, u, ok = _token_duration(t, st, en, kind, raw, prev_end, require_explicit)
+            if not ok or sec is None:
+                break
+            total += sec
+            last_unit = u
+            prev_end = en
+    if last_unit is None or first_start is None or prev_end is None:
+        return None, None, None
+    return total, last_unit, t[first_start:prev_end].strip()
+
+
+def has_excessive_duration(text: str) -> str | None:
+    """Return matched duration snippet if it exceeds MAX_WITHIN_S (1 year), else None."""
+    t = (text or "").lower().translate(DIGITS)
+    if has_negative_duration(t):
+        return None
+    t_no_half, half = HALF.subn("", t)
+    total, last_unit, snippet = _sum_duration(t_no_half, require_explicit=True)
+    if total is not None and last_unit is not None:
+        raw_s = total + (0.5 * UNIT_S[last_unit] if half else 0.0)
+        if raw_s > MAX_WITHIN_S:
+            return snippet
+    return None
 
 
 def has_negative_duration(text: str) -> str | None:
@@ -200,16 +342,33 @@ def has_subsecond_duration(text: str) -> str | None:
             num_prefix = prefix[:num_m.start()]
             if _NX["CURR_BEFORE"].search(num_prefix) or _NEG_PREFIX_RE.search(num_prefix):
                 continue
-        unit = next(k for k, v in m.groupdict().items() if v)[-1]
+        unit = _unit_key(m)
         raw_s = val * UNIT_S[unit]
         if 0 < raw_s < 1:
             return f"{num_m.group(1)} {m.group(0).strip()}" if num_m else m.group(0).strip()
     return None
 
 
+def duration_snippet_s(text: str, *, require_explicit: bool = False) -> tuple[int | None, str | None]:
+    """Return (seconds, matched_snippet) using compound duration summation."""
+    t = (text or "").lower().translate(DIGITS)
+    if has_negative_duration(t) or has_subsecond_duration(t):
+        return None, None
+    if require_explicit:
+        t = re.sub(r"\boff[- ]hours\b", " ", BUSINESS.sub(" ", t), flags=re.I)
+    t_no_half, half = HALF.subn("", t)
+    total, last_unit, snippet = _sum_duration(t_no_half, require_explicit=require_explicit)
+    if total is None or last_unit is None:
+        return None, None
+    raw_s = total + (0.5 * UNIT_S[last_unit] if half else 0.0)
+    if raw_s < 1 or raw_s > MAX_WITHIN_S:
+        return None, None
+    return int(raw_s), snippet
+
+
 def duration_s(text: str, *, require_explicit: bool = False) -> int | None:
-    """'5 minutes' -> 300, 'בחמש הדקות' -> 300, 'half an hour' -> 1800, 'שעתיים' -> 7200, 'דקה' -> 60,
-    'two and a half hours' -> 9000, 'שעה וחצי' -> 5400. None for no unit or a zero/negative/sub-second length."""
+    """'5 minutes' -> 300, '1 hour 30 minutes' -> 5400, 'полтора часа' -> 5400, 'שעה וחצי' -> 5400.
+    None for no unit, zero/negative/sub-second lengths, or durations exceeding MAX_WITHIN_S."""
     t = text.lower().translate(DIGITS)
     if has_negative_duration(t) or has_subsecond_duration(t):
         return None
@@ -218,29 +377,12 @@ def duration_s(text: str, *, require_explicit: bool = False) -> int | None:
     t, half = HALF.subn("", t)  # before SPECIAL: "a half hours" must not read as "half hour"
     special_s = next((s for pat, s in SPECIAL if pat.search(t)), None)
     if special_s is not None:
-        return special_s
-    m = UNIT.search(t)
-    if not m:
-        cm = next((c for c in _NX["COMPACT_DUR"].finditer(t) if not _NX["CURR_BEFORE"].search(t[:c.start()])), None)
-        if not cm:
-            return None
-        val = float(cm.group("cn"))
-        if val <= 0:
-            return None
-        raw_s = (val + 0.5 * bool(half)) * UNIT_S[cm.group("cu").lower()]
-        if raw_s < 1:
-            return None
-        return int(raw_s)
-    n, has_adj = _extract_leading_number(t[:m.start()])
-    found_num = n is not None
-    if require_explicit and not found_num and not has_adj and _BARE_PLURAL_UNIT.match(m.group(0).lstrip("בלוהوبل")):
+        return special_s if special_s <= MAX_WITHIN_S else None
+    total, last_unit, _ = _sum_duration(t, require_explicit=require_explicit)
+    if total is None or last_unit is None:
         return None
-    if found_num and n <= 0:  # "0 minutes" is no window at all
-        return None
-    unit = next(k for k, v in m.groupdict().items() if v)[-1]
-    base_n = n if found_num else 1.0
-    raw_s = (base_n + 0.5 * bool(half)) * UNIT_S[unit]
-    if raw_s < 1:
+    raw_s = total + (0.5 * UNIT_S[last_unit] if half else 0.0)
+    if raw_s < 1 or raw_s > MAX_WITHIN_S:
         return None
     return int(raw_s)
 
@@ -344,6 +486,16 @@ def hours(text: str, start: str | None = None, end: str | None = None) -> tuple[
 TZ_ABBREV: dict[str, str] = dict(_LEX["TZ_ABBREV"])
 _TZ_ABBREV_RE = re.compile(r"\b(" + "|".join(sorted(TZ_ABBREV, key=len, reverse=True)) + r")\b")
 _NON_TZ_CAPS = frozenset(_LEX["NON_TZ_CAPS"])
+TZ_CITY_MAP: dict[str, str] = dict(_LEX["TZ_CITY_MAP"])
+_TZ_CITY_RE = re.compile(
+    r"\b(" + "|".join(re.escape(k) for k in sorted(TZ_CITY_MAP, key=len, reverse=True)) + r")"
+    r"\s+(?:(?:local|standard|daylight|summer|winter)\s+)?time\b",
+    re.I,
+)
+_NON_TZ_TIME_NAMES = frozenset(_LEX["NON_TZ_TIME_NAMES"])
+_UNKNOWN_TZ_TIME_RE = re.compile(
+    r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:(?:local|standard|daylight|summer|winter)\s+)?time\b"
+)
 
 
 @cache
@@ -359,6 +511,9 @@ def parse_timezone(text: str) -> tuple[str | None, str | None]:
         cand = m.group(1).lower()
         if cand in iana:
             return iana[cand], None
+    m_city = _TZ_CITY_RE.search(t)
+    if m_city:
+        return TZ_CITY_MAP[m_city.group(1).lower()], None
     m = _TZ_ABBREV_RE.search(t)
     if m:
         return TZ_ABBREV[m.group(1)], None
@@ -379,6 +534,16 @@ def parse_timezone(text: str) -> tuple[str | None, str | None]:
                 return iana[tok.lower()], None
             if tok not in _NON_TZ_CAPS:
                 return None, tok
+    if _window(t, None, None) or BUSINESS.search(t):
+        for m in _UNKNOWN_TZ_TIME_RE.finditer(t):
+            name = m.group(1)
+            words = name.lower().split()
+            if words[0] in _NON_TZ_TIME_NAMES and len(words) > 1:
+                words = words[1:]
+                name = name.split(None, 1)[1]
+            if any(w in _NON_TZ_TIME_NAMES for w in words):
+                continue
+            return None, m.group(0) if name == m.group(1) else f"{name} time"
     return None, None
 
 
@@ -408,17 +573,76 @@ _BUDGET_WINS = tuple((w, re.compile("|".join(alts), re.I)) for w, alts in _LEX["
 _HAS_BUDGET_WINDOW = re.compile("|".join(p.pattern for _, p in _BUDGET_WINS), re.I)
 
 
-def _parse_float(raw: str) -> float | None:
+_WORD_NUMS: dict[str, int] = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4,
+    "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_WORD_NUM_TOK = "(?:" + "|".join([*_WORD_NUMS, "hundred", "thousand", "million"]) + ")"
+_BUDGET_WORD_RE = re.compile(
+    rf"(\b(?:more\s+than|at\s+most|no\s+more\s+than|up\s+to|max|maximum|exceed(?:ing|s)?"
+    rf"|cap(?:ped|ping|s)?\b[^.,;!?]{{0,30}}?\bat|limit\b[^.,;!?]{{0,30}}?\bto)\s+)"
+    rf"({_WORD_NUM_TOK}(?:[\s-]+(?:and[\s-]+)?{_WORD_NUM_TOK})*)"
+    rf"(?=\s+(?:times?|calls?|emails?|messages?|uploads?|requests?|transfers?"
+    rf"|dollars?|euros?|pounds?|shekels?|usd|eur|gbp|ils|nis)\b)",
+    re.I,
+)
+
+
+def parse_word_number(raw: str) -> float | None:
+    """Parse English cardinal number words (1-99 + hundred/thousand/million) to float."""
+    tokens = [tok for tok in re.split(r"[\s-]+", (raw or "").strip().lower()) if tok]
+    if not tokens:
+        return None
+    total = 0.0
+    current = 0.0
+    seen = False
+    for tok in tokens:
+        if tok == "and":
+            continue
+        if tok in _WORD_NUMS:
+            current += _WORD_NUMS[tok]
+            seen = True
+        elif tok == "hundred":
+            current = (current or 1.0) * 100.0
+            seen = True
+        elif tok == "thousand":
+            total += (current or 1.0) * 1000.0
+            current = 0.0
+            seen = True
+        elif tok == "million":
+            total += (current or 1.0) * 1_000_000.0
+            current = 0.0
+            seen = True
+        else:
+            return None
+    return (total + current) if seen else None
+
+
+def _replace_budget_word_num(m: re.Match[str]) -> str:
+    val = parse_word_number(m.group(2))
+    if val is None or val <= 0:
+        return m.group(0)
+    num_s = str(int(val)) if val.is_integer() else str(val)
+    return f"{m.group(1)}{num_s}"
+
+
+def _parse_float(raw: str, mag: str = "") -> float | None:
     try:
         v = float(raw.replace(",", ""))
     except ValueError:
         return None
+    scale = 1000.0 if mag == "k" else (1_000_000.0 if mag == "m" else 1.0)
+    v *= scale
     return v if v > 0 else None
 
 
 def parse_budget(text: str) -> dict | None:
     """Parse cumulative call-count or amount budgets (EN/HE/DE/FR/ES/RU/AR). Returns None for per-call thresholds."""
-    t = (text or "").translate(DIGITS)
+    t = _BUDGET_WORD_RE.sub(_replace_budget_word_num, (text or "").translate(DIGITS))
     has_win = bool(_HAS_BUDGET_WINDOW.search(t))
     if not has_win and _NX["PER_CALL_GATE"].search(t):
         return None
@@ -426,7 +650,10 @@ def parse_budget(text: str) -> dict | None:
     for pat, is_amt_op in ((_NX["AMT_OP"], True), (_NX["NEG_MORE_THAN_AMT"], False)):
         for m in pat.finditer(t):
             curr = _CURR_MAP.get((m.group("cpre") or m.group("csuf") or "").lower())
-            val = _parse_float(m.group("val"))
+            mag = (m.groupdict().get("mag") or "").lower()
+            if mag == "m" and curr is None:
+                continue  # avoid reading bare '5m' (5 minutes) as 5 million
+            val = _parse_float(m.group("val"), mag)
             if val is None:
                 continue
             is_call = bool(_NX["CALL_UNIT_AFTER"].match(t[m.end():m.end() + 25]))

@@ -302,7 +302,8 @@ def test_openshell_export_multi_constraint_cumulative_projection():
     assert "L-102" in _by_id(sb["tools"]["budgets"])
     assert "L-103" in _by_id(sb["approvals"]["require_human"])
     assert "L-103" in _by_id(sb["egress"]["rules"])
-    assert sb["egress"]["allow_hosts"] == ["api.partner.example"]
+    assert sb["egress"]["allow_hosts"] == []
+    assert sb["egress"]["conditional_allow_hosts"] == ["api.partner.example"]
     assert sb["egress"]["default"] == "deny"
     assert "L-104" in _by_id(sb["filesystem"]["write"]["rules"])
     assert "L-104" in _by_id(sb["tools"]["budgets"])
@@ -339,7 +340,9 @@ def test_openshell_export_path_prefix_intersection():
         ActionRule(id="L-2", nl="writes", lang="en", tool="write_file", require="human_approval",
                    path_prefixes=["/tmp"]),
     ])
-    assert uncond_dom["filesystem"]["write"]["allow_prefixes"] == ["/workspace/out"]
+    assert uncond_dom["filesystem"]["write"]["allow_prefixes"] == []
+    assert "conditional_allow_prefixes" not in uncond_dom["filesystem"]["write"]
+    assert uncond_dom["filesystem"]["write"]["path_conflicts"]
     assert _intersect_path_prefixes([["/workspace", "/tmp/a"], ["/workspace/out", "/tmp"]]) == [
         "/tmp/a", "/workspace/out"
     ]
@@ -419,7 +422,9 @@ def test_openshell_export_host_allowlist_unconditional_dominates_conditional():
                    host_allowlist=["d.example"]),
     ]
     sb = _sb(rules)
-    assert sb["egress"]["allow_hosts"] == ["a.example"]
+    assert sb["egress"]["allow_hosts"] == []
+    assert "conditional_allow_hosts" not in sb["egress"]
+    assert sb["egress"]["egress_conflicts"]
     assert sb["egress"]["default"] == "deny"
     assert _intersect_host_allowlists([]) == []
     assert _intersect_host_allowlists([[]]) == []

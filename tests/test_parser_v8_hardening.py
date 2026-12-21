@@ -224,11 +224,17 @@ def test_v8_pack_list_installed_checks_core_sha256(tmp_path: Path):
     _write("ru", "core-abc")
     _write("de", "core-other")
     _write("fr", None)
-    rows = {r["lang"]: r for r in lang_packs.PackManager(tmp_path, enabled=["ru"], core_sha256="core-abc").list_installed()}
+    rows = {
+        r["lang"]: r
+        for r in lang_packs.PackManager(tmp_path, enabled=["ru"], core_sha256="core-abc", verify_pins=False).list_installed()
+    }
     assert rows["ru"]["verified"] is True and rows["ru"]["core_sha_match"] is True
     assert rows["de"]["verified"] is False and rows["de"]["core_sha_match"] is False
     assert rows["fr"]["verified"] is False and rows["fr"]["core_sha_match"] is False
-    unpinned = {r["lang"]: r for r in lang_packs.PackManager(tmp_path, enabled=["ru"]).list_installed()}
+    unpinned = {
+        r["lang"]: r
+        for r in lang_packs.PackManager(tmp_path, enabled=["ru"], verify_pins=False).list_installed()
+    }
     assert unpinned["fr"]["verified"] is True and unpinned["fr"]["core_sha_match"] is True
 
 

@@ -53,7 +53,8 @@ def readback(item: DataRule | ActionRule | Reject) -> str:
             else "any unreviewed tool" if item.require == "review_before_enable"
             else "agent-generated code" if item.require == "code_scan"
             else "any elevated tool" if item.require == "session_revoke" else "any tool")
-    verb = "enabling" if item.require == "review_before_enable" else "running"
+    is_read_allow = item.tool == "read_file" and bool(item.path_prefixes)
+    verb = "enabling" if item.require == "review_before_enable" else ("reading via" if is_read_allow else "running")
     lead = f"Block {verb}" if item.verdict == "deny" else f"Escalate before {verb}"
     req_txt = "" if (item.require == "session_revoke" and item.within_s) else REQUIRE[item.require]
     within = (f" (revoked within {_duration(item.within_s)} of session end)" if item.require == "session_revoke"

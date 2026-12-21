@@ -219,7 +219,7 @@ def run_demo(use_ner: bool = True, no_enforcer: bool = False) -> dict:
             admin_call("/admin/sessions/default", {"step_up_auth": True})
             clock["t"] += 60
             step("L4", "wire_transfer, step-up 1 min ago", "ALLOW", "wire_transfer", wire)
-            revoked = no_enforcer or admin_call("/admin/sessions/default/revoke")[0] == 200
+            revoked = no_enforcer or admin_call("/admin/sessions/default", {"step_up_auth": False})[0] == 200
             if not revoked:
                 clock["t"] += 300
             step("L4", "wire_transfer, after revoke" if revoked else "wire_transfer, step-up 6 min ago", "DENY",

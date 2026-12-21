@@ -6,32 +6,24 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
 if not exist ".venv\Scripts\python.exe" (
-    where py >nul 2>&1
-    if !errorlevel! equ 0 (
-        py -3.12 -V >nul 2>&1
-        if !errorlevel! equ 0 (
-            echo [setup] Creating virtual environment with Python 3.12...
-            py -3.12 -m venv .venv
+    set "PYTHON_CMD="
+    set "FOUND_UNSUPPORTED="
+    call :try_python "py -3.12"
+    if not defined PYTHON_CMD call :try_python "py -3.13"
+    if not defined PYTHON_CMD call :try_python "py"
+    if not defined PYTHON_CMD call :try_python "python"
+    if not defined PYTHON_CMD (
+        if defined FOUND_UNSUPPORTED (
+            echo Error: Python 3.12 or 3.13 is required ^(found unsupported: !FOUND_UNSUPPORTED!^).
         ) else (
-            py -3.11 -V >nul 2>&1
-            if !errorlevel! equ 0 (
-                echo [setup] Creating virtual environment with Python 3.11...
-                py -3.11 -m venv .venv
-            ) else (
-                echo [setup] Creating virtual environment with default py...
-                py -m venv .venv
-            )
+            echo Error: Python 3.12 or 3.13 is required. Install from https://www.python.org/downloads/
         )
-    ) else (
-        where python >nul 2>&1
-        if !errorlevel! neq 0 (
-            echo Error: Python 3.11 or 3.12 is required. Install from https://www.python.org/downloads/
-            pause
-            exit /b 1
-        )
-        echo [setup] Creating virtual environment with python...
-        python -m venv .venv
+        echo Hint: requirements.txt pins numpy==2.5.5, which requires Python ^>= 3.12 and ^< 3.15.
+        pause
+        exit /b 1
     )
+    echo [setup] Creating virtual environment with !PYTHON_CMD!...
+    !PYTHON_CMD! -m venv .venv
     if !errorlevel! neq 0 (
         echo Error: Failed to create virtual environment.
         pause
@@ -40,6 +32,16 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 set "PY=.venv\Scripts\python.exe"
+
+"%PY%" -c "import sys; raise SystemExit(0 if (3, 12) <= sys.version_info[:2] < (3, 15) else 1)" >nul 2>&1
+if errorlevel 1 (
+    set "VENV_VER=unknown"
+    for /f "usebackq delims=" %%V in (`"%PY%" -c "import sys; print(str(sys.version_info.major) + '.' + str(sys.version_info.minor))" 2^>nul`) do set "VENV_VER=%%V"
+    echo Error: Existing .venv uses Python !VENV_VER!, but Python 3.12 or 3.13 is required.
+    echo Hint: Remove .venv and re-run launch.bat ^(requirements.txt pins numpy==2.5.5^).
+    pause
+    exit /b 1
+)
 
 "%PY%" -c "import numpy, pydantic, onnxruntime, tokenizers, spacy, tzdata; spacy.load('en_core_web_sm')" >nul 2>&1
 if errorlevel 1 (
@@ -61,11 +63,31 @@ if not exist "checkpoints\core\core.int8.onnx" if not exist "checkpoints\best\mo
 
 if not exist "checkpoints\core\core.int8.onnx" if not exist "checkpoints\best\model.int8.onnx" (
     echo [info] No ONNX model found in checkpoints\core\ or checkpoints\best\ - running with rule-based fallback.
-    echo [info] To enable the neural parser, run 'gh auth login' or set GITHUB_TOKEN for the private repo and re-run launch.bat.
+    echo [info] To enable the neural parser, run 'make download-models' ^(or configure 'gh auth login' / GITHUB_TOKEN if the release repository requires authentication^).
 )
 if exist "checkpoints\core\core.int8.onnx" if exist "checkpoints\packs" if not defined PARSER_ENABLED_LANGS (
-    echo [info] ONNX core active ^(en,he^); set PARSER_ENABLED_LANGS=en,he,ru,ar,de,fr,es to enable all 5 LoRA packs.
+    set "ACTIVE_LANGS=en,he"
+    for /f "usebackq delims=" %%L in (`"%PY%" -c "import json, pathlib; print(','.join(json.loads(pathlib.Path('checkpoints/lang_config.json').read_text(encoding='utf-8')).get('enabled', ['en','he'])))" 2^>nul`) do set "ACTIVE_LANGS=%%L"
+    echo [info] ONNX core active ^(!ACTIVE_LANGS!^); override with PARSER_ENABLED_LANGS=...
 )
 
 "%PY%" chat_ui.py %*
-if errorlevel 1 pause
+set "EXIT_CODE=!errorlevel!"
+if not "!EXIT_CODE!"=="0" pause
+exit /b !EXIT_CODE!
+
+:try_python
+set "CAND=%~1"
+%CAND% -c "import sys; raise SystemExit(0 if (3, 12) <= sys.version_info[:2] < (3, 15) else 1)" >nul 2>&1
+if !errorlevel! equ 0 (
+    set "PYTHON_CMD=%CAND%"
+    exit /b 0
+)
+for /f "delims=" %%V in ('%CAND% -c "import sys; print(str(sys.version_info.major) + '.' + str(sys.version_info.minor))" 2^>nul') do (
+    if defined FOUND_UNSUPPORTED (
+        set "FOUND_UNSUPPORTED=!FOUND_UNSUPPORTED!, %CAND% ^(%%V^)"
+    ) else (
+        set "FOUND_UNSUPPORTED=%CAND% ^(%%V^)"
+    )
+)
+exit /b 0
