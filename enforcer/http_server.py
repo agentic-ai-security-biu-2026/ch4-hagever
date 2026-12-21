@@ -15,7 +15,7 @@ import urllib.request
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import unquote, urlsplit
 
 from pydantic import ValidationError
@@ -27,11 +27,12 @@ from enforcer.mcp_plugin import _OPENER, handle_jsonrpc
 from enforcer.registry import DroppedSuggestedCategoriesError, resolve_tool
 from enforcer.session_ops import SESSION_FIELDS, session_revoke_window
 from enforcer.store import LegacyStateError, TamperError
-from enforcer.types import Decision, RuleMatch, ToolCall
+from enforcer.types import Decision, Receipt, ReceiptClause, RuleMatch, ToolCall
 from enforcer.warrants import MAX_WARRANT_TTL_S
 from parser import infer
 from parser.export_openshell import to_openshell_yaml
 from parser.lang_packs import PackTamperError
+from parser.schema import ParseResult
 
 MAX_BODY = 1 << 20
 DEFAULT_HTTP_TIMEOUT_S = 15.0
@@ -156,12 +157,36 @@ def _has_sensitive_identifier(text: str) -> bool:
     return any(has_secret_value(dec) for dec, _ in decode_layers(cleaned))
 
 
-def mask_text(text: str) -> str:
+def mask_text(text: str, is_sensitive: Callable[[str], bool] = _has_sensitive_identifier) -> str:
     """Hide each word that looks like personal data or a secret. The rest stays readable for the audit trail."""
-    if not _has_sensitive_identifier(text):
+    if not is_sensitive(text):
         return text
-    masked = re.sub(r"\S+", lambda word: "[REDACTED]" if _has_sensitive_identifier(word[0]) else word[0], text)
-    return "[REDACTED]" if _has_sensitive_identifier(masked) else masked
+    masked = re.sub(r"\S+", lambda word: "[REDACTED]" if is_sensitive(word[0]) else word[0], text)
+    return "[REDACTED]" if is_sensitive(masked) else masked
+
+
+class Draft(NamedTuple):
+    """A compiled law text that waits for the administrator to confirm it."""
+
+    result: ParseResult
+    source: str
+    route: str
+
+
+def build_receipt(draft: Draft, law_ids: list[str], overridden: bool, mask: Callable[[str], str]) -> Receipt:
+    """Record what the administrator signed: the text, the laws it became, and how it was compiled."""
+    result, source, route = draft
+    parts = [(clause.text, clause.rules) for clause in getattr(result, "clauses", None) or ()]
+    meta = {} if route.startswith("rule_based") else infer._model_meta()
+    return Receipt(
+        source=mask(source), readback=mask(result.readback), route=route, overridden=overridden,
+        clauses=[
+            ReceiptClause(text=mask(text), rule_ids=[law_ids[index] for index in indexes])
+            for text, indexes in parts or [(source, range(len(law_ids)))]
+        ],
+        model=meta.get("core_sha256") or meta.get("model_sha256"),
+        questions=[mask(question) for question in result.clarifications],
+    )
 
 
 def _safe_field_label(key: Any) -> str:
@@ -315,8 +340,9 @@ def _validate_approve_tool_body(body: dict[str, Any]) -> None:
 def _post_compile_law(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     from enforcer.proxy import MAX_DRAFTS
 
+    source = str(body.get("text", "")).strip().removeprefix("/law ")
     try:
-        res, route = infer.parse_hybrid(str(body.get("text", "")).strip().removeprefix("/law "))
+        res, route = infer.parse_hybrid(source)
     except PackTamperError:
         raise _err(403, "model_tampered", ok=False, detail="model checkpoint integrity check failed") from None
     resolutions: dict[str, Any] = {}
@@ -343,7 +369,7 @@ def _post_compile_law(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, An
         while len(app.drafts) >= MAX_DRAFTS:
             app.drafts.pop(next(iter(app.drafts)))
         draft_id = secrets.token_hex(8)
-        app.drafts[draft_id] = res
+        app.drafts[draft_id] = Draft(res, source, route)
     out: dict[str, Any] = {"draft_id": draft_id, "route": route, "result": _dump(res)}
     if resolutions:
         out["tool_resolutions"] = resolutions
@@ -361,9 +387,10 @@ def _post_confirm_law(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, An
             raise _err(400, "invalid_secret_value", detail=_safe_error_detail(exc, "invalid secret value")) from None
     with app.lock:
         draft_id = str(body.get("draft_id"))
-        res = app.drafts.get(draft_id)
-        if res is None:
+        draft = app.drafts.get(draft_id)
+        if draft is None:
             raise _err(404, "unknown_draft")
+        res = draft.result
         if res.rejected:
             raise _err(400, "rejected", rejected=_dump(res.rejected))
         needs_confirm = bool(res.low_confidence or res.clarifications)
@@ -378,7 +405,9 @@ def _post_confirm_law(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, An
         if raw_secret is not None and added:
             bound = app.honeytokens.register(f"HT-SECRET-{added[0].id}", "bound_secret", raw_secret)
         extra_r = f" override_low_confidence=true skipped_clarifications={skipped}" if needs_confirm else ""
-        app.log_admin("law_change", f"enacted {','.join(rule.id for rule in added)}{extra_r}")
+        law_ids = [rule.id for rule in added]
+        receipt = build_receipt(draft, law_ids, needs_confirm, app.mask)
+        app.log_admin("law_change", f"enacted {','.join(law_ids)}{extra_r}", receipt=receipt)
         total = len(app.laws.load())
         with app.lock:
             app.drafts.pop(draft_id, None)

@@ -136,6 +136,10 @@ class Enforcer:
         if self.upstream_mcp is not None:
             self.upstream_mcp.close()
 
+    def mask(self, text: str) -> str:
+        """Hide personal data, secrets and planted honeytokens in law text that goes into the audit trail."""
+        return mask_text(_masked_law(text), lambda part: bool(self.honeytokens.scan({"law": part})))
+
     def log_decision(
         self, dec: Decision, outcome: str | None = None, *, ch: str | None = None, wid: str | None = None,
     ) -> AuditEntry:
@@ -144,7 +148,7 @@ class Enforcer:
             ts=dec.evaluated_at, tool=dec.tool, session_id=dec.session_id, outcome=outcome or dec.outcome,
             reason=dec.reason, call_hash=ch, warrant_id=wid,
             matched_law_ids=[match.law_id for match in dec.matched],
-            matched_nl=[_masked_law(match.nl) for match in dec.matched],
+            matched_nl=[self.mask(match.nl) for match in dec.matched],
             detected_entities=sorted({finding.entity for match in dec.matched for finding in match.findings}),
         )
 

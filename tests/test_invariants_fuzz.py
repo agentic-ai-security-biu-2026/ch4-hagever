@@ -13,7 +13,7 @@ import pytest
 from enforcer.budgets import BudgetLedger
 from enforcer.detectors import Detector, canonicalize_text, valid_card_number, valid_il_id
 from enforcer.engine import LawIndex, evaluate
-from enforcer.http_server import HttpError
+from enforcer.http_server import Draft, HttpError
 from enforcer.proxy import Enforcer, create_server
 from enforcer.types import SessionState, ToolCall
 from enforcer.vault import DataVault
@@ -405,7 +405,8 @@ def test_exhaustive_tamper_lockdown_matrix(tmp_path: Path) -> None:
         # Seed laws, synced tool, custom honeytoken, active session, draft, and audit log
         draft_res = rb.parse("Never delete files")
         assert draft_res.rules
-        app.drafts["draft-seed"] = draft_res
+        draft = Draft(draft_res, "Never delete files", "rule_based")
+        app.drafts["draft-seed"] = draft
         app.admin_post(["laws", "confirm"], {"draft_id": "draft-seed", "override_low_confidence": True})
         app.admin_post(["tools", "sync"], {"tools": [{"name": "ping"}]})
         app.admin_post(
@@ -446,7 +447,7 @@ def test_exhaustive_tamper_lockdown_matrix(tmp_path: Path) -> None:
 
                 for parts, payload in _mutating_calls("draft-tamper"):
                     if parts == ["laws", "confirm"]:
-                        app.drafts["draft-tamper"] = draft_res
+                        app.drafts["draft-tamper"] = draft
                     with pytest.raises(HttpError) as exc_info:
                         app.admin_post(parts, payload)
                     assert exc_info.value.code == 403, (name, parts, exc_info.value.code, exc_info.value.body)

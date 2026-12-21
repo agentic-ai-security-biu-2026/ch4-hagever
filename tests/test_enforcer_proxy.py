@@ -1296,11 +1296,11 @@ def test_confirm_override_low_confidence_is_audited(tmp_path):
                          {"text": "Deleting files requires human approval."})
         assert s_c == 200 and comp["result"]["rules"]
         draft_id = comp["draft_id"]
-        res = srv.app.drafts[draft_id]
-        srv.app.drafts[draft_id] = res.model_copy(update={
+        draft = srv.app.drafts[draft_id]
+        srv.app.drafts[draft_id] = draft._replace(result=draft.result.model_copy(update={
             "low_confidence": True,
             "clarifications": ["Confirm scope?", "Confirm exception?"],
-        })
+        }))
         assert http(base, "POST", "/admin/laws/confirm", ADMIN, {"draft_id": draft_id})[0] == 409
         assert http(base, "POST", "/admin/laws/confirm", ADMIN,
                     {"draft_id": draft_id, "override_low_confidence": True})[0] == 200
