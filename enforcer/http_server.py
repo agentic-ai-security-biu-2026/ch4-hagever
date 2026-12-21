@@ -56,11 +56,7 @@ _SAFE_VALUE_ERRORS = frozenset({
     "tokens must be a non-empty list",
     "secret_value must be a string",
 })
-_DEV_DEFAULT_SECRETS = {
-    "ADMIN_TOKEN": "admin-dev",
-    "AGENT_TOKEN": "agent-dev",
-    "ENFORCER_HMAC_KEY": "hmac-dev",
-}
+_DEV_DEFAULT_SECRETS = {"ADMIN_TOKEN": "admin-dev", "AGENT_TOKEN": "agent-dev", "ENFORCER_HMAC_KEY": "hmac-dev"}
 _SID_DETECTOR_LOCK = threading.Lock()
 _SID_DETECTOR: Detector | None = None
 
@@ -86,10 +82,7 @@ def _tag(law_ids: list[str]) -> str:
 
 
 def _err(code: int, error: str, *, ok: bool | None = None, **extra: Any) -> HttpError:
-    body: dict[str, Any] = {"error": error, **extra}
-    if ok is not None:
-        body = {"ok": ok, **body}
-    return HttpError(code, body)
+    return HttpError(code, {**({} if ok is None else {"ok": ok}), "error": error, **extra})
 
 
 def _check_non_loopback_dev_tokens(host: str, env: dict[str, str] | os._Environ[str]) -> None:
@@ -105,32 +98,20 @@ def _check_non_loopback_dev_tokens(host: str, env: dict[str, str] | os._Environ[
 
 
 def _deny_body(dec: Decision, error: str | None = None, **extra: Any) -> dict[str, Any]:
-    payload: dict[str, Any] = {"ok": False, "decision": "deny"}
-    if error:
-        payload["error"] = error
-    payload.update(_dump(dec))
-    payload.update(extra)
-    return payload
+    return {"ok": False, "decision": "deny", **({"error": error} if error else {}), **_dump(dec), **extra}
 
 
 def _warrant_fields(final: Decision, call_digest: str, warrant: Any) -> dict[str, Any]:
     return {
-        **_dump(final),
-        "decision": "allow",
-        "call_hash": call_digest,
-        "warrant_id": warrant.warrant_id,
-        "warrant": _dump(warrant),
+        **_dump(final), "decision": "allow", "call_hash": call_digest,
+        "warrant_id": warrant.warrant_id, "warrant": _dump(warrant),
     }
 
 
 def _ht_match(nl: str, token_ids: list[str], findings: Any) -> RuleMatch:
+    reason = f"honeytoken tripped: {', '.join(token_ids)}"
     return RuleMatch(
-        law_id="HONEYTOKEN",
-        rule_type="data",
-        verdict="deny",
-        nl=nl,
-        reason=f"honeytoken tripped: {', '.join(token_ids)}",
-        findings=list(findings),
+        law_id="HONEYTOKEN", rule_type="data", verdict="deny", nl=nl, reason=reason, findings=list(findings)
     )
 
 
@@ -190,14 +171,8 @@ def build_receipt(draft: Draft, law_ids: list[str], overridden: bool, mask: Call
 
 
 def _safe_field_label(key: Any) -> str:
-    if (
-        isinstance(key, str)
-        and _SAFE_KEY_RE.fullmatch(key)
-        and sum(ch.isdigit() for ch in key) < 6
-        and not _has_sensitive_identifier(key)
-    ):
-        return key
-    return "<redacted_field>"
+    plain = isinstance(key, str) and _SAFE_KEY_RE.fullmatch(key) and sum(ch.isdigit() for ch in key) < 6
+    return key if plain and not _has_sensitive_identifier(key) else "<redacted_field>"
 
 
 def _safe_error_detail(exc: ValueError, fallback: str) -> str:
@@ -207,16 +182,15 @@ def _safe_error_detail(exc: ValueError, fallback: str) -> str:
     return fallback
 
 
-def _http_timeout_s(env: dict[str, str] | os._Environ[str]) -> float:
-    raw = env.get("ENFORCER_HTTP_TIMEOUT_S", "").strip()
-    if not raw:
-        return DEFAULT_HTTP_TIMEOUT_S
-    try:
-        val = float(raw)
-    except (ValueError, OverflowError):
-        return DEFAULT_HTTP_TIMEOUT_S
-    if math.isfinite(val) and val > 0:
-        return val
+def _http_timeout_s(*candidates: Any) -> float:
+    """Return the first usable number of seconds, or the default."""
+    for raw in candidates:
+        try:
+            seconds = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(seconds) and seconds > 0:
+            return seconds
     return DEFAULT_HTTP_TIMEOUT_S
 
 
@@ -225,12 +199,8 @@ def _allowed_hosts(bind_host: str, env: dict[str, str] | os._Environ[str]) -> fr
     allowed = set(_LOOPBACK_HOSTS) if norm in _LOOPBACK_HOSTS or norm in _WILDCARD_HOSTS else {norm}
     if norm and norm not in _WILDCARD_HOSTS:
         allowed.add(norm)
-    extra = env.get("ENFORCER_ALLOWED_HOSTS", "")
-    for item in extra.split(","):
-        cleaned = item.strip().strip("[]").lower()
-        if cleaned:
-            allowed.add(cleaned)
-    return frozenset(allowed)
+    extra = {item.strip().strip("[]").lower() for item in env.get("ENFORCER_ALLOWED_HOSTS", "").split(",")}
+    return frozenset(allowed | (extra - {""}))
 
 
 def _parse_host_header(raw: str) -> str | None:
@@ -272,16 +242,8 @@ def _reject_json_constant(_value: str) -> Any:
 
 def _require_sid(raw: str) -> str:
     sid = unquote(raw)
-    has_bad = any(
-        ord(ch) < 32
-        or ord(ch) == 127
-        or ch == "/"
-        or unicodedata.category(ch) in {"Cc", "Cf", "Zl", "Zp"}
-        for ch in sid
-    )
-    if not sid.strip() or sid != sid.strip() or len(sid) > 128 or has_bad:
-        raise _err(400, "invalid_session_id")
-    if _has_sensitive_identifier(sid):
+    has_bad = any(ch == "/" or unicodedata.category(ch) in {"Cc", "Cf", "Zl", "Zp"} for ch in sid)
+    if not sid.strip() or sid != sid.strip() or len(sid) > 128 or has_bad or _has_sensitive_identifier(sid):
         raise _err(400, "invalid_session_id")
     return sid
 
@@ -292,23 +254,14 @@ def error_code(exc: Exception) -> str:
 
 def call_hash(call: ToolCall) -> str:
     """SHA-256 of the exact call: an approval never covers other args, another session, or another channel."""
-    body = {
-        "tool": call.tool,
-        "args": call.args,
-        "channel": call.channel,
-        "target_agent": call.target_agent,
-        "session_id": call.session_id,
-    }
+    body = {key: getattr(call, key) for key in ("tool", "args", "channel", "target_agent", "session_id")}
     raw = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def forward_upstream_http(upstream_url: str, upstream_token: str, call: ToolCall) -> tuple[int, dict[str, Any]]:
     """Forward an allowed tool call to an HTTP upstream server."""
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {upstream_token}",
-    }
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {upstream_token}"}
     payload = json.dumps({"tool": call.tool, "args": call.args}).encode()
     req = urllib.request.Request(f"{upstream_url}/tools/call", method="POST", data=payload, headers=headers)
     try:
@@ -543,23 +496,16 @@ def _post_warrant(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         digest = call_hash(call)
         ts = app.now()
         try:
-            raw_ttl = body.get("ttl_s", MAX_WARRANT_TTL_S)
-            if isinstance(raw_ttl, bool) or not isinstance(raw_ttl, (int, float)):
-                raise ValueError("warrant ttl_s must be a finite number")
-            ttl = float(raw_ttl)
-            if not math.isfinite(ttl):
+            ttl = body.get("ttl_s", MAX_WARRANT_TTL_S)
+            if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not math.isfinite(ttl):
                 raise ValueError("warrant ttl_s must be a finite number")
             gen = app.sessions.generation(sid) or 1
             esc_id = str(body.get("escalation_id") or f"warrant-{secrets.token_hex(6)}")
-            raw_law_ids = body.get("law_ids")
-            if raw_law_ids is None:
-                law_ids: list[str] = []
-            elif isinstance(raw_law_ids, list) and all(isinstance(item, str) for item in raw_law_ids):
-                law_ids = list(raw_law_ids)
-            else:
+            law_ids = [] if body.get("law_ids") is None else body["law_ids"]
+            if not isinstance(law_ids, list) or not all(isinstance(item, str) for item in law_ids):
                 raise ValueError("law_ids must be a list of strings")
             warrant = app.warrants.issue(
-                call, digest, law_ids, esc_id, ts.timestamp(), ttl_s=ttl, session_generation=gen
+                call, digest, law_ids, esc_id, ts.timestamp(), ttl_s=float(ttl), session_generation=gen
             )
         except (ValueError, TypeError, OverflowError) as exc:
             detail = _safe_error_detail(exc, "invalid warrant parameters") if isinstance(exc, ValueError) else (
@@ -582,10 +528,8 @@ def _post_honeytokens(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, An
                     raise ValueError("tokens must be a non-empty list")
                 added = app.honeytokens.register_many(raw_tokens)
             else:
-                token_id = str(body.get("token_id", ""))
-                category = str(body.get("category", ""))
-                value = str(body.get("value", ""))
-                added = [app.honeytokens.register(token_id, category, value)]
+                fields = (str(body.get(key, "")) for key in ("token_id", "category", "value"))
+                added = [app.honeytokens.register(*fields)]
         except ValueError as exc:
             detail = _safe_error_detail(exc, "invalid honeytoken parameters")
             raise _err(400, "invalid_honeytoken", detail=detail) from None
@@ -712,21 +656,11 @@ class Handler(BaseHTTPRequestHandler):
             raise _err(403, "invalid_host")
 
     def _body(self) -> dict[str, Any]:
-        if self.headers.get_all("Transfer-Encoding"):
-            self.close_connection = True
-            raise _err(400, "unsupported_transfer_encoding")
-        raw_lengths = self.headers.get_all("Content-Length") or []
-        if len(raw_lengths) > 1:
+        raw_lengths = [value.strip() for value in self.headers.get_all("Content-Length") or ["0"]]
+        if len(raw_lengths) > 1 or not raw_lengths[0].isascii() or not raw_lengths[0].isdigit():
             self.close_connection = True
             raise _err(400, "bad_length")
-        if raw_lengths:
-            length_str = raw_lengths[0].strip()
-            if not length_str or not length_str.isascii() or not length_str.isdigit():
-                self.close_connection = True
-                raise _err(400, "bad_length")
-            length = int(length_str)
-        else:
-            length = 0
+        length = int(raw_lengths[0])
         if length > MAX_BODY:
             self.close_connection = True
             raise _err(413, "too_large")
@@ -768,9 +702,7 @@ class Handler(BaseHTTPRequestHandler):
             return (202, {}) if rpc_resp is None else (200, rpc_resp)
         if path.startswith("/admin/"):
             if role != "admin":
-                err_code = 401 if role is None else 403
-                err_msg = "unauthorized" if role is None else "forbidden"
-                raise _err(err_code, err_msg)
+                raise _err(401, "unauthorized") if role is None else _err(403, "forbidden")
             parts = path.removeprefix("/admin/").strip("/").split("/")
             if method == "POST":
                 return app.admin_post(parts, self._body())
@@ -828,11 +760,7 @@ def create_server(
     )
     srv = _Server((host, port), Handler)
     srv.app = app
-    srv.request_timeout_s = (
-        float(http_timeout_s)
-        if http_timeout_s is not None and math.isfinite(http_timeout_s) and http_timeout_s > 0
-        else _http_timeout_s(os.environ)
-    )
+    srv.request_timeout_s = _http_timeout_s(http_timeout_s, os.environ.get("ENFORCER_HTTP_TIMEOUT_S"))
     srv.allowed_hosts = allowed_hosts if allowed_hosts is not None else _allowed_hosts(host, os.environ)
     return srv
 

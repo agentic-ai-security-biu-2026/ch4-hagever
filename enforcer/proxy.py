@@ -195,19 +195,11 @@ class Enforcer:
         return 403, _deny_body(dec, err, honeytoken_ids=token_ids, session_revoked=True, **(extra or {}))
 
     def _policy_deny(
-        self, call: ToolCall, now: datetime, err: str, reason: str, *, law_id: str | None = None,
-        nl: str = "", rule_reason: str = "", findings=(), matched=None, outcome: str | None = None,
+        self, call: ToolCall, now: datetime, err: str, reason: str, *, matched=(), outcome: str | None = None,
         ch: str | None = None, extra: dict | None = None, status: int = 403,
     ) -> tuple[int, dict]:
-        if matched is not None:
-            matches = list(matched)
-        elif law_id:
-            matches = [RuleMatch(law_id=law_id, rule_type="data", verdict="deny", nl=nl,
-                                 reason=rule_reason or reason, findings=list(findings))]
-        else:
-            matches = []
         dec = Decision(outcome="deny", tool=call.tool, session_id=call.session_id,
-                       matched=matches, reason=reason, evaluated_at=now.isoformat())
+                       matched=list(matched), reason=reason, evaluated_at=now.isoformat())
         self.log_decision(dec, outcome, ch=ch)
         return status, _deny_body(dec, err, **(extra or {}))
 
@@ -531,21 +523,26 @@ class Enforcer:
             )
             return "honeytoken_deny", (call.session_id, tripped)
         if act == "deny":
+            match = RuleMatch(
+                law_id="VAULT", rule_type="data", verdict="deny", reason=v_res["reason"],
+                nl="Handle-isolated vault detokenization boundary", findings=v_res["findings"],
+            )
             return "deny", self._policy_deny(
-                call, now, v_res["error"], f"[VAULT] {v_res['error']}: {v_res['reason']}", law_id="VAULT",
-                nl="Handle-isolated vault detokenization boundary", rule_reason=v_res["reason"],
-                findings=v_res["findings"], outcome=out, ch=ch, extra=extra,
+                call, now, v_res["error"], f"[VAULT] {v_res['error']}: {v_res['reason']}",
+                matched=[match], outcome=out, ch=ch, extra=extra,
             )
         if act == "tainted" and dec.outcome != "deny":
             taint_info = v_res["taint"]
             if allow_taint_warrant:
                 return "tainted_warrant", taint_info
             tools = taint_info.get("tools", [])
+            match = RuleMatch(
+                law_id="TAINT", rule_type="data", verdict="deny", nl="Data-driven dynamic session taint",
+                reason=f"session tainted by unscrubbable secret read ({', '.join(tools)})",
+            )
             return "deny", self._policy_deny(
                 call, now, "tainted_session_outbound", f"[TAINT] tainted_session_outbound: {tools}",
-                law_id="TAINT", nl="Data-driven dynamic session taint",
-                rule_reason=f"session tainted by unscrubbable secret read ({', '.join(tools)})",
-                outcome=out, ch=ch, extra={"taint": taint_info, **extra},
+                matched=[match], outcome=out, ch=ch, extra={"taint": taint_info, **extra},
             )
         return "ok", call.model_copy(update={"args": v_res["args"]}) if act == "detokenize" else call
 
@@ -592,12 +589,11 @@ class Enforcer:
             self.sessions.touch(call.session_id, now.timestamp())
             return "execute", (rules, now, exec_call)
         if dec.outcome == "deny":
-            is_expired = err_code == "session_lease_expired"
-            if not is_expired:
-                self.sessions.touch(call.session_id, now.timestamp())
             self.log_decision(dec, audit_out)
-            body = _deny_body(dec, err_code, session_revoked=True) if is_expired else _deny_body(dec, err_code)
-            return ("deny_cancel", (call.session_id, (403, body))) if is_expired else ("deny", (403, body))
+            if err_code == "session_lease_expired":
+                return "deny_cancel", (call.session_id, (403, _deny_body(dec, err_code, session_revoked=True)))
+            self.sessions.touch(call.session_id, now.timestamp())
+            return "deny", (403, _deny_body(dec, err_code))
         if raw_warrant is not None:
             return self._handle_warrant(
                 call, dec, rules, raw_warrant, now, "approved by warrant {wid} {tag}", "warrant denied", exec_call
@@ -713,15 +709,13 @@ class Enforcer:
             self._resolve(esc, "denied", f"escalation denied by human {tag}")
             return 200, {"ok": True, "decision": "deny", **meta}
         sid = esc["call"].session_id
-        extra: dict[str, Any] = {}
+        err, extra = None, {}
         try:
             with self.state.transaction():
                 dec, blocked = self.decide(esc["call"]), self.sessions.blocked(sid)
                 if dec.outcome == "deny" or any(match.verdict == "deny" for match in dec.matched):
                     err = "blocked_by_newer_law"
-                else:
-                    err = None
-                if err is None and blocked is not None:
+                elif blocked is not None:
                     err, extra = blocked[0], {"session_revoked": True}
                 warrant = self.warrants.issue(
                     esc["call"], esc["call_hash"], esc["law_ids"], esc_id, self.now().timestamp(),
