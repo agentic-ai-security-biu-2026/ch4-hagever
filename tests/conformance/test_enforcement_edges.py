@@ -57,7 +57,6 @@ def test_containment_covers_tools_approved_without_a_write_flag(tmp_path, tool, 
     assert bank.call(tool, **args).outcome == "deny"
 
 
-@OPEN
 def test_session_approval_expires(tmp_path):
     bank = Bank(tmp_path, "`send_mail` requires human approval.")
     bank.grant(approved_tools=["send_mail"])

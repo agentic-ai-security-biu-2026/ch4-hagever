@@ -258,7 +258,7 @@ class Enforcer:
             return self._policy_deny(call, self.now(), drop_err, msg, extra={"session_revoked": True})
         if code == 200 and not (isinstance(out, dict) and out.get("executed") == "local_stub"):
             try:
-                sess = self.sessions.view(call.session_id)
+                sess = self.sessions.view(call.session_id, now.timestamp())
                 skip = approved_ids or set()
                 resp_rules = [rule for rule in rules if not (rule.verdict == "escalate" and rule.id in skip)]
                 resp_dec = evaluate_response(
@@ -375,7 +375,7 @@ class Enforcer:
             return denied, []
         rules = self.laws.load()
         decision = evaluate(
-            call, rules, self.sessions.view(call.session_id), self.detector, now=now,
+            call, rules, self.sessions.view(call.session_id, now.timestamp()), self.detector, now=now,
             registry=self.registry, window=self.window, budget_ledger=self.budgets, index=self._law_index(rules),
             live_mono=time.monotonic(),
         )

@@ -460,7 +460,7 @@ def _grant_session(app: Any, raw_sid: str, body: dict[str, Any]) -> tuple[int, d
         fields = ",".join(sorted(body)) or "none"
         app.log_admin("admin_session_update", f"admin updated session fields={fields}", sid=sid)
     app.sessions.touch(sid, now_ts)
-    return 200, _dump(session)
+    return 200, session
 
 
 def _reset_session(app: Any, sid: str) -> tuple[int, dict[str, Any]]:

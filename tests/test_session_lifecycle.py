@@ -6,6 +6,8 @@ import gzip
 import json
 from pathlib import Path
 
+import pytest
+
 
 from enforcer.detectors import Detector
 from enforcer.honeytokens import CANARY_CREDIT_CARD, HoneytokenRegistry
@@ -250,7 +252,7 @@ def test_the_latest_time_seen_never_moves_back(tmp_path: Path) -> None:
     srv, base, up = _spawn(tmp_path / "state", clock)
 
     def latest() -> float:
-        return srv.app.sessions.view("default").last_active_wall
+        return srv.app.sessions.view("default", clock.t).last_active_wall
 
     try:
         enact(srv.app, [
@@ -284,3 +286,57 @@ def test_commit_allow_persists_last_active_wall_without_policy_e(tmp_path: Path)
         assert saved_state(state_dir, KEY)["sessions"]["default"]["last_active_wall"] == t0 + 45.0
     finally:
         _stop(srv, up)
+
+
+@pytest.fixture
+def mail_law(tmp_path: Path):
+    clock = Clock(at("12:00"))
+    srv, base, up = _spawn(tmp_path / "state", clock)
+    enact(srv.app, [ActionRule(nl="mail needs approval", lang="en", tool="send_mail", require="human_approval")])
+
+    def grant(**fields):
+        return http(base, "POST", "/admin/sessions/default", ADMIN, fields)
+
+    def mail() -> int:
+        return http(base, "POST", "/tools/call", AGENT, {"tool": "send_mail", "args": {"body": "hi"}})[0]
+
+    yield clock, grant, mail
+    _stop(srv, up)
+
+
+@pytest.mark.parametrize(("fields", "seconds"), [({}, 900), ({"expires_in_s": 60}, 60), ({"expires_in_s": 28800}, 28800)])
+def test_an_approval_ends_by_itself(mail_law, fields: dict, seconds: int) -> None:
+    clock, grant, mail = mail_law
+    code, out = grant(approved_tools=["send_mail"], human_approval=True, **fields)
+    assert code == 200 and out["approved_until"] == clock.t + seconds
+    clock.t += seconds - 1
+    assert mail() == 200
+    clock.t += 1
+    assert mail() == 403
+    clock.t -= seconds  # turning the clock back does not bring the approval back
+    assert mail() == 403
+
+
+@pytest.mark.parametrize(("fields", "error"), [
+    ({"human_approval": True}, "approval_needs_tools"),
+    ({"human_approval": 1}, "approval_needs_tools"),
+    ({"human_approval": True, "approved_tools": []}, "approval_needs_tools"),
+    ({"expires_in_s": 60}, "approval_needs_tools"),
+    *[({"approved_tools": ["send_mail"], "expires_in_s": bad}, "invalid_expiry") for bad in (0, -1, 28801, True, "60")],
+])
+def test_an_approval_without_tools_or_with_a_bad_lifetime_is_refused(mail_law, fields: dict, error: str) -> None:
+    _, grant, mail = mail_law
+    code, out = grant(**fields)
+    assert (code, out["error"]) == (400, error) and out["detail"]
+    assert mail() == 403
+
+
+def test_an_approval_covers_only_its_tools_and_can_be_withdrawn(mail_law) -> None:
+    _, grant, mail = mail_law
+    grant(approved_tools=["read_file"])
+    assert mail() == 403
+    grant(approved_tools=["send_mail"])
+    grant(step_up_auth=True)  # another grant leaves the approval alone
+    assert mail() == 200
+    assert grant(human_approval=False)[0] == 200
+    assert mail() == 403

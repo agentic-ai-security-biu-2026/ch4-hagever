@@ -218,7 +218,7 @@ def _print_banner(client: SandboxClient, has_onnx: bool) -> None:
         print(f"Enforcer Sandbox CLI ({'embedded ' if client.embedded else ''}{client.base_url})")
         print(
             "Commands: /law <text> | /parse <text> | /call <tool> <json_args> | /preset [n] | "
-            "/grant step_up|approval [tool]"
+            "/grant step_up | /grant approval <tool>"
         )
         print(
             "          /tools | /approve-tool <name> <cat1> [cat2...] | /escalations | "
@@ -245,7 +245,7 @@ def _print_banner(client: SandboxClient, has_onnx: bool) -> None:
         "  " + _ansi("1", "Parser:") + "    type any rule directly (or " + _cyan("/law <text>")
         + ")  |  " + _cyan("/parse <text>") + _dim(" (dry-run)"),
         "  " + _ansi("1", "Enforcer:") + "  " + _cyan("/preset [1-8]") + " | "
-        + _cyan("/call <tool> <json>") + " | " + _cyan("/grant step_up|approval"),
+        + _cyan("/call <tool> <json>") + " | " + _cyan("/grant step_up|approval <tool>"),
         "  " + _ansi("1", "Inspect:") + "   " + _cyan("/laws") + " | " + _cyan("/audit") + " | "
         + _cyan("/tools") + " | " + _cyan("/approve-tool") + " | " + _cyan("/time") + " | " + _cyan("/quit"),
         "  " + _yellow("Try [y/N] escalation:", bold=True) + " type "
@@ -407,13 +407,15 @@ def _cmd_time(client: SandboxClient, rest: str) -> None:
 def _cmd_grant(client: SandboxClient, rest: str) -> None:
     parts = rest.split()
     if not parts:
-        print("Usage: /grant step_up | /grant approval [tool_name]")
+        print("Usage: /grant step_up | /grant approval <tool_name>...")
         return
     if parts[0] == "step_up":
         s, out, _ = client.grant_session("default", step_up_auth=True)
     elif parts[0] == "approval":
-        flags = {"approved_tools": parts[1:]} if len(parts) > 1 else {"human_approval": True}
-        s, out, _ = client.grant_session("default", **flags)
+        if len(parts) == 1:
+            print(_yellow("Name the tool to approve, for example: /grant approval send_mail"))
+            return
+        s, out, _ = client.grant_session("default", approved_tools=parts[1:])
     else:
         print(_yellow("Unknown grant type (use step_up or approval)."))
         return

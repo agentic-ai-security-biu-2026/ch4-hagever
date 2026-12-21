@@ -7,8 +7,13 @@ from typing import Any
 from enforcer.store import State
 from enforcer.types import Decision, Finding, RuleMatch, SessionState
 
-SESSION_FIELDS = {"human_approval", "approved_tools", "approval_flag", "reviewed_tools", "step_up_auth"}
-_GRANT_KEYS = ("human_approval", "approved_tools", "last_step_up_ts", "approval_flag", "reviewed_tools")
+SESSION_FIELDS = {
+    "human_approval", "approved_tools", "expires_in_s", "approval_flag", "reviewed_tools", "step_up_auth",
+}
+_GRANT_KEYS = ("approved_tools", "last_step_up_ts", "approval_flag", "reviewed_tools")
+DEFAULT_APPROVAL_S, MAX_APPROVAL_S = 900.0, 8 * 3600.0
+_CLOCK_SKEW_S = 5.0
+_APPROVAL_HINT = 'name the tools, for example {"approved_tools": ["send_mail"], "expires_in_s": 900}'
 _HT_LIMIT_TOKEN_ID = "HT-TRUNCATED"
 
 
@@ -22,6 +27,21 @@ class SessionError(Exception):
 
 def is_active(record: dict[str, Any]) -> bool:
     return record.get("status", "active") == "active" and record.get("ended_at") is None
+
+
+def _approval(fields: dict[str, Any], now_ts: float) -> dict[str, Any]:
+    """Read the approval part of a grant. An approval always names its tools and always ends by itself."""
+    approve, tools, lifetime = (fields.get(key) for key in ("human_approval", "approved_tools", "expires_in_s"))
+    if approve is False:
+        tools = []
+    elif not tools and (approve is not None or lifetime is not None):
+        raise SessionError(400, "approval_needs_tools", _APPROVAL_HINT)
+    if tools is None:
+        return {}
+    seconds = DEFAULT_APPROVAL_S if lifetime is None else lifetime
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= MAX_APPROVAL_S:
+        raise SessionError(400, "invalid_expiry", f"expires_in_s must be above 0 and at most {MAX_APPROVAL_S:.0f}")
+    return {"approved_tools": tools, "approved_until": now_ts + seconds if tools else None}
 
 
 def session_revoke_window(rules: list) -> float | None:
@@ -61,14 +81,18 @@ class Sessions:
             return "session_revoked", "session_revoked: session revoked"
         return "session_ended", "session_ended: session has ended"
 
-    def view(self, sid: str) -> SessionState:
-        """Return the session attributes that the engine evaluates."""
+    def view(self, sid: str, now_ts: float) -> SessionState:
+        """Return the session attributes that the engine evaluates, without approvals that have ended."""
         record = self.record(sid)
         active = is_active(record)
         wall, mono = self._activity.get(sid, (None, None))
         walls = [seen for seen in (record.get("last_active_wall") if active else None, wall) if seen is not None]
+        grants = dict(record.get("grants", {})) if active else {}
+        until, latest = grants.pop("approved_until", None), max([now_ts, *walls])
+        if until is None or not latest - _CLOCK_SKEW_S <= now_ts < until:
+            grants.pop("approved_tools", None)
         return SessionState(
-            session_id=sid, **(record.get("grants", {}) if active else {}), status=record.get("status", "active"),
+            session_id=sid, **grants, status=record.get("status", "active"),
             ended_at=record.get("ended_at"), revoked_before_ts=record.get("revoked_before_ts", 0.0),
             lease_until_ts=record.get("lease_until_ts"), last_active_wall=max(walls, default=None),
             last_active_mono=mono,
@@ -103,17 +127,19 @@ class Sessions:
         seen = max(now_ts, record.get("last_active_wall") or now_ts)
         self._store(sid, now_ts, lease_until_ts=lease, last_active_wall=seen)
 
-    def grant(self, sid: str, fields: dict[str, Any], now_ts: float, window: float | None) -> SessionState:
-        """Apply the administrator's grants to a session that is still active."""
+    def grant(self, sid: str, fields: dict[str, Any], now_ts: float, window: float | None) -> dict[str, Any]:
+        """Apply the administrator's grants to a session that is still active, and return them."""
         self._require_active(sid)
-        grants = SessionState(**self.record(sid).get("grants", {})).model_dump(include=set(_GRANT_KEYS))
-        updates = {key: value for key, value in fields.items() if key != "step_up_auth"}
+        grants = {**self.record(sid).get("grants", {}), **_approval(fields, now_ts)}
+        grants.update({key: fields[key] for key in ("approval_flag", "reviewed_tools") if key in fields})
         if "step_up_auth" in fields:
-            updates["last_step_up_ts"] = now_ts if fields["step_up_auth"] is True else None
-        session = SessionState.model_validate({**grants, **updates, "session_id": sid})
-        self._store(sid, now_ts, grants=session.model_dump(include=set(_GRANT_KEYS)))
+            grants["last_step_up_ts"] = now_ts if fields["step_up_auth"] is True else None
+        until = grants.pop("approved_until", None)
+        session = SessionState.model_validate({**grants, "session_id": sid})
+        grants = {**session.model_dump(include=set(_GRANT_KEYS)), "approved_until": until}
+        self._store(sid, now_ts, grants=grants)
         self.keep_alive(sid, now_ts, window)
-        return session
+        return {**session.model_dump(mode="json"), "approved_until": until}
 
     def _require_active(self, sid: str) -> None:
         if not is_active(self.record(sid)):
