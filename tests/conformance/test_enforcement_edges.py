@@ -67,7 +67,6 @@ def test_session_approval_expires(tmp_path):
     assert bank.call("send_mail", **mail).outcome != "allow"
 
 
-@OPEN
 def test_session_reset_keeps_the_daily_budget(tmp_path):
     bank = Bank(tmp_path, "Limit wire_transfer to 5,000 ILS per day.")
     transfer = {"to": "a", "amount": 5000, "currency": "ILS"}

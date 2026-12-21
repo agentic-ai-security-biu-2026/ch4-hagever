@@ -122,7 +122,7 @@ def test_non_reset_end_and_revoke_preserve_taint_window_and_session_budget(tmp_p
         rt3 = saved_state(state_dir, KEY)
         assert "alice" not in rt3["taint"]
         assert "alice" not in rt3["window"]
-        assert "alice" not in rt3["budgets"]
+        assert rt3["budgets"]["alice"] == {"L-001": {}}
         assert http(base, "GET", "/healthz", "")[0] == 200
     finally:
         _stop(srv, up)

@@ -1326,15 +1326,16 @@ def test_honeytoken_in_tool_name_anchors_budgets_and_persists_revocation_across_
     s_post, post_body = restarted.tools_call({"tool": "send_email", "args": {"body": "still here"}}, "attacker")
     assert s_post == 403 and post_body["error"] == "session_revoked"
 
-    # Admin /revoke on 'innocent' blocks immediately and preserves committed daily budget until /reset!
+    # Admin /revoke on 'innocent' blocks immediately and preserves the committed daily budget!
     assert restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 6000}}, "innocent")[0] == 200
     assert restarted.admin_post(["sessions", "innocent", "revoke"], {})[0] == 200
     s_day, day_body = restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 5000}}, "innocent")
     assert s_day == 403 and day_body["error"] == "session_revoked"
     assert restarted.state.get("budgets", "innocent")
-    # Explicit /reset clears daily cap and re-enables session
+    # Explicit /reset re-enables the session, but the daily cap still counts what was spent today
     assert restarted.admin_post(["sessions", "innocent", "reset"], {})[0] == 200
-    assert restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 5000}}, "innocent")[0] == 200
+    assert restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 5000}}, "innocent")[0] == 403
+    assert restarted.tools_call({"tool": "wire_transfer", "args": {"amount": 4000}}, "innocent")[0] == 200
 
 
 def test_detector_hex_base32_newlines_control_chars_and_punctuation_separators():

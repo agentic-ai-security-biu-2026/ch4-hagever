@@ -142,8 +142,11 @@ class Sessions:
         """Start over with a clean session. What was signed for the old one stays revoked."""
         previous = self.record(sid)
         self._drop_tokens(sid)
-        for section in ("window", "taint", "budgets"):
+        for section in ("window", "taint"):
             self._state.put((section, sid), None)
+        for law_id, buckets in self._state.section("budgets", sid).items():
+            if "session" in buckets:  # daily and hourly limits hold for the calendar, not for the session
+                self._state.put(("budgets", sid, law_id, "session"), None)
         self._store(
             sid, now_ts, status="active", ended_at=None, grants={}, created_at=now_ts, last_active_wall=now_ts,
             lease_until_ts=None if window is None else now_ts + window, **self._revoke_earlier(previous),

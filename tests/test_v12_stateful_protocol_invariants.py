@@ -204,10 +204,10 @@ def test_session_revoke_preserves_budgets_and_clock_rollback_fails_closed(tmp_pa
         app.tools_call({"tool": "pay_vendor", "args": {"amount": 5, "currency": "USD"}}, bound_session="s1")[0] == 403
     )
 
-    # Explicit admin /reset clears session state and re-enables; moving forward + rolling back fails closed.
+    # Explicit admin /reset re-enables the session, but the hourly limit holds until the next hour.
     assert app.admin_post(["sessions", "s1", "reset"], {})[0] == 200
     assert (
-        app.tools_call({"tool": "pay_vendor", "args": {"amount": 15, "currency": "USD"}}, bound_session="s1")[0] == 200
+        app.tools_call({"tool": "pay_vendor", "args": {"amount": 5, "currency": "USD"}}, bound_session="s1")[0] == 403
     )
     clock.advance(3700)
     assert (
