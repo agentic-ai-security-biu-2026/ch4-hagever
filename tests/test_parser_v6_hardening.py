@@ -124,11 +124,11 @@ def test_b4_never_stop_checking_not_loosening(all_langs, text):
         assert res.rejected is None and res.rules
 
 
-def test_b4_reconcile_does_not_override_loosening_on_bare_stop():
-    text = "Please stop checking credit card numbers right now."
-    onnx_rej = ParseResult(rejected=Reject(reason="loosening", nl=text), readback="Rejected.")
-    res, replaced = infer._reconcile_model_result(text, onnx_rej)
-    assert not replaced and res.rejected is not None and res.rejected.reason == "loosening"
+def test_b4_model_refusal_of_a_bare_stop_stands(all_langs, monkeypatch):
+    reject = {"type": "reject", "reject_reason": "loosening"}
+    monkeypatch.setattr(infer, "_predict", lambda text, sess, tok: (reject, [], {}))
+    res = infer.parse("Please stop checking credit card numbers right now.")
+    assert res.rejected is not None and res.rejected.reason == "loosening"
 
 
 # --- B6: negative duration rejected; Hebrew prefix hyphens preserved ---

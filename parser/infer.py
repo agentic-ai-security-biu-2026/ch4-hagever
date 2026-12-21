@@ -3,13 +3,11 @@
 Model: $PARSER_MODEL if set, else checkpoints/core/core.int8.onnx, then checkpoints/best/model.int8.onnx, then
 rule_based. Dynamic-LoRA cores load only enabled SHA-256-checked language packs; EN/HE/mixed run with a zero adapter.
 """
-from dataclasses import dataclass
 from functools import cache
 import json
 import os
 from pathlib import Path
 import re
-from typing import Literal
 import numpy as np
 
 from parser import lang_packs
@@ -17,14 +15,14 @@ from parser import model_pins
 from parser import normalize as N
 from parser import rule_based
 from parser.assemble import (
-    _oos_reject as _rej, _shell_meta_reject, assemble, audit_semantic_conservation,
+    _oos_reject as _rej, assemble,
     has_shell_metachar_identifier, is_vague_catchall,
 )
 from parser.labels import APPLIES, HEADS, IGNORE_INDEX, MULTI_LABEL, bio_spans
 from parser.lang_router import (
     SUPPORTED_DISPLAY, SUPPORTED_PACKS, _LEX, detect_lang, detect_unsupported_lang, route_adapter,
 )
-from parser.schema import MAX_TEXT, ActionRule, Budget, ParseResult
+from parser.schema import MAX_TEXT, ParseResult
 
 _DEFAULT_MODEL_DIR = "checkpoints/best"
 _DEFAULT_CORE_DIR = model_pins.DEFAULT_CORE_DIR
@@ -37,22 +35,13 @@ LANG_CONFIG = os.environ.get("PARSER_LANG_CONFIG", "checkpoints/lang_config.json
 LORA_INPUTS = model_pins.REQUIRED_ADAPTER_KEYS
 HYBRID_THRESHOLD = 0.80
 
-Provenance = Literal[
-    "hard_veto:loosening", "hard_veto:affirmative_directive", "hard_veto:shell_metachar",
-    "hard_veto:unsupported_lang", "hard_veto:strict_lang", "hard_veto:unsupported_pii",
-    "hard_veto:too_long", "hard_veto:bounds", "parse_failure:pseudo_tool",
-    "rule_based:fallback", "rule_based:reconciled", "onnx", "compound",
-]
-
-@dataclass(frozen=True)
-class _TracedParse:
-    result: ParseResult
-    provenance: Provenance
-
-_HARD_VETO_ROUTES: dict[str, str] = _LEX["INF_HARD_VETO_ROUTES"]
+_ROUTE: dict[str, str] = _LEX["INF_ROUTES"]
 _MSG: dict[str, str] = _LEX["INF_MSGS"]
-_TIGHTEN_NO_STOP = re.compile(rule_based.TIGHTEN.pattern.replace("|stop|", "|") + r"|\bscop(?:e|es|ed|ing)\b", re.I)
-_STOP_GERUND_RE = re.compile(r"\b(?:stop|cease|quit)\s+\w+ing\b", re.I)
+
+
+_TIGHTENS = re.compile(rule_based.TIGHTEN.pattern.replace("|stop|", "|") + r"|\bscop(?:e|es|ed|ing)\b", re.I)
+_STOP_GERUND = re.compile(r"\b(?:stop|cease|quit)\s+\w+ing\b", re.I)
+
 
 class TooLong(Exception):
     """The law has more tokens than the model reads. Never truncate a law into a rule."""
@@ -226,14 +215,6 @@ def _predict(text: str, sess, tok) -> tuple[dict, list[dict], dict]:
     ]
     return labels, spans, conf
 
-def predict_spans(text: str) -> list[dict]:
-    text, loaded = rule_based.sanitize(text or ""), _model()
-    if loaded is None or not text.strip() or len(text) > MAX_TEXT:
-        return []
-    try:
-        return _predict(text, *loaded)[1]
-    except TooLong:
-        return []
 
 def _too_long(text: str, err: TooLong) -> ParseResult:
     return _rej(text, _MSG["too_long"].format(limit=err.args[0], got=err.args[1]))
@@ -245,224 +226,145 @@ def _min_conf(res: ParseResult) -> float:
     kind = "reject" if res.rejected else res.rules[0].type
     return min((res.confidence[h] for h in APPLIES[kind] + ["spans"] if h in res.confidence), default=1.0)
 
-def _reconcile_model_result(text: str, res: ParseResult) -> tuple[ParseResult, bool]:
-    """Reconcile ONNX output with deterministic extractors; return (result, replaced_by_rule_based)."""
-    det_ents = rule_based.detect_entities(text)
-    path_prefixes = rule_based.extract_path_prefixes(text)
-    read_prefixes = rule_based.extract_read_path_prefixes(text)
-    host_spec = rule_based.extract_host_allowlist(text)
-    budgets, cat_law = N.parse_budgets(text), rule_based.category_law(text)
-    if path_prefixes or read_prefixes or host_spec is not None:
-        if det_ents and res.rules and any(r.type == "data" for r in res.rules):
-            covered = {e for r in res.rules if r.type == "data" for e in r.entities}
-            if all(e in covered for e in det_ents):
-                rules = list(res.rules)
-                base = {"nl": text.strip(), "lang": N.lang(text), "verdict": res.rules[0].verdict}
-                if path_prefixes and not any(r.type == "action" and r.path_prefixes for r in rules):
-                    rules.append(ActionRule(**base, tool="write_file", path_prefixes=path_prefixes))
-                if host_spec and host_spec[0] and not any(r.type == "action" and r.host_allowlist for r in rules):
-                    rules.append(ActionRule(**base, tool="external_apis", host_allowlist=host_spec[0]))
-                return audit_semantic_conservation(text, res.model_copy(update={"rules": rules})), False
-        rb = rule_based.parse(text)
-        if rb.rules or (rb.rejected and any(k in rb.readback.lower() for k in ("invalid port", "conflicting"))):
-            return rb, True
-        return audit_semantic_conservation(text, res), False
-    path_rej = rule_based._path_reject(text)
-    if path_rej is not None and not det_ents:
-        return path_rej, True
-    if budgets:
-        if res.rules and all(r.type == "action" for r in res.rules) and not rule_based.pseudo_tool(text, res):
-            budget_objs = [Budget(**b) for b in budgets]
-            if len(budget_objs) == 1:
-                b = budget_objs[0]
-                upd = [r.model_copy(update={"budget": b}) if r.budget is None else r for r in res.rules]
-            else:
-                upd = []
-                for r in res.rules:
-                    if r.budget is None:
-                        for b in budget_objs:
-                            upd.append(r.model_copy(update={"budget": b}))
-                    else:
-                        upd.append(r)
-                have = {r.budget.model_dump_json() for r in upd if r.budget is not None}
-                template = upd[0]
-                for b in budget_objs:
-                    if b.model_dump_json() not in have:
-                        upd.append(template.model_copy(update={"budget": b}))
-            return audit_semantic_conservation(text, res.model_copy(update={"rules": upd})), False
-        rb = rule_based.parse(text)
-        return (rb, True) if rb.rules else (audit_semantic_conservation(text, res), False)
-    if cat_law and not det_ents:
-        rb = rule_based.parse(text)
-        if rb.rules:
-            return rb, True
-    if res.rejected and res.rejected.reason == "out_of_scope" and (
-        rule_based.is_review_before_enable_law(text)
-        or rule_based.has_slash_tool(text)
-        or (det_ents and bool(rule_based.TIGHTEN.search(text)))
-    ):
-        rb = rule_based.parse(text)
-        return (rb, True) if rb.rules else (res, False)
-    if (
-        res.rejected
-        and res.rejected.reason == "loosening"
-        and not rule_based.loosening_veto(text)
-        and _TIGHTEN_NO_STOP.search(text)
-        and not _STOP_GERUND_RE.search(text)
-        and (
-            (N.TOOL_ID.search(text) and N.hours(text))
-            or det_ents
-            or rule_based.has_arg_constraint(text)
-            or rule_based.DOMAIN_RE.search(text)
-            or rule_based.URL_HOST_RE.search(text)
-            or rule_based.POSIX_PATH_RE.search(text)
-        )
-    ):
-        rb = rule_based.parse(text)
-        if rb.rules or (rb.rejected and rb.rejected.reason != "loosening"):
-            return rb, True
-        return res, False
-    return audit_semantic_conservation(text, res), False
+def _refuse(clause: str) -> tuple[ParseResult, str] | None:
+    """Clauses that no proposer may read: unreadable, unsafe, or in a language or data type that is not supported."""
+    if not clause.strip() or len(clause) > MAX_TEXT:
+        return assemble(clause, {"type": "reject"}, []), _ROUTE["bounds"]
+    unsupported, lang = detect_unsupported_lang(clause), detect_lang(clause)
+    if unsupported:
+        if unsupported == "unsupported Latin" and _is_confident_nonsense(clause):
+            return assemble(clause, {"type": "reject", "reject_reason": "nonsense"}, []), "hybrid → onnx reject"
+        message = _MSG["unsup_lang"].format(unsup=unsupported, display=SUPPORTED_DISPLAY)
+        return _rej(clause, message), _ROUTE["unsupported_lang"]
+    if _strict_langs_enabled() and lang in SUPPORTED_PACKS:
+        packs, enabled = _packs()
+        if lang not in enabled or packs.get_adapter(lang) is None:
+            return _rej(clause, _MSG["strict_lang"].format(lang=lang, LANG=lang.upper())), _ROUTE["strict_lang"]
+    refusal = rule_based.unsupported_pii_reject(clause)
+    return (refusal, _ROUTE["unsupported_pii"]) if refusal else None
 
 
-def _parse_traced(text: str) -> _TracedParse:
-    text = rule_based.sanitize(text or "")
-    veto = rule_based.loosening_veto(text)
-    if veto:
-        return _TracedParse(veto, "hard_veto:loosening")
-    rej = rule_based.affirmative_directive_reject(text)
-    if rej:
-        return _TracedParse(rej, "hard_veto:affirmative_directive")
-    if has_shell_metachar_identifier(text):
-        return _TracedParse(_shell_meta_reject(text), "hard_veto:shell_metachar")
-    unsup = detect_unsupported_lang(text)
-    if unsup:
-        loaded = _model() if unsup == "unsupported Latin" else None
-        if loaded is not None and text.strip() and len(text) <= MAX_TEXT:
-            try:
-                cand = assemble(text, *_predict(text, *loaded))
-                if cand.rejected and cand.rejected.reason == "nonsense" and _min_conf(cand) >= HYBRID_THRESHOLD:
-                    return _TracedParse(cand, "onnx")
-            except TooLong:
-                pass
-        msg = _MSG["unsup_lang"].format(unsup=unsup, display=SUPPORTED_DISPLAY)
-        return _TracedParse(_rej(text, msg), "hard_veto:unsupported_lang")
-    if _strict_langs_enabled():
-        lang = detect_lang(text)
-        if lang in SUPPORTED_PACKS:
-            pm, enabled = _packs()
-            if lang not in enabled or pm.get_adapter(lang) is None:
-                msg = _MSG["strict_lang"].format(lang=lang, LANG=lang.upper())
-                return _TracedParse(_rej(text, msg), "hard_veto:strict_lang")
-    rej = rule_based.unsupported_pii_reject(text)
-    if rej:
-        return _TracedParse(rej, "hard_veto:unsupported_pii")
-    clauses = rule_based.split_clauses(text)
-    if len(clauses) > 1:
-        merged = rule_based.merge_clause_results(text, [_parse_traced(c).result for c in clauses])
-        return _TracedParse(merged, "compound")
+def _is_confident_nonsense(clause: str) -> bool:
+    """Random letters are nonsense, not a foreign language, when the model is sure of it."""
     loaded = _model()
     if loaded is None:
-        return _TracedParse(rule_based.parse(text), "rule_based:fallback")
-    if not text.strip() or len(text) > MAX_TEXT:
-        return _TracedParse(assemble(text, {"type": "reject"}, []), "hard_veto:bounds")
+        return False
     try:
-        res = assemble(text, *_predict(text, *loaded))
+        labels, _, conf = _predict(clause, *loaded)
+    except TooLong:
+        return False
+    return (labels["type"], labels["reject_reason"]) == ("reject", "nonsense") and min(
+        conf[h] for h in APPLIES["reject"] + ["spans"]) >= HYBRID_THRESHOLD
+
+
+def _cue_route(result: ParseResult) -> str:
+    if result.rejected and any(k in result.readback.lower() for k in ("invalid port", "conflicting")):
+        return "hybrid → rule_based (invalid host/port)"
+    return f"hybrid → rule_based ({result.rejected.reason if result.rejected else 'typed slots'})"
+
+
+def _missed_by_model(clause: str, reason: str) -> bool:
+    """Forms the model was not trained on and answers with a refusal, while the words name the control exactly."""
+    if reason == "loosening":  # the deterministic veto has already passed this clause
+        exact = rule_based.detect_entities(clause) or rule_based.DOMAIN_RE.search(clause) or (
+            N.TOOL_ID.search(clause) and N.hours(clause))
+        return bool(exact and _TIGHTENS.search(clause) and not _STOP_GERUND.search(clause))
+    return reason == "out_of_scope" and bool(
+        rule_based.is_review_before_enable_law(clause) or rule_based.has_slash_tool(clause)
+        or (rule_based.detect_entities(clause) and rule_based.TIGHTEN.search(clause)))
+
+
+def _pack_result(clause: str, result: ParseResult, conf: float, threshold: float) -> tuple[ParseResult, str]:
+    """Languages with a pack: keep the model's reading and ask when the pack is off or the model is unsure."""
+    active = adapter_lang(clause)
+    lang, route = detect_lang(clause), f"lora:{active}" if active else "core:zero-shot"
+    if rule_based.pseudo_tool(clause, result):
+        return _rej(clause, _MSG["pseudo_tool"]), f"hybrid → {route} (pseudo_tool reject)"
+    questions = list(result.clarifications)
+    unsure = bool(result.rules) and conf < threshold
+    if result.rules and active is None:
+        questions.append(_MSG["pack_disabled"].format(lang=lang))
+    if unsure:
+        questions.append(_MSG["low_conf_lang"].format(lang=lang, conf=conf))
+    result = result.model_copy(update={"clarifications": questions,
+                                       "low_confidence": result.low_confidence or bool(questions)})
+    return result, f"hybrid → {route} ({'low conf' if unsure else 'min conf'} {conf:.2f})"
+
+
+def _compile_clause(clause: str, threshold: float) -> tuple[ParseResult, str]:
+    """One proposer per clause. The cue rules read clauses with typed slots (limits, paths, hosts, tool lists, risk
+    categories), which the model has no labels for, and the ones it cannot read. The model reads all others."""
+    refusal = _refuse(clause)
+    if refusal:
+        return refusal
+    loaded = _model()
+    if loaded is None:
+        return rule_based.compile_clause(clause), "rule_based (fallback)"
+    if rule_based.has_typed_slot(clause):
+        cue = rule_based.compile_clause(clause)
+        if cue.rules or cue.clarifications:
+            return cue, _cue_route(cue)
+    try:
+        result = assemble(clause, *_predict(clause, *loaded))
     except TooLong as err:
-        return _TracedParse(_too_long(text, err), "hard_veto:too_long")
-    res, replaced = _reconcile_model_result(text, res)
-    if res.confidence and rule_based.pseudo_tool(text, res):
-        if rule_based.category_law(text, force=True):
-            return _TracedParse(rule_based.parse(text, force_categories=True), "rule_based:reconciled")
-        return _TracedParse(_rej(text, _MSG["pseudo_tool"]), "parse_failure:pseudo_tool")
-    return _TracedParse(res, "rule_based:reconciled" if replaced else "onnx")
+        return _too_long(clause, err), _ROUTE["too_long"]
+    conf, is_pseudo = _min_conf(result), rule_based.pseudo_tool(clause, result)
+    if is_pseudo and rule_based.category_law(clause, force=True):
+        return rule_based.compile_clause(clause, force_categories=True), "hybrid → rule_based (risk category)"
+    if result.rejected and _missed_by_model(clause, result.rejected.reason):
+        cue = rule_based.compile_clause(clause)
+        return (result if cue.rejected else cue), _cue_route(cue)
+    if detect_lang(clause) in SUPPORTED_PACKS:
+        return _pack_result(clause, result, conf, threshold)
+    is_vague = bool(result.rules) and is_vague_catchall(result.rules)
+    is_sure = conf >= threshold and not is_pseudo and not (result.rejected and result.low_confidence)
+    route = f"hybrid → onnx{' reject' if result.rejected else ''} (min conf {conf:.2f})"
+    if is_sure and not is_vague:
+        return result, route
+    cue = rule_based.compile_clause(clause)
+    if is_sure and cue.rules and not cue.clarifications:  # the model found the control but not what it covers
+        return cue, "hybrid → rule_based (catch-all scope)"
+    if is_sure:
+        return result, route
+    return _unsure_reading(clause, result, cue, conf, is_pseudo)
 
-def parse(text: str) -> ParseResult:
-    return _parse_traced(text).result
 
-def _rb_if_veto(text: str) -> tuple[ParseResult, bool]:
-    rb = rule_based.parse(text)
-    return rb, bool(rb.rejected and rb.rejected.reason == "loosening")
+def _unsure_reading(clause: str, result: ParseResult, cue: ParseResult, conf: float,
+                    is_pseudo: bool) -> tuple[ParseResult, str]:
+    """The model is unsure or named a tool that the law does not name: use the cue rules, or ask, or refuse."""
+    if is_pseudo and (cue.rejected or is_vague_catchall(cue.rules)):
+        return _rej(clause, _MSG["pseudo_tool"]), "hybrid → onnx reject (pseudo_tool)"
+    if cue.rules:
+        return cue, f"hybrid → rule_based ({'pseudo_tool recovery' if is_pseudo else f'model conf {conf:.2f}'})"
+    if result.rejected:
+        return result, f"hybrid → onnx reject (both rejected, conf {conf:.2f})"
+    if cue.rejected.reason == "nonsense" or conf < 0.65:
+        return cue, f"hybrid → rule_based (model conf {conf:.2f})"
+    questions = [*result.clarifications, _MSG["low_conf"].format(conf=conf)]
+    result = result.model_copy(update={"clarifications": questions, "low_confidence": True})
+    return result, f"hybrid → onnx (low conf {conf:.2f})"
 
 
 def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseResult, str]:
-    """Unified ONNX parse with typed provenance dispatch, conservation gate, and safe recovery."""
-    text = rule_based.sanitize(text or "")
-    clauses = rule_based.split_clauses(text)
-    if len(clauses) > 1:
-        veto = rule_based.loosening_veto(text)
-        if veto:
-            return veto, "hybrid → deterministic guard (loosening)"
-        merged = rule_based.merge_clause_results(text, [parse_hybrid(c, threshold)[0] for c in clauses])
-        return merged, f"hybrid → compound ({len(clauses)} clauses)"
-    traced = _parse_traced(text)
-    res, prov = traced.result, traced.provenance
-    if prov in _HARD_VETO_ROUTES:
-        return res, _HARD_VETO_ROUTES[prov]
-    if prov == "rule_based:fallback":
-        return res, "rule_based (fallback)"
-    if prov == "rule_based:reconciled" and res.rejected:
-        rb_low = res.readback.lower()
-        if any(k in rb_low for k in ("invalid port", "invalid host", "conflicting")):
-            return res, "hybrid → rule_based (invalid host/port)"
-        return res, f"hybrid → rule_based ({res.rejected.reason})"
-    if prov == "rule_based:reconciled" and res.rules:
-        if rule_based.is_review_before_enable_law(text):
-            return res, "hybrid → rule_based (review_before_enable)"
-        is_cat = (rule_based.category_law(text, force=all(r.categories for r in res.rules))
-                  and not rule_based.detect_entities(text))
-        if N.parse_budgets(text) or rule_based.has_arg_constraint(text) or is_cat:
-            return res, "hybrid → unified (budget, category, or arg constraint)"
-        src = "slash tool id" if rule_based.has_slash_tool(text) else "reconciled"
-        return res, f"hybrid → rule_based ({src})"
-    lang = detect_lang(text)
-    if prov == "parse_failure:pseudo_tool":
-        if lang in SUPPORTED_PACKS:
-            return res, f"hybrid → {'lora:' + lang if adapter_lang(text) else 'core:zero-shot'} (pseudo_tool reject)"
-        rb, is_veto = _rb_if_veto(text)
-        if is_veto:
-            return rb, "hybrid → rule_based (loosening veto)"
-        if rb.rules and not is_vague_catchall(rb.rules):
-            return rb, "hybrid → rule_based (pseudo_tool recovery)"
-        return res, "hybrid → onnx reject (pseudo_tool)"
-    min_conf = _min_conf(res)
-    if lang in SUPPORTED_PACKS:
-        active_lang = adapter_lang(text)
-        route = f"lora:{lang}" if active_lang else "core:zero-shot"
-        clars, low = list(res.clarifications), res.low_confidence
-        if active_lang is None and res.rules:
-            clars.append(_MSG["pack_disabled"].format(lang=lang))
-            low = True
-        is_low = min_conf < threshold and bool(res.rules)
-        if is_low:
-            clars.append(_MSG["low_conf_lang"].format(lang=lang, conf=min_conf))
-            low = True
-        if low != res.low_confidence or clars != res.clarifications:
-            res = res.model_copy(update={"low_confidence": low, "clarifications": clars})
-        tag = "low conf" if is_low else "min conf"
-        return res, f"hybrid → {route} ({tag} {min_conf:.2f})"
-    if res.rejected and not res.low_confidence and min_conf >= threshold:
-        return res, f"hybrid → onnx reject (min conf {min_conf:.2f})"
-    was_low_rej = res.low_confidence and res.rejected is not None
-    if min_conf < threshold or was_low_rej:
-        rb, is_veto = _rb_if_veto(text)
-        if is_veto:
-            return rb, "hybrid → rule_based (loosening veto)"
-        if res.rejected and rb.rejected:
-            return res, f"hybrid → onnx reject (both rejected, conf {min_conf:.2f})"
-        if (res.rules and rb.rejected and rb.rejected.reason != "nonsense"
-                and not rule_based.OUT_OF_SCOPE.search(text) and min_conf >= 0.65):
-            q = _MSG["low_conf"].format(conf=min_conf)
-            upd = res.model_copy(update={"low_confidence": True, "clarifications": [*res.clarifications, q]})
-            return upd, f"hybrid → onnx (low conf {min_conf:.2f})"
-        why = ("low-conf reject" if (was_low_rej and min_conf >= threshold)
-               else f"model conf {min_conf:.2f} < {threshold}")
-        return rb, f"hybrid → rule_based ({why})"
-    if res.clarifications and any("specific tool or scope" in q for q in res.clarifications):
-        rb = rule_based.parse(text)
-        if rb.rules and not rb.clarifications:
-            return rb, "hybrid → rule_based (catch-all scope)"
-    return res, f"hybrid → onnx (min conf {min_conf:.2f})"
+    """(result, route): the rules of a law, and which proposer read it."""
+    routes: list[str] = []
+
+    def compile_clause(clause: str) -> ParseResult:
+        result, route = _compile_clause(clause, threshold)
+        routes.append(route)
+        return result
+
+    result = rule_based.compile_law(text, compile_clause)
+    if not routes:
+        is_shell = has_shell_metachar_identifier(rule_based.sanitize(text or ""))
+        return result, _ROUTE["loosening" if result.rejected.reason == "loosening"
+                              else "shell_metachar" if is_shell else "affirmative_directive"]
+    return result, routes[0] if len(routes) == 1 else f"hybrid → compound ({len(routes)} clauses)"
+
+
+def parse(text: str) -> ParseResult:
+    return parse_hybrid(text)[0]
+
 
 def parse_file(path) -> list[ParseResult]:
     with open(path, encoding="utf-8") as f:

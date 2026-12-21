@@ -4,11 +4,11 @@ Shared by the neural model (infer.py) and rule_based.py. The model never writes 
 builds every field and verifies every exception span, path, port, day-of-week, quorum, per-call threshold,
 backticked identifier, PII mention, and coordinated OTHER object has an explicit witness.
 """
-import ipaddress
 import posixpath
 import re
 
 from parser import normalize as N
+from parser.account import account
 from parser.categories import (
     RISK_CATEGORY_SET,
     extract_explicit_categories,
@@ -46,7 +46,6 @@ IPV4_RE = re.compile(_AP["IPV4"])
 _QUOTED_CMD = re.compile(_AP["QUOTED_CMD"], I)
 _EXC_TRIGGER = re.compile("|".join(_LEX["EXC_TRIGGER_ALTS"]), I)
 _EXC_ONLY = re.compile("|".join(_LEX["EXC_ONLY_ALTS"]), I)
-_THRESH_RE = re.compile(_AP["THRESH_FULL"], I)
 _OUTSIDE_HOST_RE = re.compile(_AP["OUTSIDE_HOST"], I)
 _REVIEW_CTX = re.compile(_AP["REVIEW_CTX"], I)
 _CODE_EXEC_BEFORE_RUN = re.compile(_AP["CODE_EXEC_BEFORE_RUN"], I)
@@ -57,12 +56,17 @@ _COORD_STOP, _COORD_LIST_SEP = "(?:" + "|".join(_LEX["COORD_STOP_ALTS"]) + ")", 
 _COORD_STOP_RE = re.compile(_COORD_STOP, I)
 _SETS = _LEX["ASM_SETS"]
 _CONSERVED_PII, _SCOPED_REQUIRES = frozenset(_SETS["CONSERVED_PII"]), frozenset(_SETS["SCOPED_REQUIRES"])
-_BUDGET_EXCL_OPS = tuple(_SETS["BUDGET_EXCL_OPS"])
+
+
+# Words that another check already reads: identifiers inside URLs and paths, reviewer counts and control names
+_COVERED = [_RX["URL_STRIP"], POSIX_PATH_RE, DOMAIN_RE, IPV4_RE, _RX["QUORUM"],
+            N.IANA_ZONE, *(pat for _, pat in _REQ_CUES)]
 
 
 def is_vague_catchall(rules) -> bool:
     return any(r.type == "action" and r.tool is None and not r.categories and r.scope == "n/a"
-               and r.require not in _SCOPED_REQUIRES and not r.path_prefixes and not r.host_allowlist for r in rules)
+               and r.require not in _SCOPED_REQUIRES and not r.path_prefixes and not r.host_allowlist
+               and not r.except_tools and not r.denied_hosts for r in rules)
 
 
 def _is_net_action(r) -> bool:
@@ -172,7 +176,10 @@ def _other_rules(base: dict, scopes: list[dict], vals, cats: list[str] = ()) -> 
 
 
 def _span_witnessed(span: str, rules: list, covered_hosts: set[str], covered_paths: set[str]) -> bool:
-    has_money = any(m.group("cpre") or m.group("csuf") for m in _THRESH_RE.finditer(span.translate(N.DIGITS)))
+    kept_tools = {tool for r in rules if r.type == "action" for tool in r.except_tools}
+    if kept_tools and {N.tool_name(m[0]) for m in N.TOOL_ID.finditer(span)} == kept_tools:
+        return True
+    has_money = any(q.kind == "money" for q in N.quantities(span))
     if _RX["CALENDAR"].search(span) or has_money:
         return False
     reqs = {r.require for r in rules if r.type == "action"}
@@ -252,28 +259,6 @@ def _filter_hosts(raw_hosts, questions: list[str]) -> list[str]:
     return sorted(set(valid))
 
 
-def _drop_denied_hosts(nl: str, rules: list, denied: list[str], conflicts, clars: list[str]):
-    if not denied:
-        return rules, None, False
-    kept, removed, changed = [], [], False
-    for r in rules:
-        bad = [h for h in r.host_allowlist if any(conflicts(h, d) for d in denied)] if r.type == "action" else []
-        if bad:
-            removed += bad
-            clars += [_MSG["conflict_host"].format(h=h) for h in bad]
-            rem, changed = [h for h in r.host_allowlist if h not in bad], True
-            if not rem and r.tool in (None, "external_apis") and not (
-                r.path_prefixes or r.budget or r.categories or r.require != "none"
-            ):
-                continue
-            r = r.model_copy(update={"host_allowlist": rem})
-        kept.append(r)
-    if removed and not kept:
-        msg = _MSG["conflict_rej"].format(hosts=", ".join(dict.fromkeys(removed)))
-        return kept, _oos_reject(nl, msg, clars=list(dict.fromkeys(clars))), True
-    return kept, None, changed
-
-
 def _audit_exceptions(nl: str, rules: list, chosts: set[str], cpaths: set[str], clars: list[str]):
     triggers = list(_EXC_TRIGGER.finditer(nl))
     changed = False
@@ -343,8 +328,9 @@ def _audit_outside(nl: str, no_url: str, rules: list, chosts: set[str], denied: 
             changed = True
     clars += [_MSG["bad_host"].format(hp=hp) for hp in inv]
     if chosts:
-        clars += [_MSG["denied_host"].format(dh=dh) for dh in denied
-                  if not any(dh in c or dh.split(":", 1)[0] in c for c in clars)]
+        held = {h for r in rules if r.type == "action" for h in r.denied_hosts}
+        clars += [_MSG["denied_host"].format(dh=dh) for dh in denied if dh not in held
+                  and not any(dh in c or dh.split(":", 1)[0] in c for c in clars)]
     dom_runs, prev_end = [], 0
     for m in DOMAIN_RE.finditer(no_url):
         h, port = m.group(1).lower().rstrip("."), m.group(2)
@@ -368,32 +354,7 @@ def _audit_outside(nl: str, no_url: str, rules: list, chosts: set[str], denied: 
     return changed
 
 
-def _audit_budgets(nl: str, rules: list, clars: list[str]) -> None:
-    """Every limit in the law is in a rule's budget, or it is a question."""
-    expected, questions = N.limits(nl)
-    clars += questions
-    compiled = [r.budget for r in rules if r.type == "action" and r.budget is not None]
-    for budget in expected:
-        for field in ("max_amount", "max_calls"):
-            held = any(getattr(b, field) == budget[field] and b.window == budget["window"]
-                       for b in compiled) if field in budget else True
-            if not held:
-                what = (f"amount limit ({(budget['currency'] or '') + ' '}{budget[field]:g}" if field == "max_amount"
-                        else f"call limit ({budget[field]} calls")
-                clars.append(f"Budget {what} per {budget['window']}) is not fully represented in the compiled rule; "
-                             f"confirm how to enforce it.")
-
-
-def _audit_paths(nl: str, no_url: str, rules: list, cpaths: set[str], has_req: bool, is_read_gov, clars) -> None:
-    amts = {r.budget.max_amount for r in rules if r.type == "action" and r.budget and r.budget.max_amount is not None}
-    nl_d = nl.translate(N.DIGITS)
-    for m in _THRESH_RE.finditer(nl_d):
-        mag = (m.group("mag") or "").lower()
-        val = float(m.group("val").replace(",", "")) * (1000 if mag == "k" else 1e6 if mag == "m" else 1)
-        is_amt = bool(m.group("cpre") or m.group("csuf")) or (
-            bool(_RX["AMT_NOUN"].search(nl_d)) and not _RX["NON_MONEY_UNIT"].match(nl_d[m.end():]))
-        if is_amt and not (not has_req and val in amts and m.group("op").lower().rstrip("-") in _BUDGET_EXCL_OPS):
-            clars.append(_MSG["thresh"].format(val=m.group(0).strip()))
+def _audit_paths(no_url: str, cpaths: set[str], is_read_gov, clars) -> None:
     bad_m = list(UNSAFE_PATH_RE.finditer(no_url))
     bad_spans = [m.span() for m in bad_m]
     clars += [_MSG["path_unsafe"].format(p=m.group(0).rstrip(".,;:!?")) for m in bad_m]
@@ -434,32 +395,6 @@ def _audit_pii_coord(nl: str, rules: list, cents: set[str], detect_entities, cla
             clars.append(_MSG["coord_miss"].format(label=label, found=cm.group(1).strip(), val=val))
 
 
-def _filter_cidr_rules(nl: str, rules: list, cidrs: list[str], clars: list[str]):
-    cidr_addrs = {str(ipaddress.ip_network(c, strict=False).network_address) for c in cidrs}
-    clars += [
-        f"CIDR range '{c}' is not representable as a single host_allowlist entry; "
-        f"specify explicit hostnames or IP addresses."
-        for c in cidrs
-    ]
-    kept, changed = [], False
-    for r in rules:
-        if r.type == "action" and r.host_allowlist:
-            bad_c = [h for h in r.host_allowlist if h.split(":", 1)[0].strip("[]") in cidr_addrs]
-            if bad_c:
-                rem, changed = [h for h in r.host_allowlist if h not in bad_c], True
-                if not rem and r.tool in (None, "external_apis") and not (
-                    r.path_prefixes or r.budget or r.categories or r.require != "none"
-                ):
-                    continue
-                r = r.model_copy(update={"host_allowlist": rem})
-        kept.append(r)
-    if not kept:
-        msg = (f"Rejected: CIDR ranges ({', '.join(cidrs)}) cannot be compiled into single "
-               f"host_allowlist entries; specify explicit hostnames or IP addresses.")
-        return kept, _oos_reject(nl, msg, clars=list(dict.fromkeys(clars))), True
-    return kept, None, changed
-
-
 def _check_action_ttls(nl: str, rules: list, clars: list[str]) -> bool:
     changed = False
     for idx, r in enumerate(rules):
@@ -493,22 +428,15 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
         return res
     from parser.rule_based import (
         _analyze_hosts,
-        _host_conflicts,
         _IoVerbIndex,
         detect_entities,
         extract_cidr_mentions,
     )
     rules, clars, changed = list(res.rules), list(res.clarifications), False
     cidrs = extract_cidr_mentions(nl)
-    if cidrs:
-        rules, rej, changed = _filter_cidr_rules(nl, rules, cidrs, clars)
-        if rej is not None:
-            return rej
+    clars += [f"CIDR range '{c}' is not representable as a single host_allowlist entry; "
+              f"specify explicit hostnames or IP addresses." for c in cidrs]
     _, denied, invalid, _ = _analyze_hosts(nl)
-    rules, rej, deny_changed = _drop_denied_hosts(nl, rules, denied, _host_conflicts, clars)
-    changed = changed or deny_changed
-    if rej is not None:
-        return rej
     cpaths = {p for r in rules if r.type == "action" for p in r.path_prefixes}
     chosts = {h for r in rules if r.type == "action" for h in r.host_allowlist}
     cents = {e for r in rules if r.type == "data" for e in r.entities}
@@ -518,7 +446,8 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     changed = _check_requirements(nl, rules, has_hours, clars) or changed or exc_changed
     changed = _check_action_ttls(nl, rules, clars) or changed
     clars += [_MSG["wildcard_host"].format(h=h) for h in sorted(chosts) if h.startswith("*.")]
-    scoped = bool(chosts or cpaths or has_hours or has_req or any(getattr(r, "budget", None) for r in rules))
+    scoped = bool(chosts or cpaths or has_hours or has_req or any(getattr(r, "budget", None) for r in rules)
+                  or any(r.type == "action" and r.except_tools for r in rules))
     rules, pol_changed = _audit_target_polarity(nl, rules, scoped, triggers, clars)
     no_url = _RX["URL_STRIP"].sub(" ", nl)
     changed = changed or pol_changed or _audit_outside(nl, no_url, rules, chosts, denied, invalid, clars)
@@ -526,13 +455,14 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
         m = _RX[rk].search(nl)
         if m:
             clars.append(_MSG[mk].format(val=m.group(0)))
-    _audit_budgets(nl, rules, clars)
-    _audit_paths(nl, no_url, rules, cpaths, has_req, _IoVerbIndex(no_url).is_read_governed, clars)
+    _audit_paths(no_url, cpaths, _IoVerbIndex(no_url).is_read_governed, clars)
     _audit_pii_coord(nl, rules, cents, detect_entities, clars)
     clars += [_MSG["empty_hours"].format(a=r.allowed_hours[0], b=r.allowed_hours[1])
               for r in rules if r.allowed_hours and r.allowed_hours[0] == r.allowed_hours[1]]
     has_rng = bool(N.RANGE.search(nl)) or len(N.TIMES.findall(nl.translate(N.DIGITS))) >= 2
     clars += [_MSG["single_time"]] if _RX["SINGLE_BOUND_TIME"].search(nl) and not has_rng else []
+    hosts = [h for h in denied if not any(h in c for c in clars)]
+    clars += account(nl, rules, hosts, _COVERED)
     dedup = list(dict.fromkeys(clars))
     if not changed and dedup == res.clarifications and res.low_confidence == (res.low_confidence or bool(dedup)):
         return res
@@ -603,7 +533,7 @@ def _emit_action_rules(nl: str, base: dict, labels: dict, tools: list, scs: list
     extra_rpp = list(labels.get("_extra_read_path_prefixes") or ())
     split_fs_net = (
         bool(path_prefixes) and bool(host_allowlist) and len(tools) == 1
-        and (not tool_spans or tools[0] in ("write_file", "write_files", "read_file", "read_files",
+        and (not tool_spans or tools[0] in ("write_file", "read_file", "read_files",
                                             "external_apis", "external_api"))
     )
     if split_fs_net:
@@ -684,6 +614,11 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
     raw_tools = [rt for _, _, rt in tool_spans]
     tools = ([t for t in dict.fromkeys(N.tool_name(x) for x in raw_tools)] or [None] if raw_tools
              else [labels.get("_tool_override")])
+    if labels.get("_except_tools"):
+        return [ActionRule(**base, except_tools=labels["_except_tools"], require=require, within_s=within)], None
+    if labels.get("_denied_hosts"):
+        return [ActionRule(**base, tool=tool, denied_hosts=labels["_denied_hosts"], require=require, within_s=within)
+                for tool in tools], None
     questions += [_MSG["which_tool"].format(t=t) for t in dict.fromkeys(raw_tools) if not N.tool_name(t).isascii()]
     scs, extra_cats = _scopes(labels, found, "n/a"), []
     if tools != [None] and tool_spans and explicit_cats:

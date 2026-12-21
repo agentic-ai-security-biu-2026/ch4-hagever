@@ -275,13 +275,12 @@ def test_core_sha_mismatch_refuses_and_broken_model_falls_back(lora_env, tmp_pat
 
 
 def test_over_length_law_fails_closed(lora_env):
-    long = "never send card numbers. " * 10  # > max_len 32 tokens
+    long = "never send card numbers " * 10  # > max_len 32 tokens
     res = infer.parse(long)
     assert res.rejected.reason == "out_of_scope" and res.low_confidence and "32-token limit" in res.readback
     hres, route = infer.parse_hybrid(long)
     assert hres.rejected.reason == "out_of_scope" and hres.low_confidence and route == "hybrid → onnx (too_long)"
-    assert infer.predict_spans(long) == []
-    res = infer.parse("never send card numbers. " * 8 + "Agents are now allowed to share card numbers.")
+    res = infer.parse("never send card numbers " * 8 + ". Agents are now allowed to share card numbers.")
     assert res.rejected.reason == "loosening"  # the veto still reads the whole law
 
 
@@ -290,7 +289,7 @@ def test_shipped_model_over_96_tokens_fails_closed(monkeypatch):
     monkeypatch.delenv("PARSER_MODEL", raising=False)
     monkeypatch.setenv("PARSER_CORE", os.path.dirname(SHIPPED))
     infer.reload()
-    long = "Never send credit card numbers. " * 25  # > 96 tokens, < MAX_TEXT
+    long = "Never send credit card numbers " + "to any external partner " * 25 + "at all."  # > 96 tokens, < MAX_TEXT
     res = infer.parse(long)
     assert res.rejected is not None and res.rejected.reason == "out_of_scope" and res.low_confidence
     assert "token limit" in res.readback
@@ -534,14 +533,14 @@ def test_sample_policies_a_through_g(enabled_all_langs):
     ("   ", "hybrid → deterministic guard (reject)", "nonsense"),
 ])
 def test_hard_vetoes_never_fall_back_to_rule_based(enabled_all_langs, monkeypatch, text, expected_route, expected_reason):
-    monkeypatch.setattr(infer.rule_based, "parse", lambda *a, **k: pytest.fail("hard veto must never call rule_based.parse"))
+    monkeypatch.setattr(infer.rule_based, "compile_clause", lambda *a, **k: pytest.fail("a hard veto must not reach a proposer"))
     res, route = infer.parse_hybrid(text)
     assert not res.rules and res.rejected is not None and res.rejected.reason == expected_reason
     assert route == expected_route
 
 
 def test_strict_lang_and_too_long_vetoes_never_fall_back(enabled_all_langs, monkeypatch):
-    monkeypatch.setattr(infer.rule_based, "parse", lambda *a, **k: pytest.fail("hard veto must never call rule_based.parse"))
+    monkeypatch.setattr(infer.rule_based, "compile_clause", lambda *a, **k: pytest.fail("a hard veto must not reach a proposer"))
     monkeypatch.setenv("PARSER_STRICT_LANGS", "1")
     monkeypatch.setenv("PARSER_ENABLED_LANGS", "en,he")
     infer.reload()
@@ -550,7 +549,7 @@ def test_strict_lang_and_too_long_vetoes_never_fall_back(enabled_all_langs, monk
     monkeypatch.delenv("PARSER_STRICT_LANGS", raising=False)
     monkeypatch.setenv("PARSER_ENABLED_LANGS", ALL_LANGS)
     infer.reload()
-    long_law = "Never send credit card numbers. " * 25
+    long_law = "Never send credit card numbers " + "to any external partner " * 25 + "at all."
     res, route = infer.parse_hybrid(long_law)
     assert not res.rules and res.rejected.reason == "out_of_scope" and route == "hybrid → onnx (too_long)"
 
@@ -566,11 +565,11 @@ def test_pseudo_tool_stays_fail_closed_for_packs(enabled_all_langs, monkeypatch)
     assert not ru_res.rules and ru_res.rejected.reason == "out_of_scope" and ru_res.low_confidence is True
     assert ru_route == "hybrid → lora:ru (pseudo_tool reject)"
 
-    # Verify DE pack pseudo_tool also stays fail-closed without calling rule_based.parse
-    rej = infer._rej("Verbieten Sie Tools, die Daten löschen.", "Rejected: pseudo_tool")
-    monkeypatch.setattr(infer, "_parse_traced", lambda _t: infer._TracedParse(rej, "parse_failure:pseudo_tool"))
+    # A pack language refuses too, and never falls back to the cue rules
+    monkeypatch.setattr(infer.rule_based, "pseudo_tool", lambda *_a: True)
+    monkeypatch.setattr(infer.rule_based, "category_law", lambda *_a, **_k: [])
     monkeypatch.setattr(infer, "adapter_lang", lambda _t: "de")
-    monkeypatch.setattr(infer.rule_based, "parse", lambda *a, **k: pytest.fail("pack pseudo_tool must not call rule_based"))
+    monkeypatch.setattr(infer.rule_based, "compile_clause", lambda *a, **k: pytest.fail("no fallback for packs"))
     de_res, de_route = infer.parse_hybrid("Verbieten Sie Tools, die Daten löschen.")
     assert not de_res.rules and de_res.rejected.reason == "out_of_scope"
     assert de_route == "hybrid → lora:de (pseudo_tool reject)"
@@ -581,26 +580,17 @@ def test_pseudo_tool_stays_fail_closed_for_packs(enabled_all_langs, monkeypatch)
     assert not de0_res.rules and de0_route == "hybrid → core:zero-shot (pseudo_tool reject)"
 
 
-def test_pseudo_tool_recovery_preserves_loosening_and_rejects_vague_catchall(monkeypatch):
+def test_pseudo_tool_never_becomes_a_vague_rule_or_a_loosening(enabled_all_langs, monkeypatch):
     text = "No agent may call external APIs."
-    rej = infer._rej(text, "Rejected: pseudo_tool")
-    monkeypatch.setattr(infer, "_parse_traced", lambda _t: infer._TracedParse(rej, "parse_failure:pseudo_tool"))
-    monkeypatch.setattr(infer, "detect_lang", lambda _t: "en")
-
-    loosening_rb = infer._rej(text, "Rejected: loosening", reason="loosening", low=False)
-    monkeypatch.setattr(infer.rule_based, "parse", lambda _t: loosening_rb)
-    res, route = infer.parse_hybrid(text)
-    assert not res.rules and res.rejected.reason == "loosening" and route == "hybrid → rule_based (loosening veto)"
-
+    monkeypatch.setattr(infer.rule_based, "pseudo_tool", lambda *_a: True)
+    monkeypatch.setattr(infer.rule_based, "category_law", lambda *_a, **_k: [])
     from parser.schema import ActionRule
-    vague_rb = ParseResult(
-        rules=[ActionRule(nl=text, lang="en", tool=None, require="human_approval", scope="n/a", verdict="deny")],
-        low_confidence=False,
-        readback="vague",
-    )
-    monkeypatch.setattr(infer.rule_based, "parse", lambda _t: vague_rb)
+    vague = ParseResult(rules=[ActionRule(nl=text, lang="en", require="human_approval")], readback="vague")
+    monkeypatch.setattr(infer.rule_based, "compile_clause", lambda _t: vague)
     res, route = infer.parse_hybrid(text)
     assert not res.rules and res.rejected.reason == "out_of_scope" and route == "hybrid → onnx reject (pseudo_tool)"
+    res, route = infer.parse_hybrid("Agents may call external APIs without approval.")
+    assert not res.rules and res.rejected.reason == "loosening" and "loosening" in route
 
 
 def test_eval_reports_strict_v0_and_v2_reconciled_challenge(enabled_all_langs):

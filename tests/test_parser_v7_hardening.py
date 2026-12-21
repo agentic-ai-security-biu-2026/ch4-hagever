@@ -204,12 +204,11 @@ def test_b5_restrict_tool_to_https_host_allowlist(all_langs, verb):
         assert r.host_allowlist == ["api.bank.example:8443"]
 
 
-def test_b5_reconcile_recovers_arg_constraint_from_onnx_loosening(all_langs):
-    text = "Scope `http_post` to https://api.bank.example:8443."
-    onnx_rej = ParseResult(rejected=Reject(reason="loosening", nl=text), readback="Rejected.")
-    res, replaced = infer._reconcile_model_result(text, onnx_rej)
-    assert replaced and res.rules and res.rules[0].host_allowlist == ["api.bank.example:8443"]
-    assert infer._TIGHTEN_NO_STOP.search(text)
+def test_b5_named_host_is_kept_when_the_model_refuses(all_langs, monkeypatch):
+    reject = {"type": "reject", "reject_reason": "loosening"}
+    monkeypatch.setattr(infer, "_predict", lambda text, sess, tok: (reject, [], {}))
+    res = infer.parse("Scope `http_post` to https://api.bank.example:8443.")
+    assert res.rules and res.rules[0].host_allowlist == ["api.bank.example:8443"]
 
 
 # --- B7: _norm_host_entry hardening and IPv6 allowlists ---

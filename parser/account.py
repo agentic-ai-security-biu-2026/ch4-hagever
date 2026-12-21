@@ -1,0 +1,135 @@
+"""The accounting gate: what a clause names must be held by a rule field, or the administrator gets a question.
+
+It covers quantities, periods, comparisons, hosts, tool identifiers, words like "only", and groups of people.
+It never changes a rule. A clause that negates its own prohibition ("don't stop agents from ...") is a loosening.
+"""
+import re
+
+from parser import normalize as N
+from parser.lang_router import _LEX
+from parser.quantity import Quantity, with_comparison
+
+_A = _LEX["ACCOUNT"]
+_ASK: dict[str, str] = _A["QUESTIONS"]
+_I = re.IGNORECASE
+
+
+def _any(words) -> str:
+    return r"(?<![^\W\d_])(?:" + "|".join(words) + r")(?!\w)"
+
+
+_EXCLUSIVE, _COMPARISON, _GROUP = (re.compile(_any(_A[key]), _I) for key in ("EXCLUSIVE", "COMPARISON", "GROUP"))
+_OPPOSITE = re.compile(r"(?<![^\W\d_])(?:" + "|".join(_A["OPPOSITE"]) + ")", _I)
+_SAFE_STOP = re.compile(_A["SAFE_STOP"], _I)
+_SEQUENCE = re.compile(_any(_A["EACH_TIME"]), _I)
+_NAME = r"(?:`[A-Za-z][\w.-]*`|[A-Za-z]\w*_\w+)"
+_FILLER = rf"(?:\s*{_any(_A['ALLOWLIST_FILLER'])})*\s*(?:\u0628|\u05d1-?)?\s*"  # Arabic and Hebrew "with" join the name
+_NAMES = rf"(?P<names>{_NAME}(?:\s*,?\s*(?:{_any(_A['LIST_JOIN'])}|,|,?\s*ו-?|،)\s*(?:the\s+)?{_NAME})*)"
+_AFTER = rf"(?:\s*{_any(_A['ALLOWLIST_AFTER'])})*\s*[.!]*\s*$"
+_ALLOWLIST = re.compile(rf"{_any(_A['ALLOWLIST_BEFORE'])}{_FILLER}{_NAMES}{_AFTER}", _I)
+_ALLOWLIST_LAST_WORD = re.compile(rf"{_NAMES}\s*(?:{_any(['only', 'בלבד', 'فقط'])})\s*[.!]*\s*$", _I)
+_INVOKES = re.compile(_any(_A["INVOKES"]), _I)
+_NOT_ONLY = re.compile(r"(?:not|לא|не|nicht|pas|no|ليس)\s*$", _I)
+
+
+def question(kind: str, text: str) -> str:
+    return _ASK[kind].format(text=text)
+
+
+def is_opposite(text: str) -> bool:
+    """True for a clause that takes a prohibition back: "it is false that X is forbidden", "never block agents"."""
+    return bool(_OPPOSITE.search(_SAFE_STOP.sub(" ", text)))
+
+
+def allowed_tools(text: str) -> list[str]:
+    """The tools of "agents may only call A and B", else []. Any further condition in the clause gives []."""
+    match = _ALLOWLIST.search(text) or _ALLOWLIST_LAST_WORD.search(text)
+    if match is None or N.TOOL_ID.search(text[:match.start()]) or _NOT_ONLY.search(text[:match.start()]):
+        return []
+    names = re.findall(_NAME, match["names"])
+    if not all("_" in name for name in names) and not _INVOKES.search(text):
+        return []  # "send it only to `billing`" names a receiver, not a tool
+    return sorted({N.tool_name(name) for name in names})
+
+
+def _held_words(rules: list) -> str:
+    """Every name that some rule field holds, as one lower-case text."""
+    held: list[str] = []
+    for rule in rules:
+        held += [rule.target or "", *rule.categories]
+        if rule.type == "data":
+            held += [rule.custom_value or "", *rule.entities]
+        else:
+            held += [rule.tool or "", *rule.except_tools, *rule.denied_hosts, *rule.host_allowlist, *rule.path_prefixes]
+    return " ".join(held).lower()
+
+
+def _quantity_held(q: Quantity, rules: list, words: str) -> bool:
+    actions = [rule for rule in rules if rule.type == "action"]
+    budgets = [rule.budget for rule in actions if rule.budget]
+    if q.kind == "duration":
+        implied = not q.exact and " " not in q.text.strip()  # "hour" without a number
+        return implied or q.value is None or any(rule.within_s == int(q.value) for rule in actions)
+    if q.kind == "period":
+        return any(budget.window == q.unit for budget in budgets)
+    if q.kind == "number" and (not q.text[0].isdigit() or q.text.lower() in words):
+        return True
+    return any(q.value in (budget.max_amount, budget.max_calls) for budget in budgets)
+
+
+def _unheld_limits(limits: list[dict], rules: list) -> list[str]:
+    """Each limit needs one budget with both its number and its window."""
+    budgets = [rule.budget for rule in rules if rule.type == "action" and rule.budget]
+    missing = []
+    for limit in limits:
+        for field in ("max_amount", "max_calls"):
+            if field in limit and not any(getattr(budget, field) == limit[field] and budget.window == limit["window"]
+                                          for budget in budgets):
+                unit = "calls" if field == "max_calls" else limit["currency"] or ""
+                missing.append(question("quantity", f"{limit[field]:.12g} {unit} per {limit['window']}"))
+    return missing
+
+
+def _unheld_quantities(text: str, plain: str, rules: list, words: str) -> list[str]:
+    limits, limit_questions = N.limits(text)
+    questions, found = limit_questions + _unheld_limits(limits, rules), N.quantities(plain)
+    asked = " ".join(questions)
+    found = [q for q in found if q.kind != "period" or not asked]  # the question about the limit covers its period
+    for q in found:
+        if " ".join(q.text.split()) not in asked and not _quantity_held(q, rules, words):
+            questions.append(question("period" if q.kind == "period" else "quantity", with_comparison(plain, q)))
+    for match in _COMPARISON.finditer(plain):
+        if not any(match.end() <= q.start <= match.end() + 3 for q in found):
+            questions.append(question("comparison", match[0].strip()))
+    return questions
+
+
+def _holds_exclusivity(rule) -> bool:
+    if rule.allowed_hours is not None:
+        return True
+    return rule.type == "action" and bool(
+        rule.except_tools or rule.host_allowlist or rule.path_prefixes or rule.budget or rule.require != "none")
+
+
+def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[str]]) -> list[str]:
+    """Questions for everything the clause names and no rule holds. `covered` finds words other checks handle."""
+    words, plain = _held_words(rules), text
+    for pattern in covered:
+        plain = pattern.sub(N._blank_match, plain)
+    questions = _unheld_quantities(text, plain, rules, words)
+    only = _EXCLUSIVE.search(plain)
+    if only and not any(_holds_exclusivity(rule) for rule in rules):
+        questions.append(question("exclusive", only[0].strip()))
+    blocks_all_receivers = any(r.type == "data" and r.scope == "all_outbound" and r.verdict == "deny" for r in rules)
+    hosts = [] if blocks_all_receivers else hosts
+    for match in () if blocks_all_receivers else N.TOOL_ID.finditer(plain):
+        name = match[0].strip("`").strip()
+        if name and N.tool_name(name) not in words and name.lower() not in words:
+            questions.append(question("tool", name))
+    questions += [question("host", host) for host in hosts if host.split(":", 1)[0] not in words]
+    is_action = any(rule.type == "action" for rule in rules)
+    for pattern, key in ((_GROUP, "group"), (_SEQUENCE, "sequence")):
+        match = pattern.search(plain) if is_action else None
+        if match:
+            questions.append(question(key, match[0].strip()))
+    return list(dict.fromkeys(questions))

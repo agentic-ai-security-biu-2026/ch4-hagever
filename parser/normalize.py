@@ -14,6 +14,7 @@ HE_CHAR = re.compile(f"[{HE}]")
 
 _NP: dict[str, str] = _LEX["NORM_PATTERNS"]
 _NX = compile_rx("NORM_RX")
+IANA_ZONE = _NX["IANA_CAND"]
 BUSINESS = re.compile("|".join(_LEX["BUSINESS_ALTS"]), re.IGNORECASE)
 ALLOWED_WINDOW = re.compile(_NP["ALLOWED_WINDOW"], re.IGNORECASE)
 CLOCK = re.compile(_NP["CLOCK"], re.IGNORECASE)
@@ -106,7 +107,10 @@ def tool_name(text: str) -> str:
     if _NX["SLASH_TOOL_ID"].fullmatch(bare) and ".." not in bare:
         return bare.casefold()
     words = [w for w in re.split(r"\W+", bare.casefold()) if w and w not in DETERMINER]
-    return "_".join([GERUND.get(words[0], words[0]), *words[1:]] if words else [])
+    words = [GERUND.get(words[0], words[0]), *words[1:]] if words else []
+    if "_" not in bare and words in (["write", "files"], ["read", "files"]):
+        return words[0] + "_file"  # the action in plain words; the identifier `read_files` is another tool
+    return "_".join(words)
 
 
 def target(text: str) -> str:

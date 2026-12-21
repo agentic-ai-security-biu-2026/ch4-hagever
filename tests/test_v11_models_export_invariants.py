@@ -404,24 +404,12 @@ def test_openshell_filesystem_read_export_and_conditional_separation():
 
 # --- Finding #9: Accurate parse_hybrid reconciled rejection route label ---
 
-def test_parse_hybrid_reconciled_rejection_route_label_accurate(monkeypatch):
-    oos = ParseResult(
-        rejected=Reject(reason="out_of_scope", nl="test"),
-        readback="Rejected: sub-second duration is not supported.",
-    )
-    monkeypatch.setattr(infer, "_parse_traced", lambda text: infer._TracedParse(oos, "rule_based:reconciled"))
-    res, route = infer.parse_hybrid("test law")
+def test_parse_hybrid_rejection_route_names_the_reason():
+    res, route = infer.parse_hybrid("Allow egress only to api.example.com:99999.")
     assert res.rejected is not None and res.rejected.reason == "out_of_scope"
-    assert "invalid host/port" not in route
-    assert route == "hybrid → rule_based (out_of_scope)"
-
-    bad_port = ParseResult(
-        rejected=Reject(reason="out_of_scope", nl="test"),
-        readback="Rejected: invalid port 99999.",
-    )
-    monkeypatch.setattr(infer, "_parse_traced", lambda text: infer._TracedParse(bad_port, "rule_based:reconciled"))
-    _, route_port = infer.parse_hybrid("test law")
-    assert route_port == "hybrid → rule_based (invalid host/port)"
+    assert route == "hybrid → rule_based (invalid host/port)"
+    res, route = infer.parse_hybrid("Never write to /etc/cron.d.")
+    assert res.rejected is not None and route == "hybrid → rule_based (out_of_scope)"
 
 
 def test_tampered_meta_json_rejected_by_independent_pin(tmp_path, monkeypatch):

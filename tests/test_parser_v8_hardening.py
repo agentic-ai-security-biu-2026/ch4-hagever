@@ -91,7 +91,7 @@ def test_v8_semicolon_unrecognized_second_clause_no_scope_leak(all_langs):
         r = res.rules[0]
         assert r.type == "action" and r.tool == "send_mail" and r.scope == "n/a"
         assert res.low_confidence
-        assert any("Clause could not be compiled" in c and "keep all audit logs immutable." in c
+        assert any(c.startswith("No rule for:") and "keep all audit logs immutable." in c
                    for c in res.clarifications)
 
 
@@ -101,7 +101,7 @@ def test_v8_semicolon_project_helios_never_silently_dropped(all_langs):
     assert rb_res.rejected is None and rb_res.rules
     assert rb_res.rules[0].tool == "send_mail" and rb_res.rules[0].scope == "n/a"
     assert rb_res.low_confidence
-    assert any("Clause could not be compiled" in c and "Project Helios" in c for c in rb_res.clarifications)
+    assert any(c.startswith("No rule for:") and "Project Helios" in c for c in rb_res.clarifications)
 
     hy_res, route = infer.parse_hybrid(text)
     assert "compound" in route and hy_res.rejected is None and hy_res.rules

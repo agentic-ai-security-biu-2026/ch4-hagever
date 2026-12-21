@@ -32,7 +32,6 @@ _INVISIBLE, _MIXED_WORD = _LRX["INVISIBLE"], _LRX["MIXED_WORD"]
 _CONFUSABLE = str.maketrans(_LRP["CONFUSABLE_FROM"], _LRP["CONFUSABLE_TO"])
 _LATIN_TO_CYR = str.maketrans(_LRP["LATIN_TO_CYR_FROM"], _LRP["LATIN_TO_CYR_TO"])
 _ALLOWED_LATIN_EXTRA = frozenset(_LRP["ALLOWED_LATIN_EXTRA"])
-_NON_RU_CYR, _PERSIAN_URDU = frozenset(_LRP["NON_RU_CYR"]), frozenset(_LRP["PERSIAN_URDU"])
 
 
 def fold_mixed_word(word: str) -> str:

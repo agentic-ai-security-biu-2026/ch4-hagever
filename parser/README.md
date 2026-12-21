@@ -3,27 +3,31 @@
 The Law Parser compiles plain-text policies into validated Pydantic v2 JSON rules (`DataRule` and `ActionRule`) with deterministic English read-backs. It supports English, Hebrew, mixed EN+HE, and optional Russian, Arabic, German, French, and Spanish LoRA language packs. It runs fully offline on CPU with zero `torch` or `transformers` dependencies at inference time.
 
 ```
-text ─► sanitize zero-width/BiDi ─► lang_router (<0.02 ms)
+text ─► sanitize zero-width/BiDi ─► loosening veto ─► split into clauses ─► for each clause: lang_router (<0.02 ms)
      ├─► frozen v6 core (core.int8.onnx) + optional 643.0 KB LoRA pack ─► head labels + BIO spans ─┐
      └─► rule_based.py (offline fallback + 7-lang loosening veto)    ─► head labels + char spans ┴─► assemble.py ─► ParseResult
 ```
 
-Both the ONNX encoder and the rule-based fallback emit head labels and character spans. Deterministic `assemble.py` validates every output. The neural model never generates free-form JSON.
+Each clause is compiled alone and has one proposer: the ONNX encoder, or the cue rules when there is no model, when the model is unsure, or when the words alone fix a field that the model has no label for (a limit, path, host or tool list). Both emit head labels and character spans. Deterministic `assemble.py` validates every output. The neural model never generates free-form JSON.
+
+A clause that gives no rule becomes a question to the administrator (`No rule for: "..."`). `ParseResult.clauses` lists each clause with the indexes of its rules. The accounting gate (`account.py`) asks about every quantity, period, comparison, host, tool name or word such as "only" that no rule field holds.
 
 ## Module Map
 
 | File | Responsibility |
 |---|---|
 | `labels.py`, `schema.py` | Single source of truth for closed label vocabularies and Pydantic v2 models (`DataRule`, `ActionRule`, `Reject`, `ParseResult`, `Record`). |
-| `normalize.py` | Multilingual normalizers (EN, HE, RU, AR, DE, FR, ES) for tool IDs, durations, 12h/24h clocks, business hours, and blocked/allowed windows. |
+| `quantity.py` | One grammar for money, counts, durations and periods in seven languages. It returns a typed value or "not understood", and never guesses a missing period. |
+| `account.py` | Accounting gate: what a clause names must be held by a rule field, or the administrator gets a question. Also reads tool lists ("agents may only call A and B"). |
+| `normalize.py` | Multilingual normalizers (EN, HE, RU, AR, DE, FR, ES) for tool IDs, 12h/24h clocks, business hours, and blocked/allowed windows. |
 | `lang_router.py` | `<0.02 ms` stdlib Closed-World Allowlist Language Gate and router selecting the EN/HE core (`zero_adapter`) or an enabled `ru`/`ar`/`de`/`fr`/`es` LoRA pack while rejecting unsupported scripts and unsupported Latin-script languages. |
 | `lang_packs.py` | Selective pack loader (`lang_config.json`), SHA-256 and `core_sha256` verification (`allow_pickle=False`), and `list_installed()` verification metadata. |
 | `assemble.py` | Deterministic assembly into `ParseResult`, multi-scope splitting (for example `logs` + `target_agent`), and fail-closed clarifications (ambiguous hours, unknown units, catch-all actions, non-ASCII tool IDs). |
 | `readback.py` | Fixed English read-back sentences rendered from deterministic templates (never from the model). |
-| `rule_based.py` | Deterministic EN/HE fallback compiler plus a 7-language defense-in-depth loosening veto (catches double negations, agent-discretion clauses, compound tighten+loosen statements, and zero-width evasion). |
+| `rule_based.py` | Clause splitting and joining, deterministic cue rules, plus a 7-language defense-in-depth loosening veto (catches double negations, agent-discretion clauses, compound tighten+loosen statements, and zero-width evasion). |
 | `categories.py` | 10-category risk taxonomy, keyword/annotation hints, and 182 KB 2-layer `tanh` MLP (`parser/data/category_head.npz`) for open-vocabulary MCP tool risk tagging. |
 | `export_openshell.py` | Zero-dependency declarative OpenShell-shaped YAML exporter (`sandbox:`). |
-| `infer.py` | Runtime `parse()`, `parse_hybrid()`, `predict_spans()`, `reload()`, and `parse_file()` using `onnxruntime`, `tokenizers`, and `numpy` only. |
+| `infer.py` | Runtime `parse()`, `parse_hybrid()`, `reload()`, and `parse_file()` using `onnxruntime`, `tokenizers`, and `numpy` only. |
 
 *Offline model training (`train.py`, `train_lora.py`, `train_category.py`, `model.py`, `lora.py`), ONNX exporters (`export_onnx.py`, `export_lora_onnx.py`), synthetic data generators (`parser/datagen/`), and standalone analysis scripts (`analyze_laws.py`, `export_risk_map.py`) live on the `training` branch (`git checkout training`) to keep `main` focused on runtime and verification.*
 
@@ -54,7 +58,7 @@ git checkout training
 
 1. **Default precedence:** `infer.py` loads `$PARSER_CORE/core.int8.onnx` (default `checkpoints/core/core.int8.onnx`, Dynamic-LoRA core) first, then `$PARSER_MODEL/model.int8.onnx` (default `checkpoints/best/model.int8.onnx`), then `rule_based.parse`. Setting `$PARSER_MODEL` explicitly overrides default core precedence (used by version benchmarks).
 2. **Integrity verification:** ONNX weights are SHA-256 verified against `core_sha256` or `model_sha256` in `meta.json`, and `tokenizer.json` is SHA-256 verified against `tokenizer_sha256` (required for dynamic-LoRA cores and whenever present in `meta.json`), raising fail-closed `PackTamperError` on mismatch. Corrupt or missing files fall back cleanly to `rule_based.parse`. Each optional language pack (`adapter.npz`) is verified against both its SHA-256 and `core_sha256` with `allow_pickle=False` before loading. Unselected languages in `lang_config.json` never touch disk or RAM.
-3. **Token cap:** Inputs exceeding `max_len` (96 tokens) are never silently truncated. Loosening attacks are rejected as `loosening`, and other oversized inputs fail closed as `out_of_scope` (`low_confidence=True`).
+3. **Token cap:** Clauses exceeding `max_len` (96 tokens) are never silently truncated. Loosening attacks are rejected as `loosening`, and other oversized inputs fail closed as `out_of_scope` (`low_confidence=True`).
 
 ## Footprint and Performance
 

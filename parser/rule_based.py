@@ -9,6 +9,7 @@ import re
 import unicodedata
 
 from parser import normalize as N
+from parser.account import allowed_tools, is_opposite, question
 from parser.assemble import (
     _CODE_EXEC_BEFORE_RUN,
     _REVIEW_CTX,
@@ -21,8 +22,8 @@ from parser.assemble import (
     UNSAFE_PATH_RE,
     URL_HOST_RE,
     _oos_reject,
+    _shell_meta_reject,
     assemble,
-    audit_semantic_conservation,
     has_shell_metachar_identifier,
 )
 from parser.categories import (
@@ -42,7 +43,7 @@ from parser.lang_router import (
     fold_mixed_word,
 )
 from parser.readback import REJECT, readback
-from parser.schema import MAX_TEXT, ParseResult, Reject, _norm_host_entry
+from parser.schema import MAX_TEXT, Clause, ParseResult, Reject, _norm_host_entry
 
 I = re.IGNORECASE
 
@@ -162,13 +163,6 @@ _LOCALHOST_RE = re.compile(
 )
 
 
-def _last_match(pat: re.Pattern[str], text: str):
-    last = None
-    for _last in pat.finditer(text):
-        last = _last
-    return last
-
-
 _POL_CLAUSE_SEP_RE = re.compile(r"[;\n]|[.!?]\s+")
 _IO_CLAUSE_SEP_RE = re.compile(r"[;؛.\n]")
 _ASCII_ALPHA_RE = re.compile(r"[A-Za-z]")
@@ -231,15 +225,6 @@ class _IoVerbIndex:
 
     def is_write_governed(self, pos: int) -> bool:
         return self._entry_at(pos)[1]
-
-
-def _arg_pos_polarity(text: str, pos: int) -> str:
-    """Return 'allow', 'deny', or 'neutral' for a host/path mention at offset pos."""
-    last = _last_match(_POLARITY_CUE_RE, _POL_CLAUSE_SEP_RE.split(text[:pos])[-1])
-    if last:
-        return "allow" if last.group("allow") else "deny"
-    tail = re.split(r"[,;\n]|[.!?]\s+", text[pos:], maxsplit=1)[0]
-    return "allow" if _R["TRAIL_ALLOW"].search(tail) else "neutral"
 
 
 def _has_path_ctx(text: str) -> bool:
@@ -407,6 +392,23 @@ def extract_host_allowlist(text: str) -> tuple[list[str], bool] | None:
     return ([], True) if _R["UNSPEC_ALLOWLIST"].search(text) and not denied else None
 
 
+def extract_denied_hosts(text: str) -> list[str]:
+    """Hosts that no request may reach ("never send requests to evil.com"), when the law is not about certain data."""
+    allowed, denied, invalid, _ = _analyze_hosts(text)
+    if not denied or allowed or invalid or detect_entities(text) or extract_secret_assets(text):
+        return []
+    portless = [host for host in denied if ":" not in host]
+    return portless if len(portless) == len(denied) and _is_generic_data_share(text) else []
+
+
+def has_typed_slot(text: str) -> bool:
+    """True when words alone fix a field that the model has no label for: a limit, path, host, tool list or category."""
+    limits, limit_questions = N.limits(text)
+    if limits or limit_questions or has_arg_constraint(text) or _host_allowlist_reject(text):
+        return True
+    return bool(not detect_entities(text) and (category_law(text) or _path_reject(text)))
+
+
 def _host_allowlist_reject(text: str) -> ParseResult | None:
     if not _has_host_ctx(text) or detect_entities(text):
         return None
@@ -424,7 +426,8 @@ def _host_allowlist_reject(text: str) -> ParseResult | None:
 
 def has_arg_constraint(text: str) -> bool:
     return bool(extract_path_prefixes(text) or extract_read_path_prefixes(text)
-                or extract_host_allowlist(text) is not None)
+                or extract_host_allowlist(text) is not None or extract_denied_hosts(text)
+                or (allowed_tools(text) and not detect_entities(text)))
 
 
 _oos = _oos_reject
@@ -620,7 +623,7 @@ def loosening_veto(text: str) -> ParseResult | None:
     require = next((label for label, pat in REQUIRE if pat.search(head)), "none")
     if require == "none" and _has_time_window(head):
         require = "time_window"
-    if _has_loosening(head, require):
+    if is_opposite(head) or _has_loosening(head, require):
         nl = (clean.strip() or "<empty>")[:MAX_TEXT]
         return ParseResult(rejected=Reject(reason="loosening", nl=nl), readback=REJECT["loosening"])
     return None
@@ -664,8 +667,7 @@ def _labels(text, spans, force=False):
     if (require == "session_revoke" and cat_law and not extract_explicit_categories(text)):
         cat_law, entities = [], [label for label, pat in ENTITY if pat.search(text)]
     verdict = N.lexical_verdict(text)  # same deny/escalate words in all 7 languages
-    budgets = N.parse_budgets(text)
-    budget = budgets[0] if budgets else None
+    budget = N.parse_budget(text)
     explicit_cats = cat_law or extract_explicit_categories(text)
     tighten = bool(
         TIGHTEN.search(text) or N.ESCALATE.search(text) or N.DENY.search(text) or verdict == "escalate"
@@ -685,7 +687,7 @@ def _labels(text, spans, force=False):
     if not has_sig:
         return {**base, "reject_reason": "nonsense"}
     if budget is not None:
-        extra: dict = {"_budget": budget, "_budgets": budgets}
+        extra: dict = {}
         if "TOOL" not in tags and not explicit_cats:
             tool_ov = next((t for pat, t in _BUDGET_TOOLS if pat.search(text)), None)
             if tool_ov:
@@ -696,6 +698,11 @@ def _labels(text, spans, force=False):
                     extra["_categories"] = found_cues
         return _emit("action", _scope(text, tags, "all_outbound" if OUTBOUND.search(text) else "n/a"),
                      require=require, **extra)
+    if not entities and allowed_tools(text):
+        return _emit("action", require=require, _except_tools=allowed_tools(text))
+    if not entities and extract_denied_hosts(text):
+        spans[:] = [s for s in spans if s["tag"] != "TOOL" or "." not in text[s["start"]:s["end"]]]
+        return _emit("action", require=require, _denied_hosts=extract_denied_hosts(text))
     constrained = _labels_for_constraints(text, spans, tags, entities, require, _emit)
     if constrained is not None:
         return constrained
@@ -774,83 +781,118 @@ def _split_and_clauses(seg: str) -> list[str]:
     return [seg[a:b].strip() for a, b in groups if seg[a:b].strip()]
 
 
-def _split_outside_backticks(text: str, seps: str) -> list[str]:
-    parts, buf, in_bt = [], [], False
-    for ch in text:
-        if ch in seps and not in_bt:
-            parts, buf = [*parts, "".join(buf)], []
-        else:
-            in_bt ^= ch == "`"
-            buf.append(ch)
-    return [x.strip() for x in [*parts, "".join(buf)] if x.strip()]
+_CLAUSE_END = re.compile(r"`[^`]*`|(?P<stop>(?<!\s)[.!?]+(?=\s)|[;؛\n]+)")
+_ABBREVIATION = re.compile(r"(?:\b(?:e\.g|i\.e|a\.m|p\.m|vs|approx|incl|z\.\s?b|p\.\s?ej|т\.\s?е)|\d)\.$", I)
+_BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
+
+
+def _sentences(text: str) -> list[tuple[str, bool]]:
+    """(sentence, ends with ';') pairs, cut at sentence ends, new lines and semicolons outside backticks."""
+    parts, start = [], 0
+    for m in _CLAUSE_END.finditer(text):
+        inside_number = _ABBREVIATION.search(text[:m.end()]) and text[m.end():m.end() + 2].strip()[:1].islower()
+        if m["stop"] is None or (m["stop"] == "." and inside_number):
+            continue
+        parts.append((text[start:m.start()] + m["stop"].strip(";؛\n"), m["stop"][0] in ";؛"))
+        start = m.end()
+    parts.append((text[start:], False))
+    return [(_BULLET.sub("", part).strip(), semi) for part, semi in parts if part.strip(" \t.!?-*•")]
+
+
+def _only_modifies(sentence: str, after_semicolon: bool) -> bool:
+    """A sentence that completes the one before it: "Unreviewed installs fail closed.", "; however, ..."."""
+    if after_semicolon and (_R["CONTRAST_SEMI"].match(sentence) or _R["LIST_SEMI"].match(sentence)):
+        return True
+    names_target = any(s["tag"] == "TOOL" for s in _spans(sentence)) or detect_entities(sentence)
+    return bool(_CONTINUES.match(sentence)) or bool(_R["FAIL_CLOSED"].search(sentence) and not names_target)
+
+
+_CONTINUES = re.compile(r"(?:unless|except|without|and\s+only|or\s+with|אלא\s+אם|למעט|кроме|außer|sauf|salvo|إلا)\b", I)
+
+
+def _name_the_tool(sentence: str, previous: str) -> str:
+    """'...; it requires approval': put the one tool of the clause before in place of "it"."""
+    names = [previous[s["start"]:s["end"]].strip("`") for s in _spans(previous) if s["tag"] == "TOOL"]
+    if len(names) == 1 and not _is_policy_clause(sentence) and any(pat.search(sentence) for _, pat in REQUIRE):
+        return _R["ANAPHOR_IT"].sub(names[0], sentence, count=1)
+    return sentence
 
 
 def split_clauses(text: str) -> list[str]:
-    """Split compound multi-policy sentences on ';'/'؛' (outside backticks) or independent 'and' clauses."""
+    """Cut a law into clauses. Each one is compiled alone, so no clause can hide behind another."""
     clean = (text or "").strip()
     if not clean or len(clean) > MAX_TEXT:
         return [clean] if clean else []
-    semi: list[str] = []
-    for p in _split_outside_backticks(clean, ";؛"):
-        if not semi:
-            semi.append(p)
-            continue
-        prev = semi[-1]
-        if _R["CONTRAST_SEMI"].match(p) or _R["LIST_SEMI"].match(p):
-            semi[-1] = f"{prev}; {p}"
-            continue
-        cand = re.sub(r"^(?:and|or)\s+", "", p, flags=I)
-        if not _is_policy_clause(cand) and _R["CLAUSE_DIRECTIVE"].search(cand) and _R["ANAPHOR_IT"].search(cand):
-            prev_t = [prev[s["start"]:s["end"]].strip("`") for s in _spans(prev) if s["tag"] == "TOOL"]
-            if len(prev_t) == 1 and any(pat.search(cand) for _, pat in REQUIRE):
-                cand = _R["ANAPHOR_IT"].sub(prev_t[0], cand, count=1)
-        if _is_policy_clause(prev):
-            semi.append(cand)
+    joined: list[str] = []
+    after_semicolon = False
+    for sentence, semicolon in _sentences(clean):
+        if joined and _only_modifies(sentence, after_semicolon):
+            joined[-1] += ("; " if after_semicolon else " ") + sentence
         else:
-            semi[-1] = f"{prev}; {p}"
-    return [c for seg in semi for c in _split_and_clauses(seg)] or [clean]
+            sentence = re.sub(r"^(?:and|or)\s+", "", sentence, flags=I) if after_semicolon else sentence
+            joined.append(_name_the_tool(sentence, joined[-1]) if after_semicolon and joined else sentence)
+        after_semicolon = semicolon
+    return [clause for sentence in joined for clause in _split_and_clauses(sentence)] or [clean]
 
 
-def merge_clause_results(full_text: str, results: list[ParseResult]) -> ParseResult:
-    """Merge independent clause ParseResults; any loosening rejects the whole sentence (monotonicity)."""
-    nl = (full_text.strip() or "<empty>")[:MAX_TEXT]
+def _all_rejected(nl: str, results: list[ParseResult]) -> ParseResult:
+    """One refusal for a law in which no clause gave a rule. The most specific message wins."""
+    oos = any(r.rejected.reason == "out_of_scope" for r in results)
+    clars = list(dict.fromkeys(c for r in results for c in r.clarifications))
+    specific = ("invalid port", "conflicting", "cidr", "denylist")
+    message = next((r.readback for r in results if any(k in r.readback.lower() for k in specific)), None)
+    reason = "out_of_scope" if oos else "nonsense"
+    return _oos(nl, message or REJECT[reason], reason=reason, low=any(r.low_confidence for r in results), clars=clars)
+
+
+def merge_clause_results(text: str, clauses: list[str], results: list[ParseResult]) -> ParseResult:
+    """Join the clause results. One loosening clause refuses the law; a clause with no rule is a question."""
+    nl = (text.strip() or "<empty>")[:MAX_TEXT]
     if any(r.rejected and r.rejected.reason == "loosening" for r in results):
         return ParseResult(rejected=Reject(reason="loosening", nl=nl), readback=REJECT["loosening"])
-    rules, clars, confs, low = [], [], {}, False
-    for sub in results:
-        if sub.rejected:
-            clars.append(f"Clause could not be compiled ({sub.rejected.reason}): {sub.rejected.nl}")
-            low = True
-            continue
-        rules += [r.model_copy(update={"nl": nl}) for r in (sub.rules or ())]
-        clars += sub.clarifications
-        low = low or sub.low_confidence
-        confs |= {k: min(confs[k], v) if k in confs else v for k, v in sub.confidence.items()}
-    if not rules:
-        oos = any(r.rejected and r.rejected.reason == "out_of_scope" for r in results)
-        reason = "out_of_scope" if oos else "nonsense"
-        sub_clars = list(dict.fromkeys(c for r in results for c in r.clarifications))
-        rb_msg = next((r.readback for r in results if r.rejected
-                       and any(k in r.readback.lower() for k in ("invalid port", "conflicting", "cidr", "denylist"))),
-                      REJECT[reason])
-        return _oos(nl, rb_msg, reason=reason, low=any(r.low_confidence for r in results) or bool(sub_clars),
-                    clars=sub_clars)
-    clars = list(dict.fromkeys(clars))
-    merged = ParseResult(rules=rules, confidence=confs, low_confidence=low or bool(clars),
-                         readback=" ".join(readback(r) for r in rules), clarifications=clars)
-    return audit_semantic_conservation(full_text, merged)
+    if not any(r.rules for r in results):
+        return results[0] if len(results) == 1 else _all_rejected(nl, results)
+    rules, questions, held, confidence = [], [], [], {}
+    for clause, result in zip(clauses, results, strict=True):
+        new = [rule.model_copy(update={"nl": nl}) for rule in result.rules or ()]
+        held.append(Clause(text=clause, rules=list(range(len(rules), len(rules) + len(new)))))
+        rules += new
+        questions += [*([] if new else [question("no_rule", clause)]), *result.clarifications]
+        for head, value in result.confidence.items():
+            confidence[head] = min(value, confidence.get(head, value))
+    allowed = {host for rule in rules if rule.type == "action" for host in rule.host_allowlist}
+    conflicts = [host for host in _analyze_hosts(text)[3] if host in allowed]
+    if conflicts:
+        return _oos(nl, _MSG["conflict_rej"].format(hosts=", ".join(conflicts)),
+                    clars=[_MSG["conflict_clar"].format(h=host) for host in conflicts])
+    questions = list(dict.fromkeys(questions))
+    return ParseResult(rules=rules, confidence=confidence, clarifications=questions, clauses=held,
+                       low_confidence=bool(questions) or any(r.low_confidence for r in results),
+                       readback=" ".join(readback(rule) for rule in rules))
 
 
-def parse(text: str, force_categories: bool = False, _split: bool = True):
+def compile_law(text: str, compile_clause) -> ParseResult:
+    """The way from a law to its rules, for every proposer: refuse a loosening, cut into clauses, compile, join."""
     text = sanitize(text or "")
+    veto = loosening_veto(text) or affirmative_directive_reject(text)
+    if veto or has_shell_metachar_identifier(text):
+        return veto or _shell_meta_reject(text)
+    clauses = split_clauses(text) or [text]
+    return merge_clause_results(text, clauses, [compile_clause(clause) for clause in clauses])
+
+
+def propose(text: str, force_categories: bool = False) -> tuple[dict, list[dict]]:
+    """Labels and spans for one clause, from words alone."""
+    spans = _spans(text)
+    labels = _labels(text, spans, force_categories)
+    labels = {h: v if h.startswith("_") or h in APPLIES[labels["type"]] else None for h, v in labels.items()}
+    if labels["type"] != "action":
+        spans = [s for s in spans if s["tag"] not in ("TOOL", "DURATION")]
+    return labels, sorted(spans, key=_span_start)
+
+
+def compile_clause(text: str, force_categories: bool = False) -> ParseResult:
     head = text[:MAX_TEXT + 1]
-    veto = loosening_veto(head) or affirmative_directive_reject(head)
-    if veto:
-        return veto
-    if _split:
-        clauses = split_clauses(text)
-        if len(clauses) > 1:
-            return merge_clause_results(text, [parse(c, force_categories, _split=False) for c in clauses])
     rej = unsupported_pii_reject(head)
     if rej:
         return rej
@@ -858,15 +900,11 @@ def parse(text: str, force_categories: bool = False, _split: bool = True):
     if unsup:
         return _oos(text, _MSG["unsup_lang"].format(unsup=unsup, display=SUPPORTED_DISPLAY))
     rej = _host_allowlist_reject(head) or _path_reject(head)
-    if rej:
-        return rej
-    spans = _spans(head)
-    labels = _labels(head, spans, force_categories)
-    extras = {k: v for k, v in labels.items() if k.startswith("_")}
-    labels = {h: (v if h in APPLIES[labels["type"]] else None) for h, v in labels.items() if not h.startswith("_")}
-    labels.update(extras)
-    spans = [s for s in spans if s["tag"] not in ("TOOL", "DURATION")] if labels["type"] != "action" else spans
-    return assemble(text, labels, sorted(spans, key=_span_start))
+    return rej or assemble(text, *propose(head, force_categories))
+
+
+def parse(text: str) -> ParseResult:
+    return compile_law(text, compile_clause)
 
 
 def split_laws(raw: str) -> list[str]:

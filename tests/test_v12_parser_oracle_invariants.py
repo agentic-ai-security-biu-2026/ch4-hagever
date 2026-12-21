@@ -300,13 +300,13 @@ def test_hebrew_session_revoke_not_vetoed_as_loosening() -> None:
     assert loosen.rejected is not None and loosen.rejected.reason == "loosening"
 
 
-def test_mixed_allow_and_deny_host_keeps_allowlist_with_clarification() -> None:
+def test_mixed_allow_and_deny_host_compiles_both() -> None:
     from parser.infer import parse_hybrid
 
     res, _ = parse_hybrid("Allow egress only to api.example.com and deny evil.example.")
     assert res.rejected is None and res.rules
     assert res.rules[0].host_allowlist == ["api.example.com"]
-    assert res.low_confidence and res.clarifications
+    assert res.rules[1].denied_hosts == ["evil.example"]
 
 
 def test_quorum_reviewers_does_not_emit_spurious_amount_threshold() -> None:

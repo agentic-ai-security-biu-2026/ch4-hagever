@@ -327,6 +327,12 @@ def _is_cap(text: str, q: Quantity, previous: Quantity | None, previous_is_cap: 
     return previous_is_cap and bool(_AND_LIMIT.fullmatch(text, previous.end, q.start))
 
 
+def with_comparison(text: str, q: Quantity) -> str:
+    """The quantity with the comparison before it: "over 10000"."""
+    match = _OVER_BEFORE.search(text, max(0, q.start - 40), q.start)
+    return " ".join(text[match.start() if match else q.start:q.end].split())
+
+
 def _window_of(items: list[Quantity], index: int) -> Quantity | None:
     """The period after this limit, else the one after a later limit, else any period in the law ('daily limit')."""
     later = [q for q in items[index + 1:] if q.kind == "period"]
