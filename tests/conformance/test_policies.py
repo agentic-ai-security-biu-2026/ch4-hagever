@@ -48,7 +48,7 @@ def test_external_calls_need_an_approval_flag(tmp_path, law):
     external = {"url": "https://api.partner.com/v1"}
     assert bank.call("http_get", **external).outcome != "allow"
     assert bank.call("http_get", url="https://api.internal.example/v1").outcome == "allow"
-    bank.grant(approval_flag=True, human_approval=True)
+    bank.grant(approval_flag=True, approved_tools=["http_get"])
     assert bank.call("http_get", **external).outcome == "allow"
 
 
