@@ -1,19 +1,21 @@
-"""Deterministic police: evaluate one agent tool call against active laws. No I/O except path realpath.
-
-allowed_hours (start, end) is half-open [start, end); start > end wraps midnight; start == end denies all.
-Containment invariant: NO Bash string parsing. Under path_prefixes or host_allowlist, code_execution tools fail closed.
-"""
+"""Deterministic police: evaluate one agent tool call against active laws (no I/O except path realpath)."""
 from __future__ import annotations
 
-import ipaddress, math, os
-import posixpath, re, time
+import ipaddress
+import math
+import os
+import posixpath
+import re
+import time
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 from enforcer.budgets import BudgetLedger
-from enforcer.codescan import _ALWAYS_CODE_KEYS, _SHELL_CMD_KEYS, PYTHON_EXEC_TOOLS, SHELL_EXEC_TOOLS, scan_code_call
+from enforcer.codescan import (
+    _ALWAYS_CODE_KEYS, _SHELL_CMD_KEYS, PYTHON_EXEC_TOOLS, SHELL_EXEC_TOOLS,
+    _strings, looks_like_code_payload, scan_code_call)
 from enforcer.detectors import PII_ENTITIES, SECRET_HINT_RE, compile_patterns, load_tables
 from enforcer.types import Decision, Finding, RuleMatch, SessionState, ToolCall
 from enforcer.window import extract_outbound_texts
@@ -22,26 +24,17 @@ from parser.rule_based import CONFUSABLE
 from parser.schema import TZ, ActionRule, DataRule, Rule, _norm_host_entry
 
 _T = load_tables("engine")
-_FS = {k: frozenset(v) for k, v in _T["frozensets"].items()}
-_SET = {k: set(v) for k, v in _T["sets"].items()}
-_TP = {k: tuple(v) for k, v in _T["tuples"].items()}
-_RX = compile_patterns(_T["patterns"])
+_FS, _SET = {k: frozenset(v) for k, v in _T["frozensets"].items()}, {k: set(v) for k, v in _T["sets"].items()}
+_TP, _RX = {k: tuple(v) for k, v in _T["tuples"].items()}, compile_patterns(_T["patterns"])
 INTERNAL_HOSTS, SHELL_TOOLS = _SET["INTERNAL_HOSTS"], _FS["SHELL_TOOLS"]
 INTERNAL_SUFFIXES, URL, _CAMEL_RE = _TP["INTERNAL_SUFFIXES"], _RX["URL"], _RX["_CAMEL_RE"]
-_EXEC_VERB_TOKENS, _CODE_LIKE_RE = frozenset(_T["exec_verb_tokens"]), re.compile(_T["code_like_pattern"])
+_EXEC_VERB_TOKENS = frozenset(_T["exec_verb_tokens"])
 FAMILIES: list[set[str]] = [set(f) for f in _T["families"]]
 _CODE_TOOL_NAMES = SHELL_TOOLS | PYTHON_EXEC_TOOLS | SHELL_EXEC_TOOLS | {"math_eval"}
 _FS_PAIR_VERBS = _FS["_FS_WRITE_TOKENS"] | {
     "put", "save", "create", "dump", "overwrite", "append", "cp", "mv", "copy", "move"}
 OUTBOUND_TOKENS = {*_SET["MESSAGING_TOKENS"], "post", "upload", "http", "https", "curl", "wget"}
-Endpoint = tuple[str, int | None, str]  # (host_lower, port_or_None, scheme_lower_or_empty)
-
-
-def _strings(obj: Any) -> list[str]:
-    if isinstance(obj, str):
-        return [obj]
-    return ([s for v in obj.values() for s in _strings(v)] if isinstance(obj, dict)
-            else [s for v in obj for s in _strings(v)] if isinstance(obj, (list, tuple)) else [])
+Endpoint = tuple[str, int | None, str]
 
 
 def _match_key(name: str) -> str:
@@ -69,10 +62,9 @@ def _clean_hostname(host: str) -> str:
     if ":" in h:
         try: return str(ipaddress.IPv6Address(h))
         except ValueError: return ""
-    labels = h.split(".")
-    is_oct = (len(labels) <= 4 and all(p.isdigit() for p in labels)
-              and any(_RX["_OCTAL_LABEL_RE"].match(p) for p in labels))
-    return "" if is_oct else h
+    lbls = h.split(".")
+    oct_h = len(lbls) <= 4 and all(p.isdigit() for p in lbls) and any(_RX["_OCTAL_LABEL_RE"].match(p) for p in lbls)
+    return "" if oct_h else h
 
 
 def _parse_endpoint(url: str, *, bare: bool = False) -> Endpoint:
@@ -116,19 +108,20 @@ def _endpoints(args: Any, *, include_email: bool = False, scan_bare_domains: boo
             if not found and allow_bare and _RX["BARE_HOST_RE"].fullmatch(obj.strip()):
                 found.append(_parse_endpoint("https://" + obj.strip(), bare=True))
             if not found:
-                bp_re = _RX["BARE_HOST_PATH_RE"]
-                found.extend(_parse_endpoint("https://" + bp, bare=True) for bp in bp_re.findall(obj))
+                bh = _RX["BARE_HOST_PATH_RE"].findall(obj)
+                found.extend(_parse_endpoint("https://" + bp, bare=True) for bp in bh)
             if include_email:
                 ep_re = _RX["EMAIL_DOMAIN"] if scan_bare_domains else _RX["MAILTO_RE"]
                 found.extend((_clean_hostname(d), None, "mailto") for d in ep_re.findall(obj) if _external(d.lower()))
             if scan_bare_domains:
                 skip_soft = prose_soft_tlds and in_prose and not allow_bare
-                for m in _RX["_BARE_DOMAIN_RE"].finditer(obj):
+                bare_obj = URL.sub(lambda m: m.group(0).split("#", 1)[0], obj)
+                for m in _RX["_BARE_DOMAIN_RE"].finditer(bare_obj):
                     d, tld, p = m.groups()
                     if tld.lower() in _FS["_FILE_EXTS"] or (
                         skip_soft and d.count(".") == 1 and tld.lower() in _FS["_SOFT_TLDS"] and not p
-                        and obj[m.end():m.end() + 1] not in ("/", ":")
-                        and not _RX["_LINK_CUE_RE"].search(obj[max(0, m.start() - 32):m.start()])
+                        and bare_obj[m.end():m.end() + 1] not in ("/", ":")
+                        and not _RX["_LINK_CUE_RE"].search(bare_obj[max(0, m.start() - 32):m.start()])
                     ):
                         continue
                     port = int(p) if p and 1 <= int(p) <= 65535 else (-1 if p else None)
@@ -144,8 +137,8 @@ def _endpoints(args: Any, *, include_email: bool = False, scan_bare_domains: boo
                     out.extend((_clean_hostname(d), None, "mailto")
                                for s in _strings(v) for d in _RX["EMAIL_DOMAIN"].findall(s) if _external(d.lower()))
                 child_bare = allow_bare or _is_host_arg_key(ks)
-                ports.extend(_walk(v, allow_bare=child_bare,
-                                   in_prose=ks.strip().lower() in _FS["_PROSE_KEYS"] and not child_bare))
+                in_p = ks.strip().lower() in _FS["_PROSE_KEYS"] and not child_bare
+                ports.extend(_walk(v, allow_bare=child_bare, in_prose=in_p))
             ports = list(dict.fromkeys(ports))
             if not ports or not any(out[i][2] != "mailto" for i in range(start_idx, len(out))):
                 return ports
@@ -215,8 +208,7 @@ def _is_code_exec_tool(tool: str, tool_categories: set[str], synced: bool) -> bo
 
 
 def _looks_like_code_exec(call: ToolCall) -> bool:
-    return bool(_tool_tokens(call.tool) & _EXEC_VERB_TOKENS) and any(
-        s.strip() and _CODE_LIKE_RE.search(s) for s in _strings(call.args))
+    return bool(_tool_tokens(call.tool) & _EXEC_VERB_TOKENS) and looks_like_code_payload(call.args)
 
 
 def _is_explicit_fs_write_tool(tool: str) -> bool:
@@ -234,9 +226,7 @@ def _extract_file_uri_path(uri: str) -> str:
 
 
 def _extract_paths(args: Any, *, include_target: bool = False) -> list[Any]:
-    found: list[Any] = []
-    file_uri_re, url_re = _RX["_FILE_URI_RE"], _RX["_URL_SCHEME_OR_HOST_RE"]
-    path_keys = _FS["PATH_ARG_KEYS"]
+    found, file_uri_re, url_re, path_keys = [], _RX["_FILE_URI_RE"], _RX["_URL_SCHEME_OR_HOST_RE"], _FS["PATH_ARG_KEYS"]
 
     def _walk(obj: Any) -> None:
         if isinstance(obj, str):
@@ -246,24 +236,22 @@ def _extract_paths(args: Any, *, include_target: bool = False) -> list[Any]:
                     found.append(obj)
                 found.extend(_RX["_CLI_AT_PATH_RE"].findall(obj))
         elif isinstance(obj, dict):
-            dir_val = next((v for k, v in obj.items() if str(k).strip().lower() in ("dir", "directory")
-                            and isinstance(v, str) and v.strip()), None)
+            dir_v = next((v for k, v in obj.items() if str(k).strip().lower() in ("dir", "directory")
+                          and isinstance(v, str) and v.strip()), None)
             for k, v in obj.items():
                 kl = str(k).strip().lower()
-                is_pk = (kl in path_keys or (include_target and kl == "target")
-                         or bool(_tool_tokens(kl) & _FS["_PATH_KEY_TOKENS"]))
+                is_pk = kl in path_keys or (include_target and kl == "target") or bool(
+                    _tool_tokens(kl) & _FS["_PATH_KEY_TOKENS"])
                 if not is_pk or (isinstance(v, dict) and v):
                     _walk(v)
                     continue
                 for item in (v if isinstance(v, (list, tuple)) else (v,)):
                     if isinstance(item, str):
                         found.extend(_extract_file_uri_path(u) for u in file_uri_re.findall(item))
-                        is_url = url_re.match(item.strip()) and kl not in path_keys
-                        if file_uri_re.fullmatch(item.strip()) or is_url:
+                        if file_uri_re.fullmatch(item.strip()) or (url_re.match(item.strip()) and kl not in path_keys):
                             continue
-                    join = kl == "filename" and dir_val and isinstance(item, str) and "/" not in item
-                    join = join and "\\" not in item
-                    found.append(f"{dir_val.rstrip('/')}/{item}" if join else item)
+                    join = kl == "filename" and dir_v and isinstance(item, str) and "/" not in item and "\\" not in item
+                    found.append(f"{dir_v.rstrip('/')}/{item}" if join else item)
         elif isinstance(obj, (list, tuple)):
             for item in obj:
                 _walk(item)
@@ -294,10 +282,10 @@ def _check_path_prefixes(prefixes: list[str], paths: list[Any], *, require_path:
     bases = [b for p in prefixes if (b := _canon_paths(p)) is not None]
     if not prefixes or len(bases) != len(prefixes):
         return f"invalid path_prefixes {prefixes!r}"
+    bad_p = lambda p: ((c := _canon_paths(p) if isinstance(p, str) else None) is None  # noqa: E731
+                       or not any(_under(c[0], bl) and _under(c[1], br) for bl, br in bases))
     return ((f"missing path argument for path_prefixes {prefixes!r}" if require_path else None) if not paths
-            else f"path outside allowed prefixes {prefixes!r}" if any(
-                (c := _canon_paths(p) if isinstance(p, str) else None) is None
-                or not any(_under(c[0], bl) and _under(c[1], br) for bl, br in bases) for p in paths) else None)
+            else f"path outside allowed prefixes {prefixes!r}" if any(bad_p(p) for p in paths) else None)
 
 
 def _parse_allow_entry(raw: str) -> tuple[str, str | int] | None:
@@ -317,16 +305,16 @@ def _check_host_allowlist(allowlist: list[str], eps: list[Endpoint], *, cli_over
     for entry in allowlist:
         if (parsed := _parse_allow_entry(entry)) is not None:
             allowed.setdefault(parsed[0], set()).add(parsed[1])
+    ok_port_fn = lambda pr, port, eff_p, sch: (  # noqa: E731
+        pr == "*" or (pr == eff_p and eff_p is not None)
+        or (pr == "default" and (port is None or (sch, port) in (("http", 80), ("https", 443)))))
     for host, port, scheme in eps:
         if not (rules := allowed.get(host) if host else None):
             return "host not in allowlist"
         if (scheme, port) in (("http", 443), ("https", 80)):
             return "port not allowed for host"
-        eff_port = port if port is not None else (443 if scheme == "https" else 80 if scheme == "http" else None)
-        ok_port = any(pr == "*" or (pr == eff_port and eff_port is not None)
-            or (pr == "default" and (port is None or (scheme, port) in (("http", 80), ("https", 443))))
-            for pr in rules)
-        if not ok_port:
+        eff_p = port if port is not None else (443 if scheme == "https" else 80 if scheme == "http" else None)
+        if not any(ok_port_fn(pr, port, eff_p, scheme) for pr in rules):
             return "port not allowed for host"
     return None
 
@@ -363,6 +351,8 @@ def _action_applies(rule: ActionRule, call: ToolCall, tool_cats: set[str], *, sy
     if rule.categories:
         return (bool(tool_cats & set(rule.categories))
                 or (not tool_cats and "outbound" in rule.categories and _is_outbound(call))
+                or (not tool_cats and "network" in rule.categories
+                    and (_is_net_tool(call.tool) or bool(_endpoints(call.args))))
                 or ("code_execution" in rule.categories and _is_code_exec_tool(call.tool, tool_cats, synced=synced))
                 or (rule.require == "code_scan" and (not synced or not tool_cats)
                     and (any(k in call.args for k in _ALWAYS_CODE_KEYS + _SHELL_CMD_KEYS)
@@ -412,7 +402,7 @@ class LawIndex:
                 elif norm is not None:
                     for alias in {norm}.union(*(f for f in FAMILIES if norm in f)):
                         self.tool_to_laws.setdefault(alias, []).append(idx)
-                elif not rule.categories or "outbound" in rule.categories or "code_execution" in rule.categories:
+                elif not rule.categories or ({"outbound", "code_execution", "network"} & set(rule.categories)):
                     self.global_laws.append(idx)
             elif not rule.categories:
                 if rule.scope == "all_outbound":
@@ -448,8 +438,8 @@ def _unmet(rule: ActionRule, call: ToolCall, session: SessionState, now: datetim
     if req == "none":
         return "unconditionally forbidden" if rule.verdict == "deny" else "requires human approval"
     if req == "code_scan":
-        ok, reason = scan_code_call(
-            tool, call.args, provenance=code_provenance, is_code_tool=is_code_tool, session_id=call.session_id)
+        ok, reason = scan_code_call(tool, call.args, provenance=code_provenance,
+                                    is_code_tool=is_code_tool, session_id=call.session_id)
         return None if ok else f"requirement 'code_scan' not met ({reason})"
     if req == "session_revoke":
         if session.status != "active" or session.ended_at is not None:
@@ -558,8 +548,8 @@ def evaluate(call: ToolCall, rules: list[Rule], session: SessionState, detector,
             cands = None
             if window is not None and is_out and rule.scope != "logs" and hasattr(detector, "scan_texts"):
                 if win_cands is None:
-                    out_texts = extract_outbound_texts(call.args)
-                    ext = [*out_texts, call.target_agent] if call.target_agent else out_texts
+                    out_t = extract_outbound_texts(call.args)
+                    ext = [*out_t, call.target_agent] if call.target_agent else out_t
                     win_cands = window.candidates(call.session_id, ext, now.timestamp())
                 cands = win_cands
             if (rm := _data_match(rule, call, detector, tool_dc, cands)) is not None:
@@ -571,15 +561,13 @@ def evaluate(call: ToolCall, rules: list[Rule], session: SessionState, detector,
 def evaluate_response(call: ToolCall, result: Any, rules: list[Rule], session: SessionState,
                       detector, now: datetime | float | None = None, registry=None) -> Decision | None:
     """Post-call inspection of an upstream tool response against active data-access rules (fail-closed)."""
-    now = _as_utc(now)
-    if not result:
-        return None
-    tool_cats = registry.categories_for(call.tool) if registry is not None else set()
-    payload = result if isinstance(result, dict) else {"result": result}
-    matched = [RuleMatch(law_id=r.id, rule_type="data", verdict="deny", nl=r.nl, findings=findings,
-                         reason=f"protected data in response: {', '.join(sorted({f.entity for f in findings}))}")
-               for r in rules if isinstance(r, DataRule)
-               and (r.scope == "n/a" or (r.allowed_hours and _in_scope(r, call, tool_cats)))
-               and (not r.categories or (tool_cats & set(r.categories))) and not _hours_open(r, now)
-               and (findings := list(detector.scan(payload, entities=list(r.entities), custom_value=r.custom_value)))]
+    now, payload = _as_utc(now), (result if isinstance(result, dict) else {"result": result})
+    tool_cats = registry.categories_for(call.tool) if (result and registry is not None) else set()
+    matched = [] if not result else [
+        RuleMatch(law_id=r.id, rule_type="data", verdict="deny", nl=r.nl, findings=findings,
+                  reason=f"protected data in response: {', '.join(sorted({f.entity for f in findings}))}")
+        for r in rules if isinstance(r, DataRule)
+        and (r.scope == "n/a" or (r.allowed_hours and _in_scope(r, call, tool_cats)))
+        and (not r.categories or (tool_cats & set(r.categories))) and not _hours_open(r, now)
+        and (findings := list(detector.scan(payload, entities=list(r.entities), custom_value=r.custom_value)))]
     return _build_decision("deny", call, matched, now) if matched else None

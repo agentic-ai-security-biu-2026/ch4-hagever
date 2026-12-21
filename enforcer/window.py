@@ -116,7 +116,8 @@ def extract_outbound_texts(args: Any) -> OutboundTexts:
 
 class SessionWindow:
     """Thread-safe per-session outbound sliding window (in-memory or persisted in runtime_state.json)."""
-    def __init__(self, max_messages: int = 16, max_chars: int = 4096, ttl_s: float = 600.0, runtime_store: RuntimeStateStore | None = None):
+    def __init__(self, max_messages: int = 16, max_chars: int = 4096, ttl_s: float = 600.0,
+                 runtime_store: RuntimeStateStore | None = None):
         self.max_messages, self.max_chars, self.ttl_s = max_messages, max_chars, ttl_s
         self._store, self._lock, self._history = runtime_store, threading.Lock(), {}
 
@@ -161,8 +162,7 @@ class SessionWindow:
             _add(" ".join(seq)[-self.max_chars:])
             _add(("".join(s.replace(" ", "") for s in hist) + "".join(cur).replace(" ", ""))[-self.max_chars:])
             if idx == 1 and sum(len(s) for s in seq) > self.max_chars:
-                per_msg = max(64, self.max_chars // max(len(seq), 1))
-                _add(" ".join(s[-per_msg:] for s in seq)[-self.max_chars:])
+                _add(" ".join(s[-max(64, self.max_chars // max(len(seq), 1)):] for s in seq)[-self.max_chars:])
             if (hist_g := [g for e in entries for g in e[g_idx]]) and (win4 := _build_win4(hist_g, cur_g4)):
                 _add(" x ".join(win4)[-self.max_chars:])
             if (hist_s := [e[s_idx] for e in entries if e[s_idx]]) and (

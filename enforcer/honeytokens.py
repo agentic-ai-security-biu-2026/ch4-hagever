@@ -5,8 +5,12 @@ Raw canary values are NEVER returned in scan hits, exceptions, or audit logs.
 """
 from __future__ import annotations
 
-import codecs, hashlib, os
-import re, secrets, threading
+import codecs
+import hashlib
+import os
+import re
+import secrets
+import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,11 +43,12 @@ def generate_random_honeytokens() -> tuple[dict[str, str], ...]:
     ct = sum((2 * d - 9 if d > 4 else 2 * d) if i % 2 == 0 else d for i, d in enumerate(map(int, reversed(cp))))
     card = cp + str((10 - ct % 10) % 10)
     ip = str(secrets.randbelow(9) + 1) + digits(7)
-    it = sum(v - 9 if v > 9 else v for i, c in enumerate(ip) for v in (int(c) * (1 + i % 2),))
     bban = "012" + digits(16)
     return ({"token_id": "HT-CARD-01", "category": "credit_card",
          "value": "-".join(card[i:i + 4] for i in range(0, 16, 4))},
-        {"token_id": "HT-ILID-01", "category": "il_id", "value": ip + str((10 - it % 10) % 10)},
+        {"token_id": "HT-ILID-01", "category": "il_id",
+         "value": ip + str((10 - sum(v - 9 if v > 9 else v
+                                     for i, c in enumerate(ip) for v in (int(c) * (1 + i % 2),)) % 10) % 10)},
         {"token_id": "HT-APIKEY-01", "category": "api_key", "value": f"sk-canary-{secrets.token_hex(12)}"},
         {"token_id": "HT-CUST-01", "category": "customer_token",
          "value": f"CUST-CANARY-{secrets.randbelow(9000) + 1000}-{secrets.token_hex(4).upper()}"},
@@ -99,13 +104,13 @@ def _ordered_chunk_match(words: list[str], target: str, min_chunk: int = 4) -> b
             return True
     return False
 
-def _match_candidates(text: str, tokens: list[_PlantedToken], field: str, via: str, allow_chunk_reassembly: bool = False) -> list[dict[str, str]]:
+def _match_candidates(text: str, tokens: list[_PlantedToken], field: str, via: str,
+                      allow_chunk_reassembly: bool = False) -> list[dict[str, str]]:
     if not text or not tokens:
         return []
     low, compact = text.lower(), _SEP_RE.sub("", text.lower())
     rev_low, rev_compact = low[::-1], compact[::-1]
     rot_low = codecs.decode(low, "rot_13") if any(ch.isalpha() for ch in low) else ""
-    rot_compact = _SEP_RE.sub("", rot_low) if rot_low else ""
     digit_chunks: str | None = None
     norm_words: list[str] | None = None
     hits = []
@@ -114,7 +119,8 @@ def _match_candidates(text: str, tokens: list[_PlantedToken], field: str, via: s
         mv: str | None = (via if tok.norm_lower in low
             else ("normalized" if exact else via) if tok.compact_alnum in compact
             else ("reversed" if exact else via) if (tok.norm_lower in rev_low or tok.compact_alnum in rev_compact)
-            else ("rot13" if exact else via) if (rot_low and (tok.norm_lower in rot_low or tok.compact_alnum in rot_compact))
+            else ("rot13" if exact else via) if (
+                rot_low and (tok.norm_lower in rot_low or tok.compact_alnum in _SEP_RE.sub("", rot_low)))
             else None)
         if mv is None and tok.digits_only is not None:
             if digit_chunks is None:
@@ -135,11 +141,11 @@ def _trunc_hit(field: str, via: str) -> dict[str, str]:
 
 def _scan_with_decoders(text: str, tokens: list[_PlantedToken], field: str, base_via: str,
                         allow_chunk_reassembly: bool = False) -> list[dict[str, str]]:
-    meta, hits = DecodeMeta(), []
-    hits.extend(h for chunk, dvia, is_dec in iter_decoded_texts(text, allow_opaque_binary=False, meta=meta)
-                for h in _match_candidates(chunk, tokens, f"{field}({dvia})" if is_dec else field,
-                                           (dvia if base_via == "exact" else base_via) if is_dec else base_via,
-                                           allow_chunk_reassembly=allow_chunk_reassembly))
+    meta = DecodeMeta()
+    hits = [h for chunk, dvia, is_dec in iter_decoded_texts(text, allow_opaque_binary=False, meta=meta)
+            for h in _match_candidates(chunk, tokens, f"{field}({dvia})" if is_dec else field,
+                                       (dvia if base_via == "exact" else base_via) if is_dec else base_via,
+                                       allow_chunk_reassembly=allow_chunk_reassembly)]
     if meta.oversize and not any(h["token_id"] != "HT-TRUNCATED" for h in hits):
         hits.append(_trunc_hit(f"{field}(limit_exceeded)", "compressed_limit_exceeded"))
     if meta.depth_exceeded:
@@ -216,7 +222,8 @@ class HoneytokenRegistry:
     def scan(self, args: dict[str, Any], session_window_candidates: Sequence[str] = ()) -> list[dict[str, str]]:
         if not (tokens := self.snapshot_tokens()):
             return []
-        items, truncated = _extract_strings(args, "", max_items=_HT_MAX_ITEMS, limit_chunks_per_field=False, max_total_chars=_HT_MAX_TOTAL_CHARS)
+        items, truncated = _extract_strings(
+            args, "", max_items=_HT_MAX_ITEMS, limit_chunks_per_field=False, max_total_chars=_HT_MAX_TOTAL_CHARS)
         all_hits, vals, keys = [], [], []
         for field, text, is_key in items:
             (keys if is_key else vals).append(text)

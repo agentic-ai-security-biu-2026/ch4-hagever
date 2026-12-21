@@ -57,8 +57,8 @@ class UpstreamMCPError(RuntimeError):
 def _unwrap_rpc(msg: object) -> dict:
     if isinstance(msg, dict) and msg.get("error") is not None:
         e = msg["error"]
-        m = str(e.get("message") if isinstance(e, dict) else e) or "upstream MCP error"
-        raise UpstreamMCPError("upstream_error", m)
+        raise UpstreamMCPError("upstream_error", str(e.get("message") if isinstance(e, dict) else e)
+                               or "upstream MCP error")
     if not isinstance(msg, dict) or not isinstance(msg.get("result"), dict):
         raise UpstreamMCPError("upstream_error", "invalid JSON-RPC response from upstream MCP")
     return msg["result"]
@@ -133,12 +133,13 @@ class UpstreamMCPClient:
 
     def _rpc(self, method: str, params: dict) -> dict:
         if self._argv is None:
-            headers = {"Content-Type": "application/json", "Accept": "application/json",
-                       **({"Authorization": f"Bearer {self._token}"} if self._token else {})}
             data = json.dumps({"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}).encode()
             try:
-                with _OPENER.open(urllib.request.Request(self._url, data=data, method="POST", headers=headers),
-                                  timeout=self._timeout) as r:
+                with _OPENER.open(urllib.request.Request(
+                        self._url, data=data, method="POST",
+                        headers={"Content-Type": "application/json", "Accept": "application/json",
+                                 **({"Authorization": f"Bearer {self._token}"} if self._token else {})}),
+                        timeout=self._timeout) as r:
                     return _unwrap_rpc(json.loads(r.read() or b"{}"))
             except urllib.error.HTTPError as e:
                 raise UpstreamMCPError("upstream_error", f"HTTP {e.code}") from None
@@ -206,7 +207,8 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
         return None  # notifications/initialized and friends need no answer
     req_id, method, params = msg["id"], msg["method"], msg.get("params") or {}
     if method == "initialize":
-        return _ok(req_id, {"protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {"tools": {}}, "serverInfo": SERVER_INFO})
+        return _ok(req_id, {"protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {"tools": {}},
+                            "serverInfo": SERVER_INFO})
     if method == "ping":
         return _ok(req_id, {})
     if method == "tools/list":
@@ -228,8 +230,8 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
         meta = params.get("_meta") if isinstance(params, dict) else None
         if not isinstance(params, dict) or not isinstance(params.get("name"), str) or not isinstance(meta or {}, dict):
             return _err(req_id, -32602, "Invalid params: need a string 'name'")
-        meta_kw = {k: v for k, v in (meta or {}).items() if k in META_FIELDS}
-        body = {"tool": params["name"], "args": params.get("arguments") or {}, **meta_kw}
+        body = {"tool": params["name"], "args": params.get("arguments") or {},
+                **{k: v for k, v in (meta or {}).items() if k in META_FIELDS}}
         try:
             code, out = enforcer.tools_call(body, bound_session=bound_session)
         except ValidationError:
@@ -243,7 +245,8 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
         why = out.get("reason") or out.get("error", "denied")  # reasons and findings are redacted by the engine
         ek = out.get("error")
         up_err = (code >= 500 or ek in ("upstream_error", "upstream_unreachable")) and out.get("decision") != "deny"
-        label = f"UPSTREAM ERROR ({ek or 'upstream_error'}): {why}" if up_err else f"BLOCKED ({out.get('decision', 'deny')}): {why}"
+        label = (f"UPSTREAM ERROR ({ek or 'upstream_error'}): {why}" if up_err
+                 else f"BLOCKED ({out.get('decision', 'deny')}): {why}")
         return _ok(req_id, {"content": [{"type": "text", "text": label}], "isError": True, "_policy": out})
     return _err(req_id, -32601, f"Method not found: {method}")
 
@@ -260,8 +263,9 @@ class _Bridge:
     def close(self) -> None:
         if not self.token:
             return
-        hdr = {"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"}
-        req = urllib.request.Request(self.base_url + "/session/end", data=b"{}", method="POST", headers=hdr)
+        req = urllib.request.Request(
+            self.base_url + "/session/end", data=b"{}", method="POST",
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"})
         with suppress(urllib.error.URLError, OSError, ValueError):
             with _OPENER.open(req, timeout=2.0):
                 pass
@@ -275,17 +279,15 @@ class _Bridge:
         except (urllib.error.URLError, OSError, ValueError) as e:  # fail closed: the call did not happen
             if isinstance(msg, dict) and "id" not in msg:
                 return None
-            rid = msg.get("id") if isinstance(msg, dict) else None
-            return _err(rid, -32000, f"enforcer unreachable: {type(e).__name__}")
+            return _err(msg.get("id") if isinstance(msg, dict) else None, -32000,
+                        f"enforcer unreachable: {type(e).__name__}")
 
 
 def _read_dotenv(root: Path, filename: str = ".env") -> dict[str, str]:
-    env_file = root / filename
     with suppress(OSError):
-        pairs = ((k.strip(), v.strip().strip("'\"")) for raw in env_file.read_text(encoding="utf-8").splitlines()
-                 if (line := raw.strip()) and not line.startswith("#") and "=" in line
-                 for k, _, v in (line.partition("="),))
-        return {k: v for k, v in pairs if k and v}
+        return {kk: vv for raw in (root / filename).read_text(encoding="utf-8").splitlines()
+                if (ln := raw.strip()) and not ln.startswith("#") and "=" in ln
+                for k, _, v in (ln.partition("="),) if (kk := k.strip()) and (vv := v.strip().strip("'\""))}
     return {}
 
 
@@ -298,8 +300,8 @@ def mcp_servers_config() -> dict:
                "ENFORCER_URL": get("ENFORCER_URL", f"http://127.0.0.1:{get('ENFORCER_PORT', '8095')}")}
     if not get("ENFORCER_URL"):
         env_cfg.update({k: v for k in ("UPSTREAM_MCP_CMD", "UPSTREAM_MCP_URL") if (v := get(k))})
-    spec = dict(command=sys.executable, args=["-m", "enforcer.mcp_plugin"], env=env_cfg)
-    return {"mcpServers": {"policy-compiler": spec}}
+    return {"mcpServers": {"policy-compiler": {"command": sys.executable,
+                                               "args": ["-m", "enforcer.mcp_plugin"], "env": env_cfg}}}
 
 
 def _local():
@@ -311,11 +313,9 @@ def _local():
                    allow_escalation_hold=False, upstream_mcp_cmd=env.get("UPSTREAM_MCP_CMD", ""),
                    upstream_mcp_url=env.get("UPSTREAM_MCP_URL", ""))
 
-    def _handle(msg):
-        return handle_jsonrpc(msg, app)
-
-    _handle.close = app.close
-    return _handle
+    handle = lambda msg: handle_jsonrpc(msg, app)  # noqa: E731
+    handle.close = app.close
+    return handle
 
 
 def main(argv=None) -> int:
@@ -329,11 +329,9 @@ def main(argv=None) -> int:
             if not line.strip():
                 continue
             try:
-                msg = json.loads(line)
+                reply = handle(json.loads(line))
             except json.JSONDecodeError:
                 reply = _err(None, -32700, "Parse error")
-            else:
-                reply = handle(msg)
             if reply is not None:
                 sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
                 sys.stdout.flush()

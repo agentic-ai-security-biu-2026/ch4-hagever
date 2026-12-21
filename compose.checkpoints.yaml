@@ -1,4 +1,4 @@
-# Optional Compose override mounting the offline int8 ONNX core + 640 KB LoRA packs.
+# Optional Compose override mounting the offline int8 ONNX core + 643.0 KB LoRA packs.
 #
 # Use this only after extracting the v1.0-models release archive into ./checkpoints/
 # (containing ./checkpoints/core, ./checkpoints/packs, and ./checkpoints/lang_config.json):

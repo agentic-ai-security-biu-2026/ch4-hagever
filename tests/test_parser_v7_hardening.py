@@ -293,7 +293,20 @@ def test_b9_openshell_escalate_defaults_and_conditional_allow_hosts():
     sb_m = yaml.safe_load(export_openshell.to_openshell_yaml(mixed_rules))["sandbox"]
     assert sb_m["egress"]["default"] == "deny"
     assert sb_m["egress"]["allow_hosts"] == ["a.example"]
-    assert sb_m["egress"]["conditional_allow_hosts"] == ["b.example", "c.example", "d.example"]
+    assert "conditional_allow_hosts" not in sb_m["egress"]
+
+    narrowed_cond = [
+        mixed_rules[0],
+        ActionRule(id="L-005", nl="Egress to a.example:443 requires human approval", lang="en",
+                   tool="external_apis", require="human_approval", host_allowlist=["a.example:443"]),
+        ActionRule(id="L-006", nl="Egress to a.example:* during business hours", lang="en",
+                   tool="external_apis", require="time_window", allowed_hours=("08:00", "18:00"),
+                   host_allowlist=["a.example:*"]),
+        mixed_rules[1],
+    ]
+    sb_n = yaml.safe_load(export_openshell.to_openshell_yaml(narrowed_cond))["sandbox"]
+    assert sb_n["egress"]["allow_hosts"] == ["a.example"]
+    assert sb_n["egress"]["conditional_allow_hosts"] == ["a.example", "a.example:443"]
 
     cond_only = [mixed_rules[1]]
     sb_c = yaml.safe_load(export_openshell.to_openshell_yaml(cond_only))["sandbox"]

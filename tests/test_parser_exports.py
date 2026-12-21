@@ -308,8 +308,44 @@ def test_openshell_export_multi_constraint_cumulative_projection():
     assert "L-104" in _by_id(sb["tools"]["budgets"])
     assert "L-105" in _by_id(sb["filesystem"]["write"]["rules"])
     assert "L-105" in _by_id(sb["tools"]["time_windows"])
-    assert sb["filesystem"]["write"]["allow_prefixes"] == ["/tmp/day", "/tmp/export", "/workspace/out"]
+    assert sb["filesystem"]["write"]["default"] == "deny"
+    assert sb["filesystem"]["write"]["allow_prefixes"] == []
     assert sb["tools"]["deny"] == []
+
+
+def test_openshell_export_path_prefix_intersection():
+    from parser.export_openshell import _intersect_path_prefixes
+
+    single = _sb([ActionRule(id="L-1", nl="writes", lang="en", tool="write_file",
+                             path_prefixes=["/workspace/out", "/tmp/scratch"])])
+    assert single["filesystem"]["write"]["allow_prefixes"] == ["/tmp/scratch", "/workspace/out"]
+
+    overlap = _sb([
+        ActionRule(id="L-1", nl="writes", lang="en", tool="write_file", path_prefixes=["/workspace"]),
+        ActionRule(id="L-2", nl="writes", lang="en", tool="write_file", path_prefixes=["/workspace/out"]),
+    ])
+    assert overlap["filesystem"]["write"]["allow_prefixes"] == ["/workspace/out"]
+    assert overlap["filesystem"]["write"]["default"] == "deny"
+
+    disjoint = _sb([
+        ActionRule(id="L-1", nl="writes", lang="en", tool="write_file", path_prefixes=["/workspace/out"]),
+        ActionRule(id="L-2", nl="writes", lang="en", tool="write_file", path_prefixes=["/tmp"]),
+    ])
+    assert disjoint["filesystem"]["write"]["allow_prefixes"] == []
+    assert disjoint["filesystem"]["write"]["default"] == "deny"
+
+    uncond_dom = _sb([
+        ActionRule(id="L-1", nl="writes", lang="en", tool="write_file", path_prefixes=["/workspace/out"]),
+        ActionRule(id="L-2", nl="writes", lang="en", tool="write_file", require="human_approval",
+                   path_prefixes=["/tmp"]),
+    ])
+    assert uncond_dom["filesystem"]["write"]["allow_prefixes"] == ["/workspace/out"]
+    assert _intersect_path_prefixes([["/workspace", "/tmp/a"], ["/workspace/out", "/tmp"]]) == [
+        "/tmp/a", "/workspace/out"
+    ]
+    assert _intersect_path_prefixes([["/workspace/out"], ["/workspace/output"]]) == []
+    assert _intersect_path_prefixes([["/"], ["/workspace/out"]]) == ["/workspace/out"]
+    assert _intersect_path_prefixes([["/workspace", "/workspace/out"]]) == ["/workspace"]
 
 
 def test_openshell_export_host_allowlist_intersection_disjoint_and_overlap():

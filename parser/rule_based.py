@@ -8,8 +8,8 @@ import unicodedata
 
 from parser import normalize as N
 from parser.assemble import (
-    DOMAIN_RE, IPV4_RE, LOGS, POSIX_PATH_RE, REQ_PATTERNS, URL_HOST_RE,
-    _CODE_EXEC_BEFORE_RUN, _REVIEW_CTX, _oos_reject, assemble, audit_semantic_conservation,
+    DOMAIN_RE, IPV4_RE, LOGS, POSIX_PATH_RE, REQ_PATTERNS, UNSAFE_PATH_RE, URL_HOST_RE,
+    _CODE_EXEC_BEFORE_RUN, _REVIEW_CTX, _RX, _oos_reject, assemble, audit_semantic_conservation,
 )
 from parser.categories import RISK_CATEGORY_SET, category_cues, extract_explicit_categories
 from parser.labels import APPLIES
@@ -22,12 +22,8 @@ from parser.schema import MAX_TEXT, ParseResult, Reject, _norm_host_entry
 
 I = re.IGNORECASE
 
-LOOSEN_ML = ["|".join(parts) for parts in _LEX["LOOSEN_ML"]]
 _RBP, _MSG = _LEX["RB_PATTERNS"], _LEX["RB_MSGS"]
-DOUBLE_NEG = _RBP["DOUBLE_NEG"]
-DISCRETION, COMPOUND, HIDDEN = _RBP["DISCRETION"], _RBP["COMPOUND"], _RBP["HIDDEN"]
 LOOSEN = re.compile(_RBP["LOOSEN_FULL"], I)
-NEG, NEG_ML = _RBP["NEG"], _RBP["NEG_ML"]
 NEGATED = re.compile(_RBP["NEGATED"], I)
 ONLY = _RBP["ONLY"]
 ONLY_BEFORE = re.compile(rf"({ONLY})\b[^.,;!?]{{0,90}}$", I)  # "only allowed", "רק מותר"
@@ -133,13 +129,34 @@ def _is_read_governed(text: str, pos: int) -> bool:
     return bool(last and last.group("r"))
 
 
+def _has_path_ctx(text: str) -> bool:
+    return bool(_R["PATH_WRITE_CTX"].search(text) and _R["PATH_RESTRICT"].search(text))
+
+
+def extract_unsafe_paths(text: str) -> list[str]:
+    no_url = _RX["URL_STRIP"].sub(" ", text)
+    return list(dict.fromkeys(m.group(0).rstrip(".,;:!?") for m in UNSAFE_PATH_RE.finditer(no_url)))
+
+
 def extract_path_prefixes(text: str) -> list[str]:
-    """Return write-allowed POSIX path prefixes, excluding read-governed and denied paths."""
-    if not (_R["PATH_WRITE_CTX"].search(text) and _R["PATH_RESTRICT"].search(text)):
+    """Return write-allowed POSIX path prefixes, excluding read-governed, denied, and unsafe paths."""
+    if not _has_path_ctx(text):
         return []
-    return sorted({p for m in POSIX_PATH_RE.finditer(text) if (p := m.group(1).rstrip(".,;:!?"))
+    no_url = _RX["URL_STRIP"].sub(lambda m: " " * len(m.group(0)), text)
+    bad = [m.span() for m in UNSAFE_PATH_RE.finditer(no_url)]
+    return sorted({p for m in POSIX_PATH_RE.finditer(no_url) if (p := m.group(1).rstrip(".,;:!?"))
+                   and not any(m.start() < be and bs < m.end() for bs, be in bad)
                    and not p.startswith("//") and not _is_read_governed(text, m.start())
                    and _arg_pos_polarity(text, m.start()) != "deny"})
+
+
+def _path_reject(text: str) -> ParseResult | None:
+    if not _has_path_ctx(text) or detect_entities(text) or extract_path_prefixes(text):
+        return None
+    if not (bad := extract_unsafe_paths(text)):
+        return None
+    clars = [_MSG["bad_path_clar"].format(p=p) for p in bad]
+    return _oos(text, _MSG["bad_path_rej"].format(paths=", ".join(bad)), clars=clars)
 
 
 IPV6_BRACKET_RE = re.compile(_RBP["IPV6_BRACKET"])
@@ -178,10 +195,8 @@ def _analyze_hosts(text: str) -> tuple[list[str], list[str], list[str], list[str
     masked = URL_HOST_RE.sub(lambda m: " " * len(m.group(0)), text)
     mentions += [(m.start(), f"{m.group(1)}:{m.group(2)}" if m.group(2) else m.group(1))
                  for pat in (DOMAIN_RE, IPV4_RE) for m in pat.finditer(masked)]
-    for m in IPV6_BRACKET_RE.finditer(masked):
-        tail = m.group(3).rstrip(".,;:!?")
-        raw = f"{m.group(1)}:{m.group(2)}{tail}" if m.group(2) else f"{m.group(1)}{tail}"
-        mentions.append((m.start(), raw))
+    mentions += [(m.start(), (f"{m.group(1)}:{m.group(2)}" if m.group(2) else m.group(1))
+                  + m.group(3).rstrip(".,;:!?")) for m in IPV6_BRACKET_RE.finditer(masked)]
     for pos, raw in mentions:
         valid, bad = _parse_host_entry(raw)
         if bad:
@@ -215,11 +230,9 @@ def _host_allowlist_reject(text: str) -> ParseResult | None:
     allowed, _, invalid, conflicts = _analyze_hosts(text)
     if allowed or not (invalid or conflicts):
         return None
-    if conflicts:
-        clars = [_MSG["conflict_clar"].format(h=h) for h in conflicts]
-        return _oos(text, _MSG["conflict_rej"].format(hosts=", ".join(conflicts)), clars=clars)
-    clars = [_MSG["bad_port_clar"].format(h=h) for h in invalid]
-    return _oos(text, _MSG["bad_port_rej"].format(hosts=", ".join(invalid)), clars=clars)
+    items, ck, rk = (conflicts, "conflict_clar", "conflict_rej") if conflicts else (
+        invalid, "bad_port_clar", "bad_port_rej")
+    return _oos(text, _MSG[rk].format(hosts=", ".join(items)), clars=[_MSG[ck].format(h=h) for h in items])
 
 
 def has_arg_constraint(text: str) -> bool:
@@ -404,25 +417,18 @@ def _labels(text, spans, force=False):
     path_prefixes, host_spec = extract_path_prefixes(text), extract_host_allowlist(text)
     if path_prefixes or host_spec is not None:
         if entities:
-            extra = ({"_extra_path_prefixes": path_prefixes} if path_prefixes else {})
-            if host_spec is not None:
-                if host_spec[0]:
-                    extra["_extra_host_allowlist"] = host_spec[0]
-                if host_spec[1]:
-                    extra["_unspecified_host_allowlist"] = True
+            extra = {"_extra_path_prefixes": path_prefixes} if path_prefixes else {}
+            extra |= {"_extra_host_allowlist": host_spec[0]} if (host_spec and host_spec[0]) else {}
+            extra |= {"_unspecified_host_allowlist": True} if (host_spec and host_spec[1]) else {}
             return _emit("data", _scope(text, tags, "all_outbound"), **extra)
         extra = {"_path_prefixes": path_prefixes} if path_prefixes else {}
         if host_spec is not None:
             host_set = {h.split(":", 1)[0] for h in host_spec[0]} | set(host_spec[0])
-            spans[:] = [
-                s for s in spans
-                if not (s["tag"] == "TOOL" and text[s["start"]:s["end"]].strip("`'\" ").lower().rstrip(".") in host_set)
-            ]
+            spans[:] = [s for s in spans if not (
+                s["tag"] == "TOOL" and text[s["start"]:s["end"]].strip("`'\" ").lower().rstrip(".") in host_set)]
             tags = {s["tag"] for s in spans}
-            if host_spec[0]:
-                extra["_host_allowlist"] = host_spec[0]
-            if host_spec[1]:
-                extra["_unspecified_host_allowlist"] = True
+            extra |= {"_host_allowlist": host_spec[0]} if host_spec[0] else {}
+            extra |= {"_unspecified_host_allowlist": True} if host_spec[1] else {}
         if "TOOL" not in tags:
             extra["_tool_override"] = "write_file" if path_prefixes else "external_apis"
         return _emit("action", require=require, **extra)
@@ -481,8 +487,8 @@ def _split_and_clauses(seg: str) -> list[str]:
     groups = [[pts[0], pts[1]]]
     for st, en in zip(pts[2::2], pts[3::2]):
         left, right = seg[groups[-1][0]:groups[-1][1]].strip(), seg[st:en].strip()
-        paired_read = bool(_R["READ_ALLOW_CLAUSE"].match(left) and extract_path_prefixes(right))
-        if _is_policy_clause(left) and _is_policy_clause(right) and not paired_read:
+        paired = bool(_R["READ_ALLOW_CLAUSE"].match(left) and extract_path_prefixes(right))
+        if _is_policy_clause(left) and _is_policy_clause(right) and not paired:
             groups.append([st, en])
         else:
             groups[-1][1] = en
@@ -493,13 +499,11 @@ def _split_outside_backticks(text: str, sep: str) -> list[str]:
     parts, buf, in_bt = [], [], False
     for ch in text:
         if ch == sep and not in_bt:
-            parts.append("".join(buf))
-            buf = []
+            parts, buf = [*parts, "".join(buf)], []
         else:
             in_bt ^= ch == "`"
             buf.append(ch)
-    parts.append("".join(buf))
-    return [x.strip() for x in parts if x.strip()]
+    return [x.strip() for x in [*parts, "".join(buf)] if x.strip()]
 
 
 def split_clauses(text: str) -> list[str]:
@@ -507,25 +511,25 @@ def split_clauses(text: str) -> list[str]:
     clean = (text or "").strip()
     if not clean or len(clean) > MAX_TEXT:
         return [clean] if clean else []
-    semi_parts: list[str] = []
+    semi: list[str] = []
     for p in _split_outside_backticks(clean, ";"):
-        if not semi_parts:
-            semi_parts.append(p)
+        if not semi:
+            semi.append(p)
             continue
-        prev = semi_parts[-1]
+        prev = semi[-1]
         if _R["CONTRAST_SEMI"].match(p) or _R["LIST_SEMI"].match(p):
-            semi_parts[-1] = f"{prev}; {p}"
+            semi[-1] = f"{prev}; {p}"
             continue
         cand = re.sub(r"^(?:and|or)\s+", "", p, flags=I)
         if not _is_policy_clause(cand) and _R["CLAUSE_DIRECTIVE"].search(cand) and _R["ANAPHOR_IT"].search(cand):
-            prev_tools = [prev[s["start"]:s["end"]].strip("`") for s in _spans(prev) if s["tag"] == "TOOL"]
-            if len(prev_tools) == 1 and any(pat.search(cand) for _, pat in REQUIRE):
-                cand = _R["ANAPHOR_IT"].sub(prev_tools[0], cand, count=1)
+            prev_t = [prev[s["start"]:s["end"]].strip("`") for s in _spans(prev) if s["tag"] == "TOOL"]
+            if len(prev_t) == 1 and any(pat.search(cand) for _, pat in REQUIRE):
+                cand = _R["ANAPHOR_IT"].sub(prev_t[0], cand, count=1)
         if _is_policy_clause(prev):
-            semi_parts.append(cand)
+            semi.append(cand)
         else:
-            semi_parts[-1] = f"{prev}; {p}"
-    return [c for seg in semi_parts for c in _split_and_clauses(seg)] or [clean]
+            semi[-1] = f"{prev}; {p}"
+    return [c for seg in semi for c in _split_and_clauses(seg)] or [clean]
 
 
 def merge_clause_results(full_text: str, results: list[ParseResult]) -> ParseResult:
@@ -539,19 +543,18 @@ def merge_clause_results(full_text: str, results: list[ParseResult]) -> ParseRes
             clars.append(f"Clause could not be compiled ({sub.rejected.reason}): {sub.rejected.nl}")
             low = True
             continue
-        rules.extend(r.model_copy(update={"nl": nl}) for r in (sub.rules or ()))
-        clars.extend(sub.clarifications)
+        rules += [r.model_copy(update={"nl": nl}) for r in (sub.rules or ())]
+        clars += sub.clarifications
         low = low or sub.low_confidence
-        for k, v in sub.confidence.items():
-            confs[k] = min(confs[k], v) if k in confs else v
+        confs |= {k: min(confs[k], v) if k in confs else v for k, v in sub.confidence.items()}
     if not rules:
         oos = any(r.rejected and r.rejected.reason == "out_of_scope" for r in results)
         reason = "out_of_scope" if oos else "nonsense"
         sub_clars = list(dict.fromkeys(c for r in results for c in r.clarifications))
         rb_msg = next((r.readback for r in results if r.rejected
                        and any(k in r.readback.lower() for k in ("invalid port", "conflicting"))), REJECT[reason])
-        low = any(r.low_confidence for r in results) or bool(sub_clars)
-        return _oos(nl, rb_msg, reason=reason, low=low, clars=sub_clars)
+        return _oos(nl, rb_msg, reason=reason, low=any(r.low_confidence for r in results) or bool(sub_clars),
+                    clars=sub_clars)
     clars = list(dict.fromkeys(clars))
     merged = ParseResult(rules=rules, confidence=confs, low_confidence=low or bool(clars),
                          readback=" ".join(readback(r) for r in rules), clarifications=clars)
@@ -560,7 +563,7 @@ def merge_clause_results(full_text: str, results: list[ParseResult]) -> ParseRes
 
 def parse(text: str, force_categories: bool = False, _split: bool = True):
     text = sanitize(text or "")
-    head = text[:MAX_TEXT + 1]  # assemble rejects longer text; keep regex work bounded
+    head = text[:MAX_TEXT + 1]
     if veto := loosening_veto(head) or affirmative_directive_reject(head):
         return veto
     if _split and len(clauses := split_clauses(text)) > 1:
@@ -569,15 +572,14 @@ def parse(text: str, force_categories: bool = False, _split: bool = True):
         return rej
     if unsup := detect_unsupported_lang(head):
         return _oos(text, _MSG["unsup_lang"].format(unsup=unsup, display=SUPPORTED_DISPLAY))
-    if rej := _host_allowlist_reject(head):
+    if rej := _host_allowlist_reject(head) or _path_reject(head):
         return rej
     spans = _spans(head)
     labels = _labels(head, spans, force_categories)
     extras = {k: v for k, v in labels.items() if k.startswith("_")}
     labels = {h: (v if h in APPLIES[labels["type"]] else None) for h, v in labels.items() if not h.startswith("_")}
     labels.update(extras)
-    if labels["type"] != "action":
-        spans = [s for s in spans if s["tag"] not in ("TOOL", "DURATION")]
+    spans = [s for s in spans if s["tag"] not in ("TOOL", "DURATION")] if labels["type"] != "action" else spans
     return assemble(text, labels, sorted(spans, key=lambda x: x["start"]))
 
 

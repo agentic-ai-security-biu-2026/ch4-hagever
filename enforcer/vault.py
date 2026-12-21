@@ -1,12 +1,15 @@
-"""Handle-isolated response vaulting and data-driven dynamic session taint.
-
-Raw secret/PII values live strictly in RAM (`self._ram`); only handle metadata (`vault_meta`)
-and `session_taint` persist in `RuntimeStateStore`.
-"""
+"""Handle-isolated response vaulting and data-driven dynamic session taint (raw secrets strictly in RAM)."""
 from __future__ import annotations
 
-import codecs, copy, hashlib, json
-import math, re, secrets, threading
+import codecs
+import copy
+import hashlib
+import hmac
+import json
+import math
+import re
+import secrets
+import threading
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
@@ -25,17 +28,17 @@ if TYPE_CHECKING:
 _VLT_TABLES = load_tables("vault")
 HANDLE_RE = re.compile(r"<<REF:([A-Z_]+):([0-9a-f]{16})>>")
 _UNINSPECTABLE = "[REDACTED:UNINSPECTABLE_PAYLOAD]"
-_CANARY_MAP: dict[str, str] = _VLT_TABLES["canary_map"]
-_BENIGN_SPLIT_KEYS: frozenset[str] = frozenset(_VLT_TABLES["benign_split_keys"])
+_CANARY_MAP, _BENIGN_SPLIT_KEYS = _VLT_TABLES["canary_map"], frozenset(_VLT_TABLES["benign_split_keys"])
 _URL_ENC_SPAN_RE = re.compile(r"[^\s\"'<>]*%[0-9A-Fa-f]{2}[^\s\"'<>]*")
 _HTML_ENT_SPAN_RE = re.compile(r"(?:&#(?:\d{2,7}|x[0-9a-fA-F]{2,6});[\s\-_]*){4,}")
 _ENCODED_RES = (A85_ADOBE_RE, _HTML_ENT_SPAN_RE, UNICODE_ESC_RE, _URL_ENC_SPAN_RE, REV_B64_TOKEN_RE,
     B64_TOKEN_RE, B64_WRAPPED_RE, HEX_TOKEN_RE, HEX_PAIRS_RE, B32_TOKEN_RE, B85_TOKEN_RE)
 _HANDLE_SEP = r"[\s\-_/.:,|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{0,4}"
 _BARE_HEX16_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{16}(?![0-9a-fA-F])")
-_HEX_RUN_RE = re.compile(r"[0-9a-f]{3,15}")
-_HEX_SEP_RE = re.compile(r"[\s\-_.:/|]+")
+_ALNUM_RE = re.compile(r"[0-9a-z]+")
+_PURE_HEX_RE = re.compile(r"[0-9a-f]+")
 _NON_HEX_RE = re.compile(r"[^0-9a-f]+")
+_META_DOMAIN = b"policy-compiler:vault-meta:v1"
 _SPLIT_KV_DIGIT_RE = re.compile(r"^(?:([A-Za-z_][A-Za-z0-9_\-]{0,11})\s*[:=#]\s*|#\s*)?([\d\s.\-/,_:|]+)$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?$")
 _get_ner_nlp = get_en_ner
@@ -69,10 +72,10 @@ def _find_decoded_entity(text: str, targets: set[str], custom_values: list[str],
                          honeytokens: Any) -> tuple[str, bool, str | None] | None:
     if honeytokens is not None and (ht := honeytokens.scan({"text": text})) and ht[0]["token_id"] != "HT-TRUNCATED":
         return _canary_entity(ht[0]["category"]), True, ht[0]["token_id"]
-    for ent, _, pats, check in SPAN_ENTITY_RULES:
-        if ent in targets and (
-            has_secret_value(text) if ent == "SECRET"
-            else any(check(m.group(0)) if check else True for p in pats for m in p.finditer(text))):
+    for ent, _, pats, chk in (r for r in SPAN_ENTITY_RULES if r[0] in targets):
+        hit_p = has_secret_value(text) if ent == "SECRET" else any(
+            not chk or chk(m.group(0)) for p in pats for m in p.finditer(text))
+        if hit_p:
             return ent, False, None
     hit = "OTHER" in targets and any(custom_value_spans(text, cv) for cv in custom_values)
     return ("OTHER", False, None) if hit else None
@@ -88,8 +91,7 @@ def _split_match(chunk: list[tuple[Any, Any, str, str, str | None, bool]], targe
                  ht_tokens: list[tuple[Any, re.Pattern[str]]], *, digit_only: bool = False):
     raw_joined = "".join(r for _, _, _, r, _, _ in chunk)
     if all(d is not None for _, _, _, _, d, _ in chunk) and sum(not b for _, _, _, _, _, b in chunk) >= 2:
-        d_parts = [d for _, _, _, _, d, _ in chunk if d is not None]
-        jd = "".join(d_parts)
+        jd = "".join(d_parts := [d for _, _, _, _, d, _ in chunk if d is not None])
         for tok, _ in ht_tokens:
             if tok.digits_only and tok.digits_only == jd:
                 return _canary_entity(tok.category), jd, True, tok.token_id
@@ -98,31 +100,28 @@ def _split_match(chunk: list[tuple[Any, Any, str, str, str | None, bool]], targe
                 return "CREDIT_CARD", jd, False, None
             if not digit_only and "IL_ID" in targets and len(jd) == 9 and valid_il_id(jd):
                 return "IL_ID", jd, False, None
-    if digit_only:
-        return None
-    cs_list = [c for _, _, c, _, _, _ in chunk]
-    if all(0 < len(c) <= 32 and not any(ch.isspace() for ch in c) for c in cs_list):
-        jt = "".join(cs_list)
-        fe, ls = len(cs_list[0]), len(jt) - len(cs_list[-1])
+    cs_list = [] if digit_only else [c for _, _, c, _, _, _ in chunk]
+    if cs_list and all(0 < len(c) <= 32 and not any(ch.isspace() for ch in c) for c in cs_list):
+        jt, fe, ls = "".join(cs_list), len(cs_list[0]), len("".join(cs_list)) - len(cs_list[-1])
+        cross = lambda pat, chk=None: any(m.start() < fe and m.end() > ls and (not chk or chk(m.group(0)))  # noqa: E731
+                                          for m in pat.finditer(jt))
         for tok, pat in ht_tokens:
-            if any(m.start() < fe and m.end() > ls for m in pat.finditer(jt)):
+            if cross(pat):
                 return _canary_entity(tok.category), raw_joined, True, tok.token_id
-        if "SECRET" in targets and any(
-            m.start() < fe and m.end() > ls for p in (SECRET_VALUE_RE, _AWS_SECRET_KEY_RE) for m in p.finditer(jt)):
+        if "SECRET" in targets and (cross(SECRET_VALUE_RE) or cross(_AWS_SECRET_KEY_RE)):
             return "SECRET", raw_joined, False, None
-        if "IBAN_CODE" in targets and any(
-            m.start() < fe and m.end() > ls and valid_iban(m.group(0)) for m in IBAN_RE.finditer(jt)):
+        if "IBAN_CODE" in targets and cross(IBAN_RE, valid_iban):
             return "IBAN_CODE", raw_joined, False, None
     return None
 
 class DataVault:
     """Handle-isolated response vault (raw secrets strictly in RAM) + data-driven dynamic session taint."""
-    def __init__(self, runtime_store: RuntimeStateStore | None = None) -> None:
+    def __init__(self, runtime_store: RuntimeStateStore | None = None, *, hmac_key: bytes | None = None) -> None:
         self._store, self._lock = runtime_store, threading.RLock()
-        self._ram: dict[tuple[str, str], str] = {}
-        self._rev: dict[tuple[str, str, str], str] = {}
-        self._meta: dict[str, dict[str, Any]] = {}
-        self._taint: dict[str, dict[str, Any]] = {}
+        key = hmac_key if hmac_key is not None else (
+            runtime_store.hmac_key if runtime_store is not None else secrets.token_bytes(32))
+        self._meta_key = hmac.new(key, _META_DOMAIN, hashlib.sha256).digest()
+        self._ram, self._rev, self._meta, self._taint = {}, {}, {}, {}
 
     def _read(self) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
         return (self._meta, self._taint) if self._store is None else (
@@ -139,12 +138,11 @@ class DataVault:
         canon = _canon_val(ent, raw)
         if (hid := self._rev.get((sid, ent, canon))) is not None and hid in meta:
             return f"<<REF:{ent}:{hid}>>", False
-        hid = secrets.token_hex(8)
-        while hid in meta:
-            hid = secrets.token_hex(8)
+        while (hid := secrets.token_hex(8)) in meta:
+            pass
         self._ram[(sid, hid)], self._rev[(sid, ent, canon)] = raw, hid
-        meta[hid] = {"session_id": sid, "entity": ent, "is_canary": bool(is_canary),
-                     "token_id": token_id, "value_sha256": hashlib.sha256(canon.encode("utf-8")).hexdigest()}
+        meta[hid] = {"session_id": sid, "entity": ent, "is_canary": bool(is_canary), "token_id": token_id,
+                     "value_hmac": hmac.new(self._meta_key, canon.encode("utf-8"), hashlib.sha256).hexdigest()}
         handle = f"<<REF:{ent}:{hid}>>"
         minted.append({"handle": handle, "handle_id": hid, "entity": ent,
                        "is_canary": bool(is_canary), "token_id": token_id})
@@ -193,45 +191,38 @@ class DataVault:
             if not idx_map or ns >= len(idx_map):
                 return
             rs, re_ = idx_map[ns], min(idx_map[min(ne, len(idx_map)) - 1] + 1, len(text))
-            if html_tags:
-                rs, re_ = _expand_html_span(rs, re_, html_tags)
+            rs, re_ = _expand_html_span(rs, re_, html_tags) if html_tags else (rs, re_)
             if rs < re_ and not any(hs < re_ and rs < he for hs, he in h_spans):
                 cands.append((rs, re_, prio, ent, is_c, tid))
 
         for tok, pat in ht_tokens:
-            for m in pat.finditer(norm):
-                _add(m.start(), m.end(), 0, _canary_entity(tok.category), True, tok.token_id)
-        for ent, prio, pats, check in SPAN_ENTITY_RULES:
-            if ent not in targets:
-                continue
+            cands_m = [(_canary_entity(tok.category), True, tok.token_id, m) for m in pat.finditer(norm)]
+            for en, ic, ti, m in cands_m:
+                _add(m.start(), m.end(), 0, en, ic, ti)
+        for ent, prio, pats, check in (r for r in SPAN_ENTITY_RULES if r[0] in targets):
             for m in (m for p in pats for m in p.finditer(norm)):
-                if (check and not check(m.group(0))) or (
-                    (ent == "IL_ID" and _is_benign_il_id(norm, m.start()))
-                    or (ent == "HOME_ADDRESS" and _is_benign_home_addr(norm, m.start()))):
-                    continue
-                _add(m.start(), m.end(), prio, ent)
+                bad = ((check and not check(m.group(0))) or (ent == "IL_ID" and _is_benign_il_id(norm, m.start()))
+                       or (ent == "HOME_ADDRESS" and _is_benign_home_addr(norm, m.start())))
+                if not bad:
+                    _add(m.start(), m.end(), prio, ent)
         if any(c.isalpha() for c in norm) and ("SECRET" in targets or "IBAN_CODE" in targets or ht_tokens):
             rot, n = codecs.decode(norm, "rot_13"), len(norm)
             r_rules = [*((e, p, pat, ok, False, None) for e, p, pat, ok in (
                 ("SECRET", 1, SECRET_VALUE_RE, lambda s: _is_secret_value(s) and not _is_benign_rot13_sk_slug(s)),
                 ("IBAN_CODE", 3, IBAN_RE, valid_iban)) if e in targets),
                 *((_canary_entity(t.category), 0, pat, None, True, t.token_id) for t, pat in ht_tokens)]
-            for view, is_rev in ((rot, False), (rot[::-1], True)):
-                for ent_n, prio_n, pat_n, ok_n, is_c, tid in r_rules:
-                    for m in pat_n.finditer(view):
-                        if not ok_n or ok_n(m.group(0)):
-                            s_i, e_i = (n - m.end(), n - m.start()) if is_rev else (m.start(), m.end())
-                            _add(s_i, e_i, prio_n, ent_n, is_c, tid)
-        if "OTHER" in targets and custom_values:
-            for cv in custom_values:
-                for cs, ce in custom_value_spans(norm, cv):
-                    _add(cs, ce, 8, "OTHER")
+            for ent_n, prio_n, pat_n, ok_n, is_c, tid in r_rules:
+                for view, is_rev in ((rot, False), (rot[::-1], True)):
+                    for m in (m for m in pat_n.finditer(view) if not ok_n or ok_n(m.group(0))):
+                        _add(*(n - m.end(), n - m.start()) if is_rev else m.span(), prio_n, ent_n, is_c, tid)
+        for cv in (custom_values if "OTHER" in targets else ()):
+            for cs, ce in custom_value_spans(norm, cv):
+                _add(cs, ce, 8, "OTHER")
         if (allow_ner and (ner_targets := targets & NER_TARGETS)
                 and any(c.isalpha() for c in norm) and (nlp := _get_ner_nlp()) is not None):
             for off in range(0, len(norm), 4000):
-                for ent in nlp(norm[off:off + 4200]).ents:
-                    if (mapped := SPACY_LABELS.get(ent.label_)) in ner_targets:
-                        _add(off + ent.start_char, off + ent.end_char, 9, mapped)
+                for ent in (e for e in nlp(norm[off:off + 4200]).ents if SPACY_LABELS.get(e.label_) in ner_targets):
+                    _add(off + ent.start_char, off + ent.end_char, 9, SPACY_LABELS[ent.label_])
         if not cands:
             return text, dirty
         text, d = self._replace(text, _select_spans(cands), sid, meta, minted)
@@ -262,7 +253,8 @@ class DataVault:
                     leaves.append((node, k, cs, v, di[0] if di else None, benign))
 
         def _seq(seq: list[tuple[Any, Any, str, str, str | None, bool]], *, digit_only: bool) -> tuple[bool, bool]:
-            ch, dr, i = False, False, 0
+            ch = dr = False
+            i = 0
             while i < len(seq):
                 lim = min(len(seq) - i, 19 if seq[i][4] and len(seq[i][4]) <= 4 else 8)
                 hit = next(((w, h) for w in range(lim, 1, -1)
@@ -279,8 +271,7 @@ class DataVault:
                             or not any(c.isdigit() or c.isupper() or c in "_-" for c in nxt)
                             or not SECRET_VALUE_RE.fullmatch(raw_joined + raw_nxt)):
                         break
-                    raw_joined += raw_nxt
-                    w += 1
+                    raw_joined, w = raw_joined + raw_nxt, w + 1
                 seq[i][0][seq[i][1]], d = self._mint(sid, ent, raw_joined, meta, minted, is_canary=is_c, token_id=tid)
                 for j in range(1, w):
                     seq[i + j][0][seq[i + j][1]] = f"[REDACTED:{ent}_PART]"
@@ -332,12 +323,10 @@ class DataVault:
                 if isinstance(val, dict):
                     out_d, ch = {}, False
                     for k, v in val.items():
-                        nk, d = (self._scrub_str(k, session_id, targets, cvs, ht_tokens, honeytokens,
-                                                 meta, minted, allow_ner=False)
-                                 if isinstance(k, str) else (k, False))
-                        dirty, ch = dirty or d, ch or (nk != k)
+                        nk, d = (self._scrub_str(k, session_id, targets, cvs, ht_tokens, honeytokens, meta, minted,
+                                                 allow_ner=False) if isinstance(k, str) else (k, False))
                         out_d[nk], vch = _walk(v, json_depth)
-                        ch = ch or vch
+                        dirty, ch = dirty or d, ch or nk != k or vch
                     return out_d, ch
                 if isinstance(val, (list, tuple)):
                     res = [_walk(v, json_depth) for v in val]
@@ -369,6 +358,18 @@ class DataVault:
     def check_and_detokenize(self, session_id: str, call: ToolCall, *, registry: Any,
                              is_outbound: bool, is_code_exec: bool) -> dict[str, Any]:
         egress = bool(is_outbound or is_code_exec or call.channel == "outbound" or call.target_agent)
+        def _walk_items():
+            for k, v in call.args.items():
+                yield None, (ks := str(k)), False
+                if isinstance(v, str) and HANDLE_RE.fullmatch(v):
+                    yield ks, v, True
+                else:
+                    if isinstance(v, str) and v:
+                        yield None, v, False
+                    yield from ((None, txt, False) for _, txt, _ in _extract_strings(v, max_items=8192)[0])
+            if call.target_agent:
+                yield None, call.target_agent, False
+
         with self._lock:
             meta, taint = self._read()
             found: dict[str, str | None] = {}
@@ -379,6 +380,13 @@ class DataVault:
                 nonlocal non_exact
                 found.setdefault(h, ent or meta[h]["entity"])
                 non_exact = True
+
+            def _scan_projs(projs: Iterable[str]) -> None:
+                for p in projs:
+                    if len(p) >= 16:
+                        for h in meta:
+                            if h in p:
+                                _mark(h)
 
             def _scan(txt: str, exact_ok: bool, top_key: str | None) -> None:
                 if not txt:
@@ -392,39 +400,21 @@ class DataVault:
                 for m in _BARE_HEX16_RE.finditer(txt) if meta else ():
                     if (h := m.group(0).lower()) in meta:
                         _mark(h)
-                if meta and egress and (c := _HEX_SEP_RE.sub("", txt).lower()) != txt.lower() and len(c) >= 16:
-                    for h in meta:
-                        if h in c:
-                            _mark(h)
+                if meta and egress and len(txt) >= 16:
+                    toks = _ALNUM_RE.findall(low := txt.lower())
+                    projs = [_NON_HEX_RE.sub("", low), "".join(t for t in toks if _PURE_HEX_RE.fullmatch(t))]
+                    if len(toks) >= 8:
+                        projs.extend(_NON_HEX_RE.sub("", "".join(toks[s::2])) for s in (0, 1))
+                    _scan_projs(projs)
 
-            items: list[tuple[str | None, str, bool]] = []
-            for k, v in call.args.items():
-                items.append((None, ks := str(k), False))
-                if isinstance(v, str) and HANDLE_RE.fullmatch(v):
-                    items.append((ks, v, True))
-                else:
-                    if isinstance(v, str) and v:
-                        items.append((None, v, False))
-                    items.extend((None, txt, False) for _, txt, _ in _extract_strings(v, max_items=8192)[0])
-            if call.target_agent:
-                items.append((None, call.target_agent, False))
             if meta and egress:
                 src = {**call.args, "__target_agent__": call.target_agent} if call.target_agent else call.args
-                cleaned = [(ik, _HEX_SEP_RE.sub("", t).lower())
-                           for _, t, ik in _extract_strings(src, max_items=8192)[0]]
+                raw_items = [(ik, t.lower()) for _, t, ik in _extract_strings(src, max_items=8192)[0] if t]
                 for flag in (False, True, None):
-                    exact_j = "".join(c for ik, c in cleaned if (flag is None or ik == flag)
-                                      and 1 <= len(c) <= 15 and all(ch in "0123456789abcdef" for ch in c))
-                    runs_j = "".join(r for ik, c in cleaned if (flag is None or ik == flag)
-                                     and 3 <= len(c) <= 128 for r in _HEX_RUN_RE.findall(c))
-                    pad_j = "".join(hx for ik, c in cleaned if (flag is None or ik == flag)
-                                    and len(c) <= 24 and 1 <= len(hx := _NON_HEX_RE.sub("", c)) <= 8)
-                    for joined in (exact_j, runs_j, pad_j):
-                        if len(joined) >= 16:
-                            for h in meta:
-                                if h in joined:
-                                    _mark(h)
-            for top_key, raw_txt, is_top_exact in items:
+                    sel = [t for ik, t in raw_items if flag is None or ik == flag]
+                    _scan_projs(("".join(_NON_HEX_RE.sub("", t) for t in sel if len(t) <= 32),
+                                 "".join(w for t in sel for w in _ALNUM_RE.findall(t) if _PURE_HEX_RE.fullmatch(w))))
+            for top_key, raw_txt, is_top_exact in _walk_items():
                 _scan(raw_txt, is_top_exact, top_key)
                 dec = ([d for d, _, is_d in iter_decoded_texts(raw_txt, allow_opaque_binary=False) if is_d]
                        if not is_top_exact else [])

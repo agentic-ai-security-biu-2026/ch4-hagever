@@ -317,6 +317,7 @@
         "calculator",
         "cmd",
         "command",
+        "compile",
         "deno",
         "eval",
         "evaluate",

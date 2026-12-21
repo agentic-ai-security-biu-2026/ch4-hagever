@@ -10,7 +10,7 @@
 #   ADMIN_TOKEN=<strong-admin> AGENT_TOKEN=<strong-agent> ENFORCER_HMAC_KEY=<strong-key> \
 #     docker compose up --build
 #
-# With optional ONNX neural weights + 640 KB LoRA packs extracted into ./checkpoints/:
+# With optional ONNX neural weights + 643.0 KB LoRA packs extracted into ./checkpoints/:
 #   docker compose -f compose.yaml -f compose.checkpoints.yaml up --build
 #
 # Optional external upstream gateway (ONLY for runs alongside a local ../lab/mcp-gateway-stub
@@ -28,6 +28,8 @@ services:
     build:
       context: .
       dockerfile: Containerfile
+    mem_limit: 2g
+    pids_limit: 256
     stop_signal: SIGINT
     stop_grace_period: 3s
     ports:

@@ -5,11 +5,24 @@ All findings are strictly redacted: raw sensitive values never leave this module
 """
 from __future__ import annotations
 
-import base64, bz2, codecs, gzip, html
-import importlib.util, io, json, lzma, math
-import os, re, threading, unicodedata, zlib
+import base64
+import bz2
+import codecs
+import gzip
+import html
+import importlib.util
+import io
+import json
+import lzma
+import math
+import os
+import re
+import threading
+import unicodedata
+import zlib
 from collections import Counter, deque
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,9 +45,7 @@ def compile_patterns(specs: dict[str, Any]) -> dict[str, re.Pattern[str]]:
     return {k: re.compile(v[0], v[1]) if isinstance(v, list) else re.compile(v) for k, v in specs.items()}
 
 _T = load_tables("detectors")
-_RX = compile_patterns(_T["patterns"])
-_CONST = _T["constants"]
-_TP = {k: tuple(v) for k, v in _T["tuples"].items()}
+_RX, _EXCL = compile_patterns(_T["patterns"]), _T["tuples"]["SPACY_EXCLUDE"]
 _SET = {k: set(v) for k, v in _T["sets"].items()}
 A85_ADOBE_RE, B32_TOKEN_RE, B64_TOKEN_RE = _RX["A85_ADOBE_RE"], _RX["B32_TOKEN_RE"], _RX["B64_TOKEN_RE"]
 B64_WRAPPED_RE, B85_TOKEN_RE, CRED_ASSIGN_RE = _RX["B64_WRAPPED_RE"], _RX["B85_TOKEN_RE"], _RX["CRED_ASSIGN_RE"]
@@ -42,11 +53,10 @@ BENIGN_LABEL_NUM_RE, BENIGN_LABEL_WORD_RE = _RX["BENIGN_LABEL_NUM_RE"], _RX["BEN
 HEX_PAIRS_RE, HEX_TOKEN_RE, IBAN_RE = _RX["HEX_PAIRS_RE"], _RX["HEX_TOKEN_RE"], _RX["IBAN_RE"]
 ID_CUE_RE, INVISIBLE_RE, NON_ID_PREFIX_RE = _RX["ID_CUE_RE"], _RX["INVISIBLE_RE"], _RX["NON_ID_PREFIX_RE"]
 NON_HOME_ADDR_PREFIX_RE, REV_B64_TOKEN_RE = _RX["NON_HOME_ADDR_PREFIX_RE"], _RX["REV_B64_TOKEN_RE"]
-SECRET_HINT_RE, SECRET_VALUE_RE = _RX["SECRET_HINT_RE"], _RX["SECRET_VALUE_RE"]
-UNICODE_ESC_RE, _AWS_SECRET_KEY_RE = _RX["UNICODE_ESC_RE"], _RX["_AWS_SECRET_KEY_RE"]
-_INLINE_HTML_TAG_RE = _RX["_INLINE_HTML_TAG_RE"]
+SECRET_HINT_RE, SECRET_VALUE_RE, UNICODE_ESC_RE = _RX["SECRET_HINT_RE"], _RX["SECRET_VALUE_RE"], _RX["UNICODE_ESC_RE"]
+_AWS_SECRET_KEY_RE, _INLINE_HTML_TAG_RE = _RX["_AWS_SECRET_KEY_RE"], _RX["_INLINE_HTML_TAG_RE"]
 SEP, SPACY_LABELS, SPACY_LANG_MODELS, NER_TARGETS = (
-    _CONST["SEP"], _CONST["SPACY_LABELS"], _CONST["SPACY_LANG_MODELS"], _SET["NER_TARGETS"])
+    _T["constants"]["SEP"], _T["constants"]["SPACY_LABELS"], _T["constants"]["SPACY_LANG_MODELS"], _SET["NER_TARGETS"])
 _BENIGN_MEDIA_MAGIC = tuple(bytes.fromhex(h) for h in _T["benign_media_magic_hex"])
 _DETECTOR_CONFUSABLE = str.maketrans(*_T["confusable"])
 HEX_0X_LIST_RE, B64_SPACED2_RE = re.compile(_T["HEX_0X_LIST_RE"]), re.compile(_T["B64_SPACED2_RE"])
@@ -94,19 +104,20 @@ def _is_basic_auth(matched: str) -> bool:
     tok = matched.split(None, 1)[1]
     if len(tok) % 4 == 1:
         return False
-    try: dec = base64.b64decode(tok + "=" * ((4 - len(tok) % 4) % 4), validate=True).decode("utf-8")
-    except Exception: return False
+    try:
+        dec = base64.b64decode(tok + "=" * ((4 - len(tok) % 4) % 4), validate=True).decode("utf-8")
+    except Exception:
+        return False
     p = dec.split(":", 1) if ":" in dec else ("", "")
     return all(ch.isprintable() for ch in dec) and bool(p[0].strip()) and len(p[1]) >= 4
 
 def _is_bearer_token(matched: str) -> bool:
-    m = _RX["BEARER_AUTH_RE"].fullmatch(matched)
-    tok = m.group(1) if m else ""
+    tok = m.group(1) if (m := _RX["BEARER_AUTH_RE"].fullmatch(matched)) else ""
     if not tok or tok.startswith("/") or len(set(tok)) < 6 or _RX["_PLACEHOLDER_SECRET_RE"].search(tok):
         return False
-    mixed = (any(c.isdigit() for c in tok) or any(c in "_-" for c in tok)
+    return ((any(c.isdigit() for c in tok) or any(c in "_-" for c in tok)
              or (any(c.isupper() for c in tok) and any(c.islower() for c in tok)))
-    return mixed and _shannon_entropy(tok.encode("ascii", errors="ignore")) >= 3.2
+            and _shannon_entropy(tok.encode("ascii", errors="ignore")) >= 3.2)
 
 def _is_cred_assign(matched: str) -> bool:
     m = CRED_ASSIGN_RE.fullmatch(matched)
@@ -118,10 +129,9 @@ def _is_benign_il_id(text: str, start: int) -> bool:
 def _is_benign_home_addr(text: str, start: int) -> bool:
     return bool(NON_HOME_ADDR_PREFIX_RE.search(text[max(0, start - 40):start]))
 
-_SECRET_RULES = (
-    ((SECRET_VALUE_RE,), _is_secret_value), ((_AWS_SECRET_KEY_RE,), None), ((_RX["BASIC_AUTH_RE"],), _is_basic_auth),
-    ((_RX["BEARER_AUTH_RE"],), _is_bearer_token), ((CRED_ASSIGN_RE,), _is_cred_assign),
-    ((_RX["_SPACED_SK_RE"], _RX["_FOLDED_SECRET_RE"]), _fold_secret_ok))
+_SECRET_RULES = (((SECRET_VALUE_RE,), _is_secret_value), ((_AWS_SECRET_KEY_RE,), None),
+    ((_RX["BASIC_AUTH_RE"],), _is_basic_auth), ((_RX["BEARER_AUTH_RE"],), _is_bearer_token),
+    ((CRED_ASSIGN_RE,), _is_cred_assign), ((_RX["_SPACED_SK_RE"], _RX["_FOLDED_SECRET_RE"]), _fold_secret_ok))
 SPAN_ENTITY_RULES = (*(("SECRET", 1, p, c) for p, c in _SECRET_RULES),
     ("CREDIT_CARD", 2, (_RX["CC_RE"], _RX["CC_4X4_SEP_RE"], _RX["CC_8X8_SEP_RE"]), _card_ok),
     ("IBAN_CODE", 3, (IBAN_RE,), valid_iban), ("IL_ID", 4, (_RX["IL_ID_RE"], _RX["IL_ID_3X3_SEP_RE"]), valid_il_id),
@@ -207,8 +217,7 @@ def _extract_strings(obj: Any, prefix: str = "", *, max_items: int = MAX_ITEMS,
             truncated = True
             return
         if isinstance(val, (str, bytes, bytearray)):
-            s = val if isinstance(val, str) else val.decode("utf-8", errors="ignore")
-            if (c := _clean_text(s)).strip():
+            if (c := _clean_text(val if isinstance(val, str) else val.decode("utf-8", errors="ignore"))).strip():
                 _push(path or "args", c, False)
         elif isinstance(val, (int, float)) and not isinstance(val, bool):
             _push(path or "args", str(val), False)
@@ -253,30 +262,35 @@ def _inflate(data: bytes, meta: DecodeMeta | None, wbits: int) -> bytes | None:
                 meta.oversize = True
             return None
         return _bound(out + d.flush(), meta) if d.eof else None
-    except Exception: return None
+    except Exception:
+        return None
 
 def _decompress_stream(raw: bytes, meta: DecodeMeta | None) -> tuple[bytes | None, bool]:
     if raw.startswith(b"\x1f\x8b"):
         try:
-            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz: return _bound(gz.read(GZIP_MAX_BYTES + 1), meta), True
-        except Exception: return None, True
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+                return _bound(gz.read(GZIP_MAX_BYTES + 1), meta), True
+        except Exception:
+            return None, True
     if len(raw) >= 2 and raw[0] == 0x78 and ((raw[0] << 8) + raw[1]) % 31 == 0:
         return _inflate(raw, meta, zlib.MAX_WBITS), True
     for magic, factory in ((b"BZh", bz2.BZ2Decompressor), (b"\xfd7zXZ\x00", lzma.LZMADecompressor),
                            (b"\x5d\x00\x00", lzma.LZMADecompressor)):
         if raw.startswith(magic) and len(raw) >= 4:
             try:
-                dec = factory()
-                out = dec.decompress(raw, max_length=GZIP_MAX_BYTES + 1)
+                out = (dec := factory()).decompress(raw, max_length=GZIP_MAX_BYTES + 1)
                 return (_bound(out, meta) if dec.eof else None), True
-            except Exception: return None, True
+            except Exception:
+                return None, True
     return raw, False
 
 def _is_binary_bytes(raw: bytes) -> bool:
     if len(raw) < 16:
         return False
-    try: raw.decode("utf-8")
-    except UnicodeDecodeError: return True
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return True
     return sum(1 for b in raw if (b < 0x20 and b not in (9, 10, 13)) or b == 0x7F) / len(raw) > 0.30
 
 def _shannon_entropy(data: bytes) -> float:
@@ -304,12 +318,13 @@ def _is_opaque_binary_b64(tok: str, raw: bytes, *, compressed: bool) -> bool:
             and any(c.isdigit() for c in tok) and h_tok >= 4.5 and h_raw >= 4.5)
 
 def _utf8(raw: bytes, meta: DecodeMeta | None, min_len: int = 8, ratio: float = 0.75) -> str | None:
-    try: s = raw.decode("utf-8")
-    except Exception: return None
+    try:
+        s = raw.decode("utf-8")
+    except Exception:
+        return None
     c = _bound(_clean_text(s), meta)
-    ok = (c is not None and len(c) >= min_len and len(c) >= ratio * len(s)
-          and all(ch.isprintable() or ch in "\r\n\t" for ch in c))
-    return c if ok else None
+    return c if (c is not None and len(c) >= min_len and len(c) >= ratio * len(s)
+                 and all(ch.isprintable() or ch in "\r\n\t" for ch in c)) else None
 
 def _dec_escapes(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
     _esc = lambda m: chr(int(g, 16) if (g := m.group(1) or m.group(2)) else int(m.group(3), 8))  # noqa: E731
@@ -341,18 +356,18 @@ def _dec_b64(text: str, meta: DecodeMeta | None = None, *, allow_opaque_binary: 
         seen.add(tok)
         if len(tok) % 4 == 1:
             return not wrapped and tok.count("-") >= 2 and _try(tok.replace("-", ""), wrapped=True)
-        padded = tok + "=" * ((4 - len(tok) % 4) % 4)
-        try: raw = base64.urlsafe_b64decode(padded)
+        try:
+            raw = base64.urlsafe_b64decode((tok + "=" * ((4 - len(tok) % 4) % 4)).replace("+", "-").replace("/", "_"))
         except Exception:
-            try: raw = base64.urlsafe_b64decode(padded.replace("+", "-").replace("/", "_"))
-            except Exception: return False
+            return False
         raw_dec, compressed = _decompress_stream(raw, meta)
-        if compressed and raw_dec is None and meta is not None and meta.oversize:
-            return True
-        if not (compressed and raw_dec is None):
-            raw = raw_dec if compressed else raw
-            try: s = _clean_text(raw.decode("utf-8"))
-            except Exception: s = ""
+        if compressed and raw_dec is None:
+            if meta is not None and meta.oversize:
+                return True
+        else:
+            raw, s = raw_dec if compressed else raw, ""
+            with suppress(Exception):
+                s = _clean_text(raw.decode("utf-8"))
             if len(s) >= 6 and sum(ch.isprintable() for ch in s) / len(s) >= 0.90:
                 if (b := _bound(s, meta)) is not None:
                     decoded.append(b)
@@ -360,23 +375,18 @@ def _dec_b64(text: str, meta: DecodeMeta | None = None, *, allow_opaque_binary: 
             if len(raw) >= 4:
                 cur = raw
                 for _ in range(2):
-                    if (inf := _inflate(cur, meta, -zlib.MAX_WBITS)) is None:
+                    inf = _inflate(cur, meta, -zlib.MAX_WBITS)
+                    dec2, comp2 = _decompress_stream(inf, meta) if inf is not None else (None, True)
+                    if inf is None or (comp2 and dec2 is None):
                         if meta is not None and meta.oversize:
                             return True
                         break
-                    dec2, comp2 = _decompress_stream(inf, meta)
-                    if comp2:
-                        if meta is not None and meta.oversize:
-                            return True
-                        if dec2 is None:
-                            break
-                        inf = dec2
+                    inf = dec2 if comp2 else inf
                     if (inf_s := _utf8(inf, meta, min_len=6)) is not None:
                         decoded.append(inf_s)
                         return True
                     cur = inf
-                if len(cur) >= len(raw):
-                    raw = cur
+                raw = cur if len(cur) >= len(raw) else raw
         if not wrapped and not rev and tok.count("-") >= 2 and _try(tok.replace("-", ""), wrapped=True):
             return True
         if (allow_opaque_binary and meta is not None and not wrapped and not rev
@@ -405,8 +415,8 @@ def _dec_b64(text: str, meta: DecodeMeta | None = None, *, allow_opaque_binary: 
                 run = []
     for m in B64_SPACED2_RE.finditer(text):
         full = "".join(m.group(0).split())
-        mixed = any(c.isupper() for c in full) and any(c.islower() for c in full)
-        if mixed or any(c.isdigit() or c in "+/_-=" for c in full):
+        if ((any(c.isupper() for c in full) and any(c.islower() for c in full))
+                or any(c.isdigit() or c in "+/_-=" for c in full)):
             _try(full, wrapped=True)
     return decoded[:32]
 
@@ -418,10 +428,9 @@ def _dec_hex(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
         hx = re.sub(r"0[xX]|[\s,;:-]", "", m.group(0))
         if len(hx) >= 16 and len(hx) % 2 == 0 and hx not in seen:
             seen.add(hx)
-            try:
+            with suppress(Exception):
                 if (c := _utf8(bytes.fromhex(hx), meta)) is not None:
                     out.append(c)
-            except Exception: pass
     return out
 
 def _dec_b32(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
@@ -436,11 +445,9 @@ def _dec_b32(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
         body = tok.rstrip("=").upper()
         if len(body) % 8 in (1, 3, 6):
             continue
-        try:
-            padded = body + "=" * ((8 - len(body) % 8) % 8)
-            if (c := _utf8(base64.b32decode(padded, casefold=False), meta)) is not None:
+        with suppress(Exception):
+            if (c := _utf8(base64.b32decode(body + "=" * ((8 - len(body) % 8) % 8), casefold=False), meta)) is not None:
                 out.append(c)
-        except Exception: pass
     return out
 
 def _dec_85(text: str, meta: DecodeMeta | None, ascii85: bool) -> list[str]:
@@ -454,15 +461,13 @@ def _dec_85(text: str, meta: DecodeMeta | None, ascii85: bool) -> list[str]:
         if _at_cap(out, 16, meta) or tok in seen:
             return
         seen.add(tok)
-        try:
-            raw = base64.a85decode(tok, adobe=adobe) if ascii85 else base64.b85decode(tok)
-            if (c := _utf8(raw, meta, min_len=6)) is not None:
+        with suppress(Exception):
+            if (c := _utf8(base64.a85decode(tok, adobe=adobe) if ascii85 else base64.b85decode(tok),
+                           meta, min_len=6)) is not None:
                 out.append(c)
-        except Exception: pass
 
-    if adobe_ok:
-        for m in A85_ADOBE_RE.finditer(text):
-            _try(m.group(0), True)
+    for m in (A85_ADOBE_RE.finditer(text) if adobe_ok else ()):
+        _try(m.group(0), True)
     for m in (_RX["A85_TOKEN_RE"] if ascii85 else B85_TOKEN_RE).finditer(text):
         if _at_cap(out, 16, meta):
             break
@@ -506,16 +511,14 @@ def _decode_layers_with_meta(text: str, *, max_depth: int = 8, max_states: int =
                 if not nxt or nxt in seen:
                     continue
                 seen.add(nxt)
-                via = outer or step_via
-                out.append((nxt, via))
+                out.append((nxt, via := outer or step_via))
                 if len(out) >= max_states:
                     meta.oversize = True
                     return out, meta
                 if depth + 1 < max_depth:
                     queue.append((nxt, via, depth + 1))
                 elif not meta.depth_exceeded and any(
-                    c and c not in seen for _, pf in _DECODE_STEPS for c in pf(nxt, meta, allow_opaque_binary=False)
-                ):
+                    c and c not in seen for _, pf in _DECODE_STEPS for c in pf(nxt, meta, allow_opaque_binary=False)):
                     meta.depth_exceeded = True
     return out, meta
 
@@ -528,23 +531,21 @@ def iter_decoded_texts(raw: str, *, allow_opaque_binary: bool = True, meta: Deco
     """Shared generator yielding `(chunk, via, is_decoded)` over cleaned raw + BFS-decoded layers."""
     if not (cleaned := _clean_text(raw)).strip():
         return
-    chunks, cut = _chunk_text(cleaned)
-    if cut and meta is not None:
-        meta.oversize = True
-    for ch in chunks:
-        yield ch, "exact", False
-    for d_in in ([cleaned] if len(cleaned) <= GZIP_MAX_BYTES else chunks):
+    def _emit(src: str, via: str, is_dec: bool) -> Iterator[tuple[str, str, bool]]:
+        cs, cut = _chunk_text(src)
+        if cut and meta is not None:
+            meta.oversize = True
+        yield from ((ch, via, is_dec) for ch in cs)
+
+    yield from _emit(cleaned, "exact", False)
+    for d_in in ([cleaned] if len(cleaned) <= GZIP_MAX_BYTES else _chunk_text(cleaned)[0]):
         decoded, dm = _decode_layers_with_meta(
             d_in, max_depth=max_depth, max_states=max_states, allow_opaque_binary=allow_opaque_binary)
         if meta is not None:
             for k in ("oversize", "depth_exceeded", "opaque_binary"):
                 setattr(meta, k, getattr(meta, k) or getattr(dm, k))
         for dec, dvia in decoded:
-            d_chunks, d_cut = _chunk_text(dec)
-            if d_cut and meta is not None:
-                meta.oversize = True
-            for d_ch in d_chunks:
-                yield d_ch, dvia, True
+            yield from _emit(dec, dvia, True)
 
 # --- Secret & structured regex scanners ---
 def _is_benign_rot13_sk_slug(matched: str) -> bool:
@@ -574,9 +575,9 @@ def _regex_scan(text: str, targets: set[str], field: str, via: str) -> list[Find
         if ent == "SECRET":
             matched = has_secret_value(text)
         elif ent == "IBAN_CODE":
-            views = ((text, text[::-1], rot := codecs.decode(text, "rot_13"), rot[::-1])
-                     if any(c.isalpha() for c in text) else (text, text[::-1]))
-            matched = any(valid_iban(m.group(0)) for v in views for m in IBAN_RE.finditer(v))
+            rot = codecs.decode(text, "rot_13") if any(c.isalpha() for c in text) else ""
+            matched = any(valid_iban(m.group(0)) for v in (text, text[::-1], rot, rot[::-1]) if v
+                          for m in IBAN_RE.finditer(v))
         else:
             matched = any(
                 (not check or check(m.group(0))) and not (ent == "IL_ID" and _is_benign_il_id(text, m.start()))
@@ -625,9 +626,8 @@ def custom_value_spans(text: str, custom_value: str) -> list[tuple[int, int]]:
     if sp_re.search(lt):
         sp_drop = {i for m in sp_re.finditer(lt) for i in range(m.start(), m.end()) if lt[i].isspace()}
         cmap = [i for i in range(len(lt)) if i not in sp_drop]
-        collapsed = "".join(lt[i] for i in cmap)
         for v in vals:
-            _find(collapsed, v, cmap)
+            _find("".join(lt[i] for i in cmap), v, cmap)
         if len(ln_ns := re.sub(r"\s+", "", ln)) >= 6:
             nmap = [i for i in range(len(lt)) if not lt[i].isspace()]
             _find("".join(lt[i] for i in nmap), ln_ns, nmap)
@@ -642,8 +642,8 @@ def custom_value_spans(text: str, custom_value: str) -> list[tuple[int, int]]:
 def _custom_scan(text: str, custom_value: str, field: str, via: str) -> list[Finding]:
     if custom_value_spans(text, custom_value):
         return [_finding("OTHER", field, 0.95, via)]
-    hit = SECRET_HINT_RE.search(custom_value) and has_secret_value(text)
-    return [_finding("OTHER", field, 0.90, via)] if hit else []
+    return [_finding("OTHER", field, 0.90, via)] if (
+        SECRET_HINT_RE.search(custom_value) and has_secret_value(text)) else []
 
 # --- Shared English & per-language spaCy NER packs ---
 _EN_NER_LOCK, _EN_NER_UNSET = threading.Lock(), object()
@@ -663,14 +663,16 @@ def get_en_ner(*, reset: bool = False) -> Any:
         if _EN_NER_NLP is _EN_NER_UNSET:
             try:
                 import spacy
-                _EN_NER_NLP = spacy.load("en_core_web_sm", exclude=list(_TP["SPACY_EXCLUDE"]))
-            except (Exception, SystemExit): return None
+                _EN_NER_NLP = spacy.load("en_core_web_sm", exclude=_EXCL)
+            except (Exception, SystemExit):
+                return None
     return _EN_NER_NLP
 
 def installed_ner_models() -> dict[str, bool]:
     def has(pkg: str) -> bool:
-        try: return importlib.util.find_spec(pkg) is not None
-        except (ImportError, ValueError): return False
+        with suppress(ImportError, ValueError):
+            return importlib.util.find_spec(pkg) is not None
+        return False
     return {"en": has("en_core_web_sm"), **{l: has(p) for l, p in SPACY_LANG_MODELS.items()}, "he": False, "ar": False}
 
 def resolve_enabled_langs(enabled_langs=None) -> set[str]:
@@ -678,19 +680,19 @@ def resolve_enabled_langs(enabled_langs=None) -> set[str]:
         if (env := os.environ.get("PARSER_ENABLED_LANGS")) is not None:
             enabled_langs = [x.strip() for x in env.split(",") if x.strip()]
         else:
-            try:
+            enabled_langs = CORE_LANGS
+            with suppress(Exception):
                 from parser.lang_packs import load_config
                 enabled_langs = load_config(os.environ.get("PARSER_LANG_CONFIG",
                                                            "checkpoints/lang_config.json"))["enabled"]
-            except Exception: enabled_langs = CORE_LANGS
     return set(CORE_LANGS) | {str(x).lower() for x in enabled_langs}
 
 def _meta_findings(meta: DecodeMeta, field: str, *, allow_opaque: bool = True) -> list[Finding]:
     return [_finding(e, f, 1.0, v) for cond, e, f, v in (
         (meta.oversize, "PAYLOAD_LIMIT_EXCEEDED", f"{field}(limit_exceeded)", "compressed_limit_exceeded"),
         (meta.depth_exceeded, "DECODE_DEPTH_EXCEEDED", f"{field}(decode_depth)", "decode_depth_exceeded"),
-        (allow_opaque and meta.opaque_binary, "OPAQUE_BINARY", f"{field}(opaque_binary)", "opaque_binary_payload"),
-    ) if cond]
+        (allow_opaque and meta.opaque_binary, "OPAQUE_BINARY", f"{field}(opaque_binary)", "opaque_binary_payload"))
+        if cond]
 
 def _dedup(findings: list[Finding]) -> list[Finding]:
     best: dict[tuple[str, str, str], Finding] = {}
@@ -735,8 +737,8 @@ def _collect_split_candidates(val_texts: list[str], key_texts: list[str], all_di
             continue
         _add("".join(t.strip() for t in grp))
         _add(" ".join(t.strip() for t in grp))
-        dig_re = _RX["_SPLIT_DIGIT_ONLY_RE"]
-        dig = [t.strip() for t in grp if dig_re.fullmatch(t.strip()) and any(c.isdigit() for c in t)]
+        dig = [t.strip() for t in grp
+               if _RX["_SPLIT_DIGIT_ONLY_RE"].fullmatch(t.strip()) and any(c.isdigit() for c in t)]
         if len(dig) >= 2:
             _add("".join(dig))
             _add(" ".join(dig))
@@ -793,10 +795,10 @@ class Detector:
             return None
         with self._spacy_lock:
             if lang not in self._spacy_models:
-                try:
+                self._spacy_models[lang] = None
+                with suppress(Exception):
                     import spacy
-                    self._spacy_models[lang] = spacy.load(SPACY_LANG_MODELS[lang], exclude=list(_TP["SPACY_EXCLUDE"]))
-                except Exception: self._spacy_models[lang] = None
+                    self._spacy_models[lang] = spacy.load(SPACY_LANG_MODELS[lang], exclude=_EXCL)
             return self._spacy_models[lang]
     def _spacy_scan(self, text: str, targets: set[str], field: str, via_override: str | None) -> list[Finding]:
         from parser.lang_router import detect_lang
@@ -839,9 +841,9 @@ class Detector:
         for chunk, dvia, is_dec in iter_decoded_texts(raw, allow_opaque_binary=allow_opaque, meta=meta):
             eff = (targets if is_dec else targets - {"EMAIL_ADDRESS"}) if is_split else targets
             if eff:
-                f_lbl = field if is_split else (f"{field}({dvia})" if is_dec else field)
                 hits.extend(self._scan_text(
-                    chunk, eff, custom_value, f_lbl, via_override=(via_override or (dvia if is_dec else None)),
+                    chunk, eff, custom_value, field if is_split else (f"{field}({dvia})" if is_dec else field),
+                    via_override=(via_override or (dvia if is_dec else None)),
                     allow_ner=(allow_ner and (not is_dec or dvia in ("base64", "url")))))
         hits.extend(_meta_findings(meta, field, allow_opaque=allow_opaque))
         return hits

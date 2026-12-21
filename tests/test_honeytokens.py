@@ -353,13 +353,16 @@ def test_admin_canary_survives_restart_and_reaches_stdio_plugin(plain_proxy, mon
 def test_tampered_canary_file_fails_closed(plain_proxy, tamper):
     start, up, state = plain_proxy
     base, path = start(), state / "honeytokens.json"
+    tok = http(base, "POST", "/admin/sessions/s1/token", ADMIN)[1]["token"]
     if tamper == "edit":
         doc = json.loads(path.read_text())
         doc["tokens"].pop("HT-CUST-01")
         path.write_text(json.dumps(doc))
     else:
         path.unlink()
-    s, r = _send_with_session(base, "hello", "s1")
+    ts, tr = http(base, "POST", "/admin/sessions/s2/token", ADMIN)
+    assert (ts, tr["error"]) == (403, "honeytokens_tampered")
+    s, r = http(base, "POST", "/tools/call", tok, {"tool": "send_email", "args": {"body": "hello"}})
     assert (s, r["error"], up.calls) == (403, "honeytokens_tampered", [])
 
 

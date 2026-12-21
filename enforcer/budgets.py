@@ -15,12 +15,15 @@ from parser.schema import TZ, ActionRule
 if TYPE_CHECKING:
     from enforcer.store import RuntimeStateStore
 
-_CURRENCY_KEY_RE = re.compile(r"(?:^|_)(?:currency|ccy|curr|denom|iso|(?:money|price|pay|currency|amount|cost|fund)_unit)(?:$|_)", re.I)
-_UNIT_KEY_RE, _ISO_CODE_RE, _CURR_SYM_RE = re.compile(r"(?:^|_)unit(?:$|_)", re.I), re.compile(r"^[A-Z]{3}$"), re.compile(r"[$€£₪¥₹₿]")
+_CURRENCY_KEY_RE = re.compile(
+    r"(?:^|_)(?:currency|ccy|curr|denom|iso|(?:money|price|pay|currency|amount|cost|fund)_unit)(?:$|_)", re.I)
+_UNIT_KEY_RE = re.compile(r"(?:^|_)unit(?:$|_)", re.I)
+_ISO_CODE_RE, _CURR_SYM_RE = re.compile(r"^[A-Z]{3}$"), re.compile(r"[$€£₪¥₹₿]")
 _CAMEL_KEY_RE, _ACRONYM_KEY_RE = re.compile(r"([a-z0-9])([A-Z])"), re.compile(r"([A-Z]+)([A-Z][a-z])")
 _AMOUNT_SUFFIXES = ("_amount", "_total", "_sum", "_value", "_amt")
-_METADATA_VALUE_KEYS = frozenset({"account_value", "portfolio_value", "balance_value", "market_value", "net_worth_value"})
-_ECHO_TOTAL_KEYS = frozenset({"invoice_total", "order_total"})
+_METADATA_VALUE_KEYS = frozenset(
+    {"account_value", "portfolio_value", "balance_value", "market_value", "net_worth_value"})
+_ECHO_TOTAL_KEYS = frozenset({"invoice_total", "order_total", "order_value"})
 _SURCHARGE_KEYS = frozenset({"tax_amount", "vat_amount", "fee_amount", "tip_amount", "shipping_amount", "duty_amount"})
 _WIN_FMT = {"day": "%Y-%m-%d", "hour": "%Y-%m-%dT%H"}
 
@@ -51,10 +54,10 @@ def _check_currency(args: dict[str, Any], want_currency: str | None) -> str | No
     hits = _collect_keys(args, lambda k: bool(_CURRENCY_KEY_RE.search(nk := _norm_key(k)) or _UNIT_KEY_RE.search(nk)))
     for key, val in hits:
         raw = "" if val is None else str(val).strip()
-        if val is not None and (_CURRENCY_KEY_RE.search(_norm_key(key)) or raw.lower() in _CURR_MAP
-                                or _ISO_CODE_RE.match(raw) or _CURR_SYM_RE.search(raw)):
-            if _CURR_MAP.get(raw.lower(), raw.upper()) != want:
-                return f"currency mismatch: call currency {raw!r} != law currency {want!r}"
+        is_c = raw and (_CURRENCY_KEY_RE.search(_norm_key(key)) or raw.lower() in _CURR_MAP
+                        or _ISO_CODE_RE.match(raw) or _CURR_SYM_RE.search(raw))
+        if is_c and _CURR_MAP.get(raw.lower(), raw.upper()) != want:
+            return f"currency mismatch: call currency {raw!r} != law currency {want!r}"
     return None
 
 
@@ -63,14 +66,11 @@ def _parse_num(raw: Any, label: str = "amount", *, allow_zero: bool = False) -> 
         return None, f"{'boolean' if isinstance(raw, bool) else 'non-numeric'} {label} rejected (fail-closed)"
     if isinstance(raw, str) and not (raw := raw.strip().replace(",", "")):
         return None, f"empty {label} rejected (fail-closed)"
-    try:
-        val = float(raw)
-    except ValueError:
-        return None, f"non-numeric {label} rejected (fail-closed)"
-    if not math.isfinite(val):
-        return None, f"non-finite {label} rejected (fail-closed)"
-    if (val < 0) if allow_zero else (val <= 0):
-        return None, f"{'negative' if allow_zero else 'non-positive'} {label} rejected (fail-closed)"
+    try: val = float(raw)
+    except ValueError: return None, f"non-numeric {label} rejected (fail-closed)"
+    if not math.isfinite(val) or ((val < 0) if allow_zero else (val <= 0)):
+        return None, (f"non-finite {label} rejected (fail-closed)" if not math.isfinite(val)
+                      else f"{'negative' if allow_zero else 'non-positive'} {label} rejected (fail-closed)")
     return val, None
 
 
@@ -82,19 +82,18 @@ def extract_amount(args: dict[str, Any], amount_field: str = "amount") -> tuple[
     top_surch = {k: v for k, v in args.items() if isinstance(k, str)
                  and (kl := k.strip().lower()) in _SURCHARGE_KEYS and kl != low_primary}
     no_nested = not any(_collect_keys(v, is_amt) for v in args.values())
-    top_primary = [(k, v) for k, v in args.items() if isinstance(k, str) and k not in top_surch and is_amt(k)] if top_surch else []
+    top_primary = ([(k, v) for k, v in args.items() if isinstance(k, str) and k not in top_surch and is_amt(k)]
+                   if top_surch else [])
     use_surch = bool(top_surch) and len(top_primary) == 1 and no_nested
     hits = top_primary if use_surch else _collect_keys(args, is_amt)
     if len(hits) == 2 and not top_surch and no_nested:
         ks = {hits[0][0].strip().lower(), hits[1][0].strip().lower()}
         if (ks & {low_primary, "amount", "amt"}) and (ks & _ECHO_TOTAL_KEYS):
             p1, p2 = _parse_num(hits[0][1]), _parse_num(hits[1][1])
-            if p1[1] is None and p2[1] is None and abs(p1[0] - p2[0]) <= 1e-9:
-                hits = [hits[0]]
-    if len(hits) > 1:
-        return None, f"ambiguous multiple amount fields rejected ({', '.join(sorted({k for k, _ in hits}))})"
-    if not hits or hits[0][1] is None:
-        return None, f"missing numeric amount field ('{amount_field}')"
+            hits = [hits[0]] if (p1[1] is None and p2[1] is None and abs(p1[0] - p2[0]) <= 1e-9) else hits
+    if len(hits) > 1 or not hits or hits[0][1] is None:
+        return None, (f"ambiguous multiple amount fields rejected ({', '.join(sorted({k for k, _ in hits}))})"
+                      if len(hits) > 1 else f"missing numeric amount field ('{amount_field}')")
     if (res := _parse_num(hits[0][1]))[1] is not None:
         return res
     val = res[0]
@@ -176,10 +175,9 @@ class BudgetLedger:
                     del tree[sid]
                     changed = True
                 else:
-                    for lid in list(laws):
-                        changed |= laws[lid].pop("session", None) is not None
-                        if not laws[lid]:
-                            del laws[lid]
+                    changed |= any(laws[lid].pop("session", None) is not None for lid in list(laws))
+                    for lid in [lid for lid, b in laws.items() if not b]:
+                        del laws[lid]
                     if not laws:
                         del tree[sid]
             self._save_if(state, changed)

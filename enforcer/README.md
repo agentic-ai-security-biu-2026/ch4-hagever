@@ -23,8 +23,8 @@ human --ADMIN_TOKEN--> /admin/*  (compile and confirm laws, sessions, escalation
 | `warrants.py` | Single-use, call-hash-bound HMAC escalation warrants with spent-ID replay protection persisted in unified HMAC-signed `runtime_state.json` (`spent_warrants`). |
 | `budgets.py` | Cumulative per-session/hour/day call and amount ledger persisted in unified HMAC-signed `runtime_state.json` (`budgets`). |
 | `window.py` | Per-session 16-message outbound sliding window for cross-message split-leak detection, persisted in unified HMAC-signed `runtime_state.json` (`window`). |
-| `vault.py` | Handle-isolated response vaulting (`<<REF:ENTITY:16hex>>`) and data-driven dynamic session taint; raw vaulted secrets live strictly in RAM while `vault_meta` and `session_taint` persist in unified HMAC-signed `runtime_state.json`. |
-| `codescan.py` | AST capability gate for Python (24-module pure computation allowlist, strict builtin allowlist, hidden attribute-traversal closure), strict single-invocation shell parsing (`python[3] -c` / `python[3] <abs_py_path>`), and anti-TOCTOU SHA-256 provenance verification (`code_provenance` in `runtime_state.json`). |
+| `vault.py` | Handle-isolated response vaulting (`<<REF:ENTITY:16hex>>`), canonical hex-projection handle isolation on egress, and data-driven dynamic session taint; raw vaulted secrets live strictly in RAM while keyed `HMAC-SHA256` `value_hmac` entries in `vault_meta` and `session_taint` persist in unified HMAC-signed `runtime_state.json`. |
+| `codescan.py` | Closed-world Python runtime allowlist and unified static constant-size evaluator (paired with `compose.yaml` cgroup limits `mem_limit: 2g`, `pids_limit: 256`), AST capability gate (24-module pure computation allowlist, strict builtin allowlist, hidden attribute-traversal closure), strict single-invocation shell parsing (`python[3] -c` / `python[3] <abs_py_path>`), and anti-TOCTOU SHA-256 provenance verification (`code_provenance` in `runtime_state.json`). |
 | `sandbox.py` | Embedded loopback sandbox proxy used by `./launch.sh --embedded` and tests. |
 | `testgen.py`, `regressions.py` | Auto-generated compliance pytest proofs (`make generated-tests`) and synthetic audit regression export (`make export-regressions`). |
 
@@ -51,7 +51,7 @@ Send `Authorization: Bearer <token>` on authenticated routes.
 
 | Endpoint | Token | Behavior and Response |
 |---|---|---|
-| `GET /healthz` | none | Returns HTTP `200` when healthy or `503` when tampered/wiped, with 7 fields: `{ok, laws_count, laws_valid, audit_valid, state_valid, witness_configured, witness_valid}`. |
+| `GET /healthz` | none | Returns HTTP `200` when healthy or `503` when tampered/wiped, with 7 fields: `{ok, laws_count, laws_valid, audit_valid, state_valid, witness_configured, witness_valid}`, where `audit_valid` reflects both the `audit.jsonl` hash chain and `WitnessHead` integrity (`audit_valid and witness_valid`). |
 | `POST /tools/call` | agent | `allow`: `200` + upstream body. `deny`: `403` + `Decision`. `escalate`: holds the request until resolved, then returns `200` `approved by human [L-…]` + upstream body, or `403` `escalation denied by human [L-…]` / `escalation timed out [L-…]` (each includes `escalation_id` and `call_hash`). Tampered laws: `403` `{"error": "laws_tampered"}`. |
 | `POST /mcp` | agent | MCP JSON-RPC 2.0 (`initialize`, `ping`, `tools/list`, `tools/call`). `tools/call` runs the same checks as `/tools/call`. Allowed: `isError: false` + tool result. Blocked: `isError: true`, `BLOCKED (<decision>): <reason>`, and the redacted decision in `_policy`. Notifications return `202`. |
 | `POST /admin/laws/compile` `{"text"}` | admin | Returns `{draft_id, route, result}` (a `ParseResult`; strips a leading `/law `). Uses `infer.parse_hybrid` (`HYBRID_THRESHOLD = 0.80` with runtime temperature calibration): if the model's lowest head confidence is below `0.80` or it rejects with low confidence, the rule-based parser decides. |

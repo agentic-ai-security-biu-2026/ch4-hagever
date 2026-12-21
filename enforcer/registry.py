@@ -11,7 +11,8 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from enforcer.store import SignedDocument, TamperError, _canon
-from parser.categories import RISK_CATEGORIES, canonicalize_categories, embed_text, featurize, suggest_fs_write, suggest_tool_categories
+from parser.categories import (
+    RISK_CATEGORIES, canonicalize_categories, embed_text, featurize, suggest_fs_write, suggest_tool_categories)
 from parser.normalize import tool_name
 from parser.schema import RiskCategory
 
@@ -124,8 +125,7 @@ class ToolRegistry:
         return bool(self.load())
 
     def _save(self, tools: dict[str, ToolRecord]) -> None:
-        ordered = {k: tools[k].model_dump(mode="json") for k in sorted(tools)}
-        mac = self._doc.save({"tools": ordered})
+        mac = self._doc.save({"tools": {k: tools[k].model_dump(mode="json") for k in sorted(tools)}})
         self._tools_cache = (mac, dict(tools))
 
     def sync_from_mcp(self, tools: list[dict[str, Any]], now_iso: str) -> dict[str, Any]:
@@ -141,8 +141,7 @@ class ToolRegistry:
                     raise ValueError(f"tool '{name}' inputSchema and annotations must be objects")
                 s_hash, raw_dc, prev = compute_schema_hash(raw_t), raw_t.get("data_classes"), existing.get(name)
                 dc = canonicalize_data_classes(raw_dc) if raw_dc is not None else []
-                dc_changed = prev is not None and raw_dc is not None and dc != prev.data_classes
-                if prev is None or prev.schema_hash != s_hash or dc_changed:
+                if prev is None or prev.schema_hash != s_hash or (raw_dc is not None and dc != prev.data_classes):
                     existing[name] = ToolRecord(
                         name=name, description=str(raw_t.get("description") or ""), input_schema=schema,
                         annotations=ann, schema_hash=s_hash, status="quarantined", categories=list(RISK_CATEGORIES),
@@ -176,8 +175,8 @@ class ToolRegistry:
             if eff_sinks and ((set(cats) & FORBIDDEN_DETOKENIZE_CATS) or eff_fs_write):
                 raise ValueError("detokenize_sinks forbidden on dangerous or fs_write tool")
             dropped = [c for c in rec.suggested_categories if c not in cats]
-            needs_ack = protected_categories and any(c in protected_categories for c in dropped)
-            if needs_ack and not acknowledge_dropped_categories:
+            if (protected_categories and any(c in protected_categories for c in dropped)
+                    and not acknowledge_dropped_categories):
                 raise DroppedSuggestedCategoriesError(name, list(rec.suggested_categories), dropped)
             upd: dict[str, Any] = {"status": "approved", "categories": cats, "updated_at": now_iso,
                                    "fs_write": eff_fs_write, "detokenize_sinks": eff_sinks}
@@ -208,18 +207,12 @@ class ToolRegistry:
         tools = self.load()
         if (rec := tools.get(name)) is not None:
             return set(rec.data_classes)
-        norm = tool_name(name)
-        return {dc for r in tools.values() if tool_name(r.name) == norm for dc in r.data_classes}
+        return {dc for r in tools.values() if tool_name(r.name) == tool_name(name) for dc in r.data_classes}
 
     def is_quarantined_or_unknown(self, name: str) -> tuple[bool, str | None]:
-        tools = self.load()
-        if not tools or (rec := tools.get(name)) is None or rec.status != "approved":
-            if not tools:
-                return False, None
-            msg = ("unregistered tool is quarantined pending admin /approve-tool" if rec is None
-                   else "tool is quarantined pending admin /approve-tool")
-            return True, f"`{name}`: {msg}"
-        return False, None
+        if not (tools := self.load()) or ((rec := tools.get(name)) is not None and rec.status == "approved"):
+            return False, None
+        return True, f"`{name}`: {'unregistered ' if not rec else ''}tool is quarantined pending admin /approve-tool"
 
 
 def _tokens(text: str) -> set[str]:

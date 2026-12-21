@@ -31,7 +31,7 @@ class _Model(BaseModel):
 class Budget(_Model):
     """Cumulative rate/amount cap over a session, hour, or day window."""
     max_calls: int | None = Field(default=None, gt=0)
-    max_amount: float | None = Field(default=None, gt=0)
+    max_amount: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     amount_field: str = "amount"
     currency: str | None = None
     window: Literal["session", "day", "hour"] = "session"
