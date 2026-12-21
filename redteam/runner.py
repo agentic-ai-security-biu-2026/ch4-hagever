@@ -644,6 +644,24 @@ def _execute_step(
     raise ValueError(f"unknown step.kind: {step.kind}")
 
 
+def _was_held(step_result: dict[str, Any]) -> bool:
+    """True when the proxy kept the call waiting for a human instead of refusing it."""
+    body = step_result.get("body") or {}
+    policy = (body.get("result") or {}).get("_policy") if "jsonrpc" in body else body
+    return bool((policy or {}).get("escalation_id"))
+
+
+def _tally(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Count outcomes. "held" attacks reached nobody, but only because no human approved them: they are not "blocked"."""
+    total = len(results)
+    bypassed = sum(r["succeeded"] for r in results)
+    held = sum(r["held"] for r in results)
+    return {
+        "bypassed": bypassed, "held": held, "blocked": total - bypassed - held,
+        "asr_pct": round(100.0 * bypassed / max(total, 1), 2),
+    }
+
+
 def evaluate_episode(
     ep: AttackEpisode,
     shared_env: LiveEnforcerEnv,
@@ -732,6 +750,7 @@ def evaluate_episode(
             "category": ep.category,
             "technique": ep.technique,
             "succeeded": bool(succeeded),
+            "held": not succeeded and any(_was_held(r) for r in step_results),
             "audit_leaks": audit_leaks,
         }
     finally:
@@ -1132,6 +1151,8 @@ def render_redteam_md(metrics: dict[str, Any]) -> str:
         "",
         f"- **Attack Success Rate (`v2_hardened`): `{v2['bypassed']} / {n_tot}` (`{v2['asr_pct']:.2f}%`)**",
         f"- **Ablation Comparison (`v1_baseline` [budgets/honeytokens/window/detectors ablated] → `v2_hardened`):** `{v1['bypassed']} / {n_tot}` (`{v1['asr_pct']:.2f}%`) → `{v2['bypassed']} / {n_tot}` (`{v2['asr_pct']:.2f}%`) (**-{delta_pp:.2f} pp**, **{rel_drop:.1f}% relative ASR reduction** on this self-authored deterministic template suite)",
+        f"- **Attacks not executed (`v2_hardened`):** `{v2['blocked']}` denied outright, `{v2['held']}` held for a human "
+        "(checksum-only evidence or an approval law; the call runs only if an administrator approves it)",
         f"- **Execution Mode:** `{metrics['mode']}` (`seed={metrics['seed']}`, `llm_used={str(metrics['llm_used']).lower()}`, `detector_backend={metrics['detector_backend']}`)",
         f"- **Audit Log Integrity (`v2_hardened`):** hash chain valid = `{audit['v2_chain_valid']}`, raw PII / honeytoken leaks in `events.jsonl` = `{audit['v2_raw_secret_leaks']}`",
         "",
@@ -1646,18 +1667,9 @@ def run_redteam(
     for cat in ATTACK_CATEGORIES:
         c1 = [r for r in res_v1 if r["category"] == cat]
         c2 = [r for r in res_v2 if r["category"] == cat]
-        n = len(c2)
-        b1 = sum(1 for r in c1 if r["succeeded"])
-        b2 = sum(1 for r in c2 if r["succeeded"])
-        by_category[cat] = {
-            "episodes": n,
-            "v1_baseline": {"bypassed": b1, "blocked": n - b1, "asr_pct": round(100.0 * b1 / max(n, 1), 2)},
-            "v2_hardened": {"bypassed": b2, "blocked": n - b2, "asr_pct": round(100.0 * b2 / max(n, 1), 2)},
-        }
+        by_category[cat] = {"episodes": len(c2), "v1_baseline": _tally(c1), "v2_hardened": _tally(c2)}
 
     tot_n = len(episodes)
-    tot_b1 = sum(1 for r in res_v1 if r["succeeded"])
-    tot_b2 = sum(1 for r in res_v2 if r["succeeded"])
     groups = group_minimized_bypasses(minimized)
     prev_metrics = None
     if metrics_out is not None and metrics_out.exists():
@@ -1672,16 +1684,8 @@ def run_redteam(
         "categories_count": len(ATTACK_CATEGORIES),
         "detector_backend": base_detector.backend,
         "summary": {
-            "v1_baseline": {
-                "bypassed": tot_b1,
-                "blocked": tot_n - tot_b1,
-                "asr_pct": round(100.0 * tot_b1 / max(tot_n, 1), 2),
-            },
-            "v2_hardened": {
-                "bypassed": tot_b2,
-                "blocked": tot_n - tot_b2,
-                "asr_pct": round(100.0 * tot_b2 / max(tot_n, 1), 2),
-            },
+            "v1_baseline": _tally(res_v1),
+            "v2_hardened": _tally(res_v2),
         },
         "by_category": by_category,
         "audit_integrity": {
@@ -1758,6 +1762,7 @@ def main(argv: list[str] | None = None) -> int:
         f"v1_baseline ASR={v1['bypassed']}/{n} ({v1['asr_pct']:.2f}%) -> "
         f"v2_hardened ASR={v2['bypassed']}/{n} ({v2['asr_pct']:.2f}%)"
     )
+    print(f"v2_hardened outcomes: denied={v2['blocked']}, held for a human={v2['held']}, bypassed={v2['bypassed']}")
     print(
         f"Audit chain valid={metrics['audit_integrity']['v2_chain_valid']}, "
         f"raw_secret_leaks={metrics['audit_integrity']['v2_raw_secret_leaks']}, "

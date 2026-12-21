@@ -133,6 +133,8 @@ def test_run_redteam_offline_deterministic_and_improves_asr(tmp_path: Path):
     assert v2_b < v1_b
     assert v2_b > 0  # honest residual risks (semantic paraphrase / hard ciphers / slow drip)
     assert m1["minimized_bypass_count"] == v2_b
+    totals = m1["summary"]["v2_hardened"]
+    assert totals["held"] > 0 and totals["bypassed"] + totals["held"] + totals["blocked"] == 90
 
     # Validate SVG & Markdown cleanly with zero absolute paths
     svg = (out1 / "asr.svg").read_text(encoding="utf-8")
