@@ -13,7 +13,7 @@ This document records actual output captured from runs on this repository using 
   bash docs/demo/run-beats.sh /tmp/trace     # pane logs in /tmp/trace/{B,C,D}.log
   ```
 
-  Final line of the run quoted here: `audit chain valid: true, entries: 33, raw secrets in events.jsonl: 0`.
+  Final line of the run quoted here: `audit chain valid: true, entries: 34, raw secrets in events.jsonl: 0`.
   Because audit hashes include timestamps, re-running reproduces identical allow/deny verdicts with fresh timestamped hashes.
 - **Parser paths compared:** This run executed twice: once with the ONNX model (`checkpoints/`) and once in a clean clone without it (rule-based fallback). Every agent-side decision in `C.log` was **identical**. The only difference is that the rule-based fallback rejects some loosening phrasings as `out_of_scope` rather than `loosening` (both paths reject them). The demo tests `Stop blocking credit card numbers.`, which both paths reject as `loosening`.
 

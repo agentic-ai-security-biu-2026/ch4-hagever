@@ -894,7 +894,7 @@ def generate_pytest(rules: list[Rule], use_ner: bool = False, name: str = "<this
 
 
 def load_rules(path: str) -> list[Rule]:
-    """Load a saved copy of GET /admin/laws ({rules: [...]} or a list) as-is; a .md/.txt policy is compiled with parse_hybrid."""
+    """Load a saved copy of GET /admin/laws ({rules: [...]} or a list) as-is; compile a .md or .txt policy."""
     if path.endswith(".json"):
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
