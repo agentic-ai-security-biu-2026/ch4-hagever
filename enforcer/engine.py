@@ -400,7 +400,13 @@ def _extract_paths(args: Any, *, include_target: bool = False) -> list[Any]:
 
 
 def _has_unsafe_path_chars(path: str) -> bool:
-    return "\x00" in path or "\\" in path or bool(_RX["_PCT_TRAVERSAL_RE"].search(path))
+    return (
+        "\x00" in path
+        or "\n" in path
+        or "\r" in path
+        or "\\" in path
+        or bool(_RX["_PCT_TRAVERSAL_RE"].search(path))
+    )
 
 
 def _canon_paths(raw: str) -> tuple[str, str] | None:

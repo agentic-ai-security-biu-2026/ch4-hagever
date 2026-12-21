@@ -324,3 +324,14 @@ def test_parser_ast_readability_gate():
             if isinstance(node, ast.Lambda):
                 violations.append(f"{path.name}:{node.lineno}: lambda")
     assert not violations, "\n".join(violations)
+
+
+def test_half_minute_and_subsecond_phrases(all_langs):
+    assert N.duration_s("half a minute") == 30
+    assert N.duration_s("חצי דקה") == 30
+    assert N.duration_s("half a second") is None and N.has_subsecond_duration("half a second")
+    assert N.duration_s("500 ms") is None and N.has_subsecond_duration("500 ms")
+    res_hm, _ = infer.parse_hybrid("Require step-up auth within half a minute for wire_transfer.")
+    assert res_hm.rules and res_hm.rules[0].within_s == 30
+    res_ms, _ = infer.parse_hybrid("Revoke agent tools within 500 ms of session end.")
+    assert res_ms.rejected is not None and res_ms.rejected.reason == "out_of_scope"

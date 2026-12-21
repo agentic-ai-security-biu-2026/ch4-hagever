@@ -293,12 +293,14 @@ def _split_match(
 
 
 def _keep_cross_field_hex(text: str) -> str:
-    if len(text) > 512:
-        return ""
     hx = _NON_HEX_RE.sub("", text)
-    if len(text) <= 32 or _HEX4_RE.search(text) or 0 < len(hx) <= 32:
+    if not hx:
+        return ""
+    if len(text) <= 512 and (len(text) <= 32 or _HEX4_RE.search(text) or len(hx) <= 32):
         return hx
-    return ""
+    if len(hx) <= 64:
+        return hx
+    return hx[:32] + hx[-32:]
 
 
 class DataVault:
@@ -859,9 +861,12 @@ class DataVault:
                     if len(hx) >= 31:
                         projs.append(hx[0::2])
                         projs.append(hx[1::2])
-                    if len(toks) >= 8:
+                    if len(toks) >= 6:
                         projs.append(_NON_HEX_RE.sub("", "".join(toks[0::2])))
                         projs.append(_NON_HEX_RE.sub("", "".join(toks[1::2])))
+                    if len(toks) >= 9:
+                        for offset in range(3):
+                            projs.append(_NON_HEX_RE.sub("", "".join(toks[offset::3])))
                     _scan_projs(projs)
 
             if meta and egress:
@@ -873,7 +878,14 @@ class DataVault:
                     joined_pure = "".join(
                         word for t in selected for word in _ALNUM_RE.findall(t) if _PURE_HEX_RE.fullmatch(word)
                     )
-                    _scan_projs((joined_hex, joined_pure))
+                    cross_projs = [joined_hex, joined_pure]
+                    if len(selected) >= 6:
+                        cross_projs.append("".join(_keep_cross_field_hex(t) for t in selected[0::2]))
+                        cross_projs.append("".join(_keep_cross_field_hex(t) for t in selected[1::2]))
+                    if len(selected) >= 9:
+                        for offset in range(3):
+                            cross_projs.append("".join(_keep_cross_field_hex(t) for t in selected[offset::3]))
+                    _scan_projs(cross_projs)
             for top_key, raw_txt, is_top_exact in _walk_items():
                 _scan(raw_txt, is_top_exact, top_key)
                 if is_top_exact:

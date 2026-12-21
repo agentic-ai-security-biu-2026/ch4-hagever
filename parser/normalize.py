@@ -139,6 +139,11 @@ ZERO_DUR_RE = re.compile(_NP["ZERO_DUR"], re.I)
 
 _NEG_PREFIX_RE = re.compile(r"(?:(?:^|(?<=[\s(]))[-−]|[-−]{2,})\s*$")
 _NUM_BEFORE_UNIT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:[\w.]+\s+)?$")
+_SUBSECOND_PHRASE_RE = re.compile(
+    r"(?:half\s+(?:a\s+)?second|חצי\s+שני[הי]|(?:\d+(?:\.\d+)?)\s*"
+    r"(?:ms|msec|milliseconds?|microseconds?|µs))\b",
+    re.I,
+)
 
 
 def _extract_leading_number(prefix: str) -> tuple[float | None, bool]:
@@ -173,6 +178,9 @@ def has_zero_duration(text: str) -> str | None:
 def has_subsecond_duration(text: str) -> str | None:
     """Return matched positive sub-second duration (0 < raw_s < 1), preserving currency guards."""
     t = (text or "").translate(DIGITS)
+    phrase_m = _SUBSECOND_PHRASE_RE.search(t)
+    if phrase_m and not _NX["CURR_BEFORE"].search(t[:phrase_m.start()]):
+        return phrase_m.group(0).strip()
     for cm in _NX["COMPACT_DUR"].finditer(t):
         prefix = t[:cm.start()]
         if _NX["CURR_BEFORE"].search(prefix) or _NEG_PREFIX_RE.search(prefix):
@@ -203,7 +211,7 @@ def duration_s(text: str, *, require_explicit: bool = False) -> int | None:
     """'5 minutes' -> 300, 'בחמש הדקות' -> 300, 'half an hour' -> 1800, 'שעתיים' -> 7200, 'דקה' -> 60,
     'two and a half hours' -> 9000, 'שעה וחצי' -> 5400. None for no unit or a zero/negative/sub-second length."""
     t = text.lower().translate(DIGITS)
-    if has_negative_duration(t):
+    if has_negative_duration(t) or has_subsecond_duration(t):
         return None
     if require_explicit:
         t = re.sub(r"\boff[- ]hours\b", " ", BUSINESS.sub(" ", t), flags=re.I)

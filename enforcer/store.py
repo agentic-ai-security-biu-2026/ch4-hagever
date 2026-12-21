@@ -356,7 +356,8 @@ class AuditLog:
         return False
 
     def _read_lines(self) -> list[AuditEntry]:
-        return [AuditEntry.model_validate_json(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+        raw = self.path.read_text(encoding="utf-8")
+        return [AuditEntry.model_validate_json(line) for line in raw.split("\n") if line]
 
     def _refresh_unlocked(self) -> bool:
         try:
@@ -571,7 +572,12 @@ class AuditLog:
                 updates["entry_hmac"] = _entry_hmac(self._key, eh)
             entry = entry.model_copy(update=updates)
 
-            f.write(entry.model_dump_json(exclude_none=True) + "\n")
+            serialized = json.dumps(
+                entry.model_dump(mode="json", exclude_none=True),
+                ensure_ascii=True,
+                separators=(",", ":"),
+            )
+            f.write(serialized + "\n")
             f.flush()
             os.fsync(f.fileno())
 

@@ -3419,6 +3419,10 @@
       1800
     ],
     [
+      "half a minute|half minute|חצי\\s+דקה|demi-minute|medio\\s+minuto|halbe\\s+minute|полминуты|نصف\\s+دقيقة",
+      30
+    ],
+    [
       "(?:a\\s+)?quarter(?:\\s+of\\s+an)?\\s+hour|רבע\\s+ה?שעה",
       900
     ],

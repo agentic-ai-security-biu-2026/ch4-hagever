@@ -313,3 +313,88 @@ def test_codescan_docstring_documents_static_os_boundary() -> None:
     assert "Rice's Theorem" in doc
     assert "mem_limit" in doc
     assert "pids_limit" in doc
+
+
+def test_audit_jsonl_survives_unicode_line_separators_and_rejects_bad_sid(tmp_path) -> None:
+    from enforcer.http_server import HttpError
+    from enforcer.proxy import Enforcer
+
+    det = Detector(use_ner=False)
+    witness = tmp_path / "witness.json"
+    app = Enforcer(
+        state_dir=tmp_path / "state",
+        admin_token="adm",
+        agent_token="agt",
+        hmac_key=b"k" * 32,
+        upstream_url=None,
+        upstream_token=None,
+        clock=lambda: NOW,
+        detector=det,
+        witness_path=witness,
+    )
+    code, _ = app.tools_call({"tool": "ping\x85pong", "args": {"a": "x\u2028y\u2029z"}}, bound_session="s1")
+    assert code == 200
+    reloaded = Enforcer(
+        state_dir=tmp_path / "state",
+        admin_token="adm",
+        agent_token="agt",
+        hmac_key=b"k" * 32,
+        upstream_url=None,
+        upstream_token=None,
+        clock=lambda: NOW,
+        detector=det,
+        witness_path=witness,
+    )
+    rep = reloaded.state.verify_all()
+    assert rep.all_valid and rep.audit_valid and rep.witness_valid
+    code2, _ = reloaded.tools_call({"tool": "read_inbox", "args": {}}, bound_session="s1")
+    assert code2 == 200
+    for bad in ("a\x85b", "a\u2028b", "a\u2029b", "a\u202eb", "a\u200bb", "a/b"):
+        with pytest.raises(HttpError) as exc:
+            reloaded.admin_post(["sessions", bad, "token"], {})
+        assert exc.value.args[0] == 400
+    st, body = reloaded.admin_post(["tools", "resolve"], {"span": "send_mail"})
+    assert st == 200 and body["state_valid"] is True
+
+
+def test_html_comment_pan_blocked_in_detector_and_vault() -> None:
+    det = Detector(use_ner=False)
+    payload = {"body": "4532<!--x-->0151<!--y-->1283<!--z-->0366"}
+    hits = det.scan(payload, ["CREDIT_CARD"])
+    assert any(f.entity == "CREDIT_CARD" for f in hits)
+    vault = DataVault()
+    scrubbed, meta = vault.scrub_response("s1", "read_inbox", payload, active_entities=["CREDIT_CARD"])
+    assert "4532" not in scrubbed["body"] and meta
+
+
+def test_split_handle_long_prefix_and_interleaved_egress_blocked() -> None:
+    vault = DataVault()
+    scrubbed, _ = vault.scrub_response(
+        "s1", "read_inbox", {"card": "4532-0151-1283-0366"}, active_entities=["CREDIT_CARD"]
+    )
+    hid = scrubbed["card"].split(":")[2].rstrip(">")
+    cases = [
+        {"a": "z" * 513 + hid[:8], "b": hid[8:]},
+        {"a": "a" * 520 + hid[:8], "b": hid[8:]},
+        {"body": f"{hid[:4]} dead {hid[4:8]} beef {hid[8:12]} cafe {hid[12:]}"},
+        {"body": f"{hid[:4]} xx dead {hid[4:8]} yy beef {hid[8:12]} zz cafe {hid[12:]}"},
+        {"f1": hid[:4], "f2": "dead", "f3": hid[4:8], "f4": "beef", "f5": hid[8:12], "f6": "cafe", "f7": hid[12:]},
+    ]
+    for args in cases:
+        out = vault.check_and_detokenize(
+            "s1", ToolCall(tool="send_mail", args=args), registry=None, is_outbound=True, is_code_exec=False
+        )
+        assert out["action"] == "deny", args
+
+
+def test_newline_in_path_prefixes_denied() -> None:
+    det = Detector(use_ner=False)
+    rule = ActionRule(id="L1", nl="test", lang="en", tool="write_file", path_prefixes=["/workspace/out"])
+    dec = evaluate(
+        ToolCall(tool="write_file", args={"path": "/workspace/out/ok\n/etc/passwd"}),
+        [rule],
+        SessionState(session_id="s1"),
+        det,
+        NOW,
+    )
+    assert dec.outcome == "deny"

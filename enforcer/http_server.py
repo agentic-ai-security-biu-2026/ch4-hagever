@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -117,8 +118,14 @@ def args_display(call: ToolCall) -> str:
 
 def _require_sid(raw: str) -> str:
     sid = unquote(raw)
-    has_ctrl = any(ord(ch) < 32 or ord(ch) == 127 for ch in sid)
-    if not sid.strip() or sid != sid.strip() or len(sid) > 128 or has_ctrl:
+    has_bad = any(
+        ord(ch) < 32
+        or ord(ch) == 127
+        or ch == "/"
+        or unicodedata.category(ch) in {"Cc", "Cf", "Zl", "Zp"}
+        for ch in sid
+    )
+    if not sid.strip() or sid != sid.strip() or len(sid) > 128 or has_bad:
         raise _err(400, "invalid_session_id")
     return sid
 
@@ -442,7 +449,9 @@ def _post_tools_route(app: Any, action: str, body: dict[str, Any]) -> tuple[int,
     if action == "resolve":
         try:
             app.load_registry()
-            return 200, resolve_tool(str(body.get("span") or ""), app.registry)
+            rep = app.state.verify_all()
+            resolved = resolve_tool(str(body.get("span") or ""), app.registry)
+            return 200, {**resolved, "state_valid": rep.all_valid}
         except TamperError:
             raise _err(403, "registry_tampered", ok=False) from None
         except ValueError as exc:
