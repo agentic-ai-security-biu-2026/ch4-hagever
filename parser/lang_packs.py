@@ -83,8 +83,8 @@ class PackManager:
         meta = self._meta(lang)
         if npz.stat().st_size > MAX_ADAPTER or _sha256(npz) != meta["sha256"]:
             raise PackTamperError(f"{lang}: adapter.npz does not match pack.json")
-        if self.core_sha256 and meta.get("core_sha256") and meta["core_sha256"] != self.core_sha256:
-            raise PackTamperError(f"{lang}: pack was trained for another core")
+        if self.core_sha256 and meta.get("core_sha256") != self.core_sha256:
+            raise PackTamperError(f"{lang}: pack core_sha256 missing or trained for another core")
         try:
             with np.load(npz, allow_pickle=False) as z:
                 self._cache[lang] = {k: z[k].astype(np.float32) for k in z.files}

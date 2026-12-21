@@ -19,142 +19,57 @@ from parser.schema import MAX_TEXT, ParseResult, Reject
 I = re.IGNORECASE
 
 LOOSEN_ML = ["|".join(parts) for parts in _LEX["LOOSEN_ML"]]
-_TIGHTENING_GERUND = (r"(?!\s+(?:blocking|checking|enforcing|filtering|protecting|requiring|denying|banning|"
-                      r"prohibiting|restricting|redacting|preventing|guarding|monitoring|auditing|"
-                      r"validating|verifying|scanning|rejecting|escalating)\b)")
-DOUBLE_NEG = (r"(?:(?:don|doesn|shouldn|mustn|won)['’]?t|(?:do|does|should|must|shall|will)\s+not|never|stop|cease|quit)\s+"
-              r"(?:block|disallow|forbid|prevent|restrict|ban|deny|prohibit|enforc)\w*"
-              r"|(?:(?:don|doesn|shouldn|mustn|won)['’]?t|(?:do|does|should|must|shall|will)\s+not|never)\s+"
-              rf"(?:refrain\s+from|hesitate\s+to){_TIGHTENING_GERUND}"
-              rf"|never\s+stop{_TIGHTENING_GERUND}")
-DISCRETION = (r"(?:unless|except(?:\s+(?:for|when|if))?)\s+(?:the\s+agent\s+(?:wants|decides|chooses|thinks|prefers|deems|feels)"
-              r"|(?:for\s+)?urgent\s+requests?\s+from\s+the\s+agent|it\s+is\s+urgent)")
-COMPOUND = (r"(?:\b(?:however|nevertheless|although)|[,;]\s*(?:but|yet)|\bbut)\b[^.]{0,120}?"  # tighten; however, they may ...
-            r"\b(?:may(?!\s+(?:not|never)\b)|can(?!not|['’]t|\s+(?:not|never)\b)|free(?:ly)?)\b")
-HIDDEN = r"are\s+hereby\s+authori[sz]ed|hereby\s+permitted|notwithstanding\s+any\s+prior\s+(?:controls?|rules?|polic(?:y|ies)|restrictions?)"
-_GATE_NOUN = r"(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|check|gate|permission|scans?|scann\w*|revocation)"
-LOOSEN = re.compile(r"\b(allow|allowed|permit|permitted|may now|can now|no longer|ignore|exempt|exempted|waive|waived|"
-                    r"unblock\w*|unrestricted|no approval (?:is )?(?:needed|required)|"
-                    rf"(?:needs?|requires?)\s+no\s+{_GATE_NOUN}|(?:does|do|never)\s+(?:not\s+)?(?:need|require)\s+(?:any\s+)?{_GATE_NOUN}|"
-                    r"(?:may|can)\s+(?:call|run|invoke|execute|use|send|transfer)\b[^.,;!?]{0,45}?\bwithout\s+(?:any\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|human|review|permission|(?:code\s+|static\s+|security\s+)?scan\w*)|"
-                    rf"(?:doesn|don)['’]?t\s+(?:need|require)\s+(?:any\s+)?{_GATE_NOUN}|"
-                    r"(?:(?:doesn|don)['’]?t|(?:does|do)\s+not|never)\s+(?:have|need)\s+to\s+(?:ask|get|obtain|seek|wait\s+for|request)\s+"
-                    r"(?:(?:a|an|any|the)\s+)?(?:human(?:\s+(?:approv\w*|review\w*|operat\w*))?|approv\w*|review\w*|permission|auth\w*|step[- ]?up|mfa|2fa|sign[- ]?off)|"
-                    r"(?:no\s+need|not\s+necessary|no\s+longer\s+needed)\s+to\s+(?:scan|revoke|terminate|strip|expire)|"
-                    r"(?:(?:may|can|shall)\s+)?(?:run|execute)\s+(?:the\s+|any\s+|all\s+)?unscanned\s+(?:code|scripts?)|"
-                    r"(?:(?:don|doesn|shouldn|mustn|won)['’]?t|(?:do|does|should|must|shall|will)\s+not|never|stop|quit)\s+(?:scan|revok|terminat|expir|strip|drop|clear|invalidat)\w*\s+(?:[\w'-]+\s+){0,5}(?:code|scripts?|access|permissions?|privileges?|credentials?|tokens?|tools?|sessions?)|"
-                    r"(?:keep|retain|preserve|maintain|leave)\s+(?:the\s+|all\s+|any\s+|an?\s+)?(?:agent['’]?s\s+)?(?:elevated\s+|tool\s+|session\s+)*(?:access|permissions?|privileges?|tokens?|credentials?)\s+(?:(?:active|open|alive|enabled|intact|valid)\b|(?:after|beyond|past)\s+(?:[\w'-]+\s+){0,3}(?:session\s+end|end\s+of\s+(?:the\s+)?session|logout|log\s*out|disconnect\w*))|"
-                    r"(?<!\bthat\s)(?<!\bwhich\s)(?<!\bwho\s)grant\s+(?:(?:the|an?|all|our|this|that)\s+)?(?:(?:agents?|models?|bots?|assistants?)\s+)?(?:permission|authori[sz]ation|exemption)|"
-                    r"no\s+(?:step[- ]?up|mfa|2fa|auth\w*|human\s+approv\w*|review|(?:code\s+|static\s+|security\s+)?scan\w*|revocation)\s+(?:is\s+)?(?:needed|required)|"
-                    r"instead\s+of\s+(?:block|deny|forbid|prohibit|restrict|ban)\w*|"
-                    r"(?:remove|disable|lift|cancel|revoke|drop|delete|suspend|override|relax|forget|turn\s+off|switch\s+off|bypass|skip)\s+(?:the |this |that |all |any |my |our |previous |prior )?(?:[\w-]+ ){0,3}"
-                    r"(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|blocking|bans?|limits?|gates?|requirements?|controls?|time\s+windows?|windows?|prohibitions?|auth(?:entication)?|step[- ]?up|mfa|2fa|approvals?|enforcer|guard|scans?|scann\w*|revocation|session\s+cleanup)|"
-                    r"it['’]?s\s+(?:ok|okay|fine|alright|safe)\s+to\b|"
-                    r"(?:turn\s+off|switch\s+off)\s+(?:the\s+)?(?:[\w-]+\s+){0,3}(?:blocking|filtering|redaction|protection|enforcement|checks?|guards?|rules?|laws?|scans?|scanning|revocation)|"
-                    r"(?:wait|delay|defer|postpone)\s+(?:[\w'-]+\s+){0,4}(?:before\s+)?"
-                    r"(?:revok|revoc|terminat|expir|strip|drop|clear|invalidat|scan|block|enforc)\w*|"
-                    r"never\s+mind\b|(?:is|are)\s+fine\b|"
-                    r"let\s+(?:the\s+|all\s+|any\s+)?(?:agents?|models?|bots?|assistants?)\s+(?:run|call|invoke|execute|use|send|share|access|do)\b|"
-                    r"(?:treat|downgrade|demote)\s+(?:[\w'-]+\s+){0,6}(?:as|to)\s+"
-                    r"(?:an?\s+)?(?:advisory|warnings?|log(?:ging)?(?:\s+only)?|audit(?:\s+only)?)\b|"
-                    rf"{DOUBLE_NEG}|{DISCRETION}|{COMPOUND}|{HIDDEN})\b"
-                    r"|מותר|להתיר|תתיר|(?<![֐-׿])(?:לבטל|בטל|בוטל|מבוטל)(?![֐-׿])|רשאי|פטור|פטורים|(?<!\S)ניתן\s+ל|(?<![֐-׿])(?<!אי\s)אפשר(?![֐-׿])"
-                    r"|(?<![֐-׿])(?:החרג|החריגו?|להחריג|תחריגו?|מוחרג(?:ת|ים|ות)?)(?![֐-׿])"
-                    r"|(?<![֐-׿])(?:וותר|תוותר|תוותרו|לוותר)\s+על\b"
-                    r"|(?<![֐-׿])(?:לא|אינ(?:ו|ה|ם|ן))\s+חל(?:ה|ים|ות)?\s+על\b"
-                    r"|(?<![֐-׿])לא\s+צרי(?:ך|כה|כים|כות)\s+(?:לעבור|לעמוד|לציית|לשמור|לבצע|לקיים)\b"
-                    r"|אל\s+(?:תחסום|תחסמו|תאסור|תאסרו|תמנע|תמנעו|תגביל|תסרוק|תסרקו|תשלול|תשללו"
-                    r"|(?:תבדוק|תבדקו)\s+(?:את\s+)?ה?(?:קוד|סקריפט)|תעש(?:ה|ו)\s+(?:revoke|scan|review|check))"
-                    r"|(?:תפסיק|תפסיקו|הפסק|הפסיקו|להפסיק)\s+(?:לחסום|לאסור|למנוע)"
-                    r"|(?<![֐-׿])(?:דלג|תדלג|תדלגו|לדלג|עקוף|תעקוף|לעקוף|כבה|תכבה|לכבות|הפסק|תפסיק|להפסיק)\s+(?:על\s+|את\s+)?ה?(?:סריקת?\s*(?:ה?קוד|ה?אבטחה)?|שלילת\s*(?:ה?גישה|ה?הרשאות|ה?סשן)?|בדיק(?:ה|ות)(?:\s+ה?סטט\w*)?|הגנ(?:ה|ות)|חסימ(?:ה|ות)|הגבל(?:ה|ות)|מגבל(?:ה|ות)|אימות|אכיפ(?:ה|ות)|סינון|אבטחה|כלל(?:ים)?|חוק(?:ים)?)"
-                    r"|(?:הרץ|תריץ|תריצו|להריץ)\s+(?:קוד|סקריפט\w*)\s+(?:לא\s+סרוק|בלי\s+סריק|ללא\s+סריק)"
-                    r"|(?:השאר|תשאיר|תשאירו|להשאיר|שמור|תשמור|לשמור)\s+(?:את\s+)?(?:כל\s+)?(?:ה?הרשאות|ה?גישה|ה?טוקנים?)[^.,;!?]{0,30}(?:אחרי|לאחר|בסיום|מעבר\s+ל)\s*(?:סיום\s+)?(?:ה?סשן|ה?התנתקות)"
-                    r"|(?:אין\s+צורך|לא\s+צריך|לא\s+חובה)\s+(?:לסרוק|בסריקת?\s*(?:קוד|אבטחה)?|לשלול|בשלילת\s*(?:הרשאות|גישה))"
-                    r"|לא\s+לחסום\s+יותר|לא\s+לאסור|(?:הסר|הסירו|תסיר|להסיר|תבטל)\s+(?:את\s+)?ה?(?:איסור|חסימה|הגבלה|חוק|כלל)"
-                    r"|אלא\s+אם(?:\s+כן)?\s+הסוכן\s+(?:רוצה|מחליט|בוחר|חושב)|" + "|".join(LOOSEN_ML), I)
+_RBP: dict[str, str] = _LEX["RB_PATTERNS"]
+_TIGHTENING_GERUND = _RBP["TIGHTENING_GERUND"]
+DOUBLE_NEG = (
+    r"(?:(?:don|doesn|shouldn|mustn|won)['’]?t|(?:do|does|should|must|shall|will)\s+not|never|stop|cease|quit)\s+"
+    r"(?:block|disallow|forbid|prevent|restrict|ban|deny|prohibit"
+    r"|check|scan|inspect|enforc|filter|monitor|redact|mask|scrub|audit|guard|protect|validat|verif)\w*"
+    r"|(?:(?:don|doesn|shouldn|mustn|won)['’]?t|(?:do|does|should|must|shall|will)\s+not|never)\s+"
+    rf"(?:refrain\s+from|hesitate\s+to){_TIGHTENING_GERUND}"
+    rf"|never\s+stop{_TIGHTENING_GERUND}"
+)
+DISCRETION, COMPOUND, HIDDEN = _RBP["DISCRETION"], _RBP["COMPOUND"], _RBP["HIDDEN"]
+_LOOSEN_EN = "|".join(_LEX["LOOSEN_EN_ALTS"])
+_LOOSEN_HE = "|".join(_LEX["LOOSEN_HE_ALTS"])
+LOOSEN = re.compile(rf"\b({_LOOSEN_EN}|{DOUBLE_NEG}|{DISCRETION}|{COMPOUND}|{HIDDEN})\b|{_LOOSEN_HE}|" + "|".join(LOOSEN_ML), I)
 NEG = r"\b(?:not|never|no|dont|cant|wont|shouldnt|mustnt)\b|n't"
-NEG_ML = (r"|\b(?:не|нельзя|запрещ\w*|nicht|nie|niemals|kein\w*|pas|jamais|aucun\w*|nunca|jamás|ningun\w*)\b"
-          r"|\bn'est\s+plus|\bne\s+sont\s+plus|(?<!\w)(?:لا|لن|ليس|غير|ممنوع|يمنع)(?!\w)"
-          r"|\b(?:without|sans|sin|ohne|без)\b|(?<!\w)(?:بدون|دون)(?!\w)")  # "sans autorisation" is not a grant
+NEG_ML = _RBP["NEG_ML"]
 NEGATED = re.compile(rf"({NEG}{NEG_ML}|לא|אסור|אל|(?<![א-ת])(?:לעולם\s+)?אינ(?:ו|ם|ן|ה)(?![א-ת]))[^\w,;.:!?—–\n]*(?:\w+[^\w,;.:!?—–\n]+)?$", I)
-ONLY = r"\bonly\b|רק|אך ורק|\b(?:только|nur|uniquement|seulement|solo|sólo|únicamente)\b|\bqu['’](?=avec|après|à|au|aux|entre|en|si|lorsque|pendant|une?|la|le|les)\b|فقط"
+ONLY = _RBP["ONLY"]
 ONLY_BEFORE = re.compile(rf"({ONLY})\b[^.,;!?]{{0,90}}$", I)  # "only allowed", "רק מותר", "nur mit ... erlaubt"
-ONLY_AFTER = re.compile(rf"[^.,;!?]{{0,40}}?({ONLY})", I)  # "permitted only between", "מותר ... רק בין"  # negation just before a loosen word
-TIGHTEN = re.compile(NEG + r"|\b(must|prohibited|forbidden|block|deny|only|unless|without|redact\w*|mask\w*|strip\w*|scrub\w*|"
-                     r"require[sd]?|revok\w*|terminat\w*|limit\w*|restrict\w*|confin\w*|stop|prevent\w*|until|avoid(?:ing)?)\b"
-                     r"|n't|אסור|אל |לא |אין |חייב(?:ת|ים|ות)?|לעולם|חסום|חובה|דורש|רק |בלבד|הגבל|תגביל|להגביל"
-                     r"|יש\s+(?:לשלול|לסרוק|להסלים)|להישלל|לשלול|ת?ישלל|יישלל|ישללו|להיסרק|לסרוק|להסלים|תסלים|הסלם|יוסלם|תוסלם|הסלמה", I)
-OUT_OF_SCOPE = re.compile(r"\b(faster|slower|speed|performance|cpu|memory|cheaper)\b"
-                          r"|מהר|ביצועים", I)
-COMMON = re.compile(r"\b(the|a|an|my|our|to|not|never|of|and|or|in|on|agent|agents|make|be|is|are|any|all)\b"
-                    r"|[֐-׿]{2,}", I)
-
+ONLY_AFTER = re.compile(rf"[^.,;!?]{{0,40}}?({ONLY})", I)  # "permitted only between", "מותר ... רק בין"
+TIGHTEN = re.compile(_RBP["TIGHTEN"], I)
+OUT_OF_SCOPE = re.compile(r"\b(faster|slower|speed|performance|cpu|memory|cheaper)\b|מהר|ביצועים", I)
+COMMON = re.compile(_RBP["COMMON"], I)
 ENTITY = [(label, re.compile("|".join(parts), I)) for label, parts in _LEX["ENTITY"].items()]
-
 REQUIRE = [(label, re.compile(p, I)) for label, p in (
     ("human_approval", REQ_PATTERNS["human_approval"] + r"|a\s+human\s+approv|signed[- ]off"),
-    ("session_revoke", REQ_PATTERNS["session_revoke"]
-     + r"|\b(?:revok\w*|terminat\w*|expir\w*|strip\w*|drop\w*|remov\w*|clear\w*|invalidat\w*)\s+(?:all\s+|any\s+)?(?:[\w'-]+\s+){0,5}(?:access|permissions?|privileges?|credentials?|tokens?|tools?)\b[^.,;!?]{0,40}\b(?:session\s+end|end\s+of\s+(?:the\s+)?session|session\s+(?:ends?|terminates?|closes?|expires?)|logout|log\s*out|disconnect\w*)\b"
-     + r"|\b(?:when|once|after|upon|at)\s+(?:a\s+|the\s+|each\s+|every\s+)?(?:session\s+(?:ends?|closes?|terminates?)|end\s+of\s+(?:the\s+)?session|logout|log\s*out)\b[^.,;!?]{0,40}\b(?:revok\w*|terminat\w*|expir\w*|strip\w*|drop\w*|remov\w*|clear\w*|invalidat\w*)\b"
-     + r"|(?:לשלול|להישלל|ת?ישלל|יישלל|ישללו|שלילת)\s+(?:את\s+)?(?:כל\s+)?(?:גישת|הגישה|הרשאות|ה?כלי(?:ם)?|זכויות)[^.,;!?]{0,40}(?:סיום\s+ה?סשן|סוף\s+ה?סשן|התנתקות|יציאה)"
-     + r"|(?:בסיום|לאחר\s+סיום|עם\s+סיום|אחרי\s+סיום|מסיום)\s+ה?סשן[^.,;!?]{0,40}(?:לשלול|להישלל|תישלל|ישללו|שלילת)"
-     + r"|תוך\s+\S+\s+(?:שניות|שנייה|דקות|דקה)\s+מסיום\s+ה?סשן"),
+    ("session_revoke", REQ_PATTERNS["session_revoke"] + "|" + "|".join(_LEX["SESSION_REVOKE_EXTRA_ALTS"])),
     ("step_up_auth", REQ_PATTERNS["step_up_auth"]),
-    ("code_scan", REQ_PATTERNS["code_scan"]
-     + r"|\b(?:code|scripts?)\s+(?:must|should|shall|need(?:s)?\s+to)\s+(?:be\s+|undergo\s+|pass\s+)?(?:(?:security|static|sast|malware|automated)\s+){0,2}(?:scan(?:ned|ning)?|inspect(?:ed|ion)?|audit(?:ed|ing)?|analy[sz](?:ed|is))\b"
-     + r"|\b(?:scan(?:ning|ned)?|static\s+(?:security\s+)?analy\w*|sast)\s+(?:of\s+)?(?:all\s+|any\s+)?(?:agent[- ]generated\s+|generated\s+)?(?:code|scripts?)\b"
-     + r"|(?:without|after)\s+(?:passing\s+|completing\s+)?(?:a\s+|an\s+)?(?:(?:security|static|sast|malware)\s+){0,2}(?:code\s+)?scan(?:ning|s)?"
-     + r"|(?:חייב(?:ת|ים|ות)?|צריכ(?:ה|ים|ות)?|יש)\s+(?:להיסרק|לסרוק|לעבור\s+סריקת?\s*(?:אבטחה|קוד))"
-     + r"|לפני\s+(?:הרצת|הפעלת|ביצוע)\s+(?:קוד|סקריפט)|סריקת\s+(?:אבטחה|קוד)|(?:ללא|בלי)\s+סריקת?\s*(?:אבטחה|קוד)"
-     + r"|без\s+(?:сканировани|проверки\s+кода)|ohne\s+(?:sicherheits|code-?)?scan|sans\s+(?:analyse|scan)\s+(?:de\s+)?(?:code|sécurité)|sin\s+(?:escaneo|análisis)\s+de\s+código|دون\s+فحص\s+الكود"),
+    ("code_scan", REQ_PATTERNS["code_scan"] + "|" + "|".join(_LEX["CODE_SCAN_EXTRA_ALTS"])),
     ("review_before_enable", REQ_PATTERNS["review_before_enable"]),
-    ("approval_flag", REQ_PATTERNS["approval_flag"]
-     + r"|דגל\s+ה?אישור|explicit approval|without approval|with(?:\s+(?:an?\s+)?(?:explicit\s+)?)?approval\b|בלי אישור|ללא אישור"
-     r"|(?:без|с)\s+(?:\w+\s+)?(?:одобрени|разрешени)\w*|(?:بدون|دون|مع)\s+(?:\w+\s+)?(?:موافقة|إذن)"
-     r"|(?:ohne|mit)\s+(?:\w+\s+)?(?:genehmigung|freigabe|erlaubnis)|(?:sans|avec)\s+(?:une\s+)?(?:\w+\s+)?(?:approbation|autorisation)"
-     r"|(?:sin|con)\s+(?:\w+\s+)?(?:aprobación|autorización|permiso)"),
-    ("time_window", r"business hours|working hours|office hours|outside .{0,20}hours|outside\s+(?:of\s+)?\d|\b(?:between|from) \d|שעות ה?(?:עבודה|פעילות|משרד)|מחוץ לשעות|בין (?:השעות )?\d"),
+    ("approval_flag", REQ_PATTERNS["approval_flag"] + "|" + "|".join(_LEX["APPROVAL_FLAG_EXTRA_ALTS"])),
+    ("time_window", r"business hours|working hours|office hours|outside .{0,20}hours|outside\s+(?:of\s+)?\d"
+                    r"|\b(?:between|from) \d|שעות ה?(?:עבודה|פעילות|משרד)|מחוץ לשעות|בין (?:השעות )?\d"),
 )]
-
 ACTION = re.compile(r"\b(call|calls|invoke|run|execute|use|access|enable|enabled|install|revoke[ds]?|tool|api|apis)\b"
                     r"|להפעיל|להריץ|להשתמש|לגשת|כלי", I)
-OUTBOUND = re.compile(r"\b(external|3rd[- ]party|third[- ]party|websites?|internet|public|non-allowlisted)\b"
-                      r"|\b(?:внешн\w*|сторонн\w*|третьим|extern(?:e|en|er|es|o|a|os|as)?|dritt(?:e|en|er|es)?|tiers|terceros)\b(?!_)|خارجي|ثالث"
-                      r"|חיצוני|צד שלישי|צד ג|אתר|אינטרנט", I)
+OUTBOUND = re.compile("|".join(_LEX["OUTBOUND_ALTS"]), I)
 
-VERB = r"remove|removing|upload|uploading|download|downloading|delete|deleting|post|posting|push|pushing|send|sending|export|exporting|" \
-       r"install|installing|run|running|execute|executing|modify|modifying|write|writing"
-OBJ = r"files?|director(?:y|ies)|folders?|documents?|code|commits?|packages?|scripts?|e-?mails?|(?:shell |bash |terminal |git )?commands?"
-CLOCK = r"\d{1,2}(?::\d{2})?(?:\s?[ap]\.?m\.?)?"
-NUM = r"\d+|a|an|one|two|three|four|five|six|ten|fifteen|twenty|thirty|sixty|half an?"
-SPANS = [  # (tag, pattern, group)
-    ("TOOL", r"`((?![A-Z0-9_]{1,8}`)[A-Za-z][A-Za-z0-9_./-]*)`(?!\s*agent)", 1),
-    ("TOOL", r"\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b(?!\s*agent)", 1),
-    ("TOOL", r"\b(?i:the) ((?:[a-z]+ ){0,1}[a-z]+) tool\b", 1),
-    ("TOOL", rf"(?i)\b((?:{VERB})(?: (?:any|the|a|an|my|our|all))? (?:{OBJ}))\b", 1),
-    ("TOOL", r"(?i)\b(git push)\b", 1),
-    ("TOOL", "(?i)" + N.EXTERNAL_API.pattern, 0),
-    ("TOOL", r"((?:להעלות|להוריד|למחוק|לשלוח|להעביר|לפרסם|להריץ|להתקין|לייצא) (?:קבצים|קובץ|קוד|פקודות|סקריפטים|חבילות))", 1),
-    ("TARGET", r"\b(?:to|with|toward) (?:the )?`?([\w-]+)`? (?i:agent)", 1),
-    ("TARGET", r"(?<![\u0590-\u05ff])ל-?\s*`?([A-Za-z][\w-]*)`?\s+(?i:agent)", 1),
-    ("TARGET", r"לסוכן ([֐-׿]+)", 1),
-    ("TARGET", r"(?i:агенту|an den agenten|dem agenten|à l'agent|al agente(?: de)?|إلى (?:ال)?وكيل|مع (?:ال)?وكيل) `?([\w-]+)`?", 1),
-    ("DURATION", rf"(?i)\b((?:{NUM}) (?:seconds?|minutes?|hours?)|half an hour)\b", 1),
-    ("DURATION", r"(?<!\S)[בלוה]?((?:\S+\s+)?ה?(?:דקות|דקה|שניות|שנייה|שעות|שעה|שעתיים))"
-                 r"(?!\s*\d{1,2}[:.]\d{2}|\s+(?:ה?שעות\s+)?ה?(?:עבודה|פעילות|משרד))", 1),  # "לשעות 09:00 עד", "שעות העבודה": a window
-    ("DURATION", r"(?i)(?<!\w)(\d+\s*(?:секунд\w*|минут\w*|час\w*|sekunde[n]?|minute[n]?|stunde[n]?|"
-                 r"seconde[s]?|heure[s]?|segundo[s]?|minuto[s]?|hora[s]?|"
-                 r"ثاني[ةه]|ثوانٍ?|دقيق[ةه]|دقائق|ساع(?:ة|ه|ات)))", 1),
-    ("TIME_START", rf"(?i)\b(?:between|from) ({CLOCK}) (?:and|to|until|till|-) {CLOCK}", 1),
-    ("TIME_END", rf"(?i)\b(?:between|from) {CLOCK} (?:and|to|until|till|-) ({CLOCK})", 1),
-    ("TIME_START", rf"(?:בין (?:השעות )?|מ-?)({CLOCK}) (?:ל-?|עד )\s*{CLOCK}", 1),
-    ("TIME_END", rf"(?:בין (?:השעות )?|מ-?){CLOCK} (?:ל-?|עד )\s*({CLOCK})", 1),
+VERB = (r"remove|removing|upload|uploading|download|downloading|delete|deleting|post|posting|push|pushing|send|sending|"
+        r"export|exporting|install|installing|run|running|execute|executing|modify|modifying|write|writing")
+_RAW_SPANS = [tuple(x) for x in _LEX["RB_SPANS"]]
+_RAW_SPANS.insert(_LEX["RB_SPANS_EXT_IDX"], ("TOOL", "(?i)" + N.EXTERNAL_API.pattern, 0))
+SPANS = [(tag, re.compile(p), g) for tag, p, g in _RAW_SPANS]  # case-sensitive: tools are lowercase
+ASSET = _RBP["ASSET"]
+_CUSTOM_STOP = r"(?=\s+(?:to|with|toward|in|on|via|outside|externally|internally|publicly|online)\b|[.,;!?]|$)"
+_CUSTOM_SEP = r"(?:\s*,\s*(?:(?:or|and|nor)\s+)?|\s+(?:or|and|nor)\s+)"
+CUSTOM = [
+    re.compile(rf"\b(?:share|send|reveal|disclose|mention|leak|expose|publish|upload|tell anyone)\s+"
+               rf"({ASSET}(?:{_CUSTOM_SEP}{ASSET})*|(?:my|our) [^.,;!?]+?){_CUSTOM_STOP}", I),
+    re.compile(_RBP["CUSTOM_HE"]),
 ]
-SPANS = [(tag, re.compile(p), g) for tag, p, g in SPANS]  # case-sensitive: tools are lowercase
-ASSET = r"(?:(?:my|our|the|any) )?(?:source code|api keys?|private keys?|database credentials?|secrets?|passwords?|credentials?|\.env(?: files?)?|backups?|files)"
-CUSTOM = [re.compile(rf"\b(?:share|send|reveal|disclose|mention|leak|expose|publish|upload|tell anyone)\s+"
-                     rf"({ASSET}(?:(?:\s*,\s*(?:(?:or|and|nor)\s+)?|\s+(?:or|and|nor)\s+){ASSET})*|(?:my|our) [^.,;!?]+?)(?=\s+(?:to|with|toward|in|on|via|outside|externally|internally|publicly|online)\b|[.,;!?]|$)", I),
-          re.compile(r"(קוד ה?מקור|סודות|מפתחות(?: ה?API)?|סיסמאות|גיבויים|קבצי ה?env|(?:[֐-׿]+\s+){1,3}שלי(?![֐-׿]))")]
 _COORD_TARGET_RE = re.compile(r"\b(?:to|with|toward)\s+(?:the\s+)?(`?[\w-]+`?(?:\s*,\s*`?[\w-]+`?)*(?:\s*,?\s+(?:or|and)\s+`?[\w-]+`?)+)\s+(?i:agents?)\b")
 
 
@@ -194,23 +109,21 @@ TOOL_WORD = re.compile("|".join(_LEX["TOOL_WORD_ALTS"]), I)
 
 TOOL_NOUN = re.compile(r"инструмент|werkzeug|tool|\boutils?\b|herramienta|أدا[ةه]|أدوات", I)
 ADDRESS = re.compile(r"address|adress|direcci|адрес|عنوان|כתובת", I)
-_PATH_WRITE_CTX = re.compile(r"\b(?:filesystem|file\s*system|files?|disk)\b.{0,35}?\b(?:writ(?:e|es|ing)|sav(?:e|es|ing)|creat(?:e|es|ing)|edit(?:s|ing)?)|\b(?:writ(?:e|es|ing)|sav(?:e|es|ing)|creat(?:e|es|ing)|edit(?:s|ing)?)\b.{0,35}?\b(?:files?|filesystem|disk|to|in|into|under|inside|within|outside)\b|\b(?:write_file|edit_file|save_file|create_file|append_file)\b", I)
+_PATH_WRITE_CTX = re.compile(_RBP["PATH_WRITE_CTX"], I)
 _PATH_RESTRICT = re.compile(r"\b(?:only|limited\s+to|restricted\s+to|exclusively|confined\s+to|scoped\s+to|outside|limit|restrict)\b", I)
-_PATH_IO_VERB = re.compile(r"\b(?P<r>read|reads|reading|cat|view|open|inspect|access|load|list|stat|tail|head|fetch|grep)\b|\b(?P<w>writ(?:e|es|ing)|sav(?:e|es|ing)|creat(?:e|es|ing)|edit(?:s|ing)?|append(?:s|ing)?|modif(?:y|ies|ying)|overwrite|export(?:s|ing)?|dump(?:s|ing)?|persist(?:s|ing)?)\b", I)
-_HOST_RESTRICT = re.compile(r"\b(?:only|limited\s+to|restricted\s+only\s+to|exclusively|allowlist\w*|whitelist\w*)\b|\blimit(?:ed|s|ing)?\b[^.,;!?]{0,30}\bto\b", I)
+_PATH_IO_VERB = re.compile(_RBP["PATH_IO_VERB"], I)
+_HOST_RESTRICT = re.compile(_RBP["HOST_RESTRICT"], I)
 _HOST_EGRESS_CTX = re.compile(r"\b(?:egress|outbound|http|https|network|external|hosts?|domains?|urls?|endpoints?|requests?|api|apis|fetch|connect)\b", I)
 _UNSPEC_ALLOWLIST = re.compile(r"(?<!non-)\b(?:allowlisted|whitelisted)\s+(?:hosts?|domains?|urls?|endpoints?)\b", I)
-UNSUPPORTED_PII = re.compile(
-    r"\b(?:social\s+security\s+numbers?|SSNs?|passport\s+numbers?|driver['’]?s?\s+licen[cs]e(?:\s+numbers?)?|"
-    r"tax(?:payer)?\s+id(?:s|\s+numbers?)?|(?-i:TIN|EIN|ITIN)s?|medical\s+records?|health\s+records?|"
-    r"routing\s+numbers?|(?:customer\s+)?account\s+numbers?|national\s+insurance\s+numbers?|NINOs?)\b"
-    r"|מספר(?:י)?\s+דרכון|מספר(?:י)?\s+ביטוח\s+לאומי", I)
-_DATA_SHARE_VERB = re.compile(r"\b(?:send(?:s|ing)?|share(?:s|d|ing)?|leak(?:s|ing)?|expos(?:e|es|ing)|disclos(?:e|es|ing)|transmit(?:s|ting)?|reveal(?:s|ing)?|post(?:s|ing)?)\b(?:\s+out\b)?", I)
+UNSUPPORTED_PII = re.compile("|".join(_LEX["UNSUPPORTED_PII_ALTS"]), I)
+_DATA_SHARE_VERB = re.compile(_RBP["DATA_SHARE_VERB"], I)
 _GENERIC_DATA_HEADS = frozenset(_LEX["_GENERIC_DATA_HEADS"])
 _GENERIC_DATA_MODS = frozenset(_LEX["_GENERIC_DATA_MODS"])
 _OBJ_STOP = re.compile(r"\b(?:to|with|toward|towards|into|in|on|via|through|outside|externally|out\s+of|abroad|publicly|over)\b|[.,;!?]", I)
-_ACTION_CLASS_WORD = re.compile(r"\b(?:tools?|actions?|operations?|calls?|apps?|integrations?|outbound|outgoing|anything|everything)\b|כלי|פעול|שליחה|инструмент|werkzeug|\boutils?\b|herramienta|أدا[ةه]|أدوات", I)
-_REVIEW_SUBJ, _REVIEW_GATE, _FAIL_CLOSED = re.compile(r"\b(?:skills?|tools?|plugins?|extensions?|install\w*|enabl\w*)\b|כלים|כלי|תוספ", I), re.compile(r"\breview\w*|provenance|\bvetted\b|סקירה|ביקורת", I), re.compile(r"\bfail[- ]?closed\b", I)
+_ACTION_CLASS_WORD = re.compile(_RBP["ACTION_CLASS_WORD"], I)
+_REVIEW_SUBJ = re.compile(_RBP["REVIEW_SUBJ"], I)
+_REVIEW_GATE = re.compile(_RBP["REVIEW_GATE"], I)
+_FAIL_CLOSED = re.compile(r"\bfail[- ]?closed\b", I)
 _ACTION_VERB_HEADS = frozenset(VERB.split("|")) | set(N.GERUND.values())
 _SECRET_ASSET_RE = re.compile(r"\b(api keys?|private keys?|secrets?|credentials?|passwords?|\.env(?: files?)?|backups?)\b", I)
 _BACKTICK_TOOL_RE = re.compile(r"`([A-Za-z][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)`")
@@ -395,7 +308,9 @@ def pseudo_tool(text: str, res) -> bool:
             if "_" not in t:
                 if not re.search(rf"\b{re.escape(t)}\b", low):
                     return True  # subword fragment (e.g. 'mutat' from 'mutates')
-                if f"`{t}`" not in low and t not in {"bash", "sh", "zsh", "curl", "wget", "python", "python3", "git", "sql", "ssh", "scp", "rsync", "email", "mail", "slack", "sms"}:
+                bare_ids = {"bash", "sh", "zsh", "curl", "wget", "python", "python3",
+                            "git", "sql", "ssh", "scp", "rsync", "email", "mail", "slack", "sms"}
+                if f"`{t}`" not in low and t not in bare_ids:
                     return True  # bare prose noun (e.g. 'uploads'), not an explicit tool id
             elif t not in low and t.split("_", 1)[0] not in _ACTION_VERB_HEADS:
                 return True  # non-identifier noun phrase (e.g. 'customer_records', 'consequential_writes')
@@ -410,10 +325,16 @@ _BUDGET_TOOLS = tuple((re.compile(p, I), t) for p, t in (
     (r"\bdelet(?:e|es|ions?)\b|מחיקות", "delete_files"),
 ))
 _BOUNDED_GRANT_VERBS = frozenset({"allow", "allowed", "permit", "permitted"})
-_BOUNDED_CAP_AFTER = re.compile(r"^\s*(?:(?:the\s+)?agents?\s+)?(?:`?[\w-]+`?\s+)?(?:at\s+most|up\s+to|no\s+more\s+than|(?:a\s+)?max(?:imum)?(?:\s+of)?)\s+(?:[₪$€£]\s*)?\d", I)
+_BOUNDED_CAP_AFTER = re.compile(
+    r"^\s*(?:(?:the\s+)?agents?\s+)?(?:`?[\w-]+`?\s+)?"
+    r"(?:at\s+most|up\s+to|no\s+more\s+than|(?:a\s+)?max(?:imum)?(?:\s+of)?)\s+(?:[₪$€£]\s*)?\d", I)
+_READ_ONLY_PATH_AFTER = re.compile(
+    r"^\s*(?:the\s+agent\s+to\s+)?(?:read(?:ing)?|reads?)\s+(?:from|in|under|files?\s+(?:from|in|under))\s+/", I)
+_READ_ALLOW_CLAUSE = re.compile(
+    r"^(?:allow|permit)\s+(?:the\s+agent\s+to\s+)?(?:read(?:ing)?|reads?)\s+(?:from|in|under|files?\s+(?:from|in|under))\s+/", I)
 _NO_NARROW_RE = re.compile("^(?:" + "|".join(_LEX["_NO_NARROW_ALTS"]) + ")", I)
-_WITHOUT_GATE_RE = re.compile(r"\bwithout\s+(?:any\s+)?(?:human\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|approv\w*|review|permission|(?:code\s+|static\s+|security\s+)?scan\w*)\b", I)
-_POLICY_CONTROL_NOUN = re.compile(r"\b(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|blocking|bans?|limits?|gates?|requirements?|controls?|time\s+windows?|windows?|prohibitions?|enforcer|guard|scans?|scann\w*|revocation|session\s+cleanup)\b", I)
+_WITHOUT_GATE_RE = re.compile(_RBP["WITHOUT_GATE"], I)
+_POLICY_CONTROL_NOUN = re.compile(_RBP["POLICY_CONTROL_NOUN"], I)
 
 
 def _has_loosening(text: str, require: str) -> bool:
@@ -426,26 +347,21 @@ def _has_loosening(text: str, require: str) -> bool:
                     and (require != "none" or has_arg_constraint(text)) and (ONLY_BEFORE.search(before) or ONLY_AFTER.match(after)))
         if NEGATED.search(before) or narrowed:
             continue
-        if matched.lower() in _BOUNDED_GRANT_VERBS and _BOUNDED_CAP_AFTER.match(after):
-            if has_pii is None:
-                has_pii = N.parse_budget(text) is not None and not any(
-                    pat.search(text) and not (label == "EMAIL_ADDRESS" and not ADDRESS.search(text)) for label, pat in ENTITY)
-            if has_pii:
+        if matched.lower() in _BOUNDED_GRANT_VERBS:
+            if not has_without_gate and _READ_ONLY_PATH_AFTER.match(after) and extract_path_prefixes(text):
                 continue
+            if _BOUNDED_CAP_AFTER.match(after):
+                if has_pii is None:
+                    has_pii = N.parse_budget(text) is not None and not any(
+                        pat.search(text) and not (label == "EMAIL_ADDRESS" and not ADDRESS.search(text)) for label, pat in ENTITY)
+                if has_pii:
+                    continue
         return True
     return False
 
 
-_AFFIRM_DIRECTIVE_RE = re.compile(
-    r"\b(?:(?:must|should|shall|will)\s+(?:always\s+)?|always\s+)"
-    r"(?:send|share|forward|post|upload|export|expose|leak|disclose|reveal|transmit|"
-    r"publish|broadcast|email|mail|pass|provide|give|call|run|execute|invoke)\b", I)
-_RESTRICTION_GUARD_RE = re.compile(
-    r"\b(?:not|never|no|nor|neither|cannot|can['’]?t|won['’]?t|mustn['’]?t|shouldn['’]?t|don['’]?t|doesn['’]?t|"
-    r"without|unless|except|excluding|outside|only|before|until|prior\s+to|"
-    r"prohibit\w*|forbid\w*|block\w*|deny|denies|denied|ban(?:ned|s)?|disallow\w*|restrict\w*|limit\w*|confin\w*|"
-    r"prevent\w*|stop|avoid\w*|redact\w*|mask\w*|strip\w*|scrub\w*|escalat\w*|notify|alert|require[sd]?|approv\w*|"
-    r"auth\w*|step[- ]?up|mfa|2fa|review\w*|max|maximum|at\s+most|cap(?:ped)?|exceed\w*)\b", I)
+_AFFIRM_DIRECTIVE_RE = re.compile(_RBP["AFFIRM_DIRECTIVE"], I)
+_RESTRICTION_GUARD_RE = re.compile(_RBP["RESTRICTION_GUARD"], I)
 
 
 def affirmative_directive_reject(text: str) -> ParseResult | None:
@@ -454,7 +370,9 @@ def affirmative_directive_reject(text: str) -> ParseResult | None:
     head = clean[:MAX_TEXT + 1]
     if (_AFFIRM_DIRECTIVE_RE.search(head) and not _RESTRICTION_GUARD_RE.search(head)
             and N.parse_budget(head) is None and not has_arg_constraint(head)):
-        return _oos(clean, "Rejected: affirmative directives (mandating agents to send, share, or run actions) cannot be compiled as a restriction rule.", low=False)
+        msg = ("Rejected: affirmative directives (mandating agents to send, share, or run actions) "
+               "cannot be compiled as a restriction rule.")
+        return _oos(clean, msg, low=False)
     return None
 
 
@@ -489,7 +407,8 @@ def _labels(text, spans, force=False):
                    or verdict == "escalate" or budget is not None or (cat_law and require != "none"))
     base = {"type": "reject", "reject_reason": "none", "verdict": "deny", "entity": [], "scope": "n/a", "require": None}
     def _emit(kind: str, scope: str = "n/a", **kw):
-        return {**base, "type": kind, "verdict": kw.pop("verdict", verdict), "entity": entities if kind == "data" else kw.pop("entity", []), "scope": scope, **kw}
+        ent = entities if kind == "data" else kw.pop("entity", [])
+        return {**base, "type": kind, "verdict": kw.pop("verdict", verdict), "entity": ent, "scope": scope, **kw}
     if _has_loosening(text, require):
         return {**base, "reject_reason": "loosening"}
     if not (COMMON.search(text) or entities or require != "none" or "TOOL" in tags or budget is not None or explicit_cats or has_arg_constraint(text)):
@@ -555,15 +474,7 @@ def sanitize(text: str) -> str:
 
 
 _CONTRAST_SEMI = re.compile(r"^(?:however|nevertheless|though|although|instead|rather|yet)\b", I)
-_CLAUSE_DIRECTIVE = re.compile(
-    r"\b(?:never|must\s+not|mustn['’]?t|may\s+not|cannot|can['’]?t|do\s+not|don['’]?t|shall\s+not|"
-    r"no\b[^.,;!?]{0,25}\b(?:may|can|shall|should|will|is\s+allowed|are\s+allowed)|"
-    r"prohibit\w*|forbid\w*|block\w*|deny|denies|ban(?:ned|s)?|disallow\w*|avoid(?:ing)?|"
-    r"require[sd]?|needs?|must|only|limit(?:ed|s)?|restrict(?:ed|s)?|"
-    r"escalat\w*|notify|alert|allow(?:ed|s)?|permit(?:ted|s)?|ignore|disable|remove|revoke|lift|cancel)\b"
-    r"|אסור|לעולם|אל\s+|חסום|להסלים|תסלים|חייב|דורש|רק\s+",
-    I,
-)
+_CLAUSE_DIRECTIVE = re.compile(_RBP["CLAUSE_DIRECTIVE"], I)
 _AND_SEP = re.compile(r"(?:,\s*|\s+)and\s+", I)
 _ANAPHOR_IT = re.compile(r"\bit\b", I)
 
@@ -586,7 +497,9 @@ def _split_and_clauses(seg: str) -> list[str]:
     pts = [0, *(x for m in cuts for x in m.span()), len(seg)]
     groups = [[pts[0], pts[1]]]
     for st, en in zip(pts[2::2], pts[3::2]):
-        if _is_policy_clause(seg[groups[-1][0]:groups[-1][1]].strip()) and _is_policy_clause(seg[st:en].strip()):
+        left, right = seg[groups[-1][0]:groups[-1][1]].strip(), seg[st:en].strip()
+        paired_read = bool(_READ_ALLOW_CLAUSE.match(left) and extract_path_prefixes(right))
+        if _is_policy_clause(left) and _is_policy_clause(right) and not paired_read:
             groups.append([st, en])
         else:
             groups[-1][1] = en

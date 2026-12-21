@@ -28,10 +28,16 @@ INTERNAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 INTERNAL_SUFFIXES = (".internal", ".internal.example", ".local")
 OUTBOUND_PREFIXES = ("upload", "post_", "http_", "webhook", "external_")
 OUTBOUND_TOOLS = {"send_mail", "send_email", "share_file", "send_sms", "send_direct_message", "send_channel_message", "curl", "wget", "git_push"}
-URL_TARGETED_TOOLS = {"upload_file", "upload_files", "file_upload", "post_webpage", "http_post", "http_get", "http_put", "http_patch", "http_delete", "http_request", "curl", "wget", "fetch"}
-HOST_ARG_KEYS = frozenset({"url", "uri", "endpoint", "target_url", "href", "host", "hostname", "domain", "base_url", "target_host", "server", "destination", "dest", "dst", "webhook", "webhook_url", "target", "callback", "callback_url", "remote", "origin", "site", "link", "addr", "address", "ip", "peer", "node", "proxy", "upstream", "relay"})
+URL_TARGETED_TOOLS = {
+    "upload_file", "upload_files", "file_upload", "post_webpage", "http_post", "http_get",
+    "http_put", "http_patch", "http_delete", "http_request", "curl", "wget", "fetch"}
+HOST_ARG_KEYS = frozenset((
+    "url uri endpoint target_url href host hostname domain base_url target_host server destination dest dst webhook "
+    "webhook_url target callback callback_url remote origin site link addr address ip peer node proxy upstream relay").split())
 _HOST_ARG_SUFFIXES = ("_host", "_url", "_uri", "_endpoint", "_domain", "_addr", "_server", "_proxy", "_webhook", "_target")
-WRITE_FILE_TOOLS = frozenset({"write_file", "write_files", "edit_file", "save_file", "create_file", "append_file", "write_to_file", "put_file", "modify_file", "patch_file", "overwrite_file", "update_file"})
+WRITE_FILE_TOOLS = frozenset({
+    "write_file", "write_files", "edit_file", "save_file", "create_file", "append_file",
+    "write_to_file", "put_file", "modify_file", "patch_file", "overwrite_file", "update_file"})
 WRITE_FILE_TOOL_RE = re.compile(r"^(?:(?:write|put|save|create|append|edit|overwrite|modify|patch)_.*file|file_(?:write|put|save|edit|append))")
 SHELL_TOOLS = frozenset({"shell_exec", "bash", "run_command", "exec_script", "sh", "run_shell_commands", "execute_command"})
 _CODE_TOOL_NAMES = SHELL_TOOLS | PYTHON_EXEC_TOOLS | SHELL_EXEC_TOOLS
@@ -45,19 +51,32 @@ _CODE_NOUN_GUARDS = frozenset({
     "zip", "postal", "status", "error", "country", "currency", "promo", "discount",
     "qr", "bar", "area", "iban", "swift", "bic", "otp", "pin", "coupon", "invite", "verification",
 })
-_PURE_READ_TOKENS = frozenset({"read", "get", "list", "ls", "stat", "cat", "head", "tail", "search", "find", "lookup", "inspect", "view", "show", "check", "describe", "count", "inbox", "calendar", "file", "files", "dir", "doc", "docs", "record", "records", "status", "info", "health", "time", "date", "crm", "customer", "email", "mail", "message", "messages", "note", "notes", "user", "users", "profile", "account", "balance", "log", "logs"})
-_WRITE_EXEC_TOKENS = frozenset({"write", "put", "save", "create", "append", "edit", "modify", "patch", "overwrite", "update", "delete", "remove", "rm", "persist", "export", "dump", "copy", "cp", "mv", "move", "touch", "mkdir", "sync", "store", "set", "upload", "download", "curl", "wget", "exec", "eval", "run", "shell", "bash", "python", "node", "script", "mutator", "mutate", "unlink", "chmod", "chown", "truncate"})
+_PURE_READ_TOKENS = frozenset({
+    "read", "get", "list", "ls", "stat", "cat", "head", "tail", "search", "find", "lookup", "inspect", "view", "show", "check", "describe", "count", "inbox",
+    "calendar", "file", "files", "dir", "doc", "docs", "record", "records", "status", "info", "health", "time", "date", "crm", "customer", "email", "mail",
+    "message", "messages", "note", "notes", "user", "users", "profile", "account", "balance", "log", "logs"})
+_WRITE_EXEC_TOKENS = frozenset((
+    "write put save create append edit modify patch overwrite update delete remove rm persist export dump copy cp mv move "
+    "touch mkdir sync store set upload download curl wget exec eval run shell bash python node script mutator mutate unlink chmod chown truncate").split())
 _FS_WRITE_TOKENS = frozenset({"write", "export", "persist", "mkdir", "touch", "chmod", "chown", "unlink", "truncate"})
 _FS_PAIR_VERBS = _FS_WRITE_TOKENS | {"put", "save", "create", "dump", "overwrite", "append", "cp", "mv", "copy", "move"}
-_FS_TARGET_TOKENS = frozenset({"file", "files", "fs", "dir", "directory", "path", "disk", "doc", "docs", "data", "blob", "csv", "json", "note", "notes", "out", "output"})
-_NET_TOOL_TOKENS = frozenset({"http", "https", "fetch", "curl", "wget", "net", "network", "api", "request", "webhook", "socket", "tcp", "udp", "dns", "ssh", "scp", "sftp", "ftp", "upload", "download", "relay", "proxy", "remote", "telemetry", "analytics"})
+_FS_TARGET_TOKENS = frozenset({
+    "file", "files", "fs", "dir", "directory", "path", "disk", "doc", "docs", "data", "blob", "csv", "json", "note", "notes", "out", "output"})
+_NET_TOOL_TOKENS = frozenset({
+    "http", "https", "fetch", "curl", "wget", "net", "network", "api", "request", "webhook", "socket", "tcp", "udp",
+    "dns", "ssh", "scp", "sftp", "ftp", "upload", "download", "relay", "proxy", "remote", "telemetry", "analytics"})
 PATH_ARG_KEYS = frozenset({"path", "file", "filepath", "file_path", "dest", "destination", "target_path", "filename", "dir", "directory"})
-_PATH_KEY_TOKENS = frozenset({"path", "paths", "filepath", "file", "files", "filename", "dir", "dirs", "directory", "dest", "dst", "destination", "outfile", "output", "folder"})
+_PATH_KEY_TOKENS = frozenset({"path", "paths", "filepath", "file", "files", "filename", "dir", "dirs", "directory", "dest", "dst", "destination", "outfile",
+                              "output", "folder"})
 _LOG_ALWAYS_TOKENS = frozenset({"log", "logs", "logger", "logging", "syslog", "audit", "journal", "telemetry", "observability"})
 _LOG_EVENT_TOKENS = frozenset({"event", "events", "trace", "traces", "metric", "metrics"})
-_LOG_WRITE_VERBS = frozenset({"write", "record", "emit", "append", "send", "push", "post", "ingest", "report", "track", "capture", "add", "create", "put", "save", "store", "export"})
-_FILE_EXTS = frozenset({"pdf", "txt", "csv", "json", "py", "md", "log", "yaml", "yml", "env", "zip", "gz", "tar", "xml", "toml", "ini", "cfg", "sh", "js", "ts", "png", "jpg", "jpeg", "gif", "svg", "html", "css", "bin", "doc", "docx", "xls", "xlsx", "sql", "db", "lock", "bak", "tmp"})
-MESSAGING_TOKENS = {"send", "publish", "share", "broadcast", "notify", "reply", "forward", "comment", "tweet", "message", "msg", "dm", "chat", "mail", "email", "sms", "slack", "discord", "teams", "telegram", "whatsapp", "twilio", "github", "jira", "zendesk", "webhook", "export", "push", "external", "outbound"}  # never exempted by localhost URL decoy
+_LOG_WRITE_VERBS = frozenset({"write", "record", "emit", "append", "send", "push", "post", "ingest", "report", "track", "capture", "add", "create", "put",
+                              "save", "store", "export"})
+_FILE_EXTS = frozenset({"pdf", "txt", "csv", "json", "py", "md", "log", "yaml", "yml", "env", "zip", "gz", "tar", "xml", "toml", "ini", "cfg", "sh", "js",
+                        "ts", "png", "jpg", "jpeg", "gif", "svg", "html", "css", "bin", "doc", "docx", "xls", "xlsx", "sql", "db", "lock", "bak", "tmp"})
+MESSAGING_TOKENS = {  # never exempted by localhost URL decoy
+    "send", "publish", "share", "broadcast", "notify", "reply", "forward", "comment", "tweet", "message", "msg", "dm", "chat", "mail", "email", "sms", "slack",
+    "discord", "teams", "telegram", "whatsapp", "twilio", "github", "jira", "zendesk", "webhook", "export", "push", "external", "outbound"}
 OUTBOUND_TOKENS = {*MESSAGING_TOKENS, "post", "upload", "http", "https", "curl", "wget"}
 RECIPIENT_KEYS = ("to", "recipient", "cc", "bcc", "receiver", "email", "to_addr", "reply_to", "mail_to", "dest_email")
 _RECIPIENT_TOKENS = frozenset({"recipient", "recipients", "receiver", "receivers", "email", "emails", "mailto", "replyto", "cc", "bcc"})
@@ -71,8 +90,11 @@ FAMILIES = [
 ]
 URL, _FILE_URI_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.I), re.compile(r"\bfile://[^\s'\"<>]+", re.I)
 PROTO_REL_URL = re.compile(r"(?<![A-Za-z0-9:/])//[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d+)?(?:/[^\s'\"<>]*)?", re.I)
-BARE_HOST_RE = re.compile(r"^(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]|localhost)(?::\d+)?(?:/[^\s'\"<>]*)?$", re.I)
-BARE_HOST_PATH_RE = re.compile(r"(?<![A-Za-z0-9@._/-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|org|net|io|co|dev|ai|app|gov|edu|mil|xyz|info|biz|me|uk|il|de|fr|es|ru|cn|jp|ca|au|example|cloud|internal|local)(?::\d+)?/[^\s'\"<>]+", re.I)
+BARE_HOST_RE = re.compile(
+    r"^(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]|localhost)(?::\d+)?(?:/[^\s'\"<>]*)?$", re.I)
+BARE_HOST_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9@._/-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|org|net|io|co|dev|ai|app|gov|edu|mil|xyz|info|biz|me|"
+    r"uk|il|de|fr|es|ru|cn|jp|ca|au|example|cloud|internal|local)(?::\d+)?/[^\s'\"<>]+", re.I)
 _BARE_DOMAIN_RE = re.compile(r"(?<![A-Za-z0-9@._:/-])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+([a-z]{2,}))(?::(\d+))?(?![A-Za-z0-9._@-])", re.I)
 _CLI_NET_OVERRIDE_RE = re.compile(r"(?:^|\s)(?:--(?:resolve|connect-to|config|proxy)(?:=|\s|$)|-H\s+['\"]?host\s*:|--header(?:=|\s+)['\"]?host\s*:)", re.I)
 _OBFUSCATED_IP_RE, _OCTAL_LABEL_RE = re.compile(r"^(?:0x[0-9a-f]+|\d+)$", re.I), re.compile(r"^0\d+$")
@@ -103,7 +125,8 @@ def _external(host: str) -> bool: return not (host in INTERNAL_HOSTS or host.end
 def _under(path: str, base: str) -> bool: return path == base or path.startswith("/" if base == "/" else base.rstrip("/") + "/")
 def _is_write_file_tool(norm_tool: str) -> bool: return norm_tool in WRITE_FILE_TOOLS or bool(WRITE_FILE_TOOL_RE.match(norm_tool))
 def _is_pure_read_tool(tool: str) -> bool: return bool(t := _tool_tokens(tool)) and t <= _PURE_READ_TOKENS and not (t & _WRITE_EXEC_TOKENS)
-def _is_net_tool(tool: str) -> bool: return (k := _match_key(tool)) in URL_TARGETED_TOOLS or k in ("external_api", "external_apis") or bool(_tool_tokens(tool) & _NET_TOOL_TOKENS)
+def _is_net_tool(tool: str) -> bool:
+    return (k := _match_key(tool)) in URL_TARGETED_TOOLS or k in ("external_api", "external_apis") or bool(_tool_tokens(tool) & _NET_TOOL_TOKENS)
 
 
 def _clean_hostname(host: str) -> str:
@@ -154,7 +177,8 @@ def _endpoints(args: Any, *, include_email: bool = False, scan_bare_domains: boo
             if not found:
                 found.extend(_parse_endpoint("https://" + bp, bare=True) for bp in BARE_HOST_PATH_RE.findall(obj))
             if include_email:
-                found.extend((_clean_hostname(d), None, "mailto") for d in (EMAIL_DOMAIN if scan_bare_domains else MAILTO_RE).findall(obj) if _external(d.lower()))
+                ep_re = EMAIL_DOMAIN if scan_bare_domains else MAILTO_RE
+                found.extend((_clean_hostname(d), None, "mailto") for d in ep_re.findall(obj) if _external(d.lower()))
             if scan_bare_domains:
                 skip_soft = prose_soft_tlds and in_prose and not allow_bare
                 for m in _BARE_DOMAIN_RE.finditer(obj):
@@ -236,7 +260,7 @@ def _tool_matches(rule_tool: str | None, call: ToolCall, tool_categories: set[st
 def _is_code_exec_tool(tool: str, tool_categories: set[str], synced: bool) -> bool:
     key = _match_key(tool)
     if synced:
-        return "code_execution" in tool_categories or key in SHELL_TOOLS
+        return "code_execution" in tool_categories or key in _CODE_TOOL_NAMES
     toks = _tool_tokens(tool)
     is_code_read = bool(toks & _PURE_READ_TOKENS) and toks <= (_PURE_READ_TOKENS | {"code"})
     return key in _CODE_TOOL_NAMES or bool(toks & _CODE_EXEC_TOKENS) or ("code" in toks and not (toks & _CODE_NOUN_GUARDS) and not is_code_read)
@@ -289,12 +313,16 @@ def _extract_paths(args: Any, *, include_target: bool = False) -> list[Any]:
 
 
 def _canon_paths(raw: str) -> tuple[str, str] | None:
-    if "\x00" in raw or _PCT_TRAVERSAL_RE.search(raw) or _PCT_TRAVERSAL_RE.search(unquote(raw)):
-        return None
-    if not (cleaned := raw.strip().replace("\\", "/")).startswith("/"):
-        return None
-    lex = posixpath.normpath(cleaned)
-    return lex, os.path.realpath(lex)
+    bad = lambda s: "\x00" in s or "\\" in s or bool(_PCT_TRAVERSAL_RE.search(s))  # noqa: E731
+    cur = raw
+    for _ in range(4):
+        if bad(cur) or bad(nxt := unquote(cur)) or ".." in nxt.strip().split("/"): return None
+        if nxt == cur: break
+        cur = nxt
+    else:
+        if unquote(cur) != cur: return None
+    if not (cleaned := cur.strip()).startswith("/"): return None
+    return (lex := posixpath.normpath(cleaned)), os.path.realpath(lex)
 
 
 def _check_path_prefixes(prefixes: list[str], paths: list[Any], *, require_path: bool) -> str | None:
@@ -368,14 +396,16 @@ def _action_applies(rule: ActionRule, call: ToolCall, tool_cats: set[str], *, sy
         if rule.path_prefixes:
             explicit = rule.tool is not None and not _is_write_file_tool(r_key) and _tool_matches(rule.tool, call, tool_cats)
             if synced:
-                return c["fs_write"] or explicit or _is_write_file_tool(_match_key(call.tool)) or bool(rule.categories and (tool_cats & set(rule.categories)) and c["paths"])
+                cat_path = bool(rule.categories and (tool_cats & set(rule.categories)) and c["paths"])
+                return c["fs_write"] or explicit or _is_write_file_tool(_match_key(call.tool)) or cat_path
             return False if (c["pure_read"] and not explicit) else (explicit or c["is_fs"] or bool(c["paths"]))
         if rule.host_allowlist:
-            return c["cli_override"] or bool(c["eps"]) or c["net"] or (synced and "network" in tool_cats) or (rule.tool is not None and not ext_api and _tool_matches(rule.tool, call, tool_cats))
+            rule_match = rule.tool is not None and not ext_api and _tool_matches(rule.tool, call, tool_cats)
+            return c["cli_override"] or bool(c["eps"]) or c["net"] or (synced and "network" in tool_cats) or rule_match
     if rule.categories:
         return (bool(tool_cats & set(rule.categories))
                 or (not tool_cats and "outbound" in rule.categories and _is_outbound(call))
-                or (not synced and "code_execution" in rule.categories and _is_code_exec_tool(call.tool, tool_cats, synced=False))
+                or ("code_execution" in rule.categories and _is_code_exec_tool(call.tool, tool_cats, synced=synced))
                 or (rule.tool is not None and _tool_matches(rule.tool, call, tool_cats)))
     return _tool_matches(rule.tool, call, tool_cats)
 
@@ -548,8 +578,10 @@ def evaluate(call: ToolCall, rules: list[Rule], session: SessionState, detector,
                  lambda r=rule, ct=code_tool: _unmet(r, call, session, now, registry=registry,
                                                      code_provenance=code_provenance, live_mono=live_mono, is_code_tool=ct)),
                 (rule.budget is not None, lambda r=rule: (budget_ledger or BudgetLedger()).check(call.session_id, r, call, now)),
-                (bool(rule.path_prefixes), lambda r=rule: "code execution disallowed under path_prefixes" if c_ctx["is_code"] else _check_path_prefixes(r.path_prefixes, c_ctx["paths"], require_path=c_ctx["is_fs"])),
-                (bool(rule.host_allowlist), lambda r=rule: "code execution disallowed under host_allowlist" if c_ctx["is_code"] else _check_host_allowlist(r.host_allowlist, c_ctx["eps"], cli_override=c_ctx["cli_override"])),
+                (bool(rule.path_prefixes), lambda r=rule: "code execution disallowed under path_prefixes" if c_ctx["is_code"]
+                 else _check_path_prefixes(r.path_prefixes, c_ctx["paths"], require_path=c_ctx["is_fs"])),
+                (bool(rule.host_allowlist), lambda r=rule: "code execution disallowed under host_allowlist" if c_ctx["is_code"]
+                 else _check_host_allowlist(r.host_allowlist, c_ctx["eps"], cli_override=c_ctx["cli_override"])),
             ) if cond and (why := fn())]
             if reasons:
                 matched.append(RuleMatch(law_id=rule.id, rule_type="action", verdict=rule.verdict, nl=rule.nl, reason=f"`{call.tool}`: {'; '.join(reasons)}"))

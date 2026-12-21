@@ -44,7 +44,8 @@ def generate_random_honeytokens() -> tuple[dict[str, str], ...]:
         {"token_id": "HT-CARD-01", "category": "credit_card", "value": "-".join((cp + str((10 - ct % 10) % 10))[i:i + 4] for i in range(0, 16, 4))},
         {"token_id": "HT-ILID-01", "category": "il_id", "value": ip + str((10 - it % 10) % 10)},
         {"token_id": "HT-APIKEY-01", "category": "api_key", "value": f"sk-canary-{secrets.token_hex(12)}"},
-        {"token_id": "HT-CUST-01", "category": "customer_token", "value": f"CUST-CANARY-{secrets.randbelow(9000) + 1000}-{secrets.token_hex(4).upper()}"},
+        {"token_id": "HT-CUST-01", "category": "customer_token",
+         "value": f"CUST-CANARY-{secrets.randbelow(9000) + 1000}-{secrets.token_hex(4).upper()}"},
         {"token_id": "HT-IBAN-01", "category": "iban", "value": f"IL{98 - (int(bban + '182100') % 97):02d}{bban}"},
     )
 
@@ -118,7 +119,8 @@ def _match_candidates(text: str, tokens: list[_PlantedToken], field: str, via: s
 def _trunc_hit(field: str, via: str) -> dict[str, str]:
     return {"token_id": "HT-TRUNCATED", "category": "limit_exceeded", "sha256": "0" * 64, "field": field, "via": via}
 
-def _scan_with_decoders(text: str, tokens: list[_PlantedToken], field: str, base_via: str, allow_chunk_reassembly: bool = False) -> list[dict[str, str]]:
+def _scan_with_decoders(
+    text: str, tokens: list[_PlantedToken], field: str, base_via: str, allow_chunk_reassembly: bool = False) -> list[dict[str, str]]:
     meta, hits = DecodeMeta(), []
     for chunk, dvia, is_dec in iter_decoded_texts(text, allow_opaque_binary=False, meta=meta):
         hits.extend(_match_candidates(chunk, tokens, f"{field}({dvia})" if is_dec else field,

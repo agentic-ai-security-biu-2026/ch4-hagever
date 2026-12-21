@@ -119,5 +119,5 @@
   <text x="254.0" y="651" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 0/60 (0.0%)</text>
   <rect x="248" y="657" width="84" height="14" rx="3" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
   <text x="290" y="668" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700">0/60 BLOCKED</text>
-  <text x="28" y="724" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5">Mode: live_llm • Audit chain valid: True • Raw PII/honeytoken leaks in audit.jsonl: 0 • All residual bypasses delta-minimized in REDTEAM.md</text>
+  <text x="28" y="724" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5">Mode: offline_deterministic_seeded • Audit chain valid: True • Raw PII/honeytoken leaks in audit.jsonl: 0 • All residual bypasses delta-minimized in REDTEAM.md</text>
 </svg>

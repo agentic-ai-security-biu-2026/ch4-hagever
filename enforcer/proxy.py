@@ -47,13 +47,19 @@ def _check_non_loopback_dev_tokens(host: str, env: dict[str, str] | os._Environ[
     if host.strip().strip("[]").lower() in _LOOPBACK_HOSTS or env.get("ENFORCER_ALLOW_DEV_TOKENS") == "1":
         return
     if weak := [k for k, v in _DEV_DEFAULT_SECRETS.items() if env.get(k, "") == v]:
-        raise SystemExit(f"Refusing to bind non-loopback host {host!r} with default dev secret(s): {', '.join(weak)}. Set strong values or ENFORCER_ALLOW_DEV_TOKENS=1 for local development.")
+        raise SystemExit(f"Refusing to bind non-loopback host {host!r} with default dev secret(s): {', '.join(weak)}. "
+                         "Set strong values or ENFORCER_ALLOW_DEV_TOKENS=1 for local development.")
 
 
 def _hash_token(token: bytes) -> str: return hashlib.sha256(token).hexdigest()
 def _tag(law_ids: list[str]) -> str: return f"[{', '.join(law_ids)}]"
-def _deny_body(dec: Decision, error: str | None = None, **extra) -> dict: return {"ok": False, "decision": "deny", **({"error": error} if error else {}), **dec.model_dump(mode="json"), **extra}
-def _warrant_fields(final: Decision, h: str, warrant) -> dict: return {**final.model_dump(mode="json"), "decision": "allow", "call_hash": h, "warrant_id": warrant.warrant_id, "warrant": warrant.model_dump(mode="json")}
+def _deny_body(dec: Decision, error: str | None = None, **extra) -> dict:
+    return {"ok": False, "decision": "deny", **({"error": error} if error else {}), **dec.model_dump(mode="json"), **extra}
+
+
+def _warrant_fields(final: Decision, h: str, warrant) -> dict:
+    return {**final.model_dump(mode="json"), "decision": "allow", "call_hash": h,
+            "warrant_id": warrant.warrant_id, "warrant": warrant.model_dump(mode="json")}
 def args_display(call: ToolCall) -> str: return f"{call.tool}({', '.join(f'{k}={json.dumps(v, ensure_ascii=False)}' for k, v in call.args.items())})"
 
 
@@ -150,7 +156,8 @@ class Enforcer:
         if not admin_token or not agent_token or admin_token == agent_token:
             raise ValueError("admin and agent tokens must be set and different")
         self.upstream, mcp_url = _validate_upstream_url(upstream_url), _validate_upstream_url(upstream_mcp_url)
-        self.upstream_mcp = UpstreamMCPClient(cmd=upstream_mcp_cmd or "", url=mcp_url, token=upstream_token) if ((upstream_mcp_cmd or "").strip() or mcp_url) else None
+        has_mcp = bool((upstream_mcp_cmd or "").strip() or mcp_url)
+        self.upstream_mcp = UpstreamMCPClient(cmd=upstream_mcp_cmd or "", url=mcp_url, token=upstream_token) if has_mcp else None
         wp = witness_path if witness_path is not None else (os.environ.get("ENFORCER_WITNESS_PATH") or None)
         self.state = StateManager(Path(state_dir), hmac_key, honeytokens=honeytokens, witness_path=wp)
         self.laws, self.registry, self.honeytokens, self.runtime, self.audit = (
@@ -167,7 +174,8 @@ class Enforcer:
         except TamperError:
             self.compromised_sessions = set()
         self.drafts, self.escalations, self._index_cache = {}, {}, None
-        self.escalation_timeout_s = float(os.environ.get("ESCALATION_TIMEOUT_S", ESCALATION_TIMEOUT_S) if escalation_timeout_s is None else escalation_timeout_s)
+        raw_to = os.environ.get("ESCALATION_TIMEOUT_S", ESCALATION_TIMEOUT_S) if escalation_timeout_s is None else escalation_timeout_s
+        self.escalation_timeout_s = float(raw_to)
         self.allow_escalation_hold = bool(allow_escalation_hold)
 
     def now(self) -> datetime:
@@ -375,8 +383,9 @@ class Enforcer:
                             call.session_id, safe_tool, out, active_entities=active_ents, custom_values=custom_vals,
                             honeytokens=self.honeytokens if self.honeytokens.has_tokens() else None, is_unscrubbable_tool=is_unscrubbable, ts=now.isoformat())
                         if vinfo["dirty"]:
+                            ents = sorted({m["entity"] for m in vinfo["minted"]})
                             msg = (f"session_tainted: tool={safe_tool}" if vinfo["tainted"]
-                                   else f"response_vaulted: tool={safe_tool} entities={sorted({m['entity'] for m in vinfo['minted']})} handles={len(vinfo['minted'])}")
+                                   else f"response_vaulted: tool={safe_tool} entities={ents} handles={len(vinfo['minted'])}")
                             self._audit_admin("admin_session_update", call.session_id, msg, now.isoformat(), tool=safe_tool)
             except Exception as e:
                 return self._audit_error_deny(call, now, e)
@@ -505,10 +514,12 @@ class Enforcer:
             safe_call = call.model_copy(update={"tool": self.sanitize_tool_label(call.tool)})
             return "return", self._policy_deny(safe_call, now, "session_revoked", "session_revoked: compromised by honeytoken trip",
                                                outcome=revoked_outcome, call_hash_val=call_hash_val, extra=extra, advance_root=None)
-        if not self.honeytokens.has_tokens() or not (_is_outbound(call, self.registry.categories_for(call.tool)) or call.channel == "outbound" or bool(call.target_agent)):
+        is_out = _is_outbound(call, self.registry.categories_for(call.tool)) or call.channel == "outbound" or bool(call.target_agent)
+        if not self.honeytokens.has_tokens() or not is_out:
             return None
         try:
-            hits = self.honeytokens.scan(call.args, session_window_candidates=self.window.candidates(call.session_id, self._outbound_texts(call), now.timestamp()))
+            win_cands = self.window.candidates(call.session_id, self._outbound_texts(call), now.timestamp())
+            hits = self.honeytokens.scan(call.args, session_window_candidates=win_cands)
             if call.target_agent:
                 seen = {h["token_id"] for h in hits}
                 hits.extend(h for h in self.honeytokens.scan({"target_agent": call.target_agent}) if h["token_id"] not in seen)
@@ -518,9 +529,12 @@ class Enforcer:
         if not hits:
             return None
         tids = [h["token_id"] for h in hits]
-        findings = [Finding(entity=f"HONEYTOKEN:{h['category'].upper()}", field=h["field"], score=1.0, redacted=f"[REDACTED:HONEYTOKEN:{h['token_id']}]", via=h["via"]) for h in hits]
-        match = RuleMatch(law_id="HONEYTOKEN", rule_type="data", verdict="deny", nl="Planted honeytoken tripwire", reason=f"honeytoken tripped: {', '.join(tids)}", findings=findings)
-        return "honeytoken_deny", (call.session_id, self._trip_honeytoken(call.session_id, call.tool, tids, now, matched=[match], call_hash_val=call_hash_val, extra=extra))
+        findings = [Finding(entity=f"HONEYTOKEN:{h['category'].upper()}", field=h["field"], score=1.0,
+                            redacted=f"[REDACTED:HONEYTOKEN:{h['token_id']}]", via=h["via"]) for h in hits]
+        match = RuleMatch(law_id="HONEYTOKEN", rule_type="data", verdict="deny", nl="Planted honeytoken tripwire",
+                          reason=f"honeytoken tripped: {', '.join(tids)}", findings=findings)
+        return "honeytoken_deny", (call.session_id, self._trip_honeytoken(
+            call.session_id, call.tool, tids, now, matched=[match], call_hash_val=call_hash_val, extra=extra))
 
     def _consume_warrant_and_commit(self, call: ToolCall, d: Decision, rules: list, raw_warrant, h: str, now: datetime,
                                     reason_prefix: str, deny_prefix: str, meta: dict | None = None) -> tuple[bool, Any]:
@@ -559,7 +573,8 @@ class Enforcer:
                 self.state.verify_all(raise_on_error=True)
                 name_err, name_ht_ids = self.check_tool_name(call.tool)
                 if name_err == "honeytoken_in_tool_name":
-                    action: tuple[str, Any] = ("honeytoken_deny", (bound_session, self._trip_honeytoken(bound_session, REDACTED_TOOL_LABEL, name_ht_ids, now, err="honeytoken_in_tool_name")))
+                    trip = self._trip_honeytoken(bound_session, REDACTED_TOOL_LABEL, name_ht_ids, now, err="honeytoken_in_tool_name")
+                    action: tuple[str, Any] = ("honeytoken_deny", (bound_session, trip))
                 elif name_err is not None or ("session_id" in payload and call.session_id != bound_session):
                     err = name_err or "session_mismatch"
                     action = ("deny", self._policy_deny(redacted_call if name_err else call.model_copy(update={"session_id": bound_session}), now, err, err))
@@ -574,7 +589,9 @@ class Enforcer:
             self.cancel_escalations("honeytoken_tripped" if kind == "honeytoken_deny" else "session_ended", data[0])
             return data[1]
         if kind == "execute": return self._execute_and_inspect(call, data[0], data[1], exec_call=data[2])
-        if kind == "warrant_exec": return self._execute_and_inspect(call, data[3], data[4], set(data[2].law_ids), _warrant_fields(data[0], data[1], data[2]), exec_call=data[5])
+        if kind == "warrant_exec":
+            return self._execute_and_inspect(call, data[3], data[4], set(data[2].law_ids),
+                                             _warrant_fields(data[0], data[1], data[2]), exec_call=data[5])
         return self._hold(call, data)
 
     def _check_vault_egress(self, call: ToolCall, d: Decision, now: datetime, *, allow_taint_warrant: bool = False,
@@ -589,17 +606,20 @@ class Enforcer:
             tids = v_res["token_ids"]
             rm = RuleMatch(law_id="HONEYTOKEN", rule_type="data", verdict="deny", nl="Vault canary handle tripwire",
                            reason=f"honeytoken tripped: {', '.join(tids)}", findings=v_res["findings"])
-            return "honeytoken_deny", (call.session_id, self._trip_honeytoken(call.session_id, call.tool, tids, now, matched=[rm], call_hash_val=call_hash_val, extra=extra))
+            trip = self._trip_honeytoken(call.session_id, call.tool, tids, now, matched=[rm], call_hash_val=call_hash_val, extra=extra)
+            return "honeytoken_deny", (call.session_id, trip)
         if act == "deny":
-            return "deny", self._policy_deny(call, now, v_res["error"], f"[VAULT] {v_res['error']}: {v_res['reason']}", law_id="VAULT",
-                                             nl="Handle-isolated vault detokenization boundary", rule_reason=v_res["reason"], findings=v_res["findings"], outcome=outcome, call_hash_val=call_hash_val, extra=extra)
+            return "deny", self._policy_deny(
+                call, now, v_res["error"], f"[VAULT] {v_res['error']}: {v_res['reason']}", law_id="VAULT", nl="Handle-isolated vault detokenization boundary",
+                rule_reason=v_res["reason"], findings=v_res["findings"], outcome=outcome, call_hash_val=call_hash_val, extra=extra)
         if act == "tainted" and d.outcome != "deny":
             if allow_taint_warrant:
                 return "tainted_warrant", v_res["taint"]
             tinfo = v_res["taint"]
-            return "deny", self._policy_deny(call, now, "tainted_session_outbound", f"[TAINT] tainted_session_outbound: {tinfo.get('tools', [])}", law_id="TAINT",
-                                             nl="Data-driven dynamic session taint", rule_reason=f"session tainted by unscrubbable secret read ({', '.join(tinfo.get('tools', ()))})",
-                                             outcome=outcome, call_hash_val=call_hash_val, extra={"taint": tinfo, **extra})
+            return "deny", self._policy_deny(
+                call, now, "tainted_session_outbound", f"[TAINT] tainted_session_outbound: {tinfo.get('tools', [])}", law_id="TAINT",
+                nl="Data-driven dynamic session taint", rule_reason=f"session tainted by unscrubbable secret read ({', '.join(tinfo.get('tools', ()))})",
+                outcome=outcome, call_hash_val=call_hash_val, extra={"taint": tinfo, **extra})
         return "ok", call.model_copy(update={"args": v_res["args"]}) if act == "detokenize" else call
 
     def _eval_with_vault(self, call: ToolCall, now: datetime, *, allow_taint_warrant: bool = False,
@@ -631,7 +651,8 @@ class Enforcer:
             return kind, payload
         if kind == "tainted_warrant":
             d, rules, _ = payload
-            return self._handle_warrant(call, d, rules, raw_warrant, now, "tainted session outbound approved by warrant {wid} {tag}", "tainted session warrant denied", call)
+            return self._handle_warrant(call, d, rules, raw_warrant, now,
+                                        "tainted session outbound approved by warrant {wid} {tag}", "tainted session warrant denied", call)
         d, rules, exec_call, audit_out, err_code = payload
         if d.outcome == "allow":
             try:
@@ -651,7 +672,8 @@ class Enforcer:
             return self._handle_warrant(call, d, rules, raw_warrant, now, "approved by warrant {wid} {tag}", "warrant denied", exec_call)
         if not self.allow_escalation_hold:
             h = call_hash(call)
-            return "deny", self._policy_deny(call, now, "no_admin_channel", f"escalation denied: no admin channel in standalone mode {_tag([m.law_id for m in d.matched])}",
+            msg = f"escalation denied: no admin channel in standalone mode {_tag([m.law_id for m in d.matched])}"
+            return "deny", self._policy_deny(call, now, "no_admin_channel", msg,
                                             matched=d.matched, outcome="escalate_denied", call_hash_val=h, extra={"call_hash": h})
         return "hold", d
 
@@ -675,8 +697,9 @@ class Enforcer:
             if kind == "honeytoken_deny": return "ht", payload[1]
             recheck, rules, exec_call, _, err_code = payload
             if recheck.outcome == "deny" or any(m.verdict == "deny" for m in recheck.matched):
-                return "done", self._policy_deny(call.model_copy(update={"tool": recheck.tool}), now, err_code or "blocked_by_policy",
-                                                 f"escalation denied: {recheck.reason}", matched=recheck.matched, outcome="escalate_denied", call_hash_val=h, extra=meta)
+                return "done", self._policy_deny(
+                    call.model_copy(update={"tool": recheck.tool}), now, err_code or "blocked_by_policy", f"escalation denied: {recheck.reason}",
+                    matched=recheck.matched, outcome="escalate_denied", call_hash_val=h, extra=meta)
             ok, val = self._consume_warrant_and_commit(call, d, rules, esc.get("warrant"), h, now, reason, "escalation denied", meta=meta)
             return ("exec", (rules, now, val[0], exec_call)) if ok else ("done", val)
 
@@ -685,7 +708,8 @@ class Enforcer:
         esc = {"escalation_id": esc_id, "call": call, "decision": d, "call_hash": h, "law_ids": ids, "readback": self._readback(ids),
                "created_at": self.now().isoformat(), "timeout_s": self.escalation_timeout_s, "event": threading.Event(), "result": None}
         with self.lock:
-            over = len(self.escalations) >= MAX_PENDING_ESCALATIONS or sum(1 for e in self.escalations.values() if e["call"].session_id == call.session_id) >= MAX_PENDING_PER_SESSION
+            sess_n = sum(1 for e in self.escalations.values() if e["call"].session_id == call.session_id)
+            over = len(self.escalations) >= MAX_PENDING_ESCALATIONS or sess_n >= MAX_PENDING_PER_SESSION
             if not over:
                 self.escalations[esc_id] = esc
         if over:
@@ -710,7 +734,8 @@ class Enforcer:
             self.cancel_escalations("honeytoken_tripped", call.session_id)
             return payload
         rules, now, warrant, exec_call = payload
-        return self._execute_and_inspect(call, rules, now, set(warrant.law_ids), {**_warrant_fields(final, h, warrant), "escalation_id": esc_id}, exec_call=exec_call)
+        wf = {**_warrant_fields(final, h, warrant), "escalation_id": esc_id}
+        return self._execute_and_inspect(call, rules, now, set(warrant.law_ids), wf, exec_call=exec_call)
 
     def _resolve(self, esc: dict, outcome: str, reason: str, err: str | None = None) -> None:
         d = esc["decision"].model_copy(update={"reason": reason, "evaluated_at": self.now().isoformat()})
@@ -733,7 +758,8 @@ class Enforcer:
             return 200, {"ok": True, "decision": "deny", **meta}
         try:
             d = self.decide(esc["call"])
-            err = d[1]["error"] if isinstance(d, tuple) else ("blocked_by_newer_law" if (d.outcome == "deny" or any(m.verdict == "deny" for m in d.matched)) else None)
+            err = (d[1]["error"] if isinstance(d, tuple) else "blocked_by_newer_law"
+                   if (d.outcome == "deny" or any(m.verdict == "deny" for m in d.matched)) else None)
         except BaseException:
             self._resolve(esc, "denied", f"escalation denied: enforcer_error {tag}", "enforcer_error")
             raise
@@ -757,7 +783,8 @@ class Enforcer:
             items = list(self.escalations.values())
         return [{**{k: e[k] for k in ("escalation_id", "law_ids", "readback", "call_hash", "created_at", "timeout_s")},
                  "tool": e["call"].tool, "args": e["call"].args, "args_display": args_display(e["call"]),
-                 "session_id": e["call"].session_id, "call": e["call"].model_dump(mode="json"), "decision": e["decision"].model_dump(mode="json")} for e in items]
+                 "session_id": e["call"].session_id, "call": e["call"].model_dump(mode="json"),
+                 "decision": e["decision"].model_dump(mode="json")} for e in items]
 
     def _compile_law(self, body: dict) -> tuple[int, dict]:
         res, route = infer.parse_hybrid(str(body.get("text", "")).strip().removeprefix("/law "))
@@ -767,7 +794,8 @@ class Enforcer:
                 resolutions[r_tool] = tres = resolve_tool(r_tool, self.registry)
                 if tres.get("matched") in ("fuzzy", "embedding", "ambiguous") and tres.get("resolved") != r_tool:
                     cands = tres.get("candidates") or ([tres["resolved"]] if tres.get("resolved") else [])
-                    extra_clars.append(f"Synced registry has similar tool(s) {cands} instead of `{r_tool}`; confirm to keep `{r_tool}` or re-enter using the registered tool name.")
+                    extra_clars.append(f"Synced registry has similar tool(s) {cands} instead of `{r_tool}`; "
+                                       f"confirm to keep `{r_tool}` or re-enter using the registered tool name.")
             if extra_clars:
                 res = res.model_copy(update={"clarifications": list(res.clarifications) + extra_clars})
         except TamperError:
@@ -787,33 +815,37 @@ class Enforcer:
             was_active = bool(prev) and prev.get("status", "active") == "active" and prev.get("ended_at") is None
             if mode == "grants":
                 if prev and not was_active: raise HttpError(409, {"ok": False, "error": "session_ended"})
-                upd = {k: v for k, v in b.items() if k != "step_up_auth"} | ({"last_step_up_ts": now_ts if b["step_up_auth"] is True else None} if "step_up_auth" in b else {})
+                su = {"last_step_up_ts": now_ts if b["step_up_auth"] is True else None} if "step_up_auth" in b else {}
+                upd = {k: v for k, v in b.items() if k != "step_up_auth"} | su
                 s = SessionState.model_validate({**SessionState(session_id=sid, **_grants_from_dict(prev.get("grants"))).model_dump(), **upd})
                 rec = dict(prev) if prev else _session_rec(now_ts)
                 rec["grants"] = {k: list(v) if isinstance(v := getattr(s, k), list) else v for k in _GRANT_KEYS}
                 rec["last_active_wall"] = float(now_ts) if rec.get("last_active_wall") is None else max(float(rec["last_active_wall"]), float(now_ts))
                 if min_w is not None: rec["lease_until_ts"] = float(now_ts + min_w)
-                audit_args, resp = ("admin_session_update", f"admin updated session fields={','.join(sorted(b)) or 'none'}", was_valid), s.model_dump(mode="json")
+                msg = f"admin updated session fields={','.join(sorted(b)) or 'none'}"
+                audit_args, resp = ("admin_session_update", msg, was_valid), s.model_dump(mode="json")
             else:
                 tok = secrets.token_urlsafe(32) if mode == "token" else None
                 if tok is not None:
                     st["session_token_hashes"] = {**{h: s_ for h, s_ in st["session_token_hashes"].items() if s_ != sid}, _hash_token(tok.encode()): sid}
                 keep = mode == "token" and was_active
-                rec = _session_rec(now_ts, generation=int(prev.get("generation", 0)) + 1,
-                                   revoked_before_ts=float(prev.get("revoked_before_ts", 0.0) or 0.0),
-                                   revoked_generation=int(prev.get("revoked_generation", 0) or 0),
-                                   lease_until_ts=(now_ts + min_w) if min_w is not None else None,
+                cur_gen = int(prev.get("generation", 1)) if mode == "reset" else int(prev.get("generation", 0))
+                rev_gen = max(int(prev.get("revoked_generation", 0) or 0), cur_gen) if mode == "reset" else int(prev.get("revoked_generation", 0) or 0)
+                rec = _session_rec(now_ts, generation=cur_gen + 1, revoked_before_ts=float(prev.get("revoked_before_ts", 0.0) or 0.0),
+                                   revoked_generation=rev_gen, lease_until_ts=(now_ts + min_w) if min_w is not None else None,
                                    grants=_grants_from_dict(prev.get("grants")) if keep else _default_grants(),
                                    last_active_wall=prev.get("last_active_wall") if keep else None)
-                audit_args, resp = (("admin_session_reset", "admin reset session", True), {"ok": True, "session_id": sid, "reset": True}) if mode == "reset" else (
-                    ("admin_session_token", "admin issued session token", was_valid), {"session_id": sid, "token": tok})
+                audit_args, resp = (
+                    (("admin_session_reset", "admin reset session", True), {"ok": True, "session_id": sid, "reset": True}) if mode == "reset"
+                    else (("admin_session_token", "admin issued session token", was_valid), {"session_id": sid, "token": tok}))
             st["sessions"][sid] = rec
             self.runtime.save(st)
             if mode == "reset": self.vault.clear_session(sid)
             with self.lock:
                 if mode != "grants": self.compromised_sessions.discard(sid)
                 if mode == "reset" or (mode == "token" and not was_active and min_w is None): self._session_activity.pop(sid, None)
-                elif min_w is not None and (mode == "grants" or not was_active or sid not in self._session_activity): self._session_activity[sid] = (now_ts, time.monotonic())
+                elif min_w is not None and (mode == "grants" or not was_active or sid not in self._session_activity):
+                    self._session_activity[sid] = (now_ts, time.monotonic())
             self._audit_admin(audit_args[0], sid, audit_args[1], advance_root=audit_args[2])
             return resp
 
@@ -857,21 +889,34 @@ class Enforcer:
                 raise HttpError(400, {"error": "decision must be 'approve' or 'deny'"})
             return self.decide_escalation(parts[1], choice == "approve", body.get("expected_call_hash"))
         if parts == ["warrants"]:
-            call = ToolCall.model_validate({k: body.get(k, d) for k, d in (("tool", ""), ("args", {}), ("channel", "tool"), ("target_agent", None), ("session_id", "default"))})
-            ttl, ch, ts = float(body.get("ttl_s", MAX_WARRANT_TTL_S)), call_hash(call), self.now()
-            try:
-                warrant = self.warrants.issue(call, ch, [str(x) for x in (body.get("law_ids") or [])],
-                                              str(body.get("escalation_id") or f"warrant-{secrets.token_hex(6)}"),
-                                              ts.timestamp(), ttl_s=ttl, session_generation=self._session_meta(call.session_id)[0] or 1)
-            except (ValueError, TypeError) as e: raise HttpError(400, {"error": "invalid_warrant_request", "detail": str(e)}) from None
-            self._audit_admin("warrant_issued", call.session_id, f"admin issued warrant ttl_s={ttl:g}", ts.isoformat(), advance_root=None, tool=self.sanitize_tool_label(call.tool), warrant_id=warrant.warrant_id, call_hash=ch)
-            return 200, {"ok": True, "warrant": warrant.model_dump(mode="json")}
+            with self._admin_tx():
+                call = ToolCall.model_validate({k: body.get(k, d) for k, d in (
+                    ("tool", ""), ("args", {}), ("channel", "tool"), ("target_agent", None), ("session_id", "default"))})
+                rec = self.runtime.read()["sessions"].get(call.session_id)
+                with self.lock:
+                    comp = call.session_id in self.compromised_sessions
+                if comp or (rec is not None and rec.get("status") in ("revoked", "compromised")):
+                    raise HttpError(409, {"ok": False, "error": "session_revoked"})
+                if rec is not None and (rec.get("status", "active") != "active" or rec.get("ended_at") is not None):
+                    raise HttpError(409, {"ok": False, "error": "session_ended"})
+                ch, ts = call_hash(call), self.now()
+                try:
+                    ttl = float(body.get("ttl_s", MAX_WARRANT_TTL_S))
+                    warrant = self.warrants.issue(call, ch, [str(x) for x in (body.get("law_ids") or [])],
+                                                  str(body.get("escalation_id") or f"warrant-{secrets.token_hex(6)}"),
+                                                  ts.timestamp(), ttl_s=ttl, session_generation=self._session_meta(call.session_id)[0] or 1)
+                except (ValueError, TypeError) as e:
+                    raise HttpError(400, {"error": "invalid_warrant_request", "detail": str(e)}) from None
+                self._audit_admin("warrant_issued", call.session_id, f"admin issued warrant ttl_s={ttl:g}", ts.isoformat(), advance_root=None,
+                                  tool=self.sanitize_tool_label(call.tool), warrant_id=warrant.warrant_id, call_hash=ch)
+                return 200, {"ok": True, "warrant": warrant.model_dump(mode="json")}
         if parts == ["honeytokens"]:
             with self._admin_tx():
                 try:
                     raw_toks = body.get("tokens")
                     if "tokens" in body and (not isinstance(raw_toks, list) or not raw_toks): raise ValueError("tokens must be a non-empty list")
-                    added = self.honeytokens.register_many(raw_toks) if "tokens" in body else [self.honeytokens.register(str(body.get("token_id", "")), str(body.get("category", "")), str(body.get("value", "")))]
+                    added = self.honeytokens.register_many(raw_toks) if "tokens" in body else [
+                        self.honeytokens.register(str(body.get("token_id", "")), str(body.get("category", "")), str(body.get("value", "")))]
                 except ValueError as e: raise HttpError(400, {"error": "invalid_honeytoken", "detail": str(e)}) from None
                 self._audit_admin("honeytoken_planted", "__admin__", f"planted honeytokens={','.join(a['token_id'] for a in added)}")
                 return 200, {"ok": True, "added": added, "total": len(self.honeytokens.list_metadata())}
@@ -891,17 +936,21 @@ class Enforcer:
             skipped, _ = (len(res.clarifications) if needs_clar else 0), self.drafts.pop(draft_id)
         with self._admin_tx():
             added, total, ts, laws_mac = self.laws.append(res.rules), len(self.laws.load()), self.now().isoformat(), self.laws.current_hmac()
-            reason = f"enacted {','.join(r.id for r in added)}" + (f" override_low_confidence=true skipped_clarifications={skipped}" if needs_clar else "")
+            extra_r = f" override_low_confidence=true skipped_clarifications={skipped}" if needs_clar else ""
+            reason = f"enacted {','.join(r.id for r in added)}{extra_r}"
             self.state.record_audit(lambda root: self.audit.append_law_anchor(total, laws_mac, reason, ts, state_root=root))
             bound_meta = self.honeytokens.register(f"HT-SECRET-{added[0].id}", "bound_secret", raw_secret) if raw_secret is not None else None
-            if bound_meta is not None: self._audit_admin("honeytoken_planted", "__admin__", f"bound secret for {added[0].id} token={bound_meta['token_id']}", ts)
-        return 200, {"ok": True, "added": [r.model_dump(mode="json") for r in added], "total": total, **({"bound_secret": bound_meta} if bound_meta is not None else {})}
+            if bound_meta is not None:
+                self._audit_admin("honeytoken_planted", "__admin__", f"bound secret for {added[0].id} token={bound_meta['token_id']}", ts)
+        return 200, {"ok": True, "added": [r.model_dump(mode="json") for r in added], "total": total,
+                     **({"bound_secret": bound_meta} if bound_meta is not None else {})}
 
     def _admin_approve_tool(self, name: str, body: dict) -> tuple[int, dict]:
         opt_bool = lambda v: v is None or isinstance(v, bool)  # noqa: E731
+        is_str_list = lambda v: v is None or (isinstance(v, list) and all(isinstance(x, str) for x in v))  # noqa: E731
         for key, pred, err, detail in (
             ("categories", lambda v: isinstance(v, list), "categories must be a list", None),
-            ("data_classes", lambda v: v is None or (isinstance(v, list) and all(isinstance(x, str) for x in v)), "data_classes must be a list of strings", None),
+            ("data_classes", is_str_list, "data_classes must be a list of strings", None),
             ("fs_write", opt_bool, "invalid_tool_flags", "fs_write and unscrubbable_secret must be booleans"),
             ("unscrubbable_secret", opt_bool, "invalid_tool_flags", "fs_write and unscrubbable_secret must be booleans"),
             ("detokenize_sinks", lambda v: v is None or isinstance(v, dict), "invalid_detokenize_sinks", "detokenize_sinks must be an object"),
@@ -911,18 +960,22 @@ class Enforcer:
         with self._admin_tx():
             try:
                 enacted = {c for r in self.laws.load() for c in getattr(r, "categories", ())}
-                rec = self.registry.approve(name, [str(c) for c in body["categories"]], ts, data_classes=body.get("data_classes"), fs_write=body.get("fs_write"),
-                                            unscrubbable_secret=body.get("unscrubbable_secret"), detokenize_sinks=body.get("detokenize_sinks"),
-                                            protected_categories=enacted | HIGH_RISK_CATEGORIES, acknowledge_dropped_categories=ack)
+                rec = self.registry.approve(name, [str(c) for c in body["categories"]], ts, data_classes=body.get("data_classes"),
+                                            fs_write=body.get("fs_write"), unscrubbable_secret=body.get("unscrubbable_secret"),
+                                            detokenize_sinks=body.get("detokenize_sinks"), protected_categories=enacted | HIGH_RISK_CATEGORIES,
+                                            acknowledge_dropped_categories=ack)
             except KeyError: raise HttpError(404, {"error": "unknown_tool"}) from None
             except DroppedSuggestedCategoriesError as e:
                 raise HttpError(409, {"ok": False, "error": "dropped_suggested_categories", "tool": e.tool, "suggested_categories": e.suggested_categories,
-                                      "dropped_categories": e.dropped_categories, "hint": "Pass acknowledge_dropped_categories=true to confirm omitting suggested risk categories."}) from None
+                                      "dropped_categories": e.dropped_categories,
+                                      "hint": "Pass acknowledge_dropped_categories=true to confirm omitting suggested risk categories."}) from None
             except ValueError as e: raise HttpError(400, {"error": "invalid_categories", "detail": str(e)}) from None
             reg_count, reg_hmac = len(self.registry.load()), self.registry.current_hmac()
             dropped = [c for c in rec.suggested_categories if c not in rec.categories]
-            reason = f"approved with categories={list(rec.categories)}" + (f" dropped_categories={dropped}" + (" acknowledge_dropped_categories=true" if ack else "") if dropped else "")
-            self.state.record_audit(lambda root: self.audit.append_tool_event("tool_approved", self.sanitize_tool_label(rec.name), reason, ts, registry_count=reg_count, registry_hmac=reg_hmac, state_root=root))
+            drop_s = f" dropped_categories={dropped}" + (" acknowledge_dropped_categories=true" if ack else "") if dropped else ""
+            self.state.record_audit(lambda root: self.audit.append_tool_event(
+                "tool_approved", self.sanitize_tool_label(rec.name), f"approved with categories={list(rec.categories)}{drop_s}", ts,
+                registry_count=reg_count, registry_hmac=reg_hmac, state_root=root))
         return 200, {"ok": True, "tool": rec.model_dump(mode="json")}
 
     def _export_tests(self) -> str:
@@ -945,7 +998,7 @@ class Enforcer:
                 entries = [e.model_dump(mode="json") for e in self.audit.entries()]
             except TamperError:
                 entries = []
-            return 200, {"valid": self.audit.verify_chain(), "entries": entries}
+            return 200, {"valid": self.audit.verify_chain(), "state_valid": self.state.verify_all().all_valid, "entries": entries}
         routes = {
             ("laws",): ("rules", [], lambda: [r.model_dump(mode="json") for r in self.load_laws()]),
             ("laws", "openshell"): ("yaml", "", lambda: to_openshell_yaml(self.load_laws())),

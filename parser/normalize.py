@@ -30,27 +30,18 @@ _COMPACT_DUR = re.compile(
     r"(?!\s*(?:usd|eur|gbp|ils|nis|rub|dollars?|euros?|pounds?|shekels?)\b)", re.I)
 _CURR_BEFORE_RE = re.compile(r"(?:[$€£₪]|\b(?:usd|eur|gbp|ils|nis|rub))\s*$", re.I)
 SPECIAL = [(re.compile(p, re.I), s) for p, s in _LEX["SPECIAL"]]
-BUSINESS = re.compile(r"business hours|working hours|office hours|work hours|שעות ה?(?:עבודה|פעילות)"
-                      r"|рабочие часы|рабочих часов|рабочего времени|рабочее время|ساعات العمل|geschäftszeiten|arbeitszeiten"
-                      r"|heures de bureau|heures ouvrables|heures de travail"
-                      r"|horario laboral|horas laborales|horas de oficina|horario de oficina", re.I)
-_CTX = r"(?:\d|business|working|office|work|normal|standard|authori[sz]ed|approved|allowed|hours|window|time)"
-ALLOWED_WINDOW = re.compile(  # "outside" and "only" must bind to a time window, not an unrelated clause
-    rf"\b(?:outside(?:\s+of)?|except|unless(?:\s+it\s+is)?)\s+(?:the\s+)?(?:between\s+|from\s+|during\s+|in\s+)?{_CTX}"
-    r"|(?:מחוץ|חוץ)\s*(?:ל|מ)?-?\s*(?:בין\s*)?(?:ה?שעות|ה?חלון|ה?טו+ח|\d)"
-    rf"|\bonly\s+(?:during|between|from|within|in|inside)\s+(?:the\s+)?{_CTX}|\bonly\s+(?:between|from)\b"
-    r"|\bonly\s+(?:let|allow\w*|permit\w*|run|execute|call|use|send|access|enable)\b"
-    r"|\b(?:restrict\w*|limit\w*|confin\w*)\b[^.,;!?]{0,40}\bto\b"
-    r"|\b(?:allowed|permitted|enabled|available)\s+only\b|רק\s+(?:ב|מ-?|בין|בתוך|בשעות|במהלך|מותר|אפשר|לאפשר|להריץ|להשתמש|להפעיל|לשלוח|\d)|בלבד|אלא"
-    r"|(?<![א-ת])(?:הגבל|להגביל|תגביל|מוגבל\w*)\s+[^.,;!?]{0,40}\s+ל"
-    r"|\b(?:вне|кроме|только|außerhalb|ausgenommen|nur|sauf|uniquement|seulement|excepto|solo|sólo|únicamente)\b"
-    rf"|\ben dehors\b|\bfuera de\b|(?<![{AR}])(?:خارج|باستثناء|إلا|فقط)(?![{AR}])", re.I)
-CLOCK = re.compile(r"\b(?<![:.])(\d{1,2})(?:[:.](\d{2})(?!\d)|h(\d{2})?(?!\d))?(?![:.]\d)\s*(am|pm|a\.m\.|p\.m\.|uhr)?(?!\w)", re.I)
+BUSINESS = re.compile("|".join(_LEX["BUSINESS_ALTS"]), re.I)
+ALLOWED_WINDOW = re.compile(_LEX["NORM_PATTERNS"]["ALLOWED_WINDOW"], re.I)
+CLOCK = re.compile(
+    r"\b(?<![:.])(\d{1,2})(?:[:.](\d{2})(?!\d)|h(\d{2})?(?!\d))?(?![:.]\d)\s*(am|pm|a\.m\.|p\.m\.|uhr)?(?!\w)",
+    re.I,
+)
 TIMES = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\b\d{1,2}h\d{2}\b|\b\d{1,2}\s*uhr\b", re.I)
 _T = r"(\d{1,2}(?::\d{2}|h(?:\d{2})?(?![a-zа-я]))?(?:\s*(?:am|pm|uhr))?)"
 _FROM = (rf"\bbetween|\bfrom|\boutside(?:\s+of)?|בין(?:\s+השעות)?|(?<![{HE}])מ-?"
          rf"|\bс|\bмежду|(?<![{AR}])(?:من|بين)|\bzwischen|\bvon|\bentre(?:\s+las?)?|\bde(?:\s+las?)?|\bdesde(?:\s+las?)?")
-_TO = rf"to|and|until|till|-|–|עד|ל-?|до|и|إلى|الى|حتى|و|und|bis|et|à|y(?:\s+las?)?|a(?:\s+las?)?|hasta(?:\s+las?)?"
+_TO = (r"to|and|until|till|-|–|עד|ל-?|до|и|إلى|الى|حتى|و|und|bis|et|à"
+       r"|y(?:\s+las?)?|a(?:\s+las?)?|hasta(?:\s+las?)?")
 RANGE = re.compile(  # bare hours need a range phrase: "between 2 to 4", "from 9 to 5", "בין 2 ל-4", "с 9 до 18"
     rf"(?:{_FROM})\s*{_T}\s*(?:{_TO})\s*{_T}"
     rf"(?![\d:])(?!\s*(?:sec|min|hour|hr|day|דק|שני|שעות|ימים))", re.I)
@@ -78,26 +69,26 @@ def external_api(text: str) -> str | None:
 LOCAL_TOOLS = [(re.compile(p, re.I), name) for p, name in _LEX["LOCAL_TOOLS"]]
 
 
-ESCALATE = re.compile(  # verdict=escalate needs an explicit escalation word; same set in all 7 languages
-    r"\b(?:escalat\w*|notify|alert|flag it|route (?:it )?to (?:a )?(?:human|admin|SOC)|ask me|warn me)\b"
-    r"|התרע|תודיע|תשאל אותי|העבר לאדם|להסלים|תסלים|הסלם|יוסלם|תוסלם|יוסלמו|מסלים|הסלמה|הסלימו|תעלה\s+(?:את\s+זה\s+)?ל(?:בדיקה|אישור)"
-    r"|\bэскал\w*|\beskal\w*|\bescalad\w*|\besc[áa]l(?:alo|ala|elo)\b|\bescal(?:a|ar|arse|arlo|arla|e|en|o|ado|ada|ados|adas|aci[oó]n\w*|ando|ad|ará|arán)\b"
-    rf"|(?<![{AR}])(?:[سو]?[يت]?[\u064b-\u0652]*صع[\u064b-\u0652]*د\w*|(?:ال)?تصعيد\w*)", re.I)
-
-HANDOFF = re.compile(  # any hand-off to a person (escalate family): blocks the forced-deny guard below
-    ESCALATE.pattern + r"|\b(?:human|person|manager|admin|reviewer|SOC|on-?call|security team)\b|לבדיקה|לאישור|לאדם|מנהל|כונן|צוות"
-    r"|\bчеловек\w*|\bоператор\w*|\bменеджер\w*|\bmensch\w*|\bprüfung\b|\bhuman\w*|\bhumain\w*|\bpersona\b"
-    r"|\brevisi[oó]n\b|\bvérification\b|إنسان|(?<!الموارد\s)(?:ال)?بشري|مشرف|مدير|أحِ?ل"
-    r"|\b(?:approv\w*|confirm\w*|ask)\b|אישור|תשאל|\bодобрен\w*|\bподтвержд\w*|\bспрос\w*|\bgenehmig\w*|\bfreigabe\b|\bfrag\w*"
-    r"|\bapprobation\b|\bconfirm\w*|\bdemande\w*|\baprobaci\w*|\bautorizaci\w*|\bpregunt\w*|موافقة|تأكيد|اسأل", re.I)
-NOT_BEFORE = re.compile(r"(?:\b(?:not|never|no|don't|dont)|(?<![א-ת])(?:לא|אל)|\bне|\bnicht|\bne|\bpas|(?<!\w)لا)\W+$", re.I)
+ESCALATE = re.compile("|".join(_LEX["ESCALATE_ALTS"]), re.I)
+HANDOFF = re.compile(ESCALATE.pattern + "|" + "|".join(_LEX["HANDOFF_EXTRA_ALTS"]), re.I)
+NOT_BEFORE = re.compile(
+    r"(?:\b(?:not|never|no|don't|dont)|(?<![א-ת])(?:לא|אל)|\bне|\bnicht|\bne|\bpas|(?<!\w)لا)\W+$",
+    re.I,
+)
 TOOL_ID = re.compile(r"`[^`]*`|\b\w*_\w*\b")  # tool names are not cue words ("approve_loan", "`escalate_ticket`")
 
-COND = re.compile(r"\b(?:if|whenever|when|si|если|когда|wenn|sobald|cuando|siempre\s+que|cada\s+vez\s+que|lorsque|quand)\b"
-                  rf"|(?<![{HE}])(?:אם|כאשר|כש)|(?<![{AR}])(?:إذا|اذا|عندما|كلما)", re.I)
+COND = re.compile(
+    r"\b(?:if|whenever|when|si|если|когда|wenn|sobald|cuando|siempre\s+que|cada\s+vez\s+que|lorsque|quand)\b"
+    rf"|(?<![{HE}])(?:אם|כאשר|כש)|(?<![{AR}])(?:إذا|اذا|عندما|كلما)",
+    re.I,
+)
 ALWAYS = re.compile(r"\b(?:always|siempre|immer|toujours|всегда)\b|תמיד|دائمً?ا|دايمً?ا", re.I)
-NARROW = re.compile(r"\b(?:only|before|prior\s+to|vor|bevor|avant|antes|перед|до\s+того|erst|nur|solo|sólo|únicamente|que\s+si|только|seulement|uniquement)\b|ne\s+peut\s+\S+\s+\S+\s+que"
-                    rf"|(?<![{HE}])(?:רק|לפני)|(?<![{AR}])(?:فقط|قبل)|إلا", re.I)
+NARROW = re.compile(
+    r"\b(?:only|before|prior\s+to|vor|bevor|avant|antes|перед|до\s+того|erst|nur|solo|sólo|únicamente"
+    r"|que\s+si|только|seulement|uniquement)\b|ne\s+peut\s+\S+\s+\S+\s+que"
+    rf"|(?<![{HE}])(?:רק|לפני)|(?<![{AR}])(?:فقط|قبل)|إلا",
+    re.I,
+)
 
 
 def lexical_verdict(text: str) -> str:
@@ -123,13 +114,7 @@ def verdict(text: str, label: str | None) -> str:
     if label == "deny" and any(not NOT_BEFORE.search(text[:m.start()]) for m in ESCALATE.finditer(text)):
         return "escalate"
     return label
-DENY = re.compile(  # an explicit prohibition; with no HANDOFF word the verdict is deny in every language
-    r"\b(?:never|prohibit\w*|forbid\w*|must\s+not|mustn't|may\s+not|cannot|can't|do\s+not|don't|not\s+allowed|disallow\w*|"
-    r"block\w*|deny|ban(?:ned)?)\b|אסור|איסור|לעולם|(?<![א-ת])אל\s+ת|ת?חס[ו]?ם|לחסום|ייחסם"
-    r"|\bзапрещ\w*|\bзапрет\w*|\bзапрети\w*|\bникогда\b|\bнельзя\b|\bблокир\w*|\bзаблокир\w*|\bне\s+(?:\w+\s+)?(?:должен|должны|допускается|разрешается|вызывай\w*|используй\w*|отправляй\w*|передавай\w*)\b"
-    r"|\bverbiet\w*|\bverboten\b|\buntersag\w*|\bniemals\b|\bnie\b|\bkein\w*\s+(?:agent\w*|ki)\s+(?:darf|soll)\b|\bdarf\s+(?:\w+\s+){0,3}nicht\b|\bdürfen\s+(?:\w+\s+){0,3}nicht\b|\bblockier\w*|\bsperr\w*"
-    r"|\binterdi\w*|\bjamais\b|\baucun\w*\s+agent\w*\s+ne\s+(?:peut|doit)\b|\bne\s+(?:\S+\s+){0,2}?pas\b|\bn'\w+\s+pas\b|\bbloqu\w*|\bprohib\w*|\bnunca\b|\bjamás\b|\bning[uú]n\w*\s+agente\w*\s+(?:puede|debe)\b|\bno\s+(?:debe|deben|puede|pueden|está\s+permitido)\b"
-    rf"|(?<![{AR}])(?:يُ?منع|ممنوع|محظور|يُ?حظر|(?:ا)?حظر(?:ها|ه|هم)?|أبدً?ا|لا\s+يجوز|لا\s+ت\w+)(?![{AR}])", re.I)
+DENY = re.compile("|".join(_LEX["DENY_ALTS"]), re.I)
 
 
 def canon(text: str) -> str:
@@ -173,13 +158,24 @@ def _num(word: str) -> float | None:
 HALF = re.compile(rf"\s*\band a half\b|(?<![{HE}])וחצי(?![{HE}])")
 
 
-_BARE_PLURAL_UNIT = re.compile(r"^(?:hours|hrs|stunden|heures|horas|часов|שעות|ساعات|minutes|mins|minuten|minutos|минут|דקות|دقائق|seconds|secs|sekunden|secondes|segundos|секунд|שניות|ثوان[يٍ]?)$", re.I)
+_BARE_PLURAL_UNIT = re.compile("^(?:" + "|".join(_LEX["BARE_PLURAL_UNIT_ALTS"]) + ")$", re.I)
+NEGATIVE_DUR_RE = re.compile(
+    r"(?:^|(?<=[\s(]))[-−]\s*\d+(?:\.\d+)?\s*(?:" + "|".join(_LEX["NEG_DUR_UNITS"]) + ")", re.I
+)
+
+
+def has_negative_duration(text: str) -> str | None:
+    """Return matched negative-signed duration (e.g. '-5 minutes', '-30s'), else None."""
+    m = NEGATIVE_DUR_RE.search((text or "").translate(DIGITS))
+    return m.group(0).strip() if m else None
 
 
 def duration_s(text: str, *, require_explicit: bool = False) -> int | None:
     """'5 minutes' -> 300, 'בחמש הדקות' -> 300, 'half an hour' -> 1800, 'שעתיים' -> 7200, 'דקה' -> 60,
-    'two and a half hours' -> 9000, 'שעה וחצי' -> 5400. None for no unit or a zero length."""
+    'two and a half hours' -> 9000, 'שעה וחצי' -> 5400. None for no unit or a zero/negative length."""
     t = text.lower().translate(DIGITS)
+    if has_negative_duration(t):
+        return None
     if require_explicit:
         t = re.sub(r"\boff[- ]hours\b", " ", BUSINESS.sub(" ", t), flags=re.I)
     t, half = HALF.subn("", t)  # before SPECIAL: "a half hours" must not read as "half hour"
@@ -260,12 +256,7 @@ def _readings(raw: tuple[str, str]) -> list[tuple[str, str]]:
     return list(dict.fromkeys(out))
 
 
-_BLOCKED_BUSINESS = re.compile(
-    r"\b(?:during|in|within)\s+(?:the\s+)?(?:normal\s+|standard\s+)?"
-    r"(?:business|working|office|work)\s+hours\b"
-    r"|(?:במהלך\s+|ב)שעות\s+ה?(?:עבודה|פעילות|משרד)",
-    re.I,
-)
+_BLOCKED_BUSINESS = re.compile(_LEX["NORM_PATTERNS"]["BLOCKED_BUSINESS"], re.I)
 
 
 def _time_clause(text: str, raw: tuple[str, str] | None) -> str:
@@ -273,7 +264,11 @@ def _time_clause(text: str, raw: tuple[str, str] | None) -> str:
     clauses = [c.strip() for c in re.split(r"[.;!?\n]+", text) if c.strip()]
     if len(clauses) <= 1:
         return text
-    return next((c for c in clauses if (raw and (raw[0].strip() in c or raw[1].strip() in c or RANGE.search(c))) or BUSINESS.search(c)), text)
+    return next(
+        (c for c in clauses if (raw and (raw[0].strip() in c or raw[1].strip() in c or RANGE.search(c)))
+         or BUSINESS.search(c)),
+        text,
+    )
 
 
 def hours(text: str, start: str | None = None, end: str | None = None) -> tuple[str, str, bool] | None:
@@ -295,13 +290,21 @@ def hours(text: str, start: str | None = None, end: str | None = None) -> tuple[
 
 
 TZ_ABBREV: dict[str, str] = dict(_LEX["TZ_ABBREV"])
-_IANA_CAND = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z][A-Za-z_+-]*/[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])")
-_IANA_FAKE = re.compile(r"(?<![A-Za-z0-9_./-])([A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+(?:/[A-Z][A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])")
+_IANA_CAND = re.compile(
+    r"(?<![A-Za-z0-9_./-])([A-Za-z][A-Za-z_+-]*/[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])"
+)
+_IANA_FAKE = re.compile(
+    r"(?<![A-Za-z0-9_./-])([A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+(?:/[A-Z][A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])"
+)
 _TZ_ABBREV_RE = re.compile(r"\b(" + "|".join(sorted(TZ_ABBREV, key=len, reverse=True)) + r")\b")
-_TZ_Z_RE, _TZ_LOWER_UTC = re.compile(r"\b\d{1,2}:\d{2}Z\b"), re.compile(r"\b\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?)\s+(utc|gmt)\b", re.I)
-_TZ_AFTER_TIME = re.compile(r"(?:\b\d{1,2}:\d{2}\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)\b|\b(?:business|working|office|work)\s+hours\b)\s*(?:\(\s*|(?:in\s+)?)([A-Z]{2,5})\b")
+_TZ_Z_RE = re.compile(r"\b\d{1,2}:\d{2}Z\b")
+_TZ_LOWER_UTC = re.compile(r"\b\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?)\s+(utc|gmt)\b", re.I)
+_TZ_AFTER_TIME = re.compile(
+    r"(?:\b\d{1,2}:\d{2}\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)\b"
+    r"|\b(?:business|working|office|work)\s+hours\b)\s*(?:\(\s*|(?:in\s+)?)([A-Z]{2,5})\b"
+)
 _TZ_EXPLICIT_KW = re.compile(r"\b(?:time\s*zone|tz)\s*(?:[:=]|is\s+)?\s*([A-Z]{2,5}|[A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+)\b")
-_NON_TZ_CAPS = frozenset("AM PM PII PAN SSN ID IDS API APIS URL SQL CSV JSON HTTP HTTPS SSH MFA 2FA HR SOC MCP VIP USD EUR GBP ILS NIS IBAN GPS CEO CTO IR AI OR AND NOT TO BY IN ON AT OF NO DO IF AS IS IT SO UP OK".split())
+_NON_TZ_CAPS = frozenset(_LEX["NON_TZ_CAPS"])
 
 
 @cache
@@ -340,7 +343,8 @@ def hours_question(text: str, start: str | None = None, end: str | None = None,
         options = " or ".join(f"{a}-{b}" for a, b in _readings(raw))
         return f"The time range '{raw[0].strip()} to {raw[1].strip()}' has no AM/PM. Did you mean {options}?"
     if BUSINESS.search(text):
-        return f"Confirm the default business hours ({BUSINESS_HOURS[0]}-{BUSINESS_HOURS[1]} {tz or 'Asia/Jerusalem'}), or give the exact hours."
+        return (f"Confirm the default business hours ({BUSINESS_HOURS[0]}-{BUSINESS_HOURS[1]} "
+                f"{tz or 'Asia/Jerusalem'}), or give the exact hours.")
     return None
 
 
@@ -351,37 +355,15 @@ def lang(text: str) -> str:
 # --- Cumulative budgets: deterministic EN + HE parsing ---
 
 _CURR_MAP: dict[str, str] = dict(_LEX["_CURR_MAP"])
-_CURR_PREFIX = r"(?P<cpre>[₪$€£])"
-_CURR_SUFFIX = r"(?P<csuf>ILS|NIS|USD|EUR|GBP|ש\"ח|שח|שקלים|שקל|דולרים|דולר|אירו|יורו|פאונד|ליש\"ט|shekels?|dollars?|euros?|pounds?)"
-_NUM_VAL = r"(?P<val>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
-
-_BUDGET_WINS = (
-    ("day", re.compile(r"\b(?:per\s+day|a\s+day|daily|each\s+day|every\s+day|pro\s+tag|täglich|par\s+jour|quotidien\w*|por\s+d[ií]a|al\s+d[ií]a|diari[oa]|в\s+день|ежедневно|в\s+сутки)\b|/day\b|ביום|ליום|ביממה|في\s+اليوم|يوميً?ا", re.I)),
-    ("hour", re.compile(r"\b(?:per\s+hour|an?\s+hour|hourly|each\s+hour|every\s+hour|pro\s+stunde|stündlich|par\s+heure|horaire|por\s+hora|cada\s+hora|в\s+час|ежечасно)\b|/h(?:ou)?r\b|בשעה|לשעה|في\s+الساعة", re.I)),
-    ("session", re.compile(r"\b(?:per\s+session|a\s+session|in\s+(?:a|one|the)\s+session|pro\s+sitzung|par\s+session|por\s+sesi[oó]n|за\s+сессию|в\s+сессию)\b|/session\b|בסשן|לסשן|בהפעלה|في\s+الجلسة", re.I)),
-)
+_BUDGET_WINS = tuple((w, re.compile("|".join(alts), re.I)) for w, alts in _LEX["BUDGET_WINS"])
 _HAS_BUDGET_WINDOW = re.compile("|".join(p.pattern for _, p in _BUDGET_WINS), re.I)
 _EXPLICIT_CMP_RE = re.compile(r"^(?:<=|≤|must\s+not\s+exceed|not\s+exceed|exceed|cap(?:ped|ping|s)?\b)", re.I)
 _CALL_UNIT_AFTER = re.compile(r"^\s*(?:calls?|times?|emails?|messages?|uploads?|requests?|קריאות|מיילים)\b", re.I)
-_AMT_OP = re.compile(
-    rf"(?:<=|≤|\bmust\s+not\s+exceed\b|\bnot\s+exceed\b|\bexceed(?:ing|s)?\b|"
-    rf"\bcap(?:ped|ping|s)?\b(?:\s+[^.,;!?]{{0,40}}?)?\s+at\b|"
-    rf"\b(?:max|maximum|at\s+most|no\s+more\s+than|up\s+to|höchstens|maximal|au\s+maximum|au\s+plus|"
-    rf"como\s+m[aá]ximo|m[aá]ximo|не\s+более|максимум)\b|بحد\s+أقصى|على\s+الأكثر|ל?עד\s+סכום\s+של|ל?עד|לכל\s+היותר|מקסימום)\s*"
-    rf"(?:{_CURR_PREFIX}\s*)?{_NUM_VAL}(?:\s*{_CURR_SUFFIX})?", re.I)
-_NEG_MORE_THAN_AMT = re.compile(
-    rf"(?:\b(?:never|not|don't|do\s+not|must\s+not|cannot|can't|prohibit\w*|forbid\w*|block\w*|stop|prevent\w*|deny|ban(?:ned)?)\b[^.,;!?]{{0,70}}?\bmore\s+than\s+"
-    rf"|(?:אסור|לא|אל\s+|אין\s+|לעולם)[^.,;!?]{{0,70}}?יותר\s+מ(?:-|\s+))"
-    rf"(?:{_CURR_PREFIX}\s*)?{_NUM_VAL}(?:\s*{_CURR_SUFFIX})?", re.I)
-_CALLS_PAT = re.compile(
-    r"(?:\b(?:max|maximum|at\s+most|no\s+more\s+than|up\s+to|(?:a\s+)?max(?:imum)?\s+of)\b|\blimit\b.{0,40}?\bto\b|מקסימום|לכל\s+היותר)\s*"
-    r"(?P<n>\d+)\b(?!\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|am|pm|:|שניות|דקות|שעות))", re.I)
+_AMT_OP = re.compile(_LEX["NORM_PATTERNS"]["AMT_OP"], re.I)
+_NEG_MORE_THAN_AMT = re.compile(_LEX["NORM_PATTERNS"]["NEG_MORE_THAN_AMT"], re.I)
+_CALLS_PAT = re.compile(_LEX["NORM_PATTERNS"]["CALLS_PAT"], re.I)
 _HE_UPTO_CALLS = re.compile(r"עד\s+(?P<n>\d+)\s+(?:מיילים|אימיילים|הודעות|קריאות|פעולות|העלאות|העברות)", re.I)
-_PER_CALL_GATE = re.compile(
-    r"\b(?:without|unless)\s+(?:any\s+|a\s+|an\s+|the\s+|prior\s+|explicit\s+|dual\s+)?(?:step[- ]?up|mfa|2fa|auth\w*|human|manager|dual|two[- ]person|approv\w*|review\w*|flag|sign[- ]?off)"
-    r"|\b(?:needs?|requires?)\s+(?:dual|two[- ]person|two\s+human|human|manager|step[- ]?up|mfa|2fa|explicit\s+approv\w*|approv\w*|review\w*)"
-    r"|\b(?:per|each|every|single)\s+(?:call|transfer|transaction|tx|request|invocation)\b"
-    r"|(?:ללא|בלי|אלא\s+אם)[^.,;!?]{0,30}(?:אישור|אימות|סקירה)", re.I)
+_PER_CALL_GATE = re.compile(_LEX["NORM_PATTERNS"]["PER_CALL_GATE"], re.I)
 _CALL_CTX_RE = re.compile(r"\b(?:calls?|emails?|messages?|uploads?|transfers?|requests?|times?)\b|מיילים|קריאות|פעולות", re.I)
 
 

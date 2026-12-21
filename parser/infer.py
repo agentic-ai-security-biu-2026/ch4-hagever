@@ -5,7 +5,9 @@ rule_based. Dynamic-LoRA cores load only enabled SHA-256-checked language packs;
 """
 from dataclasses import dataclass
 from functools import cache
-import json, os
+import json
+import os
+import re
 from typing import Literal
 import numpy as np
 
@@ -46,6 +48,8 @@ _HARD_VETO_ROUTES: dict[str, str] = {
     "hard_veto:too_long": "hybrid → onnx (too_long)",
     "hard_veto:bounds": "hybrid → deterministic guard (reject)",
 }
+_TIGHTEN_NO_STOP = re.compile(rule_based.TIGHTEN.pattern.replace("|stop|", "|"), re.I)
+_STOP_GERUND_RE = re.compile(r"\b(?:stop|cease|quit)\s+\w+ing\b", re.I)
 
 class TooLong(Exception):
     """The law has more tokens than the model reads. Never truncate a law into a rule."""
@@ -209,7 +213,7 @@ def _reconcile_model_result(text: str, res: ParseResult) -> tuple[ParseResult, b
     ):
         return (rb, True) if (rb := rule_based.parse(text)).rules else (res, False)
     if (res.rejected and res.rejected.reason == "loosening" and not rule_based.loosening_veto(text)
-            and rule_based.TIGHTEN.search(text)
+            and _TIGHTEN_NO_STOP.search(text) and not _STOP_GERUND_RE.search(text)
             and ((N.TOOL_ID.search(text) and N.hours(text)) or det_ents)):
         return (rb, True) if (rb := rule_based.parse(text)).rules else (res, False)
     return audit_semantic_conservation(text, res), False
@@ -230,11 +234,15 @@ def _parse_traced(text: str) -> _TracedParse:
                     return _TracedParse(cand, "onnx")
             except TooLong:
                 pass
-        return _TracedParse(_rej(text, f"Rejected: unsupported language ({unsup}); supported languages are {SUPPORTED_DISPLAY}."), "hard_veto:unsupported_lang")
+        msg = (f"Rejected: unsupported language ({unsup}); "
+               f"supported languages are {SUPPORTED_DISPLAY}.")
+        return _TracedParse(_rej(text, msg), "hard_veto:unsupported_lang")
     if _strict_langs_enabled() and (lang := detect_lang(text)) in SUPPORTED_PACKS:
         pm, enabled = _packs()
         if lang not in enabled or pm.get_adapter(lang) is None:
-            return _TracedParse(_rej(text, f"Rejected: language pack '{lang}' is not enabled; enable the '{lang}' pack to compile {lang.upper()} laws."), "hard_veto:strict_lang")
+            msg = (f"Rejected: language pack '{lang}' is not enabled; "
+                   f"enable the '{lang}' pack to compile {lang.upper()} laws.")
+            return _TracedParse(_rej(text, msg), "hard_veto:strict_lang")
     if rej := rule_based.unsupported_pii_reject(text):
         return _TracedParse(rej, "hard_veto:unsupported_pii")
     if len(clauses := rule_based.split_clauses(text)) > 1:
@@ -251,7 +259,8 @@ def _parse_traced(text: str) -> _TracedParse:
     if res.confidence and rule_based.pseudo_tool(text, res):
         if rule_based.category_law(text, force=True):
             return _TracedParse(rule_based.parse(text, force_categories=True), "rule_based:reconciled")
-        msg = "Rejected: unclear which tools this law covers. Name the tool exactly (e.g. `wire_transfer`) or its risk category (e.g. financial), then compile again."
+        msg = ("Rejected: unclear which tools this law covers. Name the tool exactly "
+               "(e.g. `wire_transfer`) or its risk category (e.g. financial), then compile again.")
         return _TracedParse(_rej(text, msg), "parse_failure:pseudo_tool")
     return _TracedParse(res, "rule_based:reconciled" if replaced else "onnx")
 
@@ -295,7 +304,8 @@ def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseR
         active_lang = adapter_lang(text)
         route, clars, low = (f"lora:{lang}" if active_lang else "core:zero-shot"), list(res.clarifications), res.low_confidence
         if active_lang is None and res.rules:
-            clars.append(f"The {lang} language pack is disabled (running zero-shot). Enable {lang} via PARSER_ENABLED_LANGS or lang_config.json for full accuracy.")
+            clars.append(f"The {lang} language pack is disabled (running zero-shot). "
+                         f"Enable {lang} via PARSER_ENABLED_LANGS or lang_config.json for full accuracy.")
             low = True
         if min_conf < threshold and res.rules:
             clars.append(f"The model is unsure about this {lang} law (confidence {min_conf:.2f}). Check the rule before confirming.")

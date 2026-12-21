@@ -238,7 +238,8 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
             res = out.get("result") if out.get("executed") == "upstream_mcp" else None
             if isinstance(res, dict) and isinstance(res.get("content"), list):
                 return _ok(req_id, {"isError": False, **res})
-            return _ok(req_id, {"content": [{"type": "text", "text": json.dumps(res if isinstance(res, dict) else out, ensure_ascii=False)}], "isError": False})
+            return _ok(req_id, {"content": [{"type": "text", "text": json.dumps(
+                res if isinstance(res, dict) else out, ensure_ascii=False)}], "isError": False})
         why = out.get("reason") or out.get("error", "denied")  # reasons and findings are redacted by the engine
         upstream_err = (code >= 500 or out.get("error") in ("upstream_error", "upstream_unreachable")) and out.get("decision") != "deny"
         label = f"UPSTREAM ERROR ({out.get('error', 'upstream_error')}): {why}" if upstream_err else f"BLOCKED ({out.get('decision', 'deny')}): {why}"

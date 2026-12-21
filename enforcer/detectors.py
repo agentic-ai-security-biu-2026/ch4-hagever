@@ -55,43 +55,66 @@ IL_ID_3X3_SEP_RE = re.compile(r"(?<![A-Za-z0-9])\d{3}([^\s\d])\d{3}\1\d{3}(?![A-
 HTML_NUM_ENT_RE = re.compile(r"&(?:#(?:\d{2,7}|[xX][0-9a-fA-F]{2,6})|[A-Za-z][A-Za-z0-9]{1,20});")
 UNICODE_ESC_RE = re.compile(r"(?:\\u[0-9a-fA-F]{4}|\\x[0-9a-fA-F]{2}|\\[0-3][0-7]{2}){4,}")
 _ESC_UNIT_RE = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([0-3][0-7]{2})")
-IBAN_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}(?:[ .\-/_:|]{0,2}\d{2})(?:(?:[ .\-/_:|]{1,2}[A-Z0-9]{2,4}){2,15}|(?:[ .\-/_:|]{0,2}[A-Z0-9]{4}){2,7})(?:[ .\-/_:|]{0,2}[A-Z0-9]{1,4})?(?![A-Za-z0-9])", re.I)
+IBAN_RE = re.compile(
+    r"(?<![A-Za-z0-9])[A-Z]{2}(?:[ .\-/_:|]{0,2}\d{2})(?:(?:[ .\-/_:|]{1,2}[A-Z0-9]{2,4}){2,15}"
+    r"|(?:[ .\-/_:|]{0,2}[A-Z0-9]{4}){2,7})(?:[ .\-/_:|]{0,2}[A-Z0-9]{1,4})?(?![A-Za-z0-9])", re.I)
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 IL_PHONE_RE = re.compile(r"(?<!\d)(?:\+972|0)[-\s]?(?:5\d|[23489])[-\s]?\d{3}[-\s]?\d{4}(?!\d)")
 US_PHONE_RE = re.compile(r"(?<!\d)(?:\+?1[-\s.]?)?\(?\d{3}\)?[-\s.]\d{3}[-\s.]\d{4}(?!\d)")
 INTL_PHONE_RE = re.compile(r"(?<!\d)\+[1-9]\d{0,2}(?:[\s.\-()]{0,3}\d){7,14}(?!\d)")
 HOME_ADDR_EU_RE = re.compile(
     r"\b[A-ZÄÖÜ][a-zäöüß-]{2,30}(?:straße|strasse|allee|platz|gasse|chaussee|weg|str\.)\s+\d{1,4}[a-z]?\b"
-    r"|\b\d{1,5}(?:\s*(?:bis|ter))?,?\s+(?:rue|avenue|boulevard|allée|impasse|chemin|quai|place\s+(?:de|du|des|d'))\s+[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ' -]{1,35}\b"
-    r"|\b(?:calle|avenida|avda\.?|paseo|camino|ronda|plaza\s+(?:mayor|de|del))\s+[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ' -]{1,35}\s+(?:n[º°.]?\s*)?\d{1,4}[a-z]?\b"
+    r"|\b\d{1,5}(?:\s*(?:bis|ter))?,?\s+(?:rue|avenue|boulevard|allée|impasse|chemin|quai|"
+    r"place\s+(?:de|du|des|d'))\s+[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ' -]{1,35}\b"
+    r"|\b(?:calle|avenida|avda\.?|paseo|camino|ronda|plaza\s+(?:mayor|de|del))\s+"
+    r"[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ' -]{1,35}\s+(?:n[º°.]?\s*)?\d{1,4}[a-z]?\b"
     r"|(?:ул\.|улица|проспект|пр-т|переулок|пер\.|бульвар)\s+[А-ЯЁа-яё][А-ЯЁа-яё\s-]{2,30},?\s*(?:д\.?\s*)?\d{1,4}\b", re.I,
 )
 HOME_ADDR_EN_RE = re.compile(
-    r"\b\d{1,5}\s+[A-Za-z0-9][A-Za-z0-9.\s]{1,35}\s+(?:St+re+t|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?|Way|Court|Ct\.?)\b(?:[\s,]+(?:Apt|Apartment|Aparment|Suite|Unit|Flat|#)\.?\s*(?:number|num\.?|no\.?|#)?\s*\w+)?"
+    r"\b\d{1,5}\s+[A-Za-z0-9][A-Za-z0-9.\s]{1,35}\s+(?:St+re+t|St\.?|Avenue|Ave\.?|Road|Rd\.?|"
+    r"Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?|Way|Court|Ct\.?)\b"
+    r"(?:[\s,]+(?:Apt|Apartment|Aparment|Suite|Unit|Flat|#)\.?\s*(?:number|num\.?|no\.?|#)?\s*\w+)?"
     r"|\b\d{1,5}(?:st|nd|rd|th)?\s+(?:St+re+t|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?)\b"
-    r"|\b(?!(?:the|a|an|my|our|this|that|test)\s)[A-Za-z][A-Za-z.'-]{1,25}(?:\s+[A-Za-z][A-Za-z.'-]{1,20}){0,2}\s+(?:St+re+t|St\.|Avenue|Ave\.?|Road|Rd\.|Boulevard|Blvd\.?|Lane|Ln\.|Court|Ct\.)(?:\s+(?:(?:number|num\.?|no\.?|#)\s*)?|#\s*)\d{1,5}[A-Za-z]?\b(?:[\s,]+(?:Apt|Apartment|Aparment|Suite|Unit|Flat|#)\.?\s*(?:number|num\.?|no\.?|#)?\s*\w+)?"
+    r"|\b(?!(?:the|a|an|my|our|this|that|test)\s)[A-Za-z][A-Za-z.'-]{1,25}"
+    r"(?:\s+[A-Za-z][A-Za-z.'-]{1,20}){0,2}\s+(?:St+re+t|St\.|Avenue|Ave\.?|Road|Rd\.|"
+    r"Boulevard|Blvd\.?|Lane|Ln\.|Court|Ct\.)(?:\s+(?:(?:number|num\.?|no\.?|#)\s*)?|#\s*)\d{1,5}[A-Za-z]?\b"
+    r"(?:[\s,]+(?:Apt|Apartment|Aparment|Suite|Unit|Flat|#)\.?\s*(?:number|num\.?|no\.?|#)?\s*\w+)?"
     r"|\b(?:Apartment|Aparment|Apt\.?)(?:\s+(?:(?:number|num\.?|no\.?|#)\s*)?|#\s*)\d+[A-Za-z]?\b"
     r"|\bFlat(?:\s+(?:number|num\.?|no\.?|#)\s*\d+[A-Za-z]?|#\s*\d+[A-Za-z]?|\s+\d+[A-Za-z])\b", re.I,
 )
-HOME_ADDR_HE_RE = re.compile(r"(?:רחוב|רח'|שדרות|שד'|סמטת)\s+[\u0590-\u05FF][\u0590-\u05FF\s\"']{1,25}\s+(?:(?:מספר|מס'?)\s*)?\d{1,4}(?:\s*,?\s*(?:דירה|כניסה)\s*(?:(?:מספר|מס'?)\s*)?\d{1,3})?|דירה\s*(?:(?:מספר|מס'?)\s*)?\d{1,3}")
+HOME_ADDR_HE_RE = re.compile(
+    r"(?:רחוב|רח'|שדרות|שד'|סמטת)\s+[\u0590-\u05FF][\u0590-\u05FF\s\"']{1,25}\s+(?:(?:מספר|מס'?)\s*)?\d{1,4}"
+    r"(?:\s*,?\s*(?:דירה|כניסה)\s*(?:(?:מספר|מס'?)\s*)?\d{1,3})?|דירה\s*(?:(?:מספר|מס'?)\s*)?\d{1,3}")
 HOME_RESIDENTIAL_CUE_RE = re.compile(
-    r"(?<!microservice\s)(?<!service\s)(?<!database\s)(?<!server\s)(?<!cluster\s)(?<!container\s)(?<!workload\s)(?<!instance\s)(?<!backup\s)(?<!application\s)(?<!endpoint\s)(?<!cache\s)(?<!ingress\s)(?<!records\s)(?<!table\s)(?<!model\s)(?<!logs\s)(?<!repo\s)(?<!app\s)(?<!pod\s)(?<!node\s)(?<!db\s)(?<!api\s)(?<!vm\s)\b(?:lives?|living|resides?|residing)\s+(?:in|at|on|near)\b"
+    r"(?<!microservice\s)(?<!service\s)(?<!database\s)(?<!server\s)(?<!cluster\s)(?<!container\s)"
+    r"(?<!workload\s)(?<!instance\s)(?<!backup\s)(?<!application\s)(?<!endpoint\s)(?<!cache\s)"
+    r"(?<!ingress\s)(?<!records\s)(?<!table\s)(?<!model\s)(?<!logs\s)(?<!repo\s)(?<!app\s)"
+    r"(?<!pod\s)(?<!node\s)(?<!db\s)(?<!api\s)(?<!vm\s)\b(?:lives?|living|resides?|residing)\s+(?:in|at|on|near)\b"
     r"|\b(?:home\s+add?ress|my\s+home|his\s+home|her\s+home|their\s+home|customer['’]?s?\s+home)\b"
-    r"|(?<!email\s)(?<!e-mail\s)(?<!ipv4\s)(?<!ipv6\s)(?<!ip\s)(?<!mac\s)(?<!server\s)(?<!office\s)(?<!work\s)(?<!company\s)(?<!corporate\s)(?<!business\s)(?<!hq\s)(?<!headquarters\s)(?<!webhook\s)(?<!url\s)(?<!billing\s)(?<!return\s)(?<!wallet\s)(?<!to\s)\badd?ress\s*(?:is\b|:)", re.I,
+    r"|(?<!email\s)(?<!e-mail\s)(?<!ipv4\s)(?<!ipv6\s)(?<!ip\s)(?<!mac\s)(?<!server\s)(?<!office\s)"
+    r"(?<!work\s)(?<!company\s)(?<!corporate\s)(?<!business\s)(?<!hq\s)(?<!headquarters\s)"
+    r"(?<!webhook\s)(?<!url\s)(?<!billing\s)(?<!return\s)(?<!wallet\s)(?<!to\s)\badd?ress\s*(?:is\b|:)", re.I,
 )
 NON_HOME_ADDR_PREFIX_RE = re.compile(r"\b(?:office|work|company|corporate|business|hq|headquarters)\s+(?:add?ress\s*)?(?:is\s+|at\s+|[:=-]\s*)?$", re.I)
 SECRET_HINT_RE = re.compile(r"api[\s_-]?key|secret|password|passcode|token|private[\s_-]?key|\.env|credential|סיסמ|מפתח|סוד", re.I)
 SECRET_VALUE_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|A(?:KIA|SIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|hf_[A-Za-z0-9]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])"
+    r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}"
+    r"|A(?:KIA|SIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|hf_[A-Za-z0-9]{20,}"
+    r"|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"
+    r"(?![A-Za-z0-9_-])"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
     r"|(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps)://[^\s:/@]+:[^\s/@]{6,}@[^\s/]+"
     r"|(?:(?:api|secret|private|access|auth)[_-]?key|password|secret|token)\s*[:=]\s*['\"]?[A-Za-z0-9_\-./+=]{6,}", re.I,
 )
-_AWS_SECRET_KEY_RE = re.compile(r"(?:aws[_-]?secret(?:[_-]?access)?[_-]?key|secret[_-]?access[_-]?key)\s*[:=]\s*['\"]?([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])", re.I)
+_AWS_SECRET_KEY_RE = re.compile(
+    r"(?:aws[_-]?secret(?:[_-]?access)?[_-]?key|secret[_-]?access[_-]?key)\s*[:=]\s*['\"]?([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])", re.I)
 BASIC_AUTH_RE = re.compile(r"\bBasic\s+[A-Za-z0-9+/]{8,}={0,2}(?![A-Za-z0-9+/=])", re.I)
 BEARER_AUTH_RE = re.compile(r"\bBearer\s+([A-Za-z0-9_\-./+=]{16,})(?![A-Za-z0-9_\-./+=])", re.I)
 CRED_ASSIGN_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]+[_-])?(?:pass|passwd|pwd)\s*[:=]\s*['\"]?([A-Za-z0-9_\-./+=!@#$%^&*]{8,})", re.I)
-_PLACEHOLDER_SECRET_RE = re.compile(r"^(?:example|placeholder|changeme|your[_-]|dummy|sample|test[_-]?only|redacted|none|null|true|false|required|optional|enabled|disabled|passed|failed|xxx+|\*{4,})", re.I)
+_PLACEHOLDER_SECRET_RE = re.compile(
+    r"^(?:example|placeholder|changeme|your[_-]|dummy|sample|test[_-]?only|redacted"
+    r"|none|null|true|false|required|optional|enabled|disabled|passed|failed|xxx+|\*{4,})", re.I)
 _SPACED_SK_RE = re.compile(r"(?<![A-Za-z0-9])s[\s._]*k[\s._]*-[\s._]*[A-Za-z0-9_-]+(?:[\s._]+(?:-[\s._]*)?[A-Za-z0-9_-]+)*", re.I)
 _FOLDED_SECRET_RE = re.compile(r"(?<![A-Za-z0-9])s[._\s]+k[._\s]+-[._\s]+(?:[A-Za-z0-9-][._\s]+){12,}[A-Za-z0-9](?![A-Za-z0-9])", re.I)
 B64_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{12,}={0,2}(?![A-Za-z0-9+/_-])")
@@ -115,9 +138,13 @@ _BENIGN_LBL_WORDS = r"ticket|order|invoice|case|issue|bug|pr|port|code|status|ht
 BENIGN_LABEL_NUM_RE = re.compile(rf"\b(?:{_BENIGN_LBL_WORDS})\s*#?\s*\d{{3,8}}\b", re.I)
 BENIGN_LABEL_WORD_RE = re.compile(rf"\b({_BENIGN_LBL_WORDS})\s*#?\s*$", re.I)
 _BENIGN_LABEL_CAP_RE = re.compile(rf"\b({_BENIGN_LBL_WORDS})\s*#?\s*(\d{{3,8}})\b", re.I)
-NON_ID_PREFIX_RE = re.compile(r"\b(?:order|ticket|invoice|build|case|issue|bug|pr|port|line|page|row|step|qty|count|tracking)\s*(?:#|no\.?|num\.?|number|id|ref(?:erence)?\.?)?\s*(?:is\s+|[:=-]\s*)?$", re.I)
+NON_ID_PREFIX_RE = re.compile(
+    r"\b(?:order|ticket|invoice|build|case|issue|bug|pr|port|line|page|row|step|qty|count|tracking)"
+    r"\s*(?:#|no\.?|num\.?|number|id|ref(?:erence)?\.?)?\s*(?:is\s+|[:=-]\s*)?$", re.I)
 ID_CUE_RE = re.compile(r"(?:il[_\s-]?id|\btz\b|t\.?z\.?|teudat\s+zehut|national\s+id|identity|ת\.?ז\.?|תעודת\s*זהות)\s*(?:is\s+|[:=-]\s*)?$", re.I)
-_FILE_EXT_RE = re.compile(r"^\.(?:py|js|ts|md|txt|json|ya?ml|csv|log|xml|html|css|sh|go|rs|java|rb|php|c|h|cpp|sql|toml|ini|cfg|env|pdf|png|jpe?g|gif|svg|zip|gz|tar|bak|tmp)(?:\b|$)", re.I)
+_FILE_EXT_RE = re.compile(
+    r"^\.(?:py|js|ts|md|txt|json|ya?ml|csv|log|xml|html|css|sh|go|rs|java|rb|php|c|h|cpp|sql"
+    r"|toml|ini|cfg|env|pdf|png|jpe?g|gif|svg|zip|gz|tar|bak|tmp)(?:\b|$)", re.I)
 _INLINE_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]{0,15}(?:\s+[^<>]{0,80})?/?>")
 _MIXED_SCRIPT_TOK_RE = re.compile(r"(?=\S*[A-Za-z0-9])(?=\S*[\u0370-\u052f])\S+")
 _SPACED_LETTERS_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Za-z]\s){2,}[A-Za-z](?![A-Za-z0-9])")
@@ -193,7 +220,10 @@ def canonicalize_with_map(
         elif cat == "Pd" or ch == "\u2212": folded = "-"
         elif cat == "Zs": folded = " "
         elif ch in DOTS: folded = "."
-        else: folded = "".join(str(unicodedata.digit(c)) if (not c.isascii() and unicodedata.category(c) == "Nd") else c for c in unicodedata.normalize("NFKC", ch))
+        else:
+            folded = "".join(
+                str(unicodedata.digit(c)) if (not c.isascii() and unicodedata.category(c) == "Nd") else c
+                for c in unicodedata.normalize("NFKC", ch))
         for fc in folded:
             is_ws = collapse_ws and fc.isspace()
             if not (is_ws and prev_ws):
@@ -311,9 +341,11 @@ def _shannon_entropy(data: bytes) -> float:
 def _is_opaque_binary_b64(tok: str, raw: bytes, *, compressed: bool) -> bool:
     if len(raw) < 16 or not _is_binary_bytes(raw): return False
     if compressed: return True
-    if len(tok) < 32 or tok.isalpha() or _HEX_ONLY_RE.fullmatch(tok) or _UUID_RE.fullmatch(tok) or SECRET_VALUE_RE.search(tok) or valid_iban(tok) or re.fullmatch(r"[a-z][a-z0-9_-]*", tok) or _CAMEL_IDENT_RE.fullmatch(tok):
+    if (len(tok) < 32 or tok.isalpha() or _HEX_ONLY_RE.fullmatch(tok) or _UUID_RE.fullmatch(tok)
+            or SECRET_VALUE_RE.search(tok) or valid_iban(tok) or re.fullmatch(r"[a-z][a-z0-9_-]*", tok) or _CAMEL_IDENT_RE.fullmatch(tok)):
         return False
-    if "/" in tok and "+" not in tok and not tok.endswith("=") and len(segs := [s for s in tok.split("/") if s]) >= 2 and all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", s) for s in segs):
+    if ("/" in tok and "+" not in tok and not tok.endswith("=")
+            and len(segs := [s for s in tok.split("/") if s]) >= 2 and all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", s) for s in segs)):
         return False
     h_raw = _shannon_entropy(raw)
     if raw.startswith(_BENIGN_MEDIA_MAGIC): return False
@@ -379,7 +411,8 @@ def _dec_b64(text: str, meta: DecodeMeta | None = None, *, allow_opaque_binary: 
                         raw = inf
                 elif meta is not None and meta.oversize: return True
         if not wrapped and not rev and tok.count("-") >= 2 and _try(tok.replace("-", ""), wrapped=True): return True
-        if allow_opaque_binary and meta is not None and not wrapped and not rev and not pct_frag and _is_opaque_binary_b64(tok, raw, compressed=compressed):
+        if (allow_opaque_binary and meta is not None and not wrapped and not rev
+                and not pct_frag and _is_opaque_binary_b64(tok, raw, compressed=compressed)):
             meta.opaque_binary = True
         return False
     for m in B64_TOKEN_RE.finditer(text):
@@ -444,7 +477,9 @@ _DECODE_STEPS = (
     ("base85", lambda t, m=None, **_: _dec_85(t, m, False)), ("ascii85", lambda t, m=None, **_: _dec_85(t, m, True)),
 )
 
-def _decode_layers_with_meta(text: str, *, max_depth: int = 8, max_states: int = 40, allow_opaque_binary: bool = False) -> tuple[list[tuple[str, str]], DecodeMeta]:
+def _decode_layers_with_meta(
+    text: str, *, max_depth: int = 8, max_states: int = 40, allow_opaque_binary: bool = False,
+) -> tuple[list[tuple[str, str]], DecodeMeta]:
     meta = DecodeMeta()
     if not text or max_depth <= 0 or max_states <= 0: return [], meta
     out, seen, queue = [], {text}, deque([(text, "", 0)])
@@ -495,7 +530,8 @@ def _is_benign_rot13_sk_slug(matched: str) -> bool:
 
 def has_secret_value(text: str) -> bool:
     """Check raw, Bearer/Basic/cred-assign, folded (`s_k_-_...`), AWS, reversed, ROT13, or reversed+ROT13 secret tokens."""
-    if any(not check or check(m.group(0)) for pats, check in _SECRET_RULES for p in pats for m in p.finditer(text)) or SECRET_VALUE_RE.search(text[::-1]): return True
+    if (any(not check or check(m.group(0)) for pats, check in _SECRET_RULES for p in pats for m in p.finditer(text))
+            or SECRET_VALUE_RE.search(text[::-1])): return True
     if not any(c.isalpha() for c in text): return False
     rot = codecs.decode(text, "rot_13")
     return any(not _is_benign_rot13_sk_slug(m.group(0)) for v in (rot, rot[::-1]) for m in SECRET_VALUE_RE.finditer(v))
@@ -508,7 +544,10 @@ def _regex_scan(text: str, targets: set[str], field: str, via: str) -> list[Find
         elif ent == "IBAN_CODE":
             views = (text, text[::-1], rot := codecs.decode(text, "rot_13"), rot[::-1]) if any(c.isalpha() for c in text) else (text, text[::-1])
             matched = any(valid_iban(m.group(0)) for v in views for m in IBAN_RE.finditer(v))
-        else: matched = any((not check or check(m.group(0))) and not (ent == "IL_ID" and _is_benign_il_id(text, m.start())) and not (ent == "HOME_ADDRESS" and _is_benign_home_addr(text, m.start())) for p in pats for m in p.finditer(text))
+        else:
+            matched = any(
+                (not check or check(m.group(0))) and not (ent == "IL_ID" and _is_benign_il_id(text, m.start()))
+                and not (ent == "HOME_ADDRESS" and _is_benign_home_addr(text, m.start())) for p in pats for m in p.finditer(text))
         if ent in ("SECRET", "IBAN_CODE") or matched: checked.add(ent)
         if matched: hits.append(_finding(ent, field, scores.get(ent, 0.85), via))
     return hits
@@ -701,8 +740,11 @@ class Detector:
     def _spacy_scan(self, text: str, targets: set[str], field: str, via_override: str | None) -> list[Finding]:
         from parser.lang_router import detect_lang
         lang = detect_lang(text)
-        langs = ([lang] if lang in self.enabled_langs else []) if lang in SPACY_LANG_MODELS else ([x for x in ("de", "fr", "es") if x in self.enabled_langs] if lang == "en" and LATIN_ACCENTS.search(text) else [])
-        return [_finding(e, field, 0.85, via_override or f"spacy:{lg}") for lg in langs if (nlp := self._spacy_model(lg)) is not None for ent in nlp(text).ents if (e := SPACY_LABELS.get(ent.label_)) in targets]
+        if lang in SPACY_LANG_MODELS: langs = [lang] if lang in self.enabled_langs else []
+        elif lang == "en" and LATIN_ACCENTS.search(text): langs = [x for x in ("de", "fr", "es") if x in self.enabled_langs]
+        else: langs = []
+        return [_finding(e, field, 0.85, via_override or f"spacy:{lg}") for lg in langs
+                if (nlp := self._spacy_model(lg)) is not None for ent in nlp(text).ents if (e := SPACY_LABELS.get(ent.label_)) in targets]
     def _scan_text(
         self, text: str, targets: set[str], custom_value: str | None, field: str,
         via_override: str | None = None, allow_ner: bool = True,
@@ -716,8 +758,9 @@ class Detector:
             if want_ner or cues:
                 ents = self._en_nlp(text).ents
                 hits.extend(_finding(m, field, 0.85, via_override or "spacy:en") for ent in ents if (m := SPACY_LABELS.get(ent.label_)) in want_ner)
-                if cues and any(SPACY_LABELS.get(e.label_) == "LOCATION" and any(0 <= e.start_char - c.end() <= 60
-                                and "\n" not in text[c.end():e.start_char] and not re.search(r"[.!?]\s", text[c.end():e.start_char]) for c in cues) for e in ents):
+                if cues and any(SPACY_LABELS.get(e.label_) == "LOCATION" and any(
+                    0 <= e.start_char - c.end() <= 60 and "\n" not in text[c.end():e.start_char]
+                    and not re.search(r"[.!?]\s", text[c.end():e.start_char]) for c in cues) for e in ents):
                     hits.append(_finding("HOME_ADDRESS", field, 0.85, via_override or "spacy:home_location"))
         if allow_ner and (eff & NER_TARGETS): hits.extend(self._spacy_scan(text, eff & NER_TARGETS, field, via_override))
         if "OTHER" in eff and custom_value: hits.extend(_custom_scan(text, custom_value, field, via_override or "custom"))
@@ -738,7 +781,8 @@ class Detector:
     def scan_texts(self, texts: list[str], entities: list[str], custom_value: str | None = None,
                    field: str = "session_window", via: str = "split_window", allow_ner: bool = False) -> list[Finding]:
         if not (targets := self._expand_targets(entities)): return []
-        return _dedup([f for raw in texts for f in self._scan_decoded(raw, targets, custom_value, field, via_override=via, allow_opaque=(via != "split_window"), allow_ner=allow_ner)])
+        return _dedup([f for raw in texts for f in self._scan_decoded(
+            raw, targets, custom_value, field, via_override=via, allow_opaque=(via != "split_window"), allow_ner=allow_ner)])
     def scan(self, args: dict[str, Any], entities: list[str], custom_value: str | None = None) -> list[Finding]:
         targets = self._expand_targets(entities)
         items, truncated = _extract_strings(args)
@@ -749,13 +793,17 @@ class Detector:
             (keys if is_key else vals).append(text)
             st = text.strip()
             if _SPLIT_DIGIT_ONLY_RE.fullmatch(st) and any(c.isdigit() for c in st): all_digits.append(st)
-            elif is_key and (pm := _SPLIT_PREFIXED_DIGIT_RE.fullmatch(st)) and sum(c.isdigit() for c in pm.group(1)) >= 4: all_digits.append(pm.group(1))
+            elif is_key and (pm := _SPLIT_PREFIXED_DIGIT_RE.fullmatch(st)) and sum(c.isdigit() for c in pm.group(1)) >= 4:
+                all_digits.append(pm.group(1))
             hits.extend(self._scan_decoded(text, targets, custom_value, field, via_override=None, allow_opaque=True, allow_ner=(not is_key)))
         remaining = targets - {f.entity for f in hits}
         if remaining and (len(vals) >= 2 or len(keys) >= 2 or len(all_digits) >= 2):
-            if "EMAIL_ADDRESS" in remaining and _has_split_email(vals, keys): hits.append(_finding("EMAIL_ADDRESS", "args(split_fields)", 0.95, "split_fields"))
+            if "EMAIL_ADDRESS" in remaining and _has_split_email(vals, keys):
+                hits.append(_finding("EMAIL_ADDRESS", "args(split_fields)", 0.95, "split_fields"))
             cands, cut = _collect_split_candidates(vals, keys, all_digits, remaining)
             if cut: hits.append(_finding("PAYLOAD_LIMIT_EXCEEDED", "args(limit_exceeded)", 1.0, "custom"))
             for joined in cands:
-                hits.extend(self._scan_decoded(joined, remaining, custom_value, "args(split_fields)", via_override="split_fields", allow_opaque=False, allow_ner=False, is_split=True))
+                hits.extend(self._scan_decoded(
+                    joined, remaining, custom_value, "args(split_fields)",
+                    via_override="split_fields", allow_opaque=False, allow_ner=False, is_split=True))
         return _dedup(hits)

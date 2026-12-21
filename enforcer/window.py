@@ -21,7 +21,8 @@ def _clean(text: str) -> str:
 
 def _extract_four_digits(text: str) -> list[str]:
     cleaned = _ISO_DATE_RE.sub(" ", text)
-    return [f"{lm.group(1).lower()}:{m.group(0)}" if (lm := BENIGN_LABEL_WORD_RE.search(cleaned[max(0, m.start() - 16):m.start()])) else m.group(0) for m in _DIGIT_GROUP_RE.finditer(cleaned)]
+    return [f"{lm.group(1).lower()}:{m.group(0)}" if (lm := BENIGN_LABEL_WORD_RE.search(cleaned[max(0, m.start() - 16):m.start()]))
+            else m.group(0) for m in _DIGIT_GROUP_RE.finditer(cleaned)]
 
 def _split_tag(tok: str) -> tuple[str, str]:
     lbl, sep, digits = tok.rpartition(":")
@@ -147,7 +148,8 @@ class SessionWindow:
                 _add(" x ".join(win4)[-self.max_chars:])
             if (hist_s := [e[s_idx] for e in entries if e[s_idx]]) and (sw := _build_short_wins(hist_s, _extract_short_chunks(cur_full))):
                 _add(" x ".join(sw)[-self.max_chars:])
-        if (cur_comb := (cur_vg4 + cur_kg4)[-_MAX_GROUPS_PER_MSG:]) and (hist_comb := [g for e in entries for g in (*e[3], *e[4])]) and (win4 := _build_win4(hist_comb, cur_comb)):
+        if ((cur_comb := (cur_vg4 + cur_kg4)[-_MAX_GROUPS_PER_MSG:])
+                and (hist_comb := [g for e in entries for g in (*e[3], *e[4])]) and (win4 := _build_win4(hist_comb, cur_comb))):
             _add(" x ".join(win4)[-self.max_chars:])
         return out
 

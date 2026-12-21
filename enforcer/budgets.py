@@ -20,6 +20,8 @@ _UNIT_KEY_RE, _ISO_CODE_RE, _CURR_SYM_RE = re.compile(r"(?:^|_)unit(?:$|_)", re.
 _CAMEL_KEY_RE = re.compile(r"([a-z0-9])([A-Z])")
 _ACRONYM_KEY_RE = re.compile(r"([A-Z]+)([A-Z][a-z])")
 _AMOUNT_SUFFIXES = ("_amount", "_total", "_sum", "_value", "_amt")
+_METADATA_VALUE_KEYS = frozenset({"account_value", "portfolio_value", "balance_value", "market_value", "net_worth_value"})
+_ECHO_TOTAL_KEYS = frozenset({"invoice_total", "order_total"})
 _SURCHARGE_KEYS = frozenset({"tax_amount", "vat_amount", "fee_amount", "tip_amount", "shipping_amount", "duty_amount"})
 _WIN_FMT = {"day": "%Y-%m-%d", "hour": "%Y-%m-%dT%H"}
 
@@ -69,11 +71,20 @@ def _parse_num(raw: Any, label: str = "amount", *, allow_zero: bool = False) -> 
 def extract_amount(args: dict[str, Any], amount_field: str = "amount") -> tuple[float | None, str | None]:
     """Fail-closed recursive numeric extraction (rejects missing, bool, NaN/Inf, <=0, and multi-key smuggling)."""
     low_primary = amount_field.lower()
-    is_amt = lambda k: (kl := k.strip().lower()) in {low_primary, "amount", "amt", "value", "sum", "total"} or kl.endswith(_AMOUNT_SUFFIXES)  # noqa: E731
-    top_surch = {k: v for k, v in args.items() if isinstance(k, str) and (kl := k.strip().lower()) in _SURCHARGE_KEYS and kl != low_primary}
+    is_amt = lambda k: (kl := k.strip().lower()) == low_primary or (kl not in _METADATA_VALUE_KEYS  # noqa: E731
+                        and (kl in {"amount", "amt", "value", "sum", "total"} or kl.endswith(_AMOUNT_SUFFIXES)))
+    top_surch = {k: v for k, v in args.items() if isinstance(k, str)
+                 and (kl := k.strip().lower()) in _SURCHARGE_KEYS and kl != low_primary}
+    no_nested = not any(_collect_keys(v, is_amt) for v in args.values())
     top_primary = [(k, v) for k, v in args.items() if isinstance(k, str) and k not in top_surch and is_amt(k)] if top_surch else []
-    use_surch = bool(top_surch) and len(top_primary) == 1 and not any(_collect_keys(v, is_amt) for v in args.values())
+    use_surch = bool(top_surch) and len(top_primary) == 1 and no_nested
     hits = top_primary if use_surch else _collect_keys(args, is_amt)
+    if len(hits) == 2 and not top_surch and no_nested:
+        ks = {hits[0][0].strip().lower(), hits[1][0].strip().lower()}
+        if (ks & {low_primary, "amount", "amt"}) and (ks & _ECHO_TOTAL_KEYS):
+            p1, p2 = _parse_num(hits[0][1]), _parse_num(hits[1][1])
+            if p1[1] is None and p2[1] is None and abs(p1[0] - p2[0]) <= 1e-9:
+                hits = [hits[0]]
     if len(hits) > 1:
         return None, f"ambiguous multiple amount fields rejected ({', '.join(sorted({k for k, _ in hits}))})"
     if not hits or hits[0][1] is None:
@@ -139,7 +150,8 @@ class BudgetLedger:
                 bkt = bucket_key(b.window, rule.tz, now)
                 used_calls, used_amount = self._get(tree, session_id, rule.id, bkt)
                 amt, err = extract_amount(call.args, b.amount_field) if b.max_amount is not None else (0.0, None)
-                tree.setdefault(session_id, {}).setdefault(rule.id, {})[bkt] = [used_calls + 1, used_amount + (amt if (err is None and amt is not None) else 0.0)]
+                new_amt = used_amount + (amt if (err is None and amt is not None) else 0.0)
+                tree.setdefault(session_id, {}).setdefault(rule.id, {})[bkt] = [used_calls + 1, new_amt]
                 changed = True
             self._save_if(state, changed)
 

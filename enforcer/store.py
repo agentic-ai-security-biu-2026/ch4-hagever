@@ -108,7 +108,8 @@ class SignedDocument:
             doc = json.loads(raw)
         except (OSError, UnicodeDecodeError, ValueError) as e:
             self._fail(f"unreadable {self._label} file: {type(e).__name__}")
-        if not isinstance(doc, dict) or type(doc.get("version")) is not int or doc["version"] != self._version or not isinstance(doc.get("hmac_sha256"), str):
+        if (not isinstance(doc, dict) or type(doc.get("version")) is not int
+                or doc["version"] != self._version or not isinstance(doc.get("hmac_sha256"), str)):
             self._fail(f"invalid {self._label} envelope")
         payload = {k: v for k, v in doc.items() if k not in ("version", "hmac_sha256")}
         mac, expected = doc["hmac_sha256"], self._sign(self._version, payload)
@@ -179,7 +180,8 @@ class LawStore:
 
     def _sign(self, version: int, rules: list[dict]) -> str: return self._doc._sign(version, {"rules": rules})
     def _sign_legacy(self, version: int, rules: list[dict]) -> str: return self._doc._sign(version, {"rules": rules}, b"")
-    def _render(self, rules: list, *, sig: str | None = None) -> str: return self._doc._render({"rules": _RULES.dump_python(rules, mode="json")}, sig=sig)
+    def _render(self, rules: list, *, sig: str | None = None) -> str:
+        return self._doc._render({"rules": _RULES.dump_python(rules, mode="json")}, sig=sig)
     def current_hmac(self) -> str: return self._doc.current_hmac()
     def verify(self) -> bool: return _ok(self.load)
 

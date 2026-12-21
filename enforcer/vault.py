@@ -14,7 +14,8 @@ from enforcer.detectors import (
     IBAN_RE, NER_TARGETS, PII_ENTITIES, REV_B64_TOKEN_RE, SECRET_VALUE_RE,
     SPACY_LABELS, SPAN_ENTITY_RULES, UNICODE_ESC_RE, DecodeMeta, _AWS_SECRET_KEY_RE,
     _INLINE_HTML_TAG_RE, _extract_strings, _is_benign_home_addr, _is_benign_il_id, _is_benign_rot13_sk_slug,
-    canonicalize_text, canonicalize_with_map, custom_value_spans, get_en_ner, has_secret_value, iter_decoded_texts, valid_card_number, valid_iban, valid_il_id,
+    canonicalize_text, canonicalize_with_map, custom_value_spans, get_en_ner,
+    has_secret_value, iter_decoded_texts, valid_card_number, valid_iban, valid_il_id,
 )
 from enforcer.registry import FORBIDDEN_DETOKENIZE_CATS
 from enforcer.types import Finding, ToolCall
@@ -27,7 +28,9 @@ _UNINSPECTABLE = "[REDACTED:UNINSPECTABLE_PAYLOAD]"
 _CANARY_MAP = {"credit_card": "CREDIT_CARD", "il_id": "IL_ID", "iban": "IBAN_CODE", "api_key": "SECRET"}
 _URL_ENC_SPAN_RE = re.compile(r"[^\s\"'<>]*%[0-9A-Fa-f]{2}[^\s\"'<>]*")
 _HTML_ENT_SPAN_RE = re.compile(r"(?:&#(?:\d{2,7}|x[0-9a-fA-F]{2,6});[\s\-_]*){4,}")
-_ENCODED_RES = (A85_ADOBE_RE, _HTML_ENT_SPAN_RE, UNICODE_ESC_RE, _URL_ENC_SPAN_RE, REV_B64_TOKEN_RE, B64_TOKEN_RE, B64_WRAPPED_RE, HEX_TOKEN_RE, HEX_PAIRS_RE, B32_TOKEN_RE, B85_TOKEN_RE)
+_ENCODED_RES = (
+    A85_ADOBE_RE, _HTML_ENT_SPAN_RE, UNICODE_ESC_RE, _URL_ENC_SPAN_RE, REV_B64_TOKEN_RE,
+    B64_TOKEN_RE, B64_WRAPPED_RE, HEX_TOKEN_RE, HEX_PAIRS_RE, B32_TOKEN_RE, B85_TOKEN_RE)
 _HANDLE_SEP = r"[\s\-_/.:,|;()\[\]*+=\\~#!@$^&?<>'\"`{}%]{0,4}"
 _BARE_HEX16_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{16}(?![0-9a-fA-F])")
 _HEX_SEP_RE = re.compile(r"[\s\-_.:/|]+")
@@ -64,7 +67,8 @@ def _find_decoded_entity(text: str, targets: set[str], custom_values: list[str],
     if honeytokens is not None and (ht := honeytokens.scan({"text": text})) and ht[0]["token_id"] != "HT-TRUNCATED":
         return _canary_entity(ht[0]["category"]), True, ht[0]["token_id"]
     for ent, _, pats, check in SPAN_ENTITY_RULES:
-        if ent in targets and (has_secret_value(text) if ent == "SECRET" else any(check(m.group(0)) if check else True for p in pats for m in p.finditer(text))):
+        if ent in targets and (
+            has_secret_value(text) if ent == "SECRET" else any(check(m.group(0)) if check else True for p in pats for m in p.finditer(text))):
             return ent, False, None
     return ("OTHER", False, None) if ("OTHER" in targets and any(custom_value_spans(text, cv) for cv in custom_values)) else None
 def _split_digit_info(cs: str, key: Any) -> tuple[str, bool] | None:
@@ -247,7 +251,8 @@ class DataVault:
         return (tuple(work) if isinstance(root, tuple) else work), ch, dr
 
     def scrub_response(self, session_id: str, tool: str, result: Any, *, active_entities: Iterable[str],
-                       custom_values: Iterable[str] = (), honeytokens: Any = None, is_unscrubbable_tool: bool = False, ts: str = "") -> tuple[Any, dict[str, Any]]:
+                       custom_values: Iterable[str] = (), honeytokens: Any = None,
+                       is_unscrubbable_tool: bool = False, ts: str = "") -> tuple[Any, dict[str, Any]]:
         ents = {str(e).strip().upper() for e in active_entities if str(e).strip()}
         targets = (ents - {"PII"} | set(PII_ENTITIES)) if "PII" in ents else ents
         if custom_values: targets.add("OTHER")
@@ -275,7 +280,8 @@ class DataVault:
                 if isinstance(val, dict):
                     out_d, ch = {}, False
                     for k, v in val.items():
-                        nk, d = self._scrub_str(k, session_id, targets, cvs, ht_tokens, honeytokens, meta, minted, allow_ner=False) if isinstance(k, str) else (k, False)
+                        nk, d = (self._scrub_str(k, session_id, targets, cvs, ht_tokens, honeytokens, meta, minted, allow_ner=False)
+                                 if isinstance(k, str) else (k, False))
                         dirty, ch = dirty or d, ch or (nk != k)
                         out_d[nk], vch = _walk(v, json_depth)
                         ch = ch or vch
@@ -355,20 +361,24 @@ class DataVault:
             cids = sorted({str(meta[h].get("token_id") or h) for h in found if h in meta and meta[h].get("is_canary")})
             if cids and egress:
                 return {"action": "honeytoken_tripped", "token_ids": cids,
-                        "findings": [Finding(entity="HONEYTOKEN:CANARY", field="args", score=1.0, redacted="[REDACTED:HONEYTOKEN]", via="vault_canary_handle") for _ in cids]}
+                        "findings": [Finding(entity="HONEYTOKEN:CANARY", field="args", score=1.0,
+                                             redacted="[REDACTED:HONEYTOKEN]", via="vault_canary_handle") for _ in cids]}
             def _deny(r: str) -> dict[str, Any]:
                 return {"action": "deny", "error": "vault_detokenization_denied", "reason": r,
-                        "findings": [Finding(entity=e or "VAULT_HANDLE", field="args", score=1.0, redacted=f"[REDACTED:{e or 'VAULT_HANDLE'}]", via="vault_handle") for e in sorted(set(found.values()))]}
+                        "findings": [Finding(entity=e or "VAULT_HANDLE", field="args", score=1.0,
+                                             redacted=f"[REDACTED:{e or 'VAULT_HANDLE'}]", via="vault_handle") for e in sorted(set(found.values()))]}
             if egress: return _deny("vault handle forbidden on outbound/code_execution/delegated call")
             if registry is None or not registry.is_approved(call.tool): return _deny("vault handle forbidden on unapproved tool")
             rec = registry.load().get(call.tool)
-            if rec is None or (set(rec.categories) & FORBIDDEN_DETOKENIZE_CATS) or rec.fs_write: return _deny("vault handle forbidden on dangerous or fs_write tool")
+            if rec is None or (set(rec.categories) & FORBIDDEN_DETOKENIZE_CATS) or rec.fs_write:
+                return _deny("vault handle forbidden on dangerous or fs_write tool")
             if non_exact or not sinks_in: return _deny("vault handle must appear verbatim as an explicit detokenize sink parameter")
             sinks, new_args, entities = rec.detokenize_sinks or {}, dict(call.args), set()
             for key, ent_lbl, hid in sinks_in:
                 m = meta.get(hid)
                 if m is None or m.get("session_id") != session_id: return _deny("vault handle does not belong to this session")
-                if m["entity"] != ent_lbl or key not in sinks or m["entity"] not in sinks[key]: return _deny(f"parameter '{key}' is not an authorized detokenize sink for {m['entity']}")
+                if m["entity"] != ent_lbl or key not in sinks or m["entity"] not in sinks[key]:
+                    return _deny(f"parameter '{key}' is not an authorized detokenize sink for {m['entity']}")
                 if (raw_val := self._ram.get((session_id, hid))) is None: return _deny("vault handle unavailable in RAM (fail-closed)")
                 new_args[key] = raw_val
                 entities.add(m["entity"])
