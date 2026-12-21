@@ -18,7 +18,7 @@ import threading
 import unicodedata
 import zlib
 from collections import Counter, deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
@@ -50,11 +50,9 @@ _RX = compile_patterns(_T["patterns"])
 _EXCL = _T["tuples"]["SPACY_EXCLUDE"]
 _SET = {k: set(v) for k, v in _T["sets"].items()}
 
-A85_ADOBE_RE = _RX["A85_ADOBE_RE"]
 B32_TOKEN_RE = _RX["B32_TOKEN_RE"]
 B64_TOKEN_RE = _RX["B64_TOKEN_RE"]
 B64_WRAPPED_RE = _RX["B64_WRAPPED_RE"]
-B85_TOKEN_RE = _RX["B85_TOKEN_RE"]
 BENIGN_LABEL_NUM_RE = _RX["BENIGN_LABEL_NUM_RE"]
 BENIGN_LABEL_WORD_RE = _RX["BENIGN_LABEL_WORD_RE"]
 HEX_PAIRS_RE = _RX["HEX_PAIRS_RE"]
@@ -71,12 +69,10 @@ SECRET_VALUE_RE = _RX["SECRET_VALUE_RE"]
 UNICODE_ESC_RE = _RX["UNICODE_ESC_RE"]
 URL_PCT_RE = _RX["URL_PCT_RE"]
 _AWS_SECRET_KEY_RE = _RX["_AWS_SECRET_KEY_RE"]
-_INLINE_HTML_TAG_RE = _RX["_INLINE_HTML_TAG_RE"]
 _HEX_0X_LIST_RE = re.compile(_T["HEX_0X_LIST_RE"])
 _B64_SPACED2_RE = re.compile(_T["B64_SPACED2_RE"])
 _SIMPLE_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]{0,15}(?:\s+[^<>]{0,80})?/?>")
 _GREEK_CYR_RE = re.compile(r"[\u0370-\u052f]")
-_ASCII_ALPHA_RE = re.compile(r"[A-Za-z]")
 _ASCII_ALNUM_RE = re.compile(r"[A-Za-z0-9]")
 # Visa, Mastercard (both ranges), Discover, Maestro and UnionPay (62), JCB, American Express, Diners Club
 _ISSUER_PREFIX_RE = re.compile(
@@ -764,29 +760,36 @@ def _is_benign_rot13_sk_slug(matched: str) -> bool:
     return True
 
 
+def text_views(text: str) -> Iterator[tuple[str, str, bool]]:
+    """Yield (how it was changed, text, is reversed): as written, reversed, in ROT13, and both."""
+    yield "exact", text, False
+    yield "reversed", text[::-1], True
+    if any(map(str.isalpha, text)):
+        rotated = text.translate(_ROT13_TRANS)
+        yield "rot13", rotated, False
+        yield "rot13", rotated[::-1], True
+
+
+def view_spans(
+    text: str, pattern: re.Pattern[str], check: Callable[[str], bool] | None = None
+) -> Iterator[tuple[int, int]]:
+    """Where `pattern` matches `text` as written, reversed or in ROT13."""
+    for _, view, is_reversed in text_views(text):
+        for match in pattern.finditer(view):
+            if check is None or check(match.group(0)):
+                start, end = match.span()
+                yield (len(text) - end, len(text) - start) if is_reversed else (start, end)
+
+
 def has_secret_value(text: str) -> bool:
-    """Check raw, Bearer/Basic/cred, folded (`s_k_-_...`), AWS, reversed, ROT13, or reversed+ROT13 secrets."""
+    """True for a key, a password or a login in any of the formats we know, also reversed or in ROT13."""
     if not _ASCII_ALNUM_RE.search(text):
         return False
     if any(check is None or check(m.group(0)) for pats, check in _SECRET_RULES for p in pats for m in p.finditer(text)):
         return True
-    if any(_is_secret_value(m.group(0)) for m in SECRET_VALUE_RE.finditer(text[::-1])):
-        return True
-    if not _ASCII_ALPHA_RE.search(text):
-        return False
-    rot = text.translate(_ROT13_TRANS)
     return any(
-        _is_secret_value(m.group(0)) and not _is_benign_rot13_sk_slug(m.group(0))
-        for view in (rot, rot[::-1])
-        for m in SECRET_VALUE_RE.finditer(view)
-    )
-
-
-def _has_iban_variant(text: str) -> bool:
-    rot = text.translate(_ROT13_TRANS) if _ASCII_ALPHA_RE.search(text) else ""
-    return any(
-        view and any(valid_iban(m.group(0)) for m in IBAN_RE.finditer(view))
-        for view in (text, text[::-1], rot, rot[::-1])
+        _is_secret_value(match.group(0)) and (how != "rot13" or not _is_benign_rot13_sk_slug(match.group(0)))
+        for how, view, _ in text_views(text) if how != "exact" for match in SECRET_VALUE_RE.finditer(view)
     )
 
 
@@ -824,7 +827,7 @@ def _regex_scan(text: str, targets: set[str], field: str, via: str, joined: bool
         if ent in ("CREDIT_CARD", "IL_ID"):
             evidence = _number_evidence(text, ent, pats, check, field, joined)
         else:
-            matched = _has_iban_variant(text) if ent == "IBAN_CODE" else _rule_hits_text(text, ent, pats, check)
+            matched = any(view_spans(text, IBAN_RE, valid_iban)) if ent == "IBAN_CODE" else _rule_hits_text(text, ent, pats, check)
             evidence = "strong" if matched else None
         if ent in ("SECRET", "IBAN_CODE") or evidence:
             checked.add(ent)

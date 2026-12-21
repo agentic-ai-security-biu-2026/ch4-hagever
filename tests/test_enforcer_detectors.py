@@ -895,7 +895,7 @@ def test_no_presidio_imported_and_shared_spacy_ner(spacy_det):
 
     assert "presidio_analyzer" not in sys.modules
     assert spacy_det._en_nlp is D.get_en_ner()
-    assert V._get_ner_nlp() is spacy_det._en_nlp
+    assert V.get_en_ner() is spacy_det._en_nlp
     assert spacy_det._en_nlp.pipe_names == ["tok2vec", "ner"]
 
 

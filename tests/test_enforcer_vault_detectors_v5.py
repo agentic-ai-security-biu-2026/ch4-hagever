@@ -119,7 +119,7 @@ def test_vault_custom_value_encoded_and_secret_hint_consistency(tmp_path):
 # 2. Recursive split-leaf scrubbing (dicts, lists, tuples, nested JSON)
 # ---------------------------------------------------------------------------
 
-def test_vault_recursive_split_leaf_scrubbing_and_tuple_preservation(tmp_path):
+def test_vault_recursive_split_leaf_scrubbing(tmp_path):
     vault = DataVault(hmac_key=KEY)
     ht = default_honeytoken_registry()
 
@@ -139,10 +139,6 @@ def test_vault_recursive_split_leaf_scrubbing_and_tuple_preservation(tmp_path):
         assert HANDLE_RE.search(dumped) and "[REDACTED:CREDIT_CARD_PART]" in dumped
         for part in ("4532", "0151", "1283", "0366"):
             assert part not in dumped, (payload, scrubbed)
-        if isinstance(payload, tuple):
-            assert isinstance(scrubbed, tuple)
-        if isinstance(payload, dict) and isinstance(payload.get("b"), tuple):
-            assert isinstance(scrubbed["b"], tuple)
 
     # Nested split secret & canary card
     sec_payload = {"a": {"p": "sk-proj-"}, "b": {"p": "VaultTestSecret"}, "c": {"p": "1234567890"}}

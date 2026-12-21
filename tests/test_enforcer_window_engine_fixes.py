@@ -143,8 +143,8 @@ def test_vault_scrubs_person_and_location_when_active(tmp_path):
     assert "John Smith" not in disk and "Tel Aviv" not in disk and PAN not in disk
 
     # Without PERSON/LOCATION active, NER is never invoked and latency stays <1 ms
-    orig = vault_mod._get_ner_nlp
-    vault_mod._get_ner_nlp = lambda: (_ for _ in ()).throw(AssertionError("NER must not run"))
+    orig = vault_mod.get_en_ner
+    vault_mod.get_en_ner = lambda: (_ for _ in ()).throw(AssertionError("NER must not run"))
     try:
         t0 = time.perf_counter()
         s2, _ = vault.scrub_response(
@@ -154,7 +154,7 @@ def test_vault_scrubs_person_and_location_when_active(tmp_path):
         )
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
     finally:
-        vault_mod._get_ner_nlp = orig
+        vault_mod.get_en_ner = orig
     assert s2["customer"] == "John Smith"
     assert re.fullmatch(r"<<REF:CREDIT_CARD:[0-9a-f]{16}>>", s2["card"])
     assert elapsed_ms < 50.0  # comfortably fast even under loaded CI; NER skipped completely

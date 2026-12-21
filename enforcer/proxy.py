@@ -416,7 +416,7 @@ class Enforcer:
         token_ids = [hit["token_id"] for hit in real_hits]
         findings = [
             Finding(entity=f"HONEYTOKEN:{hit['category'].upper()}", field=hit["field"], score=1.0,
-                    redacted=f"[REDACTED:HONEYTOKEN:{hit['token_id']}]", via=hit["via"])
+                    redacted=f"[REDACTED:HONEYTOKEN:{hit['token_id']}]", via=hit["via"], evidence="known")
             for hit in real_hits
         ]
         match = _ht_match("Planted honeytoken tripwire", token_ids, findings)
