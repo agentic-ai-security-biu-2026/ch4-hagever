@@ -676,7 +676,12 @@ def test_e2e_open_vocab_quarantine_approve_requarantine(acceptance_env):
     outcomes = [e["outcome"] for e in audit["entries"]]
     assert "tool_quarantined" in outcomes and "tool_approved" in outcomes
     raw_audit = (state / "audit.jsonl").read_text(encoding="utf-8")
-    assert CARD not in raw_audit and CARD.replace("-", "") not in raw_audit and "4532" not in raw_audit
+    assert CARD not in raw_audit and CARD.replace("-", "") not in raw_audit
+    digest_keys = {
+        "prev_hash", "entry_hash", "entry_hmac", "state_root", "args_hash", "laws_hmac", "registry_hmac", "call_hash",
+    }
+    non_digest = json.dumps([{k: v for k, v in e.items() if k not in digest_keys} for e in audit["entries"]])
+    assert "4532" not in non_digest
 
     # Step 5: Tampering 1 byte in registry.json fails closed!
     reg_path = state / "registry.json"

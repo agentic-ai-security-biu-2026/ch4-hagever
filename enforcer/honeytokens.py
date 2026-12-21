@@ -250,10 +250,7 @@ def _scan_with_decoders(
     hits: list[dict[str, str]] = []
     for chunk, dvia, is_dec in iter_decoded_texts(text, allow_opaque_binary=False, meta=meta):
         hit_field = f"{field}({dvia})" if is_dec else field
-        if is_dec:
-            hit_via = dvia if base_via == "exact" else base_via
-        else:
-            hit_via = base_via
+        hit_via = (dvia if base_via == "exact" else base_via) if is_dec else base_via
         hits.extend(
             _match_candidates(chunk, tokens, hit_field, hit_via, allow_chunk_reassembly=allow_chunk_reassembly)
         )
@@ -286,7 +283,8 @@ class HoneytokenRegistry:
             self.register_many(initial)
 
     def _sync(self) -> None:
-        assert self._doc is not None
+        if self._doc is None:
+            raise TamperError("honeytokens store not initialized")
         p = self._doc.load()
         if p is None:
             raise TamperError("honeytokens file deleted")

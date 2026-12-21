@@ -110,7 +110,11 @@ def _temperatures() -> dict[str, float]:
 def _model():
     """Return (session, tokenizer), or None if missing/broken; raise PackTamperError on SHA-256 mismatch."""
     found = _model_path()
-    if found is None or not os.path.isfile(os.path.join(found[0], "meta.json")):
+    if found is None:
+        return None
+    if not os.path.isfile(os.path.join(found[0], "meta.json")):
+        if found[1] == CORE_FILE and _expected_pins()[2] is not None:
+            raise lang_packs.PackTamperError("meta.json missing for pinned ONNX core")
         return None
     try:
         import onnxruntime as ort
@@ -201,13 +205,13 @@ def _predict(text: str, sess, tok) -> tuple[dict, list[dict], dict]:
     feed = {"input_ids": np.array([enc.ids], np.int64), "attention_mask": np.array([enc.attention_mask], np.int64)}
     if "lora_A" in {i.name for i in sess.get_inputs()}:
         feed.update(_adapter(text, sess)[1])
-    out = dict(zip([*HEADS, "bio"], (o[0] for o in sess.run(None, feed))))
+    out = dict(zip([*HEADS, "bio"], (o[0] for o in sess.run(None, feed)), strict=False))
     temps, labels, conf = _temperatures(), {}, {}
     for h, classes in HEADS.items():
         logits = out[h] / float(temps.get(h, 1.0))
         if h in MULTI_LABEL:
             p = 1 / (1 + np.exp(-logits))
-            labels[h] = [c for c, on in zip(classes, p > 0.5) if on]
+            labels[h] = [c for c, on in zip(classes, p > 0.5, strict=False) if on]
             conf[h] = float(np.maximum(p, 1 - p).min())
         else:
             p = _softmax(logits)
@@ -244,9 +248,11 @@ def _min_conf(res: ParseResult) -> float:
 def _reconcile_model_result(text: str, res: ParseResult) -> tuple[ParseResult, bool]:
     """Reconcile ONNX output with deterministic extractors; return (result, replaced_by_rule_based)."""
     det_ents = rule_based.detect_entities(text)
-    path_prefixes, host_spec = rule_based.extract_path_prefixes(text), rule_based.extract_host_allowlist(text)
-    budget, cat_law = N.parse_budget(text), rule_based.category_law(text)
-    if path_prefixes or host_spec is not None:
+    path_prefixes = rule_based.extract_path_prefixes(text)
+    read_prefixes = rule_based.extract_read_path_prefixes(text)
+    host_spec = rule_based.extract_host_allowlist(text)
+    budgets, cat_law = N.parse_budgets(text), rule_based.category_law(text)
+    if path_prefixes or read_prefixes or host_spec is not None:
         if det_ents and res.rules and any(r.type == "data" for r in res.rules):
             covered = {e for r in res.rules if r.type == "data" for e in r.entities}
             if all(e in covered for e in det_ents):
@@ -261,10 +267,28 @@ def _reconcile_model_result(text: str, res: ParseResult) -> tuple[ParseResult, b
         if rb.rules or (rb.rejected and any(k in rb.readback.lower() for k in ("invalid port", "conflicting"))):
             return rb, True
         return audit_semantic_conservation(text, res), False
-    if budget is not None:
+    path_rej = rule_based._path_reject(text)
+    if path_rej is not None and not det_ents:
+        return path_rej, True
+    if budgets:
         if res.rules and all(r.type == "action" for r in res.rules) and not rule_based.pseudo_tool(text, res):
-            b = Budget(**budget)
-            upd = [r.model_copy(update={"budget": b}) if r.budget is None else r for r in res.rules]
+            budget_objs = [Budget(**b) for b in budgets]
+            if len(budget_objs) == 1:
+                b = budget_objs[0]
+                upd = [r.model_copy(update={"budget": b}) if r.budget is None else r for r in res.rules]
+            else:
+                upd = []
+                for r in res.rules:
+                    if r.budget is None:
+                        for b in budget_objs:
+                            upd.append(r.model_copy(update={"budget": b}))
+                    else:
+                        upd.append(r)
+                have = {r.budget.model_dump_json() for r in upd if r.budget is not None}
+                template = upd[0]
+                for b in budget_objs:
+                    if b.model_dump_json() not in have:
+                        upd.append(template.model_copy(update={"budget": b}))
             return audit_semantic_conservation(text, res.model_copy(update={"rules": upd})), False
         rb = rule_based.parse(text)
         return (rb, True) if rb.rules else (audit_semantic_conservation(text, res), False)
@@ -285,10 +309,19 @@ def _reconcile_model_result(text: str, res: ParseResult) -> tuple[ParseResult, b
         and not rule_based.loosening_veto(text)
         and _TIGHTEN_NO_STOP.search(text)
         and not _STOP_GERUND_RE.search(text)
-        and ((N.TOOL_ID.search(text) and N.hours(text)) or det_ents or rule_based.has_arg_constraint(text))
+        and (
+            (N.TOOL_ID.search(text) and N.hours(text))
+            or det_ents
+            or rule_based.has_arg_constraint(text)
+            or rule_based.DOMAIN_RE.search(text)
+            or rule_based.URL_HOST_RE.search(text)
+            or rule_based.POSIX_PATH_RE.search(text)
+        )
     ):
         rb = rule_based.parse(text)
-        return (rb, True) if rb.rules else (res, False)
+        if rb.rules or (rb.rejected and rb.rejected.reason != "loosening"):
+            return rb, True
+        return res, False
     return audit_semantic_conservation(text, res), False
 
 
@@ -378,7 +411,7 @@ def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseR
             return res, "hybrid → rule_based (review_before_enable)"
         is_cat = (rule_based.category_law(text, force=all(r.categories for r in res.rules))
                   and not rule_based.detect_entities(text))
-        if N.parse_budget(text) is not None or rule_based.has_arg_constraint(text) or is_cat:
+        if N.parse_budgets(text) or rule_based.has_arg_constraint(text) or is_cat:
             return res, "hybrid → unified (budget, category, or arg constraint)"
         src = "slash tool id" if rule_based.has_slash_tool(text) else "reconciled"
         return res, f"hybrid → rule_based ({src})"

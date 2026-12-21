@@ -10,21 +10,24 @@ import os
 import secrets
 import sys
 import threading
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Iterator
-
-try:
-    import fcntl
-except ImportError:
-    fcntl = None
+from typing import Any, NoReturn
 
 from pydantic import TypeAdapter, ValidationError
 
 from enforcer.types import AuditEntry, Decision
 from parser.schema import Rule
+
+fcntl: Any
+try:
+    import fcntl as _fcntl
+    fcntl = _fcntl
+except ImportError:
+    fcntl = None
 
 GENESIS = "0" * 64
 _LAWS_DOMAIN = b"policy-compiler:laws:v1\n"
@@ -60,11 +63,16 @@ def _stat_sig(st: os.stat_result) -> _StatSig:
 def _write_atomic_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with suppress(OSError):
+            tmp.unlink()
+        raise
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -122,18 +130,20 @@ class SignedDocument:
         digest = sig or self._sign(self._version, payload)
         return _canon({"version": self._version, **payload, "hmac_sha256": digest})
 
-    def _fail(self, msg: str) -> None:
+    def _clear_cache(self) -> None:
         self._cache_sig = None
         self._cache_payload = None
+        self._cache_hmac = ""
+
+    def _fail(self, msg: str) -> NoReturn:
+        self._clear_cache()
         raise TamperError(msg) from None
 
     def load(self) -> dict[str, Any] | None:
         try:
             st = os.stat(self.path)
         except FileNotFoundError:
-            self._cache_sig = None
-            self._cache_payload = None
-            self._cache_hmac = ""
+            self._clear_cache()
             if self._seen_file:
                 raise TamperError(f"{self._label} file deleted") from None
             return None
@@ -162,14 +172,11 @@ class SignedDocument:
         payload = _strip_env(doc)
         expected = self._sign(self._version, payload)
         legacy = self._sign(self._version, payload, self._legacy_domain) if self._legacy_domain is not None else ""
-
-        matched: str | None = None
         if hmac.compare_digest(mac, expected):
             matched = expected
         elif legacy and hmac.compare_digest(mac, legacy):
             matched = legacy
-
-        if matched is None:
+        else:
             self._fail(f"bad {self._label} signature")
         if raw != self._render(payload, sig=matched):
             self._fail(f"non-canonical {self._label} file")
@@ -179,6 +186,30 @@ class SignedDocument:
         self._cache_payload = payload
         self._cache_hmac = matched
         return payload
+
+    def load_collection(
+        self,
+        cache: tuple[str, Any] | None,
+        field: str,
+        expected_type: type,
+        parse: Callable[[Any], Any],
+        empty: Callable[[], Any],
+        clone: Callable[[Any], Any],
+        parse_err: str,
+    ) -> tuple[tuple[str, Any] | None, Any]:
+        payload = self.load()
+        if payload is None:
+            return None, empty()
+        if set(payload) != {field} or not isinstance(payload[field], expected_type):
+            raise TamperError(f"invalid {self._label} file structure")
+        mac = self._cache_hmac
+        if cache is not None and cache[0] == mac:
+            return cache, clone(cache[1])
+        try:
+            value = parse(payload[field])
+        except ValidationError as e:
+            raise TamperError(f"{parse_err} {self._label} file: {type(e).__name__}") from None
+        return (mac, clone(value)), clone(value)
 
     def save(self, payload: dict[str, Any]) -> str:
         mac = self._sign(self._version, payload)
@@ -210,21 +241,10 @@ class LawStore:
         self._rules_cache: tuple[str, list[Rule]] | None = None
 
     def load(self) -> list[Rule]:
-        payload = self._doc.load()
-        if payload is None:
-            self._rules_cache = None
-            return []
-        if set(payload) != {"rules"} or not isinstance(payload["rules"], list):
-            raise TamperError("invalid law file structure")
-        mac = self._doc._cache_hmac
-        if self._rules_cache is not None and self._rules_cache[0] == mac:
-            return list(self._rules_cache[1])
-        try:
-            rules = _RULES.validate_python(payload["rules"])
-        except ValidationError as e:
-            raise TamperError(f"invalid law file: {type(e).__name__}") from None
-        self._rules_cache = (mac, list(rules))
-        return list(rules)
+        self._rules_cache, rules = self._doc.load_collection(
+            self._rules_cache, "rules", list, _RULES.validate_python, list, list, "invalid"
+        )
+        return rules
 
     def append(self, new_rules: list[Rule]) -> list[Rule]:
         with self._lock:
@@ -406,7 +426,7 @@ class AuditLog:
 
     def _apply_entry_unlocked(self, e: AuditEntry) -> None:
         self._cache_hashes.append(e.entry_hash)
-        if e.outcome == "law_change":
+        if e.outcome == "law_change" and e.laws_count is not None and e.laws_hmac is not None:
             self._cache_law_anchor = (e.laws_count, e.laws_hmac)
         if e.registry_count is not None and e.registry_hmac is not None:
             self._cache_registry_anchor = (e.registry_count, e.registry_hmac)
@@ -439,9 +459,6 @@ class AuditLog:
     def seq(self) -> int:
         return int(self._verified("_cache_seq"))
 
-    def tail_hash(self) -> str:
-        return str(self._verified("_cache_tail_hash"))
-
     def latest_law_anchor(self) -> tuple[int, str] | None:
         return self._verified("_cache_law_anchor")
 
@@ -461,97 +478,41 @@ class AuditLog:
         return hashes[seq - 1] if seq <= len(hashes) else None
 
     def _event(
-        self,
-        outcome: str,
-        tool: str,
-        sid: str,
-        reason: str,
-        ts: str,
-        root: str | None = None,
-        **kw: Any,
+        self, outcome: str, tool: str, sid: str, reason: str, ts: str, root: str | None = None, **kw: Any,
     ) -> AuditEntry:
         return self._write(
-            dict(ts=ts, tool=tool, session_id=sid, outcome=outcome, reason=reason, state_root=root, **kw)
+            {"ts": ts, "tool": tool, "session_id": sid, "outcome": outcome, "reason": reason, "state_root": root, **kw}
         )
 
     def append_law_anchor(self, cnt: int, mac: str, reason: str, ts: str, *, state_root: str | None = None):
         return self._event(
-            "law_change",
-            "__admin__",
-            "__admin__",
-            reason,
-            ts,
-            state_root,
-            laws_count=cnt,
-            laws_hmac=mac,
+            "law_change", "__admin__", "__admin__", reason, ts, state_root, laws_count=cnt, laws_hmac=mac
         )
 
     def append_tool_event(
-        self,
-        outcome: str,
-        tool: str,
-        reason: str,
-        ts: str,
-        registry_count: int | None = None,
-        registry_hmac: str | None = None,
-        *,
-        state_root: str | None = None,
+        self, outcome: str, tool: str, reason: str, ts: str,
+        registry_count: int | None = None, registry_hmac: str | None = None, *, state_root: str | None = None,
     ) -> AuditEntry:
         return self._event(
-            outcome,
-            tool,
-            "__admin__",
-            reason,
-            ts,
-            state_root,
-            registry_count=registry_count,
-            registry_hmac=registry_hmac,
+            outcome, tool, "__admin__", reason, ts, state_root,
+            registry_count=registry_count, registry_hmac=registry_hmac,
         )
 
     def append_admin_event(
-        self,
-        outcome: str,
-        sid: str,
-        reason: str,
-        ts: str,
-        *,
-        tool: str = "__admin__",
-        warrant_id: str | None = None,
-        call_hash: str | None = None,
-        state_root: str | None = None,
+        self, outcome: str, sid: str, reason: str, ts: str, *, tool: str = "__admin__",
+        warrant_id: str | None = None, call_hash: str | None = None, state_root: str | None = None,
     ) -> AuditEntry:
-        return self._event(
-            outcome,
-            tool,
-            sid,
-            reason,
-            ts,
-            state_root,
-            warrant_id=warrant_id,
-            call_hash=call_hash,
-        )
+        return self._event(outcome, tool, sid, reason, ts, state_root, warrant_id=warrant_id, call_hash=call_hash)
 
     def append(
-        self,
-        d: Decision,
-        outcome_override: str | None = None,
-        call_hash: str | None = None,
-        warrant_id: str | None = None,
-        *,
-        state_root: str | None = None,
+        self, d: Decision, outcome_override: str | None = None, call_hash: str | None = None,
+        warrant_id: str | None = None, *, state_root: str | None = None,
     ) -> AuditEntry:
         ents = sorted({f.entity for x in d.matched for f in x.findings})
         return self._event(
-            outcome_override or d.outcome,
-            d.tool,
-            d.session_id,
-            d.reason,
-            d.evaluated_at,
-            state_root,
-            call_hash=call_hash,
-            warrant_id=warrant_id,
-            matched_law_ids=[x.law_id for x in d.matched],
-            matched_nl=[x.nl for x in d.matched],
+            outcome_override or d.outcome, d.tool, d.session_id, d.reason, d.evaluated_at, state_root,
+            call_hash=call_hash, warrant_id=warrant_id,
+            matched_law_ids=[x.law_id for x in d.matched], matched_nl=[x.nl for x in d.matched],
             detected_entities=ents,
         )
 
@@ -629,7 +590,8 @@ class _TxLock:
         if depth == 0 and fh is not None:
             self._local.fh = None
             try:
-                fcntl.flock(fh, fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(fh, fcntl.LOCK_UN)
             finally:
                 fh.close()
         self._rlock.release()
@@ -651,7 +613,7 @@ class StateReport:
 
 
 def _compute_root(hmac_key: bytes, laws: str, registry: str, honeytokens: str, runtime: str) -> str:
-    body = dict(laws=laws, registry=registry, honeytokens=honeytokens, runtime=runtime)
+    body = {"laws": laws, "registry": registry, "honeytokens": honeytokens, "runtime": runtime}
     return hmac.new(hmac_key, _ROOT_DOMAIN + _canon(body).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -731,26 +693,20 @@ class StateManager:
     def _restore_doc(self, snap: dict[str, Any]) -> None:
         doc: SignedDocument = snap["doc"]
         raw: bytes | None = snap["raw"]
+        doc._seen_file = snap["seen_file"]
         if raw is None:
             if doc.path.exists():
                 doc.path.unlink()
-            doc._seen_file = snap["seen_file"]
-            doc._cache_sig = None
-            doc._cache_payload = None
-            doc._cache_hmac = ""
+            doc._clear_cache()
             return
-        cur = doc.path.read_bytes() if doc.path.exists() else None
-        if cur != raw:
+        if (doc.path.read_bytes() if doc.path.exists() else None) != raw:
             _write_atomic_bytes(doc.path, raw)
-        doc._seen_file = snap["seen_file"]
         if snap["cache_payload"] is not None:
             doc._cache_sig = _stat_sig(os.stat(doc.path))
             doc._cache_payload = copy.deepcopy(snap["cache_payload"])
             doc._cache_hmac = snap["cache_hmac"]
         else:
-            doc._cache_sig = None
-            doc._cache_payload = None
-            doc._cache_hmac = ""
+            doc._clear_cache()
 
     def _snapshot_stores(self) -> dict[str, Any]:
         ht = self.honeytokens
@@ -804,7 +760,7 @@ class StateManager:
     ) -> Iterator[None]:
         """Snapshot all 4 signed stores and caches; restore atomically if an exception escapes."""
         with self.tx_lock:
-            frame = {
+            frame: dict[str, Any] = {
                 "disk": self._snapshot_stores(),
                 "on_snapshot": on_snapshot,
                 "on_restore": on_restore,
@@ -844,7 +800,11 @@ class StateManager:
         with self.tx_lock:
             root = self.state_root() if advance_root else None
             pre_size = self.audit.path.stat().st_size if self.audit.path.exists() else None
-            entry = writer(root)
+            try:
+                entry = writer(root)
+            except BaseException:
+                self._rollback_audit_append(pre_size)
+                raise
             if self.witness is not None:
                 try:
                     if advance_root and root is not None:
@@ -874,11 +834,10 @@ class StateManager:
             return 0, None, str(e)
 
     def _verify_witness(
-        self,
-        audit_valid: bool,
-        root_anchor: str | None,
-        live_root: str | None,
+        self, audit_valid: bool, root_anchor: str | None, live_root: str | None,
     ) -> tuple[bool, bool, str | None]:
+        if self.witness is None:
+            return True, True, None
         try:
             w = self.witness.load()
             if w is None:
@@ -890,6 +849,8 @@ class StateManager:
             aseq = self.audit.seq()
             if aseq < w["seq"]:
                 return False, True, "audit_wiped: audit log behind witness head"
+            if aseq > w["seq"]:
+                return False, True, "audit_wiped: witness head behind audit log"
             if w["seq"] > 0 and self.audit.entry_hash_at(w["seq"]) != w["tail_hash"]:
                 return False, True, "audit_wiped: witness tail hash mismatch"
             if aseq == w["seq"] and live_root is not None and live_root != w["state_root"]:
@@ -946,10 +907,7 @@ class StateManager:
             if self.witness is not None:
                 wv, w_st, w_err = self._verify_witness(av, root_a, live)
                 st_ok = st_ok and w_st
-                if w_err and w_err.startswith("audit_wiped:"):
-                    err = w_err
-                else:
-                    err = err or w_err
+                err = w_err if w_err and w_err.startswith("audit_wiped:") else err or w_err
 
         rep = StateReport(laws_cnt, laws_ok, av and wv, st_ok, self.witness is not None, wv, err)
         if raise_on_error and not rep.all_valid:
@@ -1006,7 +964,7 @@ def reconcile_state(
             sm.verify_all(raise_on_error=True)
             return {"ok": True, "reconciled": False, "state_root": live_root, "audit_seq": aseq}
 
-        ts = datetime.now(timezone.utc).isoformat()
+        ts = datetime.now(UTC).isoformat()
         appended = False
         if needs_law:
             def _write_law(root: str | None) -> AuditEntry:
@@ -1019,13 +977,8 @@ def reconcile_state(
         if needs_reg:
             def _write_reg(root: str | None) -> AuditEntry:
                 return sm.audit.append_tool_event(
-                    "tool_quarantined",
-                    "__admin__",
-                    "offline reconcile: synced registry anchor",
-                    ts,
-                    registry_count=reg_cnt,
-                    registry_hmac=reg_mac,
-                    state_root=root,
+                    "tool_quarantined", "__admin__", "offline reconcile: synced registry anchor", ts,
+                    registry_count=reg_cnt, registry_hmac=reg_mac, state_root=root,
                 )
 
             sm.record_audit(_write_reg)
@@ -1033,11 +986,7 @@ def reconcile_state(
         if needs_root or (not appended and needs_witness):
             def _write_root(root: str | None) -> AuditEntry:
                 return sm.audit.append_admin_event(
-                    "admin_session_update",
-                    "__admin__",
-                    "offline reconcile: synced state_root",
-                    ts,
-                    state_root=root,
+                    "admin_session_update", "__admin__", "offline reconcile: synced state_root", ts, state_root=root
                 )
 
             sm.record_audit(_write_root)

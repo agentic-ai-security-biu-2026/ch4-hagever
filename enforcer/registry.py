@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from enforcer.store import SignedDocument, TamperError, _canon
+from enforcer.store import SignedDocument, _canon
 from parser.categories import (
     RISK_CATEGORIES,
     canonicalize_categories,
@@ -88,9 +88,10 @@ class ToolRecord(_Model):
 
 
 def _input_schema(tool_desc: dict[str, Any]) -> Any:
-    if "inputSchema" in tool_desc:
-        return tool_desc["inputSchema"]
-    return tool_desc.get("input_schema") or {}
+    for key in ("inputSchema", "input_schema"):
+        if key in tool_desc:
+            return {} if tool_desc[key] is None else tool_desc[key]
+    return {}
 
 
 def compute_schema_hash(tool_desc: dict[str, Any]) -> str:
@@ -114,6 +115,10 @@ class DroppedSuggestedCategoriesError(Exception):
         super().__init__(f"tool '{tool}' approval omits suggested categories {dropped} without acknowledgement")
 
 
+def _parse_tools(raw_tools: dict[str, Any]) -> dict[str, ToolRecord]:
+    return {k: ToolRecord.model_validate(v) for k, v in raw_tools.items()}
+
+
 class ToolRegistry:
     """HMAC-SHA256 signed tool provenance store backed by SignedDocument."""
 
@@ -124,21 +129,10 @@ class ToolRegistry:
         self._tools_cache: tuple[str, dict[str, ToolRecord]] | None = None
 
     def load(self) -> dict[str, ToolRecord]:
-        payload = self._doc.load()
-        if payload is None:
-            self._tools_cache = None
-            return {}
-        if set(payload) != {"tools"} or not isinstance(payload["tools"], dict):
-            raise TamperError("invalid registry file structure")
-        mac = self._doc._cache_hmac
-        if self._tools_cache is not None and self._tools_cache[0] == mac:
-            return dict(self._tools_cache[1])
-        try:
-            tools = {k: ToolRecord.model_validate(v) for k, v in payload["tools"].items()}
-        except ValidationError as e:
-            raise TamperError(f"unreadable registry file: {type(e).__name__}") from None
-        self._tools_cache = (mac, dict(tools))
-        return dict(tools)
+        self._tools_cache, tools = self._doc.load_collection(
+            self._tools_cache, "tools", dict, _parse_tools, dict, dict, "unreadable"
+        )
+        return tools
 
     def current_hmac(self) -> str:
         return self._doc.current_hmac()
@@ -149,6 +143,17 @@ class ToolRegistry:
     def _save(self, tools: dict[str, ToolRecord]) -> None:
         mac = self._doc.save({"tools": {k: tools[k].model_dump(mode="json") for k in sorted(tools)}})
         self._tools_cache = (mac, dict(tools))
+
+    def _build_quarantined_record(
+        self, raw_t: dict[str, Any], name: str, schema: dict[str, Any], ann: dict[str, Any],
+        s_hash: str, data_classes: list[str], now_iso: str,
+    ) -> ToolRecord:
+        return ToolRecord(
+            name=name, description=str(raw_t.get("description") or ""), input_schema=schema, annotations=ann,
+            schema_hash=s_hash, status="quarantined", categories=list(RISK_CATEGORIES),
+            suggested_categories=suggest_tool_categories(raw_t), data_classes=data_classes,
+            fs_write=bool(suggest_fs_write(raw_t)), updated_at=now_iso,
+        )
 
     def sync_from_mcp(self, tools: list[dict[str, Any]], now_iso: str) -> dict[str, Any]:
         """Sync MCP tools/list descriptors. New or changed tools are quarantined with all 10 risk categories."""
@@ -162,39 +167,23 @@ class ToolRegistry:
                     raise ValueError("each tool descriptor must have a non-empty string 'name'")
                 name = raw_t["name"].strip()
                 schema = _input_schema(raw_t)
-                ann = raw_t.get("annotations") or {}
+                ann = {} if raw_t.get("annotations") is None else raw_t.get("annotations")
                 if not isinstance(schema, dict) or not isinstance(ann, dict):
                     raise ValueError(f"tool '{name}' inputSchema and annotations must be objects")
                 s_hash = compute_schema_hash(raw_t)
                 raw_dc = raw_t.get("data_classes")
                 prev = existing.get(name)
                 dc = canonicalize_data_classes(raw_dc) if raw_dc is not None else []
-                if prev is None or prev.schema_hash != s_hash or (raw_dc is not None and dc != prev.data_classes):
-                    data_classes = dc if (prev is None or raw_dc is not None) else list(prev.data_classes)
-                    existing[name] = ToolRecord(
-                        name=name,
-                        description=str(raw_t.get("description") or ""),
-                        input_schema=schema,
-                        annotations=ann,
-                        schema_hash=s_hash,
-                        status="quarantined",
-                        categories=list(RISK_CATEGORIES),
-                        suggested_categories=suggest_tool_categories(raw_t),
-                        data_classes=data_classes,
-                        fs_write=bool(suggest_fs_write(raw_t)),
-                        updated_at=now_iso,
-                    )
-                    if prev is None:
-                        quarantined.append(name)
-                    else:
-                        re_quarantined.append(name)
-                else:
+                changed = prev is None or prev.schema_hash != s_hash or (raw_dc is not None and dc != prev.data_classes)
+                if not changed:
                     unchanged.append(name)
+                    continue
+                data_classes = dc if (prev is None or raw_dc is not None) else list(prev.data_classes)
+                existing[name] = self._build_quarantined_record(raw_t, name, schema, ann, s_hash, data_classes, now_iso)
+                (quarantined if prev is None else re_quarantined).append(name)
             self._save(existing)
             return {
-                "quarantined": quarantined,
-                "re_quarantined": re_quarantined,
-                "unchanged": unchanged,
+                "quarantined": quarantined, "re_quarantined": re_quarantined, "unchanged": unchanged,
                 "tools": {k: v.model_dump(mode="json") for k, v in sorted(existing.items())},
             }
 
@@ -235,11 +224,8 @@ class ToolRegistry:
             ):
                 raise DroppedSuggestedCategoriesError(name, list(rec.suggested_categories), dropped)
             upd: dict[str, Any] = {
-                "status": "approved",
-                "categories": cats,
-                "updated_at": now_iso,
-                "fs_write": eff_fs_write,
-                "detokenize_sinks": eff_sinks,
+                "status": "approved", "categories": cats, "updated_at": now_iso,
+                "fs_write": eff_fs_write, "detokenize_sinks": eff_sinks,
             }
             if dc is not None:
                 upd["data_classes"] = dc
@@ -313,6 +299,43 @@ def _pick(raw: str, close: list[str], matched: str) -> dict[str, Any]:
     return {"resolved": close[0], "ambiguous": False, "matched": matched, "candidates": close}
 
 
+def _score_by_name(raw: str, norm: str, records: list[ToolRecord]) -> dict[str, Any] | None:
+    q_toks = _tokens(raw)
+    scored: list[tuple[float, str]] = []
+    for rec in records:
+        rt = _tokens(rec.name)
+        ratio = SequenceMatcher(None, norm, tool_name(rec.name)).ratio()
+        jaccard = (len(q_toks & rt) / len(q_toks | rt)) if (q_toks and rt) else 0.0
+        subset_score = (0.78 + 0.12 * (len(q_toks) / max(len(rt), 1))) if (q_toks and q_toks < rt) else 0.0
+        scored.append((max(ratio, jaccard, subset_score), rec.name))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    if scored and scored[0][0] >= 0.72:
+        close = [n for sc, n in scored if scored[0][0] - sc <= 0.08 and sc >= 0.65]
+        return _pick(raw, close, "fuzzy")
+    return None
+
+
+def _score_by_embedding(raw: str, records: list[ToolRecord]) -> dict[str, Any] | None:
+    q_emb = embed_text(raw)
+    q_lex = featurize(raw)
+    scored: list[tuple[float, float, float, str]] = []
+    for rec in records:
+        doc = f"{rec.name} {rec.description}".strip()
+        cos = float(np.dot(q_emb, embed_text(doc)))
+        lex = float(np.dot(q_lex, featurize(doc)))
+        score = 0.45 * max(cos, 0.0) + 0.55 * max(lex, 0.0)
+        scored.append((score, cos, lex, rec.name))
+    scored.sort(key=lambda x: (-x[0], x[3]))
+    if scored and scored[0][0] >= 0.40 and (scored[0][2] >= 0.12 or scored[0][1] >= 0.75):
+        close = [
+            n
+            for sc, cos, lex, n in scored
+            if scored[0][0] - sc <= 0.08 and sc >= 0.34 and (lex >= 0.10 or cos >= 0.70)
+        ]
+        return _pick(raw, close, "embedding")
+    return None
+
+
 def resolve_tool(span: str, registry: ToolRegistry) -> dict[str, Any]:
     """Resolve a policy tool span against registered tools: exact -> fuzzy -> embedding -> ambiguous | literal."""
     raw = (span or "").strip().strip("`'\"")
@@ -324,35 +347,10 @@ def resolve_tool(span: str, registry: ToolRegistry) -> dict[str, Any]:
     for rec in records:
         if rec.name.lower() == raw.lower() or tool_name(rec.name) == norm:
             return {"resolved": rec.name, "ambiguous": False, "matched": "exact", "candidates": [rec.name]}
-
-    q_toks = _tokens(raw)
-    name_scored: list[tuple[float, str]] = []
-    for rec in records:
-        rt = _tokens(rec.name)
-        ratio = SequenceMatcher(None, norm, tool_name(rec.name)).ratio()
-        jaccard = (len(q_toks & rt) / len(q_toks | rt)) if (q_toks and rt) else 0.0
-        subset_score = (0.78 + 0.12 * (len(q_toks) / max(len(rt), 1))) if (q_toks and q_toks < rt) else 0.0
-        name_scored.append((max(ratio, jaccard, subset_score), rec.name))
-    name_scored.sort(key=lambda x: (-x[0], x[1]))
-    if name_scored and name_scored[0][0] >= 0.72:
-        close = [n for sc, n in name_scored if name_scored[0][0] - sc <= 0.08 and sc >= 0.65]
-        return _pick(raw, close, "fuzzy")
-
-    q_emb = embed_text(raw)
-    q_lex = featurize(raw)
-    sem_scored: list[tuple[float, float, float, str]] = []
-    for rec in records:
-        doc = f"{rec.name} {rec.description}".strip()
-        cos = float(np.dot(q_emb, embed_text(doc)))
-        lex = float(np.dot(q_lex, featurize(doc)))
-        score = 0.45 * max(cos, 0.0) + 0.55 * max(lex, 0.0)
-        sem_scored.append((score, cos, lex, rec.name))
-    sem_scored.sort(key=lambda x: (-x[0], x[3]))
-    if sem_scored and sem_scored[0][0] >= 0.40 and (sem_scored[0][2] >= 0.12 or sem_scored[0][1] >= 0.75):
-        close = [
-            n
-            for sc, cos, lex, n in sem_scored
-            if sem_scored[0][0] - sc <= 0.08 and sc >= 0.34 and (lex >= 0.10 or cos >= 0.70)
-        ]
-        return _pick(raw, close, "embedding")
+    fuzzy = _score_by_name(raw, norm, records)
+    if fuzzy is not None:
+        return fuzzy
+    semantic = _score_by_embedding(raw, records)
+    if semantic is not None:
+        return semantic
     return {"resolved": norm or raw, "ambiguous": False, "matched": "literal", "candidates": []}

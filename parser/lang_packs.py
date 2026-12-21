@@ -29,10 +29,15 @@ class PackTamperError(RuntimeError):
 
 
 def _langs(enabled) -> list[str]:
-    bad = set(enabled) - set(CORE_LANGS) - set(OPTIONAL_LANGS)
+    if not isinstance(enabled, (list, tuple, set, frozenset)):
+        raise ValueError("enabled languages must be a list of strings")
+    if any(not isinstance(item, str) for item in enabled):
+        raise ValueError("language codes must be strings")
+    enabled_set = set(enabled)
+    bad = enabled_set - set(CORE_LANGS) - set(OPTIONAL_LANGS)
     if bad:
         raise ValueError(f"unknown language codes: {sorted(bad)}")
-    return [*CORE_LANGS, *(c for c in OPTIONAL_LANGS if c in set(enabled))]
+    return [*CORE_LANGS, *(c for c in OPTIONAL_LANGS if c in enabled_set)]
 
 
 def load_config(path: Path = DEFAULT_CONFIG) -> dict:

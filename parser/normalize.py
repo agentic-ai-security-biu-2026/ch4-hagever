@@ -20,26 +20,25 @@ DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" 
 UNIT_S = {"s": 1, "m": 60, "h": 3600}
 _NP: dict[str, str] = _LEX["NORM_PATTERNS"]
 _NX = compile_rx("NORM_RX")
-UNIT = re.compile(_NP["UNIT"], re.I)
-SPECIAL = [(re.compile(p, re.I), s) for p, s in _LEX["SPECIAL"]]
-BUSINESS = re.compile("|".join(_LEX["BUSINESS_ALTS"]), re.I)
-ALLOWED_WINDOW = re.compile(_NP["ALLOWED_WINDOW"], re.I)
-CLOCK = re.compile(_NP["CLOCK"], re.I)
-TIMES = re.compile(_NP["TIMES"], re.I)
-RANGE = re.compile(_NP["RANGE"], re.I)
+UNIT = re.compile(_NP["UNIT"], re.IGNORECASE)
+SPECIAL = [(re.compile(p, re.IGNORECASE), s) for p, s in _LEX["SPECIAL"]]
+BUSINESS = re.compile("|".join(_LEX["BUSINESS_ALTS"]), re.IGNORECASE)
+ALLOWED_WINDOW = re.compile(_NP["ALLOWED_WINDOW"], re.IGNORECASE)
+CLOCK = re.compile(_NP["CLOCK"], re.IGNORECASE)
+TIMES = re.compile(_NP["TIMES"], re.IGNORECASE)
+RANGE = re.compile(_NP["RANGE"], re.IGNORECASE)
 BARE = re.compile(_NP["BARE"])
-H24 = re.compile(_NP["H24"], re.I)
+H24 = re.compile(_NP["H24"], re.IGNORECASE)
 
 
 def _bare(text: str) -> str:
     t = text.strip().strip("`'\"").strip()
-    return re.sub(r"^the\s+|(?:\s+|-)(?:tool|agent(?:en)?)$", "", t, flags=re.I).strip("`'\"")
+    return re.sub(r"^the\s+|(?:\s+|-)(?:tool|agent(?:en)?)$", "", t, flags=re.IGNORECASE).strip("`'\"")
 
 
 GERUND: dict[str, str] = dict(_LEX["GERUND"])
 DETERMINER: set[str] = set(_LEX["DETERMINER"])
-# "external (non-allowlisted) APIs", "external third-party API": the engine's external_api(s) tool
-EXTERNAL_API = re.compile(_NP["EXTERNAL_API"], re.I)
+EXTERNAL_API = re.compile(_NP["EXTERNAL_API"], re.IGNORECASE)
 
 
 def external_api(text: str) -> str | None:
@@ -48,18 +47,18 @@ def external_api(text: str) -> str | None:
     return None if not m else "external_apis" if m[1].lower() == "is" else "external_api"
 
 
-LOCAL_TOOLS = [(re.compile(p, re.I), name) for p, name in _LEX["LOCAL_TOOLS"]]
+LOCAL_TOOLS = [(re.compile(p, re.IGNORECASE), name) for p, name in _LEX["LOCAL_TOOLS"]]
 
 
-ESCALATE = re.compile("|".join(_LEX["ESCALATE_ALTS"]), re.I)
-HANDOFF = re.compile(ESCALATE.pattern + "|" + "|".join(_LEX["HANDOFF_EXTRA_ALTS"]), re.I)
-DENY = re.compile("|".join(_LEX["DENY_ALTS"]), re.I)
-NOT_BEFORE = re.compile(_NP["NOT_BEFORE"], re.I)
+ESCALATE = re.compile("|".join(_LEX["ESCALATE_ALTS"]), re.IGNORECASE)
+HANDOFF = re.compile(ESCALATE.pattern + "|" + "|".join(_LEX["HANDOFF_EXTRA_ALTS"]), re.IGNORECASE)
+DENY = re.compile("|".join(_LEX["DENY_ALTS"]), re.IGNORECASE)
+NOT_BEFORE = re.compile(_NP["NOT_BEFORE"], re.IGNORECASE)
 TOOL_ID = re.compile(r"`[^`]*`|\b\w*_\w*\b")  # tool names are not cue words ("approve_loan", "`escalate_ticket`")
 
-COND = re.compile(_NP["COND"], re.I)
-ALWAYS = re.compile(_NP["ALWAYS"], re.I)
-NARROW = re.compile(_NP["NARROW"], re.I)
+COND = re.compile(_NP["COND"], re.IGNORECASE)
+ALWAYS = re.compile(_NP["ALWAYS"], re.IGNORECASE)
+NARROW = re.compile(_NP["NARROW"], re.IGNORECASE)
 
 
 def _blank_match(m: re.Match[str]) -> str:
@@ -111,7 +110,7 @@ def tool_name(text: str) -> str:
             return name
     bare = _bare(text)
     if EXTERNAL_API.fullmatch(bare):
-        return external_api(text)
+        return external_api(text) or bare.casefold()
     if _NX["SLASH_TOOL_ID"].fullmatch(bare) and ".." not in bare:
         return bare.casefold()
     words = [w for w in re.split(r"\W+", bare.casefold()) if w and w not in DETERMINER]
@@ -132,28 +131,35 @@ def _num(word: str) -> float | None:
     return None
 
 
-HALF = re.compile(_NP["HALF"], re.I)
-_BARE_PLURAL_UNIT = re.compile("^(?:" + "|".join(_LEX["BARE_PLURAL_UNIT_ALTS"]) + ")$", re.I)
-NEGATIVE_DUR_RE = re.compile(_NP["NEGATIVE_DUR"], re.I)
-ZERO_DUR_RE = re.compile(_NP["ZERO_DUR"], re.I)
-
+HALF = re.compile(_NP["HALF"], re.IGNORECASE)
+_BARE_PLURAL_UNIT = re.compile("^(?:" + "|".join(_LEX["BARE_PLURAL_UNIT_ALTS"]) + ")$", re.IGNORECASE)
+NEGATIVE_DUR_RE = re.compile(_NP["NEGATIVE_DUR"], re.IGNORECASE)
+ZERO_DUR_RE = re.compile(_NP["ZERO_DUR"], re.IGNORECASE)
 
 _NEG_PREFIX_RE = re.compile(r"(?:(?:^|(?<=[\s(]))[-−]|[-−]{2,})\s*$")
 _NUM_BEFORE_UNIT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:[\w.]+\s+)?$")
 _SUBSECOND_PHRASE_RE = re.compile(
-    r"(?:half\s+(?:a\s+)?second|חצי\s+שני[הי]|(?:\d+(?:\.\d+)?)\s*"
+    r"(?:half\s+(?:a\s+)?second|חצי\s+שני[הי]|(?<![\d.])(?:\d+(?:\.\d+)?)\s*"
     r"(?:ms|msec|milliseconds?|microseconds?|µs))\b",
-    re.I,
+    re.IGNORECASE,
 )
-_DUR_JOIN_RE = re.compile(r"^\s*(?:,?\s*(?:and|&|ו-?|и|und|et|y|و)?|,)\s*$", re.I)
+_HALF_CUE_RE = re.compile(r"half|וחצי|половиной|halb|einhalb|medi[oa]|demi|نصف", re.IGNORECASE)
+_DUR_JOIN_WORDS = r"(?:and|&|ו-?|и|und|et|y|و)"
+_DUR_JOIN_RE = re.compile(
+    rf"^\s*(?:{_DUR_JOIN_WORDS}\s*|,\s*(?:{_DUR_JOIN_WORDS}\s*)?)?$",
+    re.IGNORECASE,
+)
 _COMPACT_CHAIN_RE = re.compile(
-    r"(?<![$€£₪A-Za-z0-9_.])"
-    r"((?:\d+(?:\.\d+)?[hms]){2,3})"
+    r"(?<![$€£₪A-Za-z0-9_.])((?:\d+(?:\.\d+)?[hms]){2,3})"
     r"\b(?!\s*(?:usd|eur|gbp|ils|nis|rub|dollars?|euros?|pounds?|shekels?)\b)",
-    re.I,
+    re.IGNORECASE,
 )
-_COMPACT_PART_RE = re.compile(r"(\d+(?:\.\d+)?)([hms])", re.I)
+_COMPACT_PART_RE = re.compile(r"(\d+(?:\.\d+)?)([hms])", re.IGNORECASE)
 _AR_DEFINITE_PREFIX_RE = re.compile(r"^[وبل]?(?:ال)?")
+
+
+def _strip_half(text: str) -> tuple[str, int]:
+    return HALF.subn("", text) if _HALF_CUE_RE.search(text) else (text, 0)
 
 
 def _unit_key(match: re.Match[str]) -> str:
@@ -188,51 +194,38 @@ def _duration_tokens(t: str) -> list[tuple[int, int, str, str]]:
     """Return non-overlapping (start, end, kind, raw) for UNIT, COMPACT_CHAIN, and COMPACT_DUR tokens."""
     spans: list[tuple[int, int, str, str]] = []
     taken: list[tuple[int, int]] = []
-
-    def _free(s: int, e: int) -> bool:
-        return all(e <= a or b <= s for a, b in taken)
-
-    for m in _COMPACT_CHAIN_RE.finditer(t):
-        prefix = t[:m.start()]
-        if _NX["CURR_BEFORE"].search(prefix) or _NEG_PREFIX_RE.search(prefix):
-            continue
-        if _free(m.start(), m.end()):
-            spans.append((m.start(), m.end(), "chain", m.group(1)))
-            taken.append((m.start(), m.end()))
-    for m in UNIT.finditer(t):
-        if _free(m.start(), m.end()):
-            spans.append((m.start(), m.end(), "unit", m.group(0)))
-            taken.append((m.start(), m.end()))
-    for m in _NX["COMPACT_DUR"].finditer(t):
-        prefix = t[:m.start()]
-        if _NX["CURR_BEFORE"].search(prefix):
-            continue
-        if _free(m.start(), m.end()):
-            spans.append((m.start(), m.end(), "compact", m.group(0)))
-            taken.append((m.start(), m.end()))
+    specs = (
+        ("chain", _COMPACT_CHAIN_RE, True, 1),
+        ("unit", UNIT, False, 0),
+        ("compact", _NX["COMPACT_DUR"], False, 0),
+    )
+    for kind, pat, check_neg, grp in specs:
+        for m in pat.finditer(t):
+            st, en = m.start(), m.end()
+            if kind != "unit":
+                prefix = t[:st]
+                if _NX["CURR_BEFORE"].search(prefix) or (check_neg and _NEG_PREFIX_RE.search(prefix)):
+                    continue
+            if all(en <= a or b <= st for a, b in taken):
+                spans.append((st, en, kind, m.group(grp)))
+                taken.append((st, en))
     spans.sort()
     return spans
 
 
-def _token_duration(t: str, start: int, end: int, kind: str, raw: str,
+def _token_duration(t: str, start: int, kind: str, raw: str,
                     prev_end: int | None, require_explicit: bool) -> tuple[float | None, str | None, bool]:
     """Return (seconds, last_unit, is_adjacent_continuation) for a single duration token."""
+    if prev_end is not None and kind != "unit" and not _DUR_JOIN_RE.fullmatch(t[prev_end:start]):
+        return None, None, False
     if kind == "chain":
-        if prev_end is not None and not _DUR_JOIN_RE.fullmatch(t[prev_end:start]):
-            return None, None, False
         parts = _COMPACT_PART_RE.findall(raw)
         total = sum(float(n) * UNIT_S[u.lower()] for n, u in parts)
-        if total <= 0:
-            return None, None, False
-        return total, parts[-1][1].lower(), True
+        return (total, parts[-1][1].lower(), True) if total > 0 else (None, None, False)
     if kind == "compact":
         cm = _COMPACT_PART_RE.fullmatch(raw)
-        if not cm:
-            return None, None, False
-        if prev_end is not None and not _DUR_JOIN_RE.fullmatch(t[prev_end:start]):
-            return None, None, False
-        val = float(cm.group(1))
-        if val <= 0:
+        val = float(cm.group(1)) if cm else 0.0
+        if not cm or val <= 0:
             return None, None, False
         u = cm.group(2).lower()
         return val * UNIT_S[u], u, True
@@ -243,48 +236,32 @@ def _token_duration(t: str, start: int, end: int, kind: str, raw: str,
     prefix = t[:start] if prev_end is None else t[prev_end:start]
     n, has_adj, consume_idx = _consume_leading_number(prefix)
     if prev_end is not None:
-        if n is None or n <= 0:
-            return None, None, False
-        connector = prefix[:consume_idx]
-        if not _DUR_JOIN_RE.fullmatch(connector):
+        if n is None or n <= 0 or not _DUR_JOIN_RE.fullmatch(prefix[:consume_idx]):
             return None, None, False
         return n * UNIT_S[u], u, True
-    found_num = n is not None
     stripped = _AR_DEFINITE_PREFIX_RE.sub("", raw.lstrip("בלוה"))
-    if require_explicit and not found_num and not has_adj and _BARE_PLURAL_UNIT.match(stripped):
+    if n is None and require_explicit and not has_adj and _BARE_PLURAL_UNIT.match(stripped):
         return None, None, False
-    if found_num and n <= 0:
+    if n is not None and n <= 0:
         return None, None, False
-    base_n = n if found_num else 1.0
-    return base_n * UNIT_S[u], u, True
+    return (n if n is not None else 1.0) * UNIT_S[u], u, True
 
 
 def _sum_duration(t: str, *, require_explicit: bool = False) -> tuple[float | None, str | None, str | None]:
     """Return (total_seconds, last_unit, matched_snippet) summing adjacent compound duration clauses."""
-    tokens = _duration_tokens(t)
-    total = 0.0
-    last_unit: str | None = None
-    first_start: int | None = None
-    prev_end: int | None = None
-    for st, en, kind, raw in tokens:
+    total, last_unit, first_start, prev_end = 0.0, None, None, None
+    for st, en, kind, raw in _duration_tokens(t):
+        sec, u, ok = _token_duration(t, st, kind, raw, prev_end, require_explicit)
         if prev_end is None:
-            sec, u, ok = _token_duration(t, st, en, kind, raw, None, require_explicit)
             if not ok or sec is None:
                 continue
-            total = sec
-            last_unit = u
-            first_start = st
-            prev_end = en
-            if kind == "unit":
-                _, _, c_idx = _consume_leading_number(t[:st])
-                first_start = c_idx
+            total, last_unit, prev_end = sec, u, en
+            first_start = _consume_leading_number(t[:st])[2] if kind == "unit" else st
         else:
-            sec, u, ok = _token_duration(t, st, en, kind, raw, prev_end, require_explicit)
             if not ok or sec is None:
                 break
             total += sec
-            last_unit = u
-            prev_end = en
+            last_unit, prev_end = u, en
     if last_unit is None or first_start is None or prev_end is None:
         return None, None, None
     return total, last_unit, t[first_start:prev_end].strip()
@@ -295,7 +272,7 @@ def has_excessive_duration(text: str) -> str | None:
     t = (text or "").lower().translate(DIGITS)
     if has_negative_duration(t):
         return None
-    t_no_half, half = HALF.subn("", t)
+    t_no_half, half = _strip_half(t)
     total, last_unit, snippet = _sum_duration(t_no_half, require_explicit=True)
     if total is not None and last_unit is not None:
         raw_s = total + (0.5 * UNIT_S[last_unit] if half else 0.0)
@@ -349,42 +326,43 @@ def has_subsecond_duration(text: str) -> str | None:
     return None
 
 
-def duration_snippet_s(text: str, *, require_explicit: bool = False) -> tuple[int | None, str | None]:
-    """Return (seconds, matched_snippet) using compound duration summation."""
+def _prep_duration_text(text: str, require_explicit: bool) -> str | None:
     t = (text or "").lower().translate(DIGITS)
     if has_negative_duration(t) or has_subsecond_duration(t):
-        return None, None
-    if require_explicit:
-        t = re.sub(r"\boff[- ]hours\b", " ", BUSINESS.sub(" ", t), flags=re.I)
-    t_no_half, half = HALF.subn("", t)
-    total, last_unit, snippet = _sum_duration(t_no_half, require_explicit=require_explicit)
+        return None
+    return re.sub(r"\boff[- ]hours\b", " ", BUSINESS.sub(" ", t), flags=re.IGNORECASE) if require_explicit else t
+
+
+def _finalize_duration(total: float | None, last_unit: str | None, half: int) -> int | None:
     if total is None or last_unit is None:
-        return None, None
+        return None
     raw_s = total + (0.5 * UNIT_S[last_unit] if half else 0.0)
-    if raw_s < 1 or raw_s > MAX_WITHIN_S:
+    return int(raw_s) if 1 <= raw_s <= MAX_WITHIN_S else None
+
+
+def duration_snippet_s(text: str, *, require_explicit: bool = False) -> tuple[int | None, str | None]:
+    """Return (seconds, matched_snippet) using compound duration summation."""
+    t = _prep_duration_text(text, require_explicit)
+    if t is None:
         return None, None
-    return int(raw_s), snippet
+    t_no_half, half = _strip_half(t)
+    total, last_unit, snippet = _sum_duration(t_no_half, require_explicit=require_explicit)
+    secs = _finalize_duration(total, last_unit, half)
+    return (secs, snippet) if secs is not None else (None, None)
 
 
 def duration_s(text: str, *, require_explicit: bool = False) -> int | None:
     """'5 minutes' -> 300, '1 hour 30 minutes' -> 5400, 'полтора часа' -> 5400, 'שעה וחצי' -> 5400.
     None for no unit, zero/negative/sub-second lengths, or durations exceeding MAX_WITHIN_S."""
-    t = text.lower().translate(DIGITS)
-    if has_negative_duration(t) or has_subsecond_duration(t):
+    t = _prep_duration_text(text, require_explicit)
+    if t is None:
         return None
-    if require_explicit:
-        t = re.sub(r"\boff[- ]hours\b", " ", BUSINESS.sub(" ", t), flags=re.I)
-    t, half = HALF.subn("", t)  # before SPECIAL: "a half hours" must not read as "half hour"
+    t, half = _strip_half(t)  # before SPECIAL: "a half hours" must not read as "half hour"
     special_s = next((s for pat, s in SPECIAL if pat.search(t)), None)
     if special_s is not None:
         return special_s if special_s <= MAX_WITHIN_S else None
     total, last_unit, _ = _sum_duration(t, require_explicit=require_explicit)
-    if total is None or last_unit is None:
-        return None
-    raw_s = total + (0.5 * UNIT_S[last_unit] if half else 0.0)
-    if raw_s < 1 or raw_s > MAX_WITHIN_S:
-        return None
-    return int(raw_s)
+    return _finalize_duration(total, last_unit, half)
 
 
 def clock(text: str) -> str | None:
@@ -405,15 +383,26 @@ def _strip_end_punct(raw: str) -> str:
     def _keep_ampm(m: re.Match[str]) -> str:
         return m.group(1) or ""
 
-    return _NX["END_PUNCT"].sub(_keep_ampm, raw.strip())
+    cleaned = raw.strip().lstrip("-–— ")
+    return _NX["END_PUNCT"].sub(_keep_ampm, cleaned)
+
+
+def pick_clock_window(starts: list[str] | tuple[str, ...],
+                      ends: list[str] | tuple[str, ...]) -> tuple[str | None, str | None]:
+    """Return the first (start, end) span pair that both parse as valid clock times."""
+    valid_starts = [s for s in (_strip_end_punct(x) for x in starts) if s and clock(s)]
+    valid_ends = [e for e in (_strip_end_punct(x) for x in ends) if e and clock(e)]
+    if valid_starts and valid_ends:
+        return valid_starts[0], valid_ends[0]
+    return None, None
 
 
 def _window(text: str, start: str | None, end: str | None) -> tuple[str, str] | None:
-    """Raw time strings of the window: given spans, else a range phrase, else two explicit times."""
+    """Raw time strings of the window: valid clock spans, else a range phrase, else two explicit times."""
     if start and end:
         s = _strip_end_punct(start)
         e = _strip_end_punct(end)
-        if s and e:
+        if s and e and clock(s) and clock(e):
             return s, e
     text = text.translate(DIGITS)
     m = RANGE.search(text)
@@ -431,14 +420,10 @@ def _no_ampm(raw: str) -> bool:
 
 def _guessed(raw: tuple[str, str]) -> bool:
     """AM/PM is a guess unless the other end is clearly 24-hour ('between 9 and 17')."""
-    clear24 = False
-    for r in raw:
-        m = BARE.fullmatch(r)
-        if m and (int(m[1]) == 0 or int(m[1]) >= 13):
-            clear24 = True
-            break
-    if not clear24:
-        clear24 = any(H24.search(r) for r in raw)  # '9h', '17 Uhr': always a 24-hour clock
+    clear24 = any(
+        (m and (int(m[1]) == 0 or int(m[1]) >= 13)) or H24.search(r)
+        for r in raw for m in (BARE.fullmatch(r),)
+    )
     return (_no_ampm(raw[0]) or _no_ampm(raw[1])) and not clear24
 
 
@@ -450,7 +435,7 @@ def _readings(raw: tuple[str, str]) -> list[tuple[str, str]]:
     return list(dict.fromkeys(out))
 
 
-_BLOCKED_BUSINESS = re.compile(_LEX["NORM_PATTERNS"]["BLOCKED_BUSINESS"], re.I)
+_BLOCKED_BUSINESS = re.compile(_LEX["NORM_PATTERNS"]["BLOCKED_BUSINESS"], re.IGNORECASE)
 
 
 def _time_clause(text: str, raw: tuple[str, str] | None) -> str:
@@ -490,7 +475,7 @@ TZ_CITY_MAP: dict[str, str] = dict(_LEX["TZ_CITY_MAP"])
 _TZ_CITY_RE = re.compile(
     r"\b(" + "|".join(re.escape(k) for k in sorted(TZ_CITY_MAP, key=len, reverse=True)) + r")"
     r"\s+(?:(?:local|standard|daylight|summer|winter)\s+)?time\b",
-    re.I,
+    re.IGNORECASE,
 )
 _NON_TZ_TIME_NAMES = frozenset(_LEX["NON_TZ_TIME_NAMES"])
 _UNKNOWN_TZ_TIME_RE = re.compile(
@@ -569,8 +554,8 @@ def lang(text: str) -> str:
 # --- Cumulative budgets: deterministic EN + HE parsing ---
 
 _CURR_MAP: dict[str, str] = dict(_LEX["_CURR_MAP"])
-_BUDGET_WINS = tuple((w, re.compile("|".join(alts), re.I)) for w, alts in _LEX["BUDGET_WINS"])
-_HAS_BUDGET_WINDOW = re.compile("|".join(p.pattern for _, p in _BUDGET_WINS), re.I)
+_BUDGET_WINS = tuple((w, re.compile("|".join(alts), re.IGNORECASE)) for w, alts in _LEX["BUDGET_WINS"])
+_HAS_BUDGET_WINDOW = re.compile("|".join(p.pattern for _, p in _BUDGET_WINS), re.IGNORECASE)
 
 
 _WORD_NUMS: dict[str, int] = {
@@ -588,7 +573,7 @@ _BUDGET_WORD_RE = re.compile(
     rf"({_WORD_NUM_TOK}(?:[\s-]+(?:and[\s-]+)?{_WORD_NUM_TOK})*)"
     rf"(?=\s+(?:times?|calls?|emails?|messages?|uploads?|requests?|transfers?"
     rf"|dollars?|euros?|pounds?|shekels?|usd|eur|gbp|ils|nis)\b)",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -597,28 +582,20 @@ def parse_word_number(raw: str) -> float | None:
     tokens = [tok for tok in re.split(r"[\s-]+", (raw or "").strip().lower()) if tok]
     if not tokens:
         return None
-    total = 0.0
-    current = 0.0
-    seen = False
+    total, current, seen = 0.0, 0.0, False
     for tok in tokens:
         if tok == "and":
             continue
         if tok in _WORD_NUMS:
             current += _WORD_NUMS[tok]
-            seen = True
         elif tok == "hundred":
             current = (current or 1.0) * 100.0
-            seen = True
-        elif tok == "thousand":
-            total += (current or 1.0) * 1000.0
+        elif tok in ("thousand", "million"):
+            total += (current or 1.0) * (1000.0 if tok == "thousand" else 1_000_000.0)
             current = 0.0
-            seen = True
-        elif tok == "million":
-            total += (current or 1.0) * 1_000_000.0
-            current = 0.0
-            seen = True
         else:
             return None
+        seen = True
     return (total + current) if seen else None
 
 
@@ -626,8 +603,7 @@ def _replace_budget_word_num(m: re.Match[str]) -> str:
     val = parse_word_number(m.group(2))
     if val is None or val <= 0:
         return m.group(0)
-    num_s = str(int(val)) if val.is_integer() else str(val)
-    return f"{m.group(1)}{num_s}"
+    return f"{m.group(1)}{int(val) if val.is_integer() else val}"
 
 
 def _parse_float(raw: str, mag: str = "") -> float | None:
@@ -635,35 +611,153 @@ def _parse_float(raw: str, mag: str = "") -> float | None:
         v = float(raw.replace(",", ""))
     except ValueError:
         return None
-    scale = 1000.0 if mag == "k" else (1_000_000.0 if mag == "m" else 1.0)
-    v *= scale
+    v *= 1000.0 if mag == "k" else (1_000_000.0 if mag == "m" else 1.0)
     return v if v > 0 else None
+
+
+_BUDGET_COORD_SEP_RE = re.compile(
+    r"^\s*(?:,?\s*(?:and|or|&|ו-?|ו|und|oder|et|ou|y|o|и|или|و|أو)|,|;)\s*",
+    re.IGNORECASE,
+)
+_BUDGET_BARE_NEXT_RE = re.compile(
+    r"(?:(?P<cpre>[₪$€£])\s*)?"
+    r"(?P<val>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?P<mag>[km]\b)?"
+    r"(?:\s*(?P<csuf>" + _NP["CURR_SUFFIX"].removeprefix("(?P<csuf>").removesuffix(")") + r"))?",
+    re.IGNORECASE,
+)
+_BUDGET_WIN_ONLY_RE = re.compile(
+    r"^\s*(?:(?:" + "|".join(p.pattern for _, p in _BUDGET_WINS) + r")(?:\s*,)?\s*)",
+    re.IGNORECASE,
+)
+
+
+def _match_budget_window(seg: str) -> str | None:
+    hits: list[tuple[int, str]] = []
+    for w, pat in _BUDGET_WINS:
+        m = pat.search(seg)
+        if m:
+            hits.append((m.start(), w))
+    return min(hits)[1] if hits else None
+
+
+def _overlaps_any(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
+    return any(start < b and a < end for a, b in spans)
+
+
+def _item_start(item: dict) -> int:
+    return item["start"]
+
+
+def _budget_entry(kind: str, val: float, curr: str | None, st: int, en: int, explicit: bool) -> dict:
+    return {"kind": kind, "val": val, "curr": curr, "start": st, "end": en, "explicit": explicit}
+
+
+def _match_val_curr(m: re.Match[str]) -> tuple[float | None, str | None]:
+    curr = _CURR_MAP.get((m.group("cpre") or m.group("csuf") or "").lower())
+    mag = (m.groupdict().get("mag") or "").lower()
+    if mag == "m" and curr is None:
+        return None, None  # avoid reading bare '5m' (5 minutes) as 5 million
+    return _parse_float(m.group("val"), mag), curr
+
+
+def _extract_raw_budget_items(t: str) -> list[dict]:
+    """Extract all (amount | calls) budget clauses with (start, end) spans in text order."""
+    items: list[dict] = []
+    taken: list[tuple[int, int]] = []
+    for pat, is_amt_op in ((_NX["AMT_OP"], True), (_NX["NEG_MORE_THAN_AMT"], False)):
+        for m in pat.finditer(t):
+            st, en = m.start(), m.end()
+            val, curr = (None, None) if _overlaps_any(st, en, taken) else _match_val_curr(m)
+            if val is None:
+                continue
+            unit_m = _NX["CALL_UNIT_AFTER"].match(t[en:en + 35])
+            if curr is not None or (is_amt_op and not unit_m and _NX["EXPLICIT_CMP"].match(m.group(0))):
+                items.append(_budget_entry("amount", val, curr, st, en, True))
+                taken.append((st, en))
+            elif unit_m:
+                u_end = en + unit_m.end()
+                items.append(_budget_entry("calls", int(val), None, st, u_end, not is_amt_op))
+                taken.append((st, u_end))
+    for mc in _NX["CALLS_PAT"].finditer(t):
+        st, en, n = mc.start(), mc.end(), int(mc.group("n"))
+        if n <= 0 or _overlaps_any(st, en, taken):
+            continue
+        unit_m = _NX["CALL_UNIT_AFTER"].match(t[en:en + 35])
+        u_end = en + unit_m.end() if unit_m else en
+        items.append(_budget_entry("calls", n, None, st, u_end, False))
+        taken.append((st, u_end))
+    if not items and _HAS_BUDGET_WINDOW.search(t):
+        mc = _NX["HE_UPTO_CALLS"].search(t)
+        if mc and int(mc.group("n")) > 0:
+            items.append(_budget_entry("calls", int(mc.group("n")), None, mc.start(), mc.end(), False))
+            taken.append((mc.start(), mc.end()))
+    items.sort(key=_item_start)
+    # Pick up coordinated trailing limits sharing the preceding comparator.
+    idx = 0
+    while idx < len(items):
+        pos = items[idx]["end"]
+        wm = _BUDGET_WIN_ONLY_RE.match(t[pos:])
+        pos += wm.end() if wm else 0
+        sep_m = _BUDGET_COORD_SEP_RE.match(t[pos:])
+        cand_pos = pos + sep_m.end() if sep_m else -1
+        bm = _BUDGET_BARE_NEXT_RE.match(t[cand_pos:]) if sep_m else None
+        idx += 1
+        if not bm:
+            continue
+        b_start, b_end = cand_pos + bm.start(), cand_pos + bm.end()
+        val, curr = (None, None) if _overlaps_any(b_start, b_end, taken) else _match_val_curr(bm)
+        if val is None:
+            continue
+        unit_m = _NX["CALL_UNIT_AFTER"].match(t[b_end:b_end + 35])
+        if curr is not None:
+            items.insert(idx, _budget_entry("amount", val, curr, b_start, b_end, True))
+            taken.append((b_start, b_end))
+        elif unit_m and not _overlaps_any(b_start, b_end + unit_m.end(), taken):
+            u_end = b_end + unit_m.end()
+            items.insert(idx, _budget_entry("calls", int(val), None, b_start, u_end, True))
+            taken.append((b_start, u_end))
+    items.sort(key=_item_start)
+    return items
+
+
+def parse_budgets(text: str) -> list[dict]:
+    """Parse all cumulative call-count and amount budgets (7 languages).
+
+    Same-window amount + call limits merge into one dict; distinct windows emit separate dicts.
+    """
+    t = _BUDGET_WORD_RE.sub(_replace_budget_word_num, (text or "").translate(DIGITS))
+    has_win = bool(_HAS_BUDGET_WINDOW.search(t))
+    if not has_win and _NX["PER_CALL_GATE"].search(t):
+        return []
+    raw_items = _extract_raw_budget_items(t)
+    if not raw_items:
+        return []
+    has_call_ctx = bool(_NX["CALL_CTX"].search(t))
+    filtered = [it for it in raw_items if it["kind"] == "amount" or has_win or has_call_ctx]
+    if not filtered:
+        return []
+    for idx, it in enumerate(filtered):
+        next_start = filtered[idx + 1]["start"] if idx + 1 < len(filtered) else len(t)
+        it["window"] = _match_budget_window(t[it["end"]:next_start])
+    fallback_win = _match_budget_window(t) or "session"
+    for idx in range(len(filtered) - 1, -1, -1):
+        if filtered[idx]["window"] is None:
+            nxt = filtered[idx + 1]["window"] if idx + 1 < len(filtered) else None
+            filtered[idx]["window"] = nxt or fallback_win
+    merged: list[dict] = []
+    for it in filtered:
+        win, key = it["window"], "max_amount" if it["kind"] == "amount" else "max_calls"
+        fields = {"max_amount": it["val"], "currency": it["curr"]} if key == "max_amount" else {"max_calls": it["val"]}
+        slot = next((entry for entry in merged if entry["window"] == win and key not in entry), None)
+        if slot is not None:
+            slot.update(fields)
+        else:
+            merged.append({**fields, "window": win})
+    return merged
 
 
 def parse_budget(text: str) -> dict | None:
     """Parse cumulative call-count or amount budgets (EN/HE/DE/FR/ES/RU/AR). Returns None for per-call thresholds."""
-    t = _BUDGET_WORD_RE.sub(_replace_budget_word_num, (text or "").translate(DIGITS))
-    has_win = bool(_HAS_BUDGET_WINDOW.search(t))
-    if not has_win and _NX["PER_CALL_GATE"].search(t):
-        return None
-    window = next((w for w, p in _BUDGET_WINS if p.search(t)), "session")
-    for pat, is_amt_op in ((_NX["AMT_OP"], True), (_NX["NEG_MORE_THAN_AMT"], False)):
-        for m in pat.finditer(t):
-            curr = _CURR_MAP.get((m.group("cpre") or m.group("csuf") or "").lower())
-            mag = (m.groupdict().get("mag") or "").lower()
-            if mag == "m" and curr is None:
-                continue  # avoid reading bare '5m' (5 minutes) as 5 million
-            val = _parse_float(m.group("val"), mag)
-            if val is None:
-                continue
-            is_call = bool(_NX["CALL_UNIT_AFTER"].match(t[m.end():m.end() + 25]))
-            if curr is not None or (is_amt_op and not is_call and _NX["EXPLICIT_CMP"].match(m.group(0))):
-                return {"max_amount": val, "currency": curr, "window": window}
-            if not is_amt_op and is_call:
-                return {"max_calls": int(val), "window": window}
-    mc = _NX["CALLS_PAT"].search(t) or (_NX["HE_UPTO_CALLS"].search(t) if has_win else None)
-    if mc:
-        n = int(mc.group("n"))
-        if n > 0 and (has_win or _NX["CALL_CTX"].search(t)):
-            return {"max_calls": n, "window": window}
-    return None
+    budgets = parse_budgets(text)
+    return budgets[0] if budgets else None

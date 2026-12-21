@@ -1,6 +1,7 @@
 """Per-session sliding window for multi-message split-leak detection (optionally backed by RuntimeStateStore)."""
 from __future__ import annotations
 
+import math
 import re
 import threading
 from typing import TYPE_CHECKING, Any
@@ -55,17 +56,9 @@ def _extract_short_chunks(text: str) -> list[str]:
 
 
 def _clean_pair(texts: list[str]) -> tuple[list[str], list[str]]:
-    vals: list[str] = []
-    for t in texts:
-        cleaned = _clean(t)
-        if cleaned:
-            vals.append(cleaned)
-    keys: list[str] = []
-    for k in getattr(texts, "keys", ()):
-        cleaned = _clean(k)
-        if cleaned:
-            keys.append(cleaned)
-    return vals, keys
+    vals = [_clean(t) for t in texts]
+    keys = [_clean(k) for k in getattr(texts, "keys", ())]
+    return [v for v in vals if v], [k for k in keys if k]
 
 
 def _build_win4(hist_groups: list[str], cur_groups: list[str]) -> list[str]:
@@ -134,14 +127,23 @@ def _build_short_wins(hist_entries: list[list[str]], cur_short: list[str]) -> li
 
 
 def _keep_head_and_tail(text: str, limit: int = _MAX_SNIPPET_CHARS) -> str:
+    if limit <= 0:
+        return ""
     if len(text) <= limit:
         return text
-    half = limit // 2
-    mid_groups = " ".join(_extract_digits(text[half:-half], _SHORT_DIGIT_RE)[-_MAX_GROUPS_PER_MSG:])
+    if limit <= 2:
+        return text[:limit]
+    left = (limit - 1) // 2
+    right = limit - 1 - left
+    mid_groups = " ".join(_extract_digits(text[left:len(text) - right], _SHORT_DIGIT_RE)[-_MAX_GROUPS_PER_MSG:])
     if mid_groups:
-        keep_each = max(64, (limit - len(mid_groups) - 2) // 2)
-        return f"{text[:keep_each]} {mid_groups} {text[-keep_each:]}"
-    return f"{text[:half]} {text[-half:]}"
+        avail = limit - 2 - len(mid_groups)
+        if avail >= 2:
+            keep_left = avail // 2
+            keep_right = avail - keep_left
+            return f"{text[:keep_left]} {mid_groups} {text[len(text) - keep_right:]}"
+        return mid_groups[:limit]
+    return f"{text[:left]} {text[len(text) - right:]}"
 
 
 class OutboundTexts(list):
@@ -170,10 +172,7 @@ class SessionWindow:
     """Thread-safe per-session outbound sliding window (in-memory or persisted in runtime_state.json)."""
 
     def __init__(
-        self,
-        max_messages: int = 16,
-        max_chars: int = 4096,
-        ttl_s: float = 600.0,
+        self, max_messages: int = 16, max_chars: int = 4096, ttl_s: float = 600.0,
         runtime_store: RuntimeStateStore | None = None,
     ):
         self.max_messages = max_messages
@@ -187,13 +186,15 @@ class SessionWindow:
         return [item for item in entries if now_ts - self.ttl_s <= item[0] <= now_ts + 5.0][-self.max_messages:]
 
     def _update(self, session_id: str | None, now_ts: float = 0.0, entry: list[Any] | None = None) -> None:
+        if entry is not None and session_id is None:
+            return
         with self._lock:
             state = self._store.load() if self._store is not None else None
             win = state["window"] if state is not None else self._history
             changed = True
-            if entry is not None:
+            if entry is not None and session_id is not None:
                 pruned = self._prune_entries(win.get(session_id, []), now_ts)
-                win[session_id] = (pruned + [entry])[-self.max_messages:]
+                win[session_id] = [*pruned, entry][-self.max_messages:]
             elif session_id is None:
                 changed = bool(win)
                 win.clear()
@@ -202,7 +203,37 @@ class SessionWindow:
             if state is not None and self._store is not None and changed:
                 self._store.save(state)
 
+    def _channel_candidates(
+        self, entries: list[list[Any]], idx: int, g_idx: int, s_idx: int, cur: list[str], cur_g4: list[str],
+    ) -> list[str]:
+        hist = [e[idx] for e in entries if e[idx]]
+        if not (hist and cur):
+            return []
+        found: list[str] = []
+        cur_full = " ".join(cur)
+        seq = [*hist, cur_full]
+        found.append(" ".join(seq)[-self.max_chars:])
+        compact_hist = "".join(s.replace(" ", "") for s in hist)
+        compact_cur = "".join(cur).replace(" ", "")
+        found.append((compact_hist + compact_cur)[-self.max_chars:])
+        if idx == 1 and sum(len(s) for s in seq) > self.max_chars:
+            keep = max(64, self.max_chars // max(len(seq), 1))
+            found.append(" ".join(s[-keep:] for s in seq)[-self.max_chars:])
+        hist_g = [g for e in entries for g in e[g_idx]]
+        if hist_g:
+            win4 = _build_win4(hist_g, cur_g4)
+            if win4:
+                found.append(" x ".join(win4)[-self.max_chars:])
+        hist_s = [e[s_idx] for e in entries if e[s_idx]]
+        if hist_s:
+            sw = _build_short_wins(hist_s, _extract_short_chunks(cur_full))
+            if sw:
+                found.append(" x ".join(sw)[-self.max_chars:])
+        return found
+
     def candidates(self, session_id: str, current_texts: list[str], now_ts: float) -> list[str]:
+        if not math.isfinite(now_ts):
+            return []
         cur_vals, cur_keys = _clean_pair(current_texts)
         if not cur_vals and not cur_keys:
             return []
@@ -220,35 +251,12 @@ class SessionWindow:
 
         cur_vg4 = _extract_four_digits(" ".join(cur_vals)) if cur_vals else []
         cur_kg4 = _extract_four_digits(" ".join(cur_keys)) if cur_keys else []
-        channels = (
+        for idx, g_idx, s_idx, cur, cur_g4 in (
             (1, 3, 5, cur_vals, cur_vg4),
             (2, 4, 6, cur_keys, cur_kg4),
-        )
-        for idx, g_idx, s_idx, cur, cur_g4 in channels:
-            hist = [e[idx] for e in entries if e[idx]]
-            if not (hist and cur):
-                continue
-            cur_full = " ".join(cur)
-            seq = hist + [cur_full]
-            _add(" ".join(seq)[-self.max_chars:])
-            compact_hist = "".join(s.replace(" ", "") for s in hist)
-            compact_cur = "".join(cur).replace(" ", "")
-            _add((compact_hist + compact_cur)[-self.max_chars:])
-            if idx == 1 and sum(len(s) for s in seq) > self.max_chars:
-                keep = max(64, self.max_chars // max(len(seq), 1))
-                _add(" ".join(s[-keep:] for s in seq)[-self.max_chars:])
-
-            hist_g = [g for e in entries for g in e[g_idx]]
-            if hist_g:
-                win4 = _build_win4(hist_g, cur_g4)
-                if win4:
-                    _add(" x ".join(win4)[-self.max_chars:])
-
-            hist_s = [e[s_idx] for e in entries if e[s_idx]]
-            if hist_s:
-                sw = _build_short_wins(hist_s, _extract_short_chunks(cur_full))
-                if sw:
-                    _add(" x ".join(sw)[-self.max_chars:])
+        ):
+            for cand in self._channel_candidates(entries, idx, g_idx, s_idx, cur, cur_g4):
+                _add(cand)
 
         cur_comb = (cur_vg4 + cur_kg4)[-_MAX_GROUPS_PER_MSG:]
         hist_comb = [g for e in entries for g in (*e[3], *e[4])]
@@ -259,6 +267,8 @@ class SessionWindow:
         return out
 
     def record(self, session_id: str, current_texts: list[str], now_ts: float) -> None:
+        if not math.isfinite(now_ts):
+            return
         vals, keys = _clean_pair(current_texts)
         if not vals and not keys:
             return

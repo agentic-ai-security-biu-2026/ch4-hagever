@@ -392,7 +392,7 @@ def test_openshell_export_host_allowlist_intersection_disjoint_and_overlap():
     ([["a.example"], ["a.example:8443"]], []),
     ([["[::1]:*"], ["[::1]:8443"]], ["[::1]:8443"]),
     ([["[::1]"], ["[::1]:443"]], ["[::1]:443"]),
-    ([["[::1]"], ["::1"]], ["::1"]),
+    ([["[::1]"], ["::1"]], ["[::1]"]),
     ([["[::1]:8443"], ["[::1]:443"]], []),
 ])
 def test_openshell_export_host_allowlist_port_aware_intersection(lists, expected):

@@ -72,8 +72,9 @@ def test_single_and_non_adjacent_escapes_detected_and_vaulted(tmp_path: Path, pa
     )
     assert info["dirty"] is True
     assert HANDLE_RE.search(scrubbed["b"]), scrubbed
-    assert "1283" not in scrubbed["b"]
-    assert "0366" not in scrubbed["b"]
+    outside_handles = HANDLE_RE.sub("", scrubbed["b"])
+    assert "1283" not in outside_handles
+    assert "0366" not in outside_handles
     assert r"\x30" not in scrubbed["b"]
     assert r"\060" not in scrubbed["b"]
     assert r"\u0030" not in scrubbed["b"]

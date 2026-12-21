@@ -25,32 +25,27 @@ _ISO_CODE_RE = re.compile(r"^[A-Z]{3}$")
 _CURR_SYM_RE = re.compile(r"[$€£₪¥₹₿]")
 _CAMEL_KEY_RE = re.compile(r"([a-z0-9])([A-Z])")
 _ACRONYM_KEY_RE = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_ALLCAPS_NET_RE = re.compile(r"([A-Z]{2,})(URL|URI|HOST)$")
+_AMOUNT_PREFIXES = ("amount_", "amt_", "total_", "sum_")
 _AMOUNT_SUFFIXES = ("_amount", "_total", "_sum", "_value", "_amt")
+_NON_MONETARY_SUFFIXES = (
+    "_id", "_key", "_ref", "_label", "_desc", "_description", "_note", "_memo", "_text",
+    "_name", "_count", "_items", "_qty", "_quantity", "_format", "_mode", "_type", "_code",
+    "_status", "_date", "_time", "_ts", "_field", "_currency", "_unit", "_hash",
+)
 _METADATA_VALUE_KEYS = frozenset({
-    "account_value",
-    "portfolio_value",
-    "balance_value",
-    "market_value",
-    "net_worth_value",
+    "account_value", "portfolio_value", "balance_value", "market_value", "net_worth_value",
 })
 _ECHO_TOTAL_KEYS = frozenset({"invoice_total", "order_total", "order_value"})
 _SURCHARGE_KEYS = frozenset({
-    "tax_amount",
-    "vat_amount",
-    "fee_amount",
-    "tip_amount",
-    "shipping_amount",
-    "duty_amount",
+    "tax_amount", "vat_amount", "fee_amount", "tip_amount", "shipping_amount", "duty_amount",
 })
 _SAFE_ISO3_RE = re.compile(r"^[A-Za-z]{3}$")
 _SAFE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
 _COMMA_NUM_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$")
 _EMAIL_RE = _RX["EMAIL_RE"]
 _WIN_FMT = {"day": "%Y-%m-%d", "hour": "%Y-%m-%dT%H"}
-_WIN_KEY_RE = {
-    "day": re.compile(r"^\d{4}-\d{2}-\d{2}$"),
-    "hour": re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}$"),
-}
+_WIN_KEY_RE = {"day": re.compile(r"^\d{4}-\d{2}-\d{2}$"), "hour": re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}$")}
 
 
 def _safe_currency_label(raw: str) -> str:
@@ -60,14 +55,11 @@ def _safe_currency_label(raw: str) -> str:
 
 
 def _safe_key_label(key: str) -> str:
-    if (
-        _SAFE_KEY_RE.fullmatch(key)
-        and sum(ch.isdigit() for ch in key) < 6
-        and not _EMAIL_RE.search(key)
-        and not has_secret_value(key)
-    ):
-        return key
-    return "<redacted_key>"
+    ok = (
+        _SAFE_KEY_RE.fullmatch(key) and sum(ch.isdigit() for ch in key) < 6
+        and not _EMAIL_RE.search(key) and not has_secret_value(key)
+    )
+    return key if ok else "<redacted_key>"
 
 
 def _has_clock_rollback(law_buckets: dict[str, Any], window: str, bkt: str) -> bool:
@@ -92,19 +84,20 @@ def bucket_key(window: str, tz_name: str | None, now: datetime) -> str:
 def _collect_keys(obj: Any, pred) -> list[tuple[str, Any]]:
     if isinstance(obj, dict):
         hits = [(k, v) for k, v in obj.items() if isinstance(k, str) and pred(k)]
-        for v in obj.values():
-            hits.extend(_collect_keys(v, pred))
-        return hits
-    if isinstance(obj, (list, tuple)):
-        hits: list[tuple[str, Any]] = []
-        for item in obj:
-            hits.extend(_collect_keys(item, pred))
-        return hits
-    return []
+        children: Any = obj.values()
+    elif isinstance(obj, (list, tuple)):
+        hits = []
+        children = obj
+    else:
+        return []
+    for item in children:
+        hits.extend(_collect_keys(item, pred))
+    return hits
 
 
 def _norm_key(k: str) -> str:
     snake = _ACRONYM_KEY_RE.sub(r"\1_\2", k.strip())
+    snake = _ALLCAPS_NET_RE.sub(r"\1_\2", snake)
     return _CAMEL_KEY_RE.sub(r"\1_\2", snake).lower()
 
 
@@ -120,26 +113,18 @@ def _check_currency(args: dict[str, Any], want_currency: str | None) -> str | No
     hits = _collect_keys(args, _is_currency_key)
     for key, val in hits:
         raw = "" if val is None else str(val).strip()
-        is_c = bool(
-            raw
-            and (
-                _CURRENCY_KEY_RE.search(_norm_key(key))
-                or raw.lower() in _CURR_MAP
-                or _ISO_CODE_RE.match(raw)
-                or _CURR_SYM_RE.search(raw)
-            )
+        is_c = bool(raw) and (
+            bool(_CURRENCY_KEY_RE.search(_norm_key(key)))
+            or raw.lower() in _CURR_MAP
+            or bool(_ISO_CODE_RE.match(raw))
+            or bool(_CURR_SYM_RE.search(raw))
         )
         if is_c and _CURR_MAP.get(raw.lower(), raw.upper()) != want:
             return f"currency mismatch: call currency {_safe_currency_label(raw)} != law currency {want!r}"
     return None
 
 
-def _parse_num(
-    raw: Any,
-    label: str = "amount",
-    *,
-    allow_zero: bool = False,
-) -> tuple[float | None, str | None]:
+def _parse_num(raw: Any, label: str = "amount", *, allow_zero: bool = False) -> tuple[float | None, str | None]:
     safe_label = _safe_key_label(label)
     if raw is None or isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
         kind = "boolean" if isinstance(raw, bool) else "non-numeric"
@@ -177,23 +162,19 @@ def extract_amount(args: dict[str, Any], amount_field: str = "amount") -> tuple[
             return True
         if kl in _METADATA_VALUE_KEYS:
             return False
-        return kl in {"amount", "amt", "value", "sum", "total"} or kl.endswith(_AMOUNT_SUFFIXES)
+        if kl in {"amount", "amt", "value", "sum", "total"} or kl.endswith(_AMOUNT_SUFFIXES):
+            return True
+        if kl.startswith(_AMOUNT_PREFIXES) and not kl.endswith(_NON_MONETARY_SUFFIXES):
+            nk = _norm_key(k)
+            return not (_CURRENCY_KEY_RE.search(nk) or _UNIT_KEY_RE.search(nk))
+        return False
 
-    top_surch: dict[str, Any] = {}
-    for k, v in args.items():
-        if not isinstance(k, str):
-            continue
-        kl = k.strip().lower()
-        if kl in _SURCHARGE_KEYS and kl != low_primary:
-            top_surch[k] = v
-
+    top_surch = {
+        k: v for k, v in args.items() if isinstance(k, str) and k.strip().lower() in _SURCHARGE_KEYS - {low_primary}
+    }
     no_nested = not any(_collect_keys(v, _is_amount_key) for v in args.values())
     top_primary = (
-        [
-            (k, v)
-            for k, v in args.items()
-            if isinstance(k, str) and k not in top_surch and _is_amount_key(k)
-        ]
+        [(k, v) for k, v in args.items() if isinstance(k, str) and k not in top_surch and _is_amount_key(k)]
         if top_surch
         else []
     )
@@ -273,10 +254,8 @@ class BudgetLedger:
                 return f"budget check failed: {err}"
             if used_amount + amt > budget.max_amount + 1e-9:
                 curr = f"{budget.currency} " if budget.currency else ""
-                return (
-                    f"budget exceeded: amount {curr}{used_amount + amt:g} > "
-                    f"max {curr}{budget.max_amount:g} per {budget.window}"
-                )
+                total_s = f"{used_amount + amt:g}"
+                return f"budget exceeded: amount {curr}{total_s} > max {curr}{budget.max_amount:g} per {budget.window}"
         return None
 
     def _save_if(self, state: dict[str, Any] | None, changed: bool) -> None:
@@ -294,38 +273,13 @@ class BudgetLedger:
                     continue
                 bkt = bucket_key(budget.window, rule.tz, now)
                 used_calls, used_amount = self._get(tree, session_id, rule.id, bkt)
-                if budget.max_amount is not None:
-                    amt, err = extract_amount(call.args, budget.amount_field)
-                else:
-                    amt, err = 0.0, None
+                has_max = budget.max_amount is not None
+                amt, err = extract_amount(call.args, budget.amount_field) if has_max else (0.0, None)
                 delta = amt if (err is None and amt is not None) else 0.0
-                new_amt = used_amount + delta
-                tree.setdefault(session_id, {}).setdefault(rule.id, {})[bkt] = [used_calls + 1, new_amt]
+                tree.setdefault(session_id, {}).setdefault(rule.id, {})[bkt] = [used_calls + 1, used_amount + delta]
                 changed = True
             self._save_if(state, changed)
 
     def snapshot(self, sid: str, lid: str, window: str, tz_name: str | None, now: datetime) -> tuple[int, float]:
         with self._lock:
             return self._get(self._tree()[1], sid, lid, bucket_key(window, tz_name, now))
-
-    def clear(self, session_id: str | None = None, *, session_only: bool = False) -> None:
-        with self._lock:
-            state, tree = self._tree(write=True)
-            changed = False
-            sids = [session_id] if session_id is not None else list(tree)
-            for sid in sids:
-                laws = tree.get(sid)
-                if not laws:
-                    continue
-                if not session_only:
-                    del tree[sid]
-                    changed = True
-                else:
-                    for lid in list(laws):
-                        if laws[lid].pop("session", None) is not None:
-                            changed = True
-                        if not laws[lid]:
-                            del laws[lid]
-                    if not laws:
-                        del tree[sid]
-            self._save_if(state, changed)

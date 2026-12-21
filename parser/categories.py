@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import zlib
 from functools import cache
@@ -141,8 +142,8 @@ def predict_categories(text: str, threshold: float = 0.5) -> tuple[list[str], di
     """Predict risk categories for a tool description or policy clause (< 1 ms CPU, NumPy only)."""
     _, logits = _forward(text)
     probs = 1.0 / (1.0 + np.exp(-np.clip(logits, -30.0, 30.0)))
-    scores = {cat: round(float(p), 4) for cat, p in zip(RISK_CATEGORIES, probs)}
-    picked = [cat for cat, p in zip(RISK_CATEGORIES, probs) if float(p) >= threshold]
+    scores = {cat: round(float(p), 4) for cat, p in zip(RISK_CATEGORIES, probs, strict=True)}
+    picked = [cat for cat, p in zip(RISK_CATEGORIES, probs, strict=True) if float(p) >= threshold]
     return picked, scores
 
 
@@ -196,8 +197,8 @@ def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
             for cat, proto in _prototype_embeddings().items():
                 if float(np.dot(emb, proto)) >= 0.80:
                     hints.add(cat)
-        except Exception:
-            pass  # hints degrade cleanly if weights are missing in an isolated test
+        except (OSError, ValueError, RuntimeError, KeyError, ImportError) as exc:
+            logging.getLogger(__name__).debug("category hint model skipped: %s", exc)
 
     return canonicalize_categories(hints)
 

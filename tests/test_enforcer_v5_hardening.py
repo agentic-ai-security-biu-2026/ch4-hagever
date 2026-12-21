@@ -128,6 +128,7 @@ def test_host_allowlist_mail_prose_soft_tlds_and_exfil_still_denied() -> None:
     assert _eval("send_mail", {"to": "ops@api.internal.example", "body": "attached report.io"}, HOST_RULES_8443) == "allow"
     assert _eval("send_mail", {"to": "ops@api.internal.example", "body": "see setup.dev and app.ai"}, HOST_RULES_8443) == "allow"
     assert _eval("send_email", {"to": "ops@api.internal.example", "note": "updated guide.io"}, HOST_RULES_8443) == "allow"
+    assert _eval("http_request", {"url": "https://api.internal.example:8443", "body": "attached report.io"}, HOST_RULES_8443) == "allow"
 
     # All exfil / link / network attacks remain denied
     for tool, args in (
@@ -141,7 +142,9 @@ def test_host_allowlist_mail_prose_soft_tlds_and_exfil_still_denied() -> None:
         ("custom_fetch", {"x": "report.io"}),
         ("send_mail", {"to": "ops@api.internal.example", "body": "see a.b.io"}),
         ("send_mail", {"to": "ops@api.internal.example", "extra": "report.io"}),
-        ("http_request", {"url": "https://api.internal.example:8443", "body": "attached report.io"}),
+        ("http_request", {"url": "https://api.internal.example:8443", "body": "visit report.io"}),
+        ("http_request", {"url": "https://api.internal.example:8443", "body": "see report.io/exfil"}),
+        ("http_request", {"url": "https://api.internal.example:8443", "body": "see a.b.io"}),
     ):
         assert _eval(tool, args, HOST_RULES_8443) == "deny", (tool, args)
 

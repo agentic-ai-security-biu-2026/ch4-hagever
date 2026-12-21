@@ -30,7 +30,7 @@ IGNORE_INDEX = -100
 def bio_spans(tags: list[int]) -> set[tuple[str, int, int]]:
     """Token BIO ids -> {(tag, first_tok, last_tok)}. An I- without a B- starts a span."""
     spans, cur = set(), None
-    for i, t in enumerate(tags + [BIO2ID["O"]]):
+    for i, t in enumerate([*tags, BIO2ID["O"]]):
         name = BIO[t] if t != IGNORE_INDEX else "O"
         if cur and (name == "O" or name.startswith("B-") or name[2:] != cur[0]):
             spans.add((cur[0], cur[1], i - 1))

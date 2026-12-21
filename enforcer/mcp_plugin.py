@@ -120,12 +120,14 @@ class UpstreamMCPClient:
             self.close()
 
     def _send_locked(self, msg: dict) -> None:
-        assert self._proc is not None and self._proc.stdin is not None
+        if self._proc is None or self._proc.stdin is None:
+            raise UpstreamMCPError("upstream_unreachable", "upstream MCP stdin unavailable")
         self._proc.stdin.write((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
         self._proc.stdin.flush()
 
     def _exchange_locked(self, method: str, params: dict) -> dict:
-        assert self._proc is not None and self._proc.stdout is not None
+        if self._proc is None or self._proc.stdout is None:
+            raise UpstreamMCPError("upstream_unreachable", "upstream MCP stdout unavailable")
         req_id = next(self._ids)
         deadline = time.monotonic() + self._timeout
         self._send_locked({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
@@ -234,6 +236,62 @@ def _err(req_id, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
+def _handle_tools_list(req_id, enforcer, tools: list[dict] | None) -> dict:
+    if tools is not None:
+        return _ok(req_id, {"tools": tools})
+    try:
+        if getattr(enforcer, "upstream_mcp", None) is not None and hasattr(enforcer, "discover_upstream_tools"):
+            return _ok(req_id, {"tools": enforcer.discover_upstream_tools()})
+        reg = getattr(enforcer, "registry", None)
+        if reg is not None:
+            loaded = enforcer.load_registry() if hasattr(enforcer, "load_registry") else reg.load()
+            if loaded:
+                return _ok(req_id, {"tools": reg.visible_tools()})
+    except (UpstreamMCPError, ValueError) as e:
+        code = e.code if isinstance(e, UpstreamMCPError) else "upstream_error"
+        return _err(req_id, -32000, f"UPSTREAM ERROR ({code}): {e}")
+    except Exception:
+        return _err(req_id, -32000, "registry_tampered")
+    return _ok(req_id, {"tools": DEFAULT_TOOLS})
+
+
+def _handle_tools_call(req_id, params, enforcer, bound_session: str) -> dict:
+    if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+        return _err(req_id, -32602, "Invalid params: need a string 'name'")
+    raw_meta = params.get("_meta")
+    if raw_meta is not None and not isinstance(raw_meta, dict):
+        return _err(req_id, -32602, "Invalid params: '_meta' must be an object")
+    raw_args = params.get("arguments")
+    if raw_args is not None and not isinstance(raw_args, dict):
+        return _err(req_id, -32602, "Invalid params: 'arguments' must be an object")
+    meta = raw_meta or {}
+    body = {
+        "tool": params["name"],
+        "args": raw_args or {},
+        **{k: v for k, v in meta.items() if k in META_FIELDS},
+    }
+    try:
+        code, out = enforcer.tools_call(body, bound_session=bound_session)
+    except ValidationError:
+        return _err(req_id, -32602, "Invalid params")
+    if code == 200:
+        res = out.get("result") if out.get("executed") == "upstream_mcp" else None
+        if isinstance(res, dict) and isinstance(res.get("content"), list):
+            payload = {"isError": False, **res}
+        else:
+            text = json.dumps(res if isinstance(res, dict) else out, ensure_ascii=False)
+            payload = {"content": [{"type": "text", "text": text}], "isError": False}
+        return _ok(req_id, payload)
+    why = out.get("reason") or out.get("error", "denied")  # reasons and findings are redacted by the engine
+    ek = out.get("error")
+    up_err = (code >= 500 or ek in ("upstream_error", "upstream_unreachable")) and out.get("decision") != "deny"
+    if up_err:
+        label = f"UPSTREAM ERROR ({ek or 'upstream_error'}): {why}"
+    else:
+        label = f"BLOCKED ({out.get('decision', 'deny')}): {why}"
+    return _ok(req_id, {"content": [{"type": "text", "text": label}], "isError": True, "_policy": out})
+
+
 def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[dict] | None = None) -> dict | None:
     """One JSON-RPC message in, one response (or None for a notification) out."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
@@ -241,8 +299,10 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
     if "id" not in msg:
         return None  # notifications/initialized and friends need no answer
     req_id = msg["id"]
+    if isinstance(req_id, bool) or not isinstance(req_id, (str, int, float, type(None))):
+        return _err(None, -32600, "Invalid Request")
     method = msg["method"]
-    params = msg.get("params") or {}
+    params = msg.get("params") if "params" in msg else {}
     if method == "initialize":
         return _ok(
             req_id,
@@ -251,51 +311,9 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
     if method == "ping":
         return _ok(req_id, {})
     if method == "tools/list":
-        if tools is not None:
-            return _ok(req_id, {"tools": tools})
-        try:
-            if getattr(enforcer, "upstream_mcp", None) is not None and hasattr(enforcer, "discover_upstream_tools"):
-                return _ok(req_id, {"tools": enforcer.discover_upstream_tools()})
-            reg = getattr(enforcer, "registry", None)
-            if reg is not None:
-                loaded = enforcer.load_registry() if hasattr(enforcer, "load_registry") else reg.load()
-                if loaded:
-                    return _ok(req_id, {"tools": reg.visible_tools()})
-        except (UpstreamMCPError, ValueError) as e:
-            code = e.code if isinstance(e, UpstreamMCPError) else "upstream_error"
-            return _err(req_id, -32000, f"UPSTREAM ERROR ({code}): {e}")
-        except Exception:
-            return _err(req_id, -32000, "registry_tampered")
-        return _ok(req_id, {"tools": DEFAULT_TOOLS})
+        return _handle_tools_list(req_id, enforcer, tools)
     if method == "tools/call":
-        meta = params.get("_meta") if isinstance(params, dict) else None
-        if not isinstance(params, dict) or not isinstance(params.get("name"), str) or not isinstance(meta or {}, dict):
-            return _err(req_id, -32602, "Invalid params: need a string 'name'")
-        body = {
-            "tool": params["name"],
-            "args": params.get("arguments") or {},
-            **{k: v for k, v in (meta or {}).items() if k in META_FIELDS},
-        }
-        try:
-            code, out = enforcer.tools_call(body, bound_session=bound_session)
-        except ValidationError:
-            return _err(req_id, -32602, "Invalid params")
-        if code == 200:
-            res = out.get("result") if out.get("executed") == "upstream_mcp" else None
-            if isinstance(res, dict) and isinstance(res.get("content"), list):
-                payload = {"isError": False, **res}
-            else:
-                text = json.dumps(res if isinstance(res, dict) else out, ensure_ascii=False)
-                payload = {"content": [{"type": "text", "text": text}], "isError": False}
-            return _ok(req_id, payload)
-        why = out.get("reason") or out.get("error", "denied")  # reasons and findings are redacted by the engine
-        ek = out.get("error")
-        up_err = (code >= 500 or ek in ("upstream_error", "upstream_unreachable")) and out.get("decision") != "deny"
-        if up_err:
-            label = f"UPSTREAM ERROR ({ek or 'upstream_error'}): {why}"
-        else:
-            label = f"BLOCKED ({out.get('decision', 'deny')}): {why}"
-        return _ok(req_id, {"content": [{"type": "text", "text": label}], "isError": True, "_policy": out})
+        return _handle_tools_call(req_id, params, enforcer, bound_session)
     return _err(req_id, -32601, f"Method not found: {method}")
 
 
@@ -318,9 +336,8 @@ class _Bridge:
             method="POST",
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"},
         )
-        with suppress(urllib.error.URLError, OSError, ValueError):
-            with _OPENER.open(req, timeout=2.0):
-                pass
+        with suppress(urllib.error.URLError, OSError, ValueError), _OPENER.open(req, timeout=2.0):
+            pass
 
     def __call__(self, msg) -> dict | None:
         req = urllib.request.Request(

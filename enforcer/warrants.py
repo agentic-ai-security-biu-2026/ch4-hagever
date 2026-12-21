@@ -73,6 +73,8 @@ class WarrantAuthority:
         *,
         session_generation: int = 0,
     ) -> Warrant:
+        if isinstance(now_ts, bool) or not isinstance(now_ts, (int, float)) or not math.isfinite(now_ts):
+            raise ValueError("warrant now_ts must be a finite number")
         if isinstance(ttl_s, bool) or not isinstance(ttl_s, (int, float)) or not math.isfinite(ttl_s):
             raise ValueError("warrant ttl_s must be a finite number")
         if not (0 < ttl_s <= MAX_WARRANT_TTL_S):
@@ -91,6 +93,49 @@ class WarrantAuthority:
         }
         return Warrant(**payload, hmac_sha256=self._sign(payload))
 
+    @staticmethod
+    def _parse_warrant(warrant: Warrant | dict | None) -> Warrant:
+        try:
+            if isinstance(warrant, Warrant):
+                return warrant
+            if isinstance(warrant, dict):
+                return Warrant.model_validate(warrant)
+        except ValidationError:
+            raise WarrantError("warrant_invalid", "malformed warrant") from None
+        raise WarrantError("warrant_invalid", "missing warrant")
+
+    @staticmethod
+    def _check_revocation(
+        w: Warrant,
+        session_revoked_before: float,
+        session_revoked_generation: int,
+    ) -> None:
+        if not math.isfinite(session_revoked_before):
+            raise WarrantError("warrant_session_revoked", "invalid session revocation watermark")
+        revoked_gen = session_revoked_generation
+        revoked_ts = session_revoked_before
+        revoked_by_gen = revoked_gen > 0 and (
+            w.session_generation <= revoked_gen or (revoked_ts > 0 and w.issued_at < revoked_ts)
+        )
+        revoked_by_ts = revoked_gen <= 0 and revoked_ts > 0 and w.issued_at <= revoked_ts
+        if revoked_by_gen or revoked_by_ts:
+            raise WarrantError("warrant_session_revoked", "warrant was issued before session revocation")
+
+    def _consume_id(self, warrant_id: str, expires_at: float, cutoff: float) -> None:
+        with self._lock:
+            state = self._store.load() if self._store is not None else None
+            raw_spent = state["spent_warrants"] if state is not None else self._spent
+            spent = {wid: float(exp) for wid, exp in raw_spent.items()}
+            if warrant_id in spent:
+                raise WarrantError("warrant_replayed", "warrant already used")
+            pruned = {wid: exp for wid, exp in spent.items() if exp >= cutoff}
+            pruned[warrant_id] = expires_at
+            if state is not None and self._store is not None:
+                state["spent_warrants"] = pruned
+                self._store.save(state)
+            else:
+                self._spent = pruned
+
     def verify_and_consume(
         self,
         warrant: Warrant | dict | None,
@@ -100,17 +145,9 @@ class WarrantAuthority:
         session_revoked_generation: int = 0,
     ) -> Warrant:
         """Verify HMAC, TTL/expiry, call_hash binding, revocation watermark, and single-use replay protection."""
-        try:
-            if isinstance(warrant, Warrant):
-                w: Warrant | None = warrant
-            elif isinstance(warrant, dict):
-                w = Warrant.model_validate(warrant)
-            else:
-                w = None
-        except ValidationError:
-            raise WarrantError("warrant_invalid", "malformed warrant") from None
-        if w is None:
-            raise WarrantError("warrant_invalid", "missing warrant")
+        w = self._parse_warrant(warrant)
+        if isinstance(now_ts, bool) or not isinstance(now_ts, (int, float)) or not math.isfinite(now_ts):
+            raise WarrantError("warrant_invalid", "invalid timestamp")
 
         sig_payload = w.model_dump(mode="json", exclude={"hmac_sha256"})
         if not hmac.compare_digest(w.hmac_sha256, self._sign(sig_payload)):
@@ -125,30 +162,7 @@ class WarrantAuthority:
             raise WarrantError("warrant_expired", "warrant expired or not yet valid")
         if not hmac.compare_digest(w.call_hash, expected_call_hash):
             raise WarrantError("warrant_call_mismatch", "warrant call_hash does not match call")
-        if not math.isfinite(session_revoked_before):
-            raise WarrantError("warrant_session_revoked", "invalid session revocation watermark")
 
-        revoked_gen = session_revoked_generation
-        revoked_ts = session_revoked_before
-        revoked_by_gen = revoked_gen > 0 and (
-            w.session_generation <= revoked_gen or (revoked_ts > 0 and w.issued_at < revoked_ts)
-        )
-        revoked_by_ts = revoked_gen <= 0 and revoked_ts > 0 and w.issued_at <= revoked_ts
-        if revoked_by_gen or revoked_by_ts:
-            raise WarrantError("warrant_session_revoked", "warrant was issued before session revocation")
-
-        cutoff = now_f - _CLOCK_SKEW_S
-        with self._lock:
-            state = self._store.load() if self._store is not None else None
-            raw_spent = state["spent_warrants"] if state is not None else self._spent
-            spent = {wid: float(exp) for wid, exp in raw_spent.items()}
-            if w.warrant_id in spent:
-                raise WarrantError("warrant_replayed", "warrant already used")
-            pruned = {wid: exp for wid, exp in spent.items() if exp >= cutoff}
-            pruned[w.warrant_id] = w.expires_at
-            if state is not None and self._store is not None:
-                state["spent_warrants"] = pruned
-                self._store.save(state)
-            else:
-                self._spent = pruned
+        self._check_revocation(w, session_revoked_before, session_revoked_generation)
+        self._consume_id(w.warrant_id, w.expires_at, now_f - _CLOCK_SKEW_S)
         return w

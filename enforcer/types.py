@@ -1,7 +1,7 @@
 """Shared Enforcer contract (Pydantic v2). Imported by store, detectors, engine, proxy, and tests."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 import unicodedata
 
@@ -80,7 +80,7 @@ class Decision(_Model):
     matched: list[RuleMatch] = Field(default_factory=list)
     reason: str
     evaluated_at: str = Field(
-        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+        default_factory=lambda: datetime.now(UTC).isoformat()
     )
 
 

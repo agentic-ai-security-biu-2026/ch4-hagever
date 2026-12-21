@@ -10,14 +10,25 @@ import re
 
 from parser import normalize as N
 from parser.categories import (
-    RISK_CATEGORY_SET, extract_explicit_categories, extract_explicit_category_spans, predict_categories,
+    RISK_CATEGORY_SET,
+    extract_explicit_categories,
+    extract_explicit_category_spans,
+    predict_categories,
 )
 from parser.labels import APPLIES, HEADS
 from parser.lang_router import _LEX, compile_rx
 from parser.readback import readback
-from parser.schema import MAX_TEXT, ActionRule, Budget, DataRule, ParseResult, Reject, _norm_host_entry
+from parser.schema import (
+    MAX_TEXT,
+    ActionRule,
+    Budget,
+    DataRule,
+    ParseResult,
+    Reject,
+    _norm_host_entry,
+)
 
-I, THRESHOLD, QUOTES = re.I, 0.7, "\"'`“”"
+I, THRESHOLD, QUOTES = re.IGNORECASE, 0.7, "\"'`“”"
 _AP: dict[str, str] = _LEX["ASM_PATTERNS"]
 _MSG: dict[str, str] = _LEX["ASM_MSGS"]
 LITERAL_ENTITY_SET = frozenset(e for e in HEADS["entity"] if e != "OTHER")
@@ -87,17 +98,11 @@ def _shell_meta_reject(text: str) -> ParseResult:
 def _guard_reject(nl: str) -> ParseResult | None:
     if has_shell_metachar_identifier(nl):
         return _shell_meta_reject(nl)
-    checks = (
-        ("negative", N.has_negative_duration),
-        ("zero", N.has_zero_duration),
-        ("sub-second", N.has_subsecond_duration),
-        ("excessive", N.has_excessive_duration),
-    )
-    for kind, fn in checks:
+    for kind, fn in (("negative", N.has_negative_duration), ("zero", N.has_zero_duration),
+                     ("sub-second", N.has_subsecond_duration), ("excessive", N.has_excessive_duration)):
         dur = fn(nl)
         if dur:
-            msg_key = "bad_dur_max" if kind == "excessive" else "bad_dur"
-            return _oos_reject(nl, _MSG[msg_key].format(kind=kind, dur=dur))
+            return _oos_reject(nl, _MSG["bad_dur_max" if kind == "excessive" else "bad_dur"].format(kind=kind, dur=dur))
     return None
 
 
@@ -188,46 +193,41 @@ def _span_witnessed(span: str, rules: list, covered_hosts: set[str], covered_pat
         witnessed or bool(covered_hosts and any(h.split(":", 1)[0] in span.lower() for h in covered_hosts)))
 
 
+def _apply_req_swap(rules: list, act: list, nl: str, cued: set[str], missing: list[str]) -> bool:
+    swap = (("human_approval", "step_up_auth", True) if cued == {"step_up_auth"} and missing == ["step_up_auth"]
+            else ("step_up_auth", "human_approval", False)
+            if cued == {"human_approval"} and missing == ["human_approval"] else None)
+    if not swap or not all(r.require == swap[0] and (not swap[2] or r.verdict == "deny") for r in act):
+        return False
+    win_s = N.duration_s(nl, require_explicit=True) if swap[2] else None
+    for idx, r in enumerate(rules):
+        if r.type == "action" and r.require == swap[0]:
+            upd = {"require": swap[1], "within_s": (win_s or r.within_s) if swap[2] else None}
+            rules[idx] = r.model_copy(update=upd)
+    return True
+
+
 def _check_requirements(nl: str, rules: list, has_hours: bool, clars: list[str]) -> bool:
     act = [r for r in rules if r.type == "action"]
     if not act:
         return False
     masked = N.TOOL_ID.sub(" ", nl)
-    hits: dict[str, str] = {}
-    for req, pat in _REQ_CUES:
-        m = pat.search(masked)
-        if m:
-            hits[req] = m.group(0)
+    hits = {req: m.group(0) for req, pat in _REQ_CUES for m in (pat.search(masked),) if m}
     cued = set(hits)
     if N.RANGE.search(masked) or N.BUSINESS.search(masked) or len(N.TIMES.findall(masked.translate(N.DIGITS))) >= 2:
         cued.add("time_window")
-    compiled = {r.require for r in act}
-    if has_hours:
-        compiled.add("time_window")
+    compiled = {r.require for r in act} | ({"time_window"} if has_hours else set())
     if any(r.verdict == "escalate" for r in act):
         compiled.add("human_approval")
     missing = sorted(cued - compiled)
     if not missing:
         return False
-    swap = None
-    if cued == {"step_up_auth"} and missing == ["step_up_auth"]:
-        swap = ("human_approval", "step_up_auth", True)
-    elif cued == {"human_approval"} and missing == ["human_approval"]:
-        swap = ("step_up_auth", "human_approval", False)
-    if swap and all(r.require == swap[0] and (not swap[2] or r.verdict == "deny") for r in act):
-        win_s = N.duration_s(nl, require_explicit=True) if swap[2] else None
-        for idx, r in enumerate(rules):
-            if r.type == "action" and r.require == swap[0]:
-                upd = {"require": swap[1], "within_s": (win_s or r.within_s) if swap[2] else None}
-                rules[idx] = r.model_copy(update=upd)
+    if _apply_req_swap(rules, act, nl, cued, missing):
         return True
     if len(cued) >= 2 and _RX["CONJUNCTIVE_REQ"].search(masked) and not _RX["DISJUNCTIVE_REQ"].search(masked):
-        changed = False
-        primary = [r for r in act if r.require == act[0].require]
+        changed, primary = False, [r for r in act if r.require == act[0].require]
         seen = {(r.tool, tuple(r.categories), r.scope, r.target, r.require) for r in act}
-        for m_req in missing:
-            if m_req == "time_window":
-                continue
+        for m_req in (x for x in missing if x != "time_window"):
             win_s = N.duration_s(nl, require_explicit=True) if m_req in ("step_up_auth", "session_revoke") else None
             for b in primary:
                 key = (b.tool, tuple(b.categories), b.scope, b.target, m_req)
@@ -297,30 +297,22 @@ def _audit_exceptions(nl: str, rules: list, chosts: set[str], cpaths: set[str], 
 
 def _audit_target_polarity(nl: str, rules: list, scoped: bool, triggers: list, clars: list[str]):
     plain = re.sub(r"[\u064b-\u0652]", "", nl)
-    has_allowlist_clar = any("allowlist" in c.lower() for c in clars)
+    has_al = any("allowlist" in c.lower() for c in clars)
+    no_prohib = not _RX["EXPLICIT_PROHIB"].search(plain)
+    has_excl = bool(_RX["EXCLUSIVITY_CUE"].search(plain))
     has_td = any(r.type == "data" and r.scope == "target_agent" and r.verdict == "deny" for r in rules)
-    fail_gate = has_td and (not _RX["EXPLICIT_PROHIB"].search(plain) or _RX["EXCLUSIVITY_CUE"].search(plain))
-    only_hit = not triggers and not scoped and not has_allowlist_clar and bool(_EXC_ONLY.search(plain))
-    has_all_out_deny = any(r.type == "data" and r.scope == "all_outbound" and r.verdict == "deny" for r in rules)
-    excl_data_hit = (
-        not scoped
-        and not triggers
-        and has_all_out_deny
-        and not _RX["EXPLICIT_PROHIB"].search(plain)
-        and bool(_RX["EXCLUSIVITY_CUE"].search(plain))
-        and not has_allowlist_clar
-    )
+    has_ao = any(r.type == "data" and r.scope == "all_outbound" and r.verdict == "deny" for r in rules)
+    only_hit = not triggers and not scoped and not has_al and bool(_EXC_ONLY.search(plain))
+    fail_gate = has_td and (no_prohib or has_excl)
+    excl_data_hit = not scoped and not triggers and has_ao and no_prohib and has_excl and not has_al
     if not (fail_gate or only_hit or excl_data_hit):
         return rules, False
 
     def _should_broaden(r) -> bool:
-        if only_hit:
-            return r.verdict == "deny"
-        return r.type == "data" and r.verdict == "deny"
+        return r.verdict == "deny" if only_hit else (r.type == "data" and r.verdict == "deny")
 
     changed = _broaden_target(rules, _should_broaden)
-    if changed:
-        rules = list({r.model_dump_json(): r for r in rules}.values())
+    rules = list({r.model_dump_json(): r for r in rules}.values()) if changed else rules
     clars.append(_MSG["excl_broadened" if changed else "excl_confirm"])
     return rules, changed
 
@@ -341,28 +333,22 @@ def _audit_outside(nl: str, no_url: str, rules: list, chosts: set[str], denied: 
             continue
         acts = [i for i, r in enumerate(rules) if _is_net_action(r)]
         if not acts:
-            tools = ", ".join(
-                dict.fromkeys(r.tool for r in rules if r.type == "action" and not r.path_prefixes and r.tool)
-            )
+            tools = ", ".join(dict.fromkeys(r.tool for r in rules
+                                            if r.type == "action" and not r.path_prefixes and r.tool))
             clars.append(_MSG["outside_non_net" if tools else "outside_data"].format(h=h, tool=tools))
         else:
             for idx in acts:
-                merged_hosts = sorted(set(rules[idx].host_allowlist) | {h})
-                rules[idx] = rules[idx].model_copy(update={"host_allowlist": merged_hosts})
+                merged_hl = sorted(set(rules[idx].host_allowlist) | {h})
+                rules[idx] = rules[idx].model_copy(update={"host_allowlist": merged_hl})
             chosts.add(h)
             changed = True
     clars += [_MSG["bad_host"].format(hp=hp) for hp in inv]
     if chosts:
-        clars += [
-            _MSG["denied_host"].format(dh=dh)
-            for dh in denied
-            if not any(dh in c or dh.split(":", 1)[0] in c for c in clars)
-        ]
-    dom_runs: list[list[str]] = []
-    prev_end = 0
+        clars += [_MSG["denied_host"].format(dh=dh) for dh in denied
+                  if not any(dh in c or dh.split(":", 1)[0] in c for c in clars)]
+    dom_runs, prev_end = [], 0
     for m in DOMAIN_RE.finditer(no_url):
-        h = m.group(1).lower().rstrip(".")
-        port = m.group(2)
+        h, port = m.group(1).lower().rstrip("."), m.group(2)
         if dom_runs and _RX["CONJ_SEP"].fullmatch(no_url[prev_end:m.start()]):
             dom_runs[-1].append(h)
         else:
@@ -383,30 +369,44 @@ def _audit_outside(nl: str, no_url: str, rules: list, chosts: set[str], denied: 
     return changed
 
 
+def _audit_budgets(nl: str, rules: list, clars: list[str]) -> None:
+    expected = N.parse_budgets(nl)
+    if not expected:
+        return
+    compiled = [r.budget for r in rules if r.type == "action" and r.budget is not None]
+    for exp in expected:
+        win = exp["window"]
+        if "max_amount" in exp and not any(b.max_amount == exp["max_amount"] and b.window == win for b in compiled):
+            amt_s = f"{exp['currency'] + ' ' if exp.get('currency') else ''}{exp['max_amount']:g}"
+            clars.append(f"Budget amount limit ({amt_s} per {win}) is not fully represented in the compiled rule; "
+                         f"confirm how to enforce it.")
+        if "max_calls" in exp and not any(b.max_calls == exp["max_calls"] and b.window == win for b in compiled):
+            clars.append(f"Budget call limit ({exp['max_calls']} calls per {win}) is not fully represented "
+                         f"in the compiled rule; confirm how to enforce it.")
+
+
 def _audit_paths(nl: str, no_url: str, rules: list, cpaths: set[str], has_req: bool, is_read_gov, clars) -> None:
     amts = {r.budget.max_amount for r in rules if r.type == "action" and r.budget and r.budget.max_amount is not None}
     nl_d = nl.translate(N.DIGITS)
     for m in _THRESH_RE.finditer(nl_d):
         mag = (m.group("mag") or "").lower()
-        scale = 1000 if mag == "k" else 1e6 if mag == "m" else 1
-        val = float(m.group("val").replace(",", "")) * scale
+        val = float(m.group("val").replace(",", "")) * (1000 if mag == "k" else 1e6 if mag == "m" else 1)
         is_amt = bool(m.group("cpre") or m.group("csuf")) or (
-            bool(_RX["AMT_NOUN"].search(nl_d)) and not _RX["NON_MONEY_UNIT"].match(nl_d[m.end():])
-        )
+            bool(_RX["AMT_NOUN"].search(nl_d)) and not _RX["NON_MONEY_UNIT"].match(nl_d[m.end():]))
         if is_amt and not (not has_req and val in amts and m.group("op").lower().rstrip("-") in _BUDGET_EXCL_OPS):
             clars.append(_MSG["thresh"].format(val=m.group(0).strip()))
     bad_m = list(UNSAFE_PATH_RE.finditer(no_url))
     bad_spans = [m.span() for m in bad_m]
     clars += [_MSG["path_unsafe"].format(p=m.group(0).rstrip(".,;:!?")) for m in bad_m]
     for m in POSIX_PATH_RE.finditer(no_url):
-        if any(m.start() < be and bs < m.end() for bs, be in bad_spans):
-            continue
         p = m.group(1).rstrip(".,;:!?")
+        if p.startswith("//") or any(m.start() < be and bs < m.end() for bs, be in bad_spans):
+            continue
         np = posixpath.normpath(p.replace("\\", "/"))
-        if not p.startswith("//") and ".." in p.replace("\\", "/").split("/"):
+        if ".." in p.replace("\\", "/").split("/"):
             clars.append(_MSG["path_trav"].format(p=p, np=np))
-        if not p.startswith("//") and np not in cpaths:
-            why = _MSG["path_read" if is_read_gov(no_url, m.start()) else "path_deny"]
+        if p not in cpaths:
+            why = _MSG["path_read" if is_read_gov(m.start()) else "path_deny"]
             clars.append(_MSG["path_unenf"].format(np=np, why=why))
 
 
@@ -414,40 +414,78 @@ def _audit_pii_coord(nl: str, rules: list, cents: set[str], detect_entities, cla
     tnames = {r.tool for r in rules if r.type == "action" and r.tool}
 
     def _mask_tool_bt(m: re.Match[str]) -> str:
-        if N.tool_name(m.group(1)) in tnames and _RX["TOOL_INVOKE_PREFIX"].search(nl[:m.start()]):
-            return " " * len(m.group(0))
-        return m.group(0)
+        ok = N.tool_name(m.group(1)) in tnames and _RX["TOOL_INVOKE_PREFIX"].search(nl[:m.start()])
+        return " " * len(m.group(0)) if ok else m.group(0)
 
     pii_nl = re.sub(r"`([^`]+)`", _mask_tool_bt, nl) if tnames else nl
     missing_pii = [e for e in detect_entities(pii_nl) if e in _CONSERVED_PII and e not in cents]
     if missing_pii:
         clars.append(_MSG["missing_pii"].format(ents=", ".join(missing_pii)))
     cov = " ".join(x.lower() for r in rules for x in ((r.custom_value if r.type == "data" else None), r.target) if x)
-    coords = (
-        [(r.custom_value, "Coordinated object") for r in rules
-         if r.type == "data" and "OTHER" in r.entities and r.custom_value]
-        + [(r.target, "Coordinated target") for r in rules if r.target]
-    )
+    coords = ([(r.custom_value, "Coordinated object") for r in rules
+               if r.type == "data" and "OTHER" in r.entities and r.custom_value]
+              + [(r.target, "Coordinated target") for r in rules if r.target])
     for val, label in coords:
-        pat = re.compile(
-            re.escape(val) + rf"`?{_COORD_LIST_SEP}`?([^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*){{0,2}}?)"
-            rf"(?=\s+{_COORD_STOP}(?!\w)|[,;.!?]|$)",
-            I,
-        )
+        pat = re.compile(re.escape(val) + rf"`?{_COORD_LIST_SEP}`?([^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*){{0,2}}?)"
+                         rf"(?=\s+{_COORD_STOP}(?!\w)|[,;.!?]|$)", I)
         cm = pat.search(nl)
-        if not cm:
-            continue
-        bl = cm.group(1).strip().lower()
-        if bl not in cov and not (
-            _COORD_STOP_RE.fullmatch(bl) or any(e in cents for e in detect_entities(cm.group(1)))
-        ):
+        bl = cm.group(1).strip().lower() if cm else ""
+        if cm and bl not in cov and not (_COORD_STOP_RE.fullmatch(bl)
+                                         or any(e in cents for e in detect_entities(cm.group(1)))):
             clars.append(_MSG["coord_miss"].format(label=label, found=cm.group(1).strip(), val=val))
+
+
+def _filter_cidr_rules(nl: str, rules: list, cidrs: list[str], clars: list[str]):
+    cidr_addrs = {str(ipaddress.ip_network(c, strict=False).network_address) for c in cidrs}
+    clars += [
+        f"CIDR range '{c}' is not representable as a single host_allowlist entry; "
+        f"specify explicit hostnames or IP addresses."
+        for c in cidrs
+    ]
+    kept, changed = [], False
+    for r in rules:
+        if r.type == "action" and r.host_allowlist:
+            bad_c = [h for h in r.host_allowlist if h.split(":", 1)[0].strip("[]") in cidr_addrs]
+            if bad_c:
+                rem, changed = [h for h in r.host_allowlist if h not in bad_c], True
+                if not rem and r.tool in (None, "external_apis") and not (
+                    r.path_prefixes or r.budget or r.categories or r.require != "none"
+                ):
+                    continue
+                r = r.model_copy(update={"host_allowlist": rem})
+        kept.append(r)
+    if not kept:
+        msg = (f"Rejected: CIDR ranges ({', '.join(cidrs)}) cannot be compiled into single "
+               f"host_allowlist entries; specify explicit hostnames or IP addresses.")
+        return kept, _oos_reject(nl, msg, clars=list(dict.fromkeys(clars))), True
+    return kept, None, changed
+
+
+def _check_action_ttls(nl: str, rules: list, clars: list[str]) -> bool:
+    changed = False
+    for idx, r in enumerate(rules):
+        if r.type != "action":
+            continue
+        if r.require == "session_revoke" and r.within_s is not None and r.within_s > 3600:
+            clars.append(_MSG["revoke_long"].format(within_s=r.within_s))
+        if r.require == "step_up_auth" and r.within_s is not None and r.within_s > 86400:
+            clars.append(_MSG["stepup_long"].format(within_s=r.within_s))
+        if r.require in ("step_up_auth", "session_revoke") and r.within_s is None:
+            recovered = N.duration_s(nl, require_explicit=True)
+            if recovered is not None:
+                rules[idx] = r.model_copy(update={"within_s": recovered})
+                changed = True
+            elif r.require == "step_up_auth" and _RX["STEPUP_TTL_CUE"].search(nl):
+                clars.append(_MSG["stepup_ttl"])
+    return changed
 
 
 def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     """Verify exception spans, requirements, calendar, quorum, thresholds, paths, ports, PII, and OTHER."""
     nl = (text or "").strip()
     is_loosening = bool(res.rejected and res.rejected.reason == "loosening")
+    if not is_loosening and len(nl) > MAX_TEXT:
+        return _oos_reject(nl, f"Input exceeds maximum policy length ({MAX_TEXT} characters).")
     if not is_loosening:
         rej = _guard_reject(nl)
         if rej:
@@ -455,39 +493,18 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     if not res.rules:
         return res
     from parser.rule_based import (
-        _analyze_hosts, _host_conflicts, _is_read_governed, detect_entities, extract_cidr_mentions,
+        _analyze_hosts,
+        _host_conflicts,
+        _IoVerbIndex,
+        detect_entities,
+        extract_cidr_mentions,
     )
-    rules, clars = list(res.rules), list(res.clarifications)
+    rules, clars, changed = list(res.rules), list(res.clarifications), False
     cidrs = extract_cidr_mentions(nl)
-    changed = False
     if cidrs:
-        cidr_addrs = {str(ipaddress.ip_network(c, strict=False).network_address) for c in cidrs}
-        cidr_clars = [
-            f"CIDR range '{c}' is not representable as a single host_allowlist entry; "
-            f"specify explicit hostnames or IP addresses."
-            for c in cidrs
-        ]
-        clars += cidr_clars
-        kept_cidr = []
-        for r in rules:
-            if r.type == "action" and r.host_allowlist:
-                bad_c = [h for h in r.host_allowlist if h.split(":", 1)[0].strip("[]") in cidr_addrs]
-                if bad_c:
-                    rem = [h for h in r.host_allowlist if h not in bad_c]
-                    changed = True
-                    if not rem and r.tool in (None, "external_apis") and not (
-                        r.path_prefixes or r.budget or r.categories or r.require != "none"
-                    ):
-                        continue
-                    r = r.model_copy(update={"host_allowlist": rem})
-            kept_cidr.append(r)
-        if not kept_cidr:
-            msg = (
-                f"Rejected: CIDR ranges ({', '.join(cidrs)}) cannot be compiled into single "
-                f"host_allowlist entries; specify explicit hostnames or IP addresses."
-            )
-            return _oos_reject(nl, msg, clars=list(dict.fromkeys(clars)))
-        rules = kept_cidr
+        rules, rej, changed = _filter_cidr_rules(nl, rules, cidrs, clars)
+        if rej is not None:
+            return rej
     _, denied, invalid, _ = _analyze_hosts(nl)
     rules, rej, deny_changed = _drop_denied_hosts(nl, rules, denied, _host_conflicts, clars)
     changed = changed or deny_changed
@@ -500,18 +517,7 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     has_req = any(r.type == "action" and r.require != "none" for r in rules)
     triggers, exc_changed = _audit_exceptions(nl, rules, chosts, cpaths, clars)
     changed = _check_requirements(nl, rules, has_hours, clars) or changed or exc_changed
-    for idx, r in enumerate(rules):
-        if r.type == "action" and r.require == "session_revoke" and r.within_s is not None and r.within_s > 3600:
-            clars.append(_MSG["revoke_long"].format(within_s=r.within_s))
-        if r.type == "action" and r.require == "step_up_auth" and r.within_s is not None and r.within_s > 86400:
-            clars.append(_MSG["stepup_long"].format(within_s=r.within_s))
-        if r.type == "action" and r.require in ("step_up_auth", "session_revoke") and r.within_s is None:
-            recovered = N.duration_s(nl, require_explicit=True)
-            if recovered is not None:
-                rules[idx] = r.model_copy(update={"within_s": recovered})
-                changed = True
-            elif r.require == "step_up_auth" and _RX["STEPUP_TTL_CUE"].search(nl):
-                clars.append(_MSG["stepup_ttl"])
+    changed = _check_action_ttls(nl, rules, clars) or changed
     clars += [_MSG["wildcard_host"].format(h=h) for h in sorted(chosts) if h.startswith("*.")]
     scoped = bool(chosts or cpaths or has_hours or has_req or any(getattr(r, "budget", None) for r in rules))
     rules, pol_changed = _audit_target_polarity(nl, rules, scoped, triggers, clars)
@@ -521,7 +527,8 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
         m = _RX[rk].search(nl)
         if m:
             clars.append(_MSG[mk].format(val=m.group(0)))
-    _audit_paths(nl, no_url, rules, cpaths, has_req, _is_read_governed, clars)
+    _audit_budgets(nl, rules, clars)
+    _audit_paths(nl, no_url, rules, cpaths, has_req, _IoVerbIndex(no_url).is_read_governed, clars)
     _audit_pii_coord(nl, rules, cents, detect_entities, clars)
     clars += [_MSG["empty_hours"].format(a=r.allowed_hours[0], b=r.allowed_hours[1])
               for r in rules if r.allowed_hours and r.allowed_hours[0] == r.allowed_hours[1]]
@@ -590,19 +597,50 @@ def _classify_tool_spans(text: str, nl: str, spans: list[dict]):
     return ent_tools, secret_tools, tool_spans
 
 
-def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: list[dict], found: dict,
-                        first: dict, hrs, tz_kw: dict, explicit_cats: list[str], questions: list[str]):
-    require = labels.get("require") or "none"
-    quorum_m = _RX["QUORUM"].search(nl)
-    if quorum_m and require in ("step_up_auth", "none") and not _RX["STEPUP_TTL_CUE"].search(nl):
-        if not re.search(REQ_PATTERNS["step_up_auth"], nl, I):
-            require = "human_approval"
-    if require == "none" and hrs:
-        require = "time_window"
-    if require == "time_window" and not hrs:
-        base |= {"allowed_hours": N.BUSINESS_HOURS, "assumed": True, **tz_kw}
-    elif require != "time_window":
-        base = {k: v for k, v in base.items() if k not in ("allowed_hours", "assumed", "tz")}
+def _emit_action_rules(nl: str, base: dict, labels: dict, tools: list, scs: list[dict], tool_spans: list,
+                        require: str, within: int | None, cats: list[str], extra_cats: list[str],
+                        budgets: list[Budget], path_prefixes: list[str], host_allowlist: list[str]) -> list:
+    budget = budgets[0] if budgets else None
+    extra_rpp = list(labels.get("_extra_read_path_prefixes") or ())
+    split_fs_net = (
+        bool(path_prefixes) and bool(host_allowlist) and len(tools) == 1
+        and (not tool_spans or tools[0] in ("write_file", "write_files", "read_file", "read_files",
+                                            "external_apis", "external_api"))
+    )
+    if split_fs_net:
+        fs_tool = "read_file" if (tools[0] in ("read_file", "read_files")
+                                  or labels.get("_tool_override") == "read_file") else "write_file"
+        rules = [
+            ActionRule(**base, **sc, tool=fs_tool, require=require, within_s=within, categories=cats,
+                       budget=budget, path_prefixes=path_prefixes, host_allowlist=[])
+            for sc in scs
+        ] + [
+            ActionRule(**base, **sc, tool="external_apis", require=require, within_s=within, categories=[],
+                       budget=budget, path_prefixes=[], host_allowlist=host_allowlist)
+            for sc in scs
+        ]
+    else:
+        budget_slots = budgets if len(budgets) > 1 else [budget]
+        read_tools = {t for t in tools if t and (t in ("read_file", "read_files") or t.startswith("read_"))}
+        use_split_read = bool(extra_rpp and read_tools)
+        rules = [
+            ActionRule(**base, **sc, tool=t or None, require=require, within_s=within, categories=cats, budget=b,
+                       path_prefixes=extra_rpp if (use_split_read and t in read_tools) else path_prefixes,
+                       host_allowlist=host_allowlist)
+            for t in tools for sc in scs for b in budget_slots
+        ]
+        if use_split_read:
+            extra_rpp = []
+    if extra_rpp:
+        eb = {"nl": nl, "lang": base["lang"], "verdict": base["verdict"]}
+        rules.append(ActionRule(**eb, tool="read_file", path_prefixes=extra_rpp))
+    if extra_cats:
+        rules += [ActionRule(**base, **sc, tool=None, require=require, within_s=within,
+                             categories=extra_cats, budget=budget) for sc in scs]
+    return rules
+
+
+def _resolve_within_s(nl: str, first: dict, require: str, quorum_m, questions: list[str]) -> int | None:
     dur_raw = first.get("DURATION", "")
     if dur_raw.startswith(("-", "−")) and not N.has_negative_duration(nl):
         dur_raw = dur_raw[1:].lstrip()  # strip at most one Hebrew prefix hyphen (e.g. 'ב-5 דקות')
@@ -612,17 +650,36 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
         full_s, full_snip = N.duration_snippet_s(nl, require_explicit=True)
         if full_s is not None and full_snip and full_s > within and dur_raw.lower().strip() in full_snip:
             within = full_s
-    if "DURATION" in first and within is None:
-        is_quorum_count = bool(quorum_m and dur_raw.strip().isdigit() and dur_raw.strip() in quorum_m.group(0))
-        if not is_quorum_count:
-            questions.append(_MSG["bad_dur_parse"].format(dur=first["DURATION"]))
+    if ("DURATION" in first and within is None
+            and not (quorum_m and dur_raw.strip().isdigit() and dur_raw.strip() in quorum_m.group(0))):
+        questions.append(_MSG["bad_dur_parse"].format(dur=first["DURATION"]))
+    return within
+
+
+def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: list[dict], found: dict,
+                        first: dict, hrs, tz_kw: dict, explicit_cats: list[str], questions: list[str]):
+    require = labels.get("require") or "none"
+    quorum_m = _RX["QUORUM"].search(nl)
+    if (quorum_m and require in ("step_up_auth", "none") and not _RX["STEPUP_TTL_CUE"].search(nl)
+            and not re.search(REQ_PATTERNS["step_up_auth"], nl, I)):
+        require = "human_approval"
+    if require == "none" and hrs:
+        require = "time_window"
+    if require == "time_window" and not hrs:
+        base |= {"allowed_hours": N.BUSINESS_HOURS, "assumed": True, **tz_kw}
+    elif require != "time_window":
+        base = {k: v for k, v in base.items() if k not in ("allowed_hours", "assumed", "tz")}
+    within = _resolve_within_s(nl, first, require, quorum_m, questions)
     ent_tools, secret_tools, tool_spans = _classify_tool_spans(text, nl, spans)
     raw_pp = labels.get("_path_prefixes") or ([labels["_path_prefix"]] if labels.get("_path_prefix") else ())
     path_prefixes, raw_hl = list(raw_pp), list(labels.get("_host_allowlist") or ())
-    raw_budget, host_allowlist = labels.get("_budget") or N.parse_budget(nl), _filter_hosts(raw_hl, questions)
-    budget = Budget(**raw_budget) if isinstance(raw_budget, dict) else raw_budget
+    raw_budgets = labels.get("_budgets") or (
+        [labels["_budget"]] if labels.get("_budget") is not None else N.parse_budgets(nl)
+    )
+    budgets = [Budget(**b) if isinstance(b, dict) else b for b in raw_budgets]
+    host_allowlist = _filter_hosts(raw_hl, questions)
     if (ent_tools or secret_tools) and not tool_spans and require == "none" and not (
-        path_prefixes or host_allowlist or budget or explicit_cats
+        path_prefixes or host_allowlist or budgets or explicit_cats
     ):
         from parser.rule_based import detect_entities
         dsc = [{"scope": "all_outbound", "target": None} if (secret_tools and sc["scope"] == "n/a") else sc
@@ -632,14 +689,15 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
         return ([DataRule(**base, **sc, entities=promoted) for sc in dsc if promoted]
                 + _other_rules(base, dsc, dict.fromkeys(secret_tools))), None
     raw_tools = [rt for _, _, rt in tool_spans]
-    tools = [t for t in dict.fromkeys(N.tool_name(x) for x in raw_tools)] or [None] if raw_tools else [
-        labels.get("_tool_override")]
+    tools = ([t for t in dict.fromkeys(N.tool_name(x) for x in raw_tools)] or [None] if raw_tools
+             else [labels.get("_tool_override")])
     questions += [_MSG["which_tool"].format(t=t) for t in dict.fromkeys(raw_tools) if not N.tool_name(t).isascii()]
     scs, extra_cats = _scopes(labels, found, "n/a"), []
     if tools != [None] and tool_spans and explicit_cats:
         masked = list(text)
         for st, en, _ in tool_spans:
-            masked[max(0, st):min(len(masked), en)] = [" "] * (min(len(masked), en) - max(0, st))
+            lo, hi = max(0, st), min(len(masked), en)
+            masked[lo:hi] = [" "] * (hi - lo)
         extra_cats = extract_explicit_categories("".join(masked))
     cats = list(labels.get("_categories") or explicit_cats) if (tools == [None] or path_prefixes) else []
     code_ctx = bool(_CODE_EXEC_BEFORE_RUN.search(nl) and not _REVIEW_CTX.search(nl))
@@ -647,10 +705,10 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
         require = "human_approval" if re.search(REQ_PATTERNS["human_approval"], nl, I) else "code_scan"
     if tools == [None] and not cats and (require == "code_scan" or (code_ctx and require == "human_approval")):
         cats = ["code_execution"]
-    if raw_hl and not host_allowlist and not (path_prefixes or budget or require != "none" or cats):
-        if tools in ([None], ["external_apis"]):
-            return None, _oos_reject(nl, _MSG["bad_host_rej"].format(hosts=", ".join(raw_hl)),
-                                     clars=list(dict.fromkeys(questions)))
+    if (raw_hl and not host_allowlist and not (path_prefixes or budgets or require != "none" or cats)
+            and tools in ([None], ["external_apis"])):
+        return None, _oos_reject(nl, _MSG["bad_host_rej"].format(hosts=", ".join(raw_hl)),
+                                 clars=list(dict.fromkeys(questions)))
     if (not cats and tools == [None] and all(sc["scope"] == "n/a" for sc in scs)
             and require not in _SCOPED_REQUIRES and not (path_prefixes or host_allowlist)
             and not N.EXTERNAL_API.search(nl) and not _RX["GENERIC_CATCHALL"].search(nl)):
@@ -658,38 +716,8 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
             cats, _ = predict_categories(nl, threshold=0.80)
         except Exception:
             cats = []
-    split_fs_net = (
-        bool(path_prefixes)
-        and bool(host_allowlist)
-        and len(tools) == 1
-        and (
-            not tool_spans
-            or tools[0] in ("write_file", "write_files", "read_file", "read_files", "external_apis", "external_api")
-        )
-    )
-    if split_fs_net:
-        is_read = tools[0] in ("read_file", "read_files") or labels.get("_tool_override") == "read_file"
-        fs_tool = "read_file" if is_read else "write_file"
-        rules = [
-            ActionRule(**base, **sc, tool=fs_tool, require=require, within_s=within, categories=cats,
-                       budget=budget, path_prefixes=path_prefixes, host_allowlist=[])
-            for sc in scs
-        ]
-        rules += [
-            ActionRule(**base, **sc, tool="external_apis", require=require, within_s=within, categories=[],
-                       budget=budget, path_prefixes=[], host_allowlist=host_allowlist)
-            for sc in scs
-        ]
-    else:
-        rules = [ActionRule(**base, **sc, tool=t or None, require=require, within_s=within, categories=cats,
-                            budget=budget, path_prefixes=path_prefixes, host_allowlist=host_allowlist)
-                 for t in tools for sc in scs]
-    extra_rpp = list(labels.get("_extra_read_path_prefixes") or ())
-    if extra_rpp:
-        eb = {"nl": nl, "lang": base["lang"], "verdict": base["verdict"]}
-        rules.append(ActionRule(**eb, tool="read_file", path_prefixes=extra_rpp))
-    rules += [ActionRule(**base, **sc, tool=None, require=require, within_s=within,
-                         categories=extra_cats, budget=budget) for sc in scs] if extra_cats else []
+    rules = _emit_action_rules(nl, base, labels, tools, scs, tool_spans, require, within, cats, extra_cats,
+                               budgets, path_prefixes, host_allowlist)
     if is_vague_catchall(rules):
         questions.append(QUESTION["catch_all"])
     return rules, None
@@ -723,7 +751,8 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
     rej = _guard_reject(nl)
     if rej:
         return rej
-    times = (nl, first.get("TIME_START"), first.get("TIME_END"))
+    win_s, win_e = N.pick_clock_window(found.get("TIME_START", ()), found.get("TIME_END", ()))
+    times = (nl, win_s, win_e)
     hrs, (tz_name, unknown_tz) = N.hours(*times), N.parse_timezone(nl)
     base = {"nl": nl, "lang": N.lang(nl), "verdict": N.verdict(text, labels.get("verdict"))}
     tz_kw = {"tz": tz_name} if tz_name else {}

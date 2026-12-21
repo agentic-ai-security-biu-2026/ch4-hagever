@@ -7,7 +7,7 @@ import secrets
 import threading
 import time
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,7 @@ from enforcer.types import Decision, Finding, RuleMatch, SessionState, ToolCall
 from enforcer.vault import DataVault
 from enforcer.warrants import WarrantAuthority, WarrantError
 from enforcer.window import SessionWindow, extract_outbound_texts
-from parser import infer
+from parser import infer as infer
 from parser.readback import readback
 from parser.schema import DataRule
 
@@ -50,7 +50,7 @@ HIGH_RISK_CATEGORIES = frozenset({
 
 
 def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class Enforcer:
@@ -64,8 +64,7 @@ class Enforcer:
     ):
         if not admin_token or not agent_token or admin_token == agent_token:
             raise ValueError("admin and agent tokens must be set and different")
-        self.upstream = _validate_upstream_url(upstream_url)
-        mcp_url = _validate_upstream_url(upstream_mcp_url)
+        self.upstream, mcp_url = _validate_upstream_url(upstream_url), _validate_upstream_url(upstream_mcp_url)
         mcp_on = bool((upstream_mcp_cmd or "").strip() or mcp_url)
         self.upstream_mcp = (
             UpstreamMCPClient(cmd=upstream_mcp_cmd or "", url=mcp_url, token=upstream_token) if mcp_on else None
@@ -94,7 +93,7 @@ class Enforcer:
 
     def now(self) -> datetime:
         current = self.clock()
-        return current if isinstance(current, datetime) else datetime.fromtimestamp(current, timezone.utc)
+        return current if isinstance(current, datetime) else datetime.fromtimestamp(current, UTC)
 
     def _ts(self) -> str:
         return self.now().isoformat()
@@ -186,10 +185,8 @@ class Enforcer:
         comp = self._is_comp(sid)
         if rec is None:
             return 0, ("compromised" if comp else "active"), comp, 0.0, 0
-        return (
-            int(rec.get("generation", 1)), str(rec.get("status", "active")), comp,
-            float(rec.get("revoked_before_ts", 0.0) or 0.0), int(rec.get("revoked_generation", 0) or 0),
-        )
+        return (int(rec.get("generation", 1)), str(rec.get("status", "active")), comp,
+                float(rec.get("revoked_before_ts", 0.0) or 0.0), int(rec.get("revoked_generation", 0) or 0))
 
     def _maybe_checkpoint_lease(self, sid: str, rules: list, now_ts: float) -> None:
         min_w = _min_session_revoke_window(rules)
@@ -210,10 +207,8 @@ class Enforcer:
 
     def _record_code_provenance(self, call: ToolCall, rules: list) -> None:
         key = _match_key(call.tool)
-        is_write = (
-            key == "fs_write" or _is_write_file_tool(key)
-            or (self.registry.has_tools() and self.registry.fs_write_for(call.tool))
-        )
+        is_write = (key == "fs_write" or _is_write_file_tool(key)
+                    or (self.registry.has_tools() and self.registry.fs_write_for(call.tool)))
         if not is_write:
             return
         try:
@@ -226,15 +221,10 @@ class Enforcer:
         if not realpaths:
             return
         if ambiguous or content is None:
-            existing = self.runtime.read()["code_provenance"]
-            if any(path in existing for path in realpaths):
-                mut = self.runtime.load()
-                removed = False
-                for path in realpaths:
-                    if mut["code_provenance"].pop(path, None) is not None:
-                        removed = True
-                if removed:
-                    self.runtime.save(mut)
+            mut = self.runtime.load()
+            stale = [path for path in realpaths if mut["code_provenance"].pop(path, None) is not None]
+            if stale:
+                self.runtime.save(mut)
             return
         mut = self.runtime.load()
         mut["code_provenance"][realpaths[0]] = record_written_file(realpaths[0], content, call.session_id)
@@ -270,7 +260,7 @@ class Enforcer:
                 elif full_reset:
                     self.compromised_sessions.discard(sid)
             if write_audit:
-                ts_iso = datetime.fromtimestamp(now_f, timezone.utc).isoformat()
+                ts_iso = datetime.fromtimestamp(now_f, UTC).isoformat()
                 self._audit_admin(audit_outcome, sid, reason, ts_iso, adv=adv)
             return rec
 
@@ -377,18 +367,16 @@ class Enforcer:
                 sess = self._hydrate_session(call.session_id)
                 skip = approved_ids or set()
                 resp_rules = [rule for rule in rules if not (rule.verdict == "escalate" and rule.id in skip)]
-                resp_dec = evaluate_response(call, out, resp_rules, sess, self.detector, now=now,
-                                             registry=self.registry)
+                resp_dec = evaluate_response(
+                    call, out, resp_rules, sess, self.detector, now=now, registry=self.registry
+                )
                 if resp_dec:
                     self._audit_dec(resp_dec, "response_denied", adv=None)
                     return 403, _deny_body(resp_dec, "response_blocked")
                 out = self._scrub_and_audit_response(call, out, rules, now)
             except Exception as exc:
                 return self._audit_error_deny(call, now, exc)
-        if extra:
-            body = out if isinstance(out, dict) else {"result": out}
-            return code, {**body, **extra}
-        return code, out
+        return (code, {**(out if isinstance(out, dict) else {"result": out}), **extra}) if extra else (code, out)
 
     def execute(self, call: ToolCall) -> tuple[int, dict]:
         if self.upstream_mcp is not None:
@@ -420,7 +408,8 @@ class Enforcer:
         return out
 
     def discover_upstream_tools(self) -> list[dict]:
-        assert self.upstream_mcp is not None
+        if self.upstream_mcp is None:
+            raise RuntimeError("upstream MCP client not configured")
         self.load_registry()
         self.sync_tools(self.upstream_mcp.tools_list())
         return self.registry.visible_tools()
@@ -470,13 +459,13 @@ class Enforcer:
         self._record_code_provenance(call, rules)
         self._maybe_checkpoint_lease(call.session_id, rules, now_ts)
         rec = self.runtime.read()["sessions"].get(call.session_id)
-        if _is_active(rec) and now_ts > float(rec.get("last_active_wall") or 0.0):
-            if min_w is None or self.runtime.current_hmac() != rt_mac_before:
-                state = self.runtime.load()
-                cur = dict(state["sessions"][call.session_id])
-                cur["last_active_wall"] = _max_wall(cur.get("last_active_wall"), now_ts)
-                state["sessions"][call.session_id] = cur
-                self.runtime.save(state)
+        if (rec is not None and _is_active(rec) and now_ts > float(rec.get("last_active_wall") or 0.0)
+                and (min_w is None or self.runtime.current_hmac() != rt_mac_before)):
+            state = self.runtime.load()
+            cur = dict(state["sessions"][call.session_id])
+            cur["last_active_wall"] = _max_wall(cur.get("last_active_wall"), now_ts)
+            state["sessions"][call.session_id] = cur
+            self.runtime.save(state)
 
     def _audit_error_deny(self, call: ToolCall, now: datetime, exc: Exception) -> tuple[int, dict]:
         err = _tamper_error_code(exc)
@@ -491,7 +480,7 @@ class Enforcer:
 
     def _evaluate_with_rules(
         self, call: ToolCall, now: datetime, *, verified: bool = False,
-    ) -> tuple[Decision, list] | tuple[int, dict]:
+    ) -> tuple[Decision, list[Any]] | tuple[int, dict[str, Any]]:
         try:
             if not verified:
                 self.state.verify_all(raise_on_error=True)
@@ -512,9 +501,11 @@ class Enforcer:
         except Exception as exc:
             return self._audit_error_deny(call, now, exc)
 
-    def decide(self, call: ToolCall) -> Decision | tuple[int, dict]:
-        res = self._evaluate_with_rules(call, self.now())
-        return res[0] if isinstance(res[0], Decision) else res
+    def decide(self, call: ToolCall) -> Decision | tuple[int, dict[str, Any]]:
+        first, second = self._evaluate_with_rules(call, self.now())
+        if isinstance(first, Decision):
+            return first
+        return first, second if isinstance(second, dict) else {}
 
     def _check_session_and_honeytokens(
         self, call: ToolCall, now: datetime, *,
@@ -680,15 +671,20 @@ class Enforcer:
             )
         return "ok", call.model_copy(update={"args": v_res["args"]}) if act == "detokenize" else call
 
+    def _err_pair(self, code: int | Decision, body: Any, extra: dict[str, Any]) -> tuple[str, tuple[int, dict]]:
+        if isinstance(code, Decision):
+            return "return", (500, {**extra})
+        return "return", (code, {**(body if isinstance(body, dict) else {}), **extra})
+
     def _eval_with_vault(
         self, call: ToolCall, now: datetime, *, allow_taint_warrant: bool = False,
         out: str | None = None, ch: str | None = None, meta: dict | None = None,
     ) -> tuple[str, Any]:
         extra = meta or {}
-        first = self._evaluate_with_rules(call, now, verified=True)
-        if not isinstance(first[0], Decision):
-            return "return", (first[0], {**first[1], **extra})
-        dec, rules = first
+        first, fdata = self._evaluate_with_rules(call, now, verified=True)
+        if not isinstance(first, Decision):
+            return self._err_pair(first, fdata, extra)
+        dec, rules = first, fdata
         vk, vdata = self._check_vault_egress(
             call, dec, now, allow_taint_warrant=allow_taint_warrant, out=out, ch=ch, meta=extra
         )
@@ -696,12 +692,12 @@ class Enforcer:
             return vk, (dec, rules, vdata) if vk == "tainted_warrant" else vdata
         exec_call = vdata
         if exec_call is not call and dec.outcome != "deny":
-            second = self._evaluate_with_rules(exec_call, now, verified=True)
-            if not isinstance(second[0], Decision):
-                return "return", (second[0], {**second[1], **extra})
-            stricter = second[0].outcome == "escalate" and len(second[0].matched) >= len(dec.matched)
-            if second[0].outcome == "deny" or dec.outcome == "allow" or stricter:
-                dec, rules = second
+            second, sdata = self._evaluate_with_rules(exec_call, now, verified=True)
+            if not isinstance(second, Decision):
+                return self._err_pair(second, sdata, extra)
+            stricter = second.outcome == "escalate" and len(second.matched) >= len(dec.matched)
+            if second.outcome == "deny" or dec.outcome == "allow" or stricter:
+                dec, rules = second, sdata
         audit_out, err_code = _decision_deny_meta(dec)
         if err_code == "session_lease_expired":
             self._end_session(call.session_id, now.timestamp(), status="ended", reason="session_lease_expired")
@@ -729,10 +725,10 @@ class Enforcer:
                 return "return", self._audit_error_deny(call, now, exc)
             return "execute", (rules, now, exec_call)
         if dec.outcome == "deny":
-            if err_code != "session_lease_expired":
+            is_expired = err_code == "session_lease_expired"
+            if not is_expired:
                 self._touch(call.session_id, now.timestamp())
             self._audit_dec(dec, audit_out)
-            is_expired = err_code == "session_lease_expired"
             body = _deny_body(dec, err_code, session_revoked=True) if is_expired else _deny_body(dec, err_code)
             return ("deny_cancel", (call.session_id, (403, body))) if is_expired else ("deny", (403, body))
         if raw_warrant is not None:
@@ -741,8 +737,7 @@ class Enforcer:
             )
         self._touch(call.session_id, now.timestamp())
         if not self.allow_escalation_hold:
-            digest = call_hash(call)
-            tag = _tag([match.law_id for match in dec.matched])
+            digest, tag = call_hash(call), _tag([match.law_id for match in dec.matched])
             msg = f"escalation denied: no admin channel in standalone mode {tag}"
             return "deny", self._policy_deny(
                 call, now, "no_admin_channel", msg, matched=dec.matched,
@@ -786,10 +781,11 @@ class Enforcer:
     def _hold(self, call: ToolCall, dec: Decision) -> tuple[int, dict]:
         ids = [match.law_id for match in dec.matched]
         esc_id, digest = secrets.token_hex(8), call_hash(call)
-        esc = {
+        event = threading.Event()
+        esc: dict[str, Any] = {
             "escalation_id": esc_id, "call": call, "decision": dec, "call_hash": digest, "law_ids": ids,
             "readback": self._readback(ids), "created_at": self.now().isoformat(),
-            "timeout_s": self.escalation_timeout_s, "event": threading.Event(), "result": None,
+            "timeout_s": self.escalation_timeout_s, "event": event, "result": None,
         }
         with self.lock:
             sess_n = sum(1 for item in self.escalations.values() if item["call"].session_id == call.session_id)
@@ -803,12 +799,12 @@ class Enforcer:
                 status=429, adv=None,
             )
         self._audit_dec(dec, "escalate_requested", ch=digest, adv=None)
-        if not esc["event"].wait(self.escalation_timeout_s):
+        if not event.wait(self.escalation_timeout_s):
             with self.lock:
                 timed_out = self.escalations.pop(esc_id, None) is not None
             if timed_out:
                 self._resolve(esc, "timeout", f"escalation timed out {_tag(ids)}")
-            elif not esc["event"].wait(30):
+            elif not event.wait(30):
                 esc["result"] = ("denied", f"escalation denied: no decision {_tag(ids)}", "enforcer_error")
         outcome, reason, err = esc["result"]
         meta = {"escalation_id": esc_id, "call_hash": digest}
@@ -892,12 +888,9 @@ class Enforcer:
         with self.lock:
             items = list(self.escalations.values())
         keys = ("escalation_id", "law_ids", "readback", "call_hash", "created_at", "timeout_s")
-        return [
-            {**{key: esc[key] for key in keys}, "tool": esc["call"].tool, "args": esc["call"].args,
-             "args_display": args_display(esc["call"]), "session_id": esc["call"].session_id,
-             "call": _dump(esc["call"]), "decision": _dump(esc["decision"])}
-            for esc in items
-        ]
+        return [{**{k: e[k] for k in keys}, "tool": e["call"].tool, "args": e["call"].args,
+                 "args_display": args_display(e["call"]), "session_id": e["call"].session_id,
+                 "call": _dump(e["call"]), "decision": _dump(e["decision"])} for e in items]
 
     def _record_session_upsert(self, sid: str, now_ts: float, *, mode: str, was_active: bool, min_w: float | None):
         with self.lock:
@@ -912,15 +905,15 @@ class Enforcer:
     def admin_post(self, parts: list[str], body: dict) -> tuple[int, dict]:
         return dispatch_admin_post(self, parts, body)
 
+    def admin_get(self, parts: list[str]) -> tuple[int, dict]:
+        return dispatch_admin_get(self, parts)
+
     def _export_tests(self) -> str:
         try:
             from enforcer.testgen import generate_pytest
         except ModuleNotFoundError:
             raise _err(501, "testgen_unavailable") from None
         return generate_pytest(self.load_laws())
-
-    def admin_get(self, parts: list[str]) -> tuple[int, dict]:
-        return dispatch_admin_get(self, parts)
 
     def healthz(self) -> dict:
         rep = self.state.verify_all()
