@@ -7,10 +7,8 @@ from __future__ import annotations
 
 import base64
 import bz2
-import gzip
 import html
 import importlib.util
-import io
 import json
 import lzma
 import math
@@ -23,6 +21,8 @@ from collections import Counter, deque
 from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, unquote_plus
@@ -100,16 +100,17 @@ _ROT13_TRANS = str.maketrans(
     "NOPQRSTUVWXYZABCDEFGHIJKLMnopqrstuvwxyzabcdefghijklm",
 )
 
-SEP = _T["constants"]["SEP"]
 SPACY_LABELS = _T["constants"]["SPACY_LABELS"]
 SPACY_LANG_MODELS = _T["constants"]["SPACY_LANG_MODELS"]
 NER_TARGETS = _SET["NER_TARGETS"]
 _BENIGN_MEDIA_MAGIC = tuple(bytes.fromhex(h) for h in _T["benign_media_magic_hex"])
 _DETECTOR_CONFUSABLE = str.maketrans(*_T["confusable"])
+_RAW_DEFLATE = partial(zlib.decompressobj, -zlib.MAX_WBITS)
 _STREAM_SPECS = (
-    (b"BZh", bz2.BZ2Decompressor),
-    (b"\xfd7zXZ\x00", lzma.LZMADecompressor),
-    (b"\x5d\x00\x00", lzma.LZMADecompressor),
+    ((b"\x1f\x8b",), partial(zlib.decompressobj, 16 + zlib.MAX_WBITS)),
+    ((b"\x78\x01", b"\x78\x5e", b"\x78\x9c", b"\x78\xda"), zlib.decompressobj),
+    ((b"BZh",), bz2.BZ2Decompressor),
+    ((b"\xfd7zXZ\x00", b"\x5d\x00\x00"), lzma.LZMADecompressor),
 )
 _ENTITY_SCORES = {"CREDIT_CARD": 0.95, "IBAN_CODE": 0.95, "EMAIL_ADDRESS": 0.95, "IL_ID": 0.90, "SECRET": 0.90}
 
@@ -382,81 +383,54 @@ def _safe_num_str(val: int | float) -> str | None:
     return None
 
 
-def _dict_child_frames(val: dict[Any, Any], path: str, depth: int) -> list[tuple[str, Any, str, int]]:
-    frames: list[tuple[str, Any, str, int]] = []
-    for idx, (k, v) in enumerate(val.items()):
-        ks = str(k)
-        kp = f"{path}.<key#{idx}>" if path else f"<key#{idx}>"
-        seg = _safe_key_segment(ks, idx)
-        frames.extend((("key", ks, kp, depth), ("visit", v, f"{path}.{seg}" if path else seg, depth + 1)))
-    frames.reverse()
-    return frames
+def _scalar_to_str(val: Any) -> str | None:
+    """Text of a JSON scalar; None when it is a number too long to inspect."""
+    if isinstance(val, (bytes, bytearray)):
+        val = val.decode("utf-8", errors="ignore")
+    if isinstance(val, str):
+        return _clean_text(val)
+    return "" if val is None or isinstance(val, bool) or not isinstance(val, (int, float)) else _safe_num_str(val)
 
 
-def _push_container(
-    val: Any, path: str, depth: int, max_depth: int, active_ids: set[int], stack: list[tuple[str, Any, str, int]]
-) -> bool:
-    obj_id = id(val)
-    if depth >= max_depth or obj_id in active_ids:
-        return True
-    active_ids.add(obj_id)
-    stack.append(("exit", obj_id, "", depth))
-    if isinstance(val, dict):
-        stack.extend(_dict_child_frames(val, path, depth))
+def _walk(
+    val: Any, path: str, max_depth: int, parents: frozenset[int] = frozenset()
+) -> Iterator[tuple[str, str | None, bool]]:
+    """Yield (path, text, is_key) for every key and scalar. A text of None means "could not be inspected"."""
+    if not isinstance(val, (dict, list, tuple, set)):
+        yield path or "args", _scalar_to_str(val), False
+    elif len(parents) >= max_depth or id(val) in parents:
+        yield path, None, False
+    elif isinstance(val, dict):
+        for idx, (raw_key, item) in enumerate(val.items()):
+            key, prefix = str(raw_key), f"{path}." if path else ""
+            yield f"{prefix}<key#{idx}>", _clean_text(key), True
+            yield from _walk(item, prefix + _safe_key_segment(key, idx), max_depth, parents | {id(val)})
     else:
-        stack.extend(("visit", item, f"{path}[{i}]", depth + 1) for i, item in reversed(list(enumerate(val))))
-    return False
-
-
-def _scalar_to_str(val: Any) -> tuple[bool, str | None]:
-    if isinstance(val, (str, bytes, bytearray)):
-        return True, _clean_text(val if isinstance(val, str) else val.decode("utf-8", errors="ignore"))
-    if isinstance(val, (int, float)) and not isinstance(val, bool):
-        return True, _safe_num_str(val)
-    return False, None
+        for idx, item in enumerate(val):
+            yield from _walk(item, f"{path}[{idx}]", max_depth, parents | {id(val)})
 
 
 def _extract_strings(
     obj: Any, prefix: str = "", *, max_items: int = MAX_ITEMS, limit_chunks_per_field: bool = True,
     max_total_chars: int | None = None, max_depth: int = _MAX_NEST_DEPTH,
-):
+) -> tuple[list[tuple[str, str, bool]], bool]:
+    """Return ((path, chunk, is_key) items, truncated). Truncated means that part of `obj` was not inspected."""
     out: list[tuple[str, str, bool]] = []
     total = 0
-    truncated = False
-
-    def _push(path: str, cleaned: str, is_key: bool) -> None:
-        nonlocal total, truncated
-        if truncated or not cleaned.strip():
-            return
-        chunks, cut = _chunk_text(cleaned, limit=limit_chunks_per_field)
-        truncated = truncated or cut
-        for chunk in chunks:
-            if len(out) >= max_items or (max_total_chars is not None and total + len(chunk) > max_total_chars):
-                truncated = True
-                return
-            out.append((path, chunk, is_key))
-            total += len(chunk)
-
-    stack: list[tuple[str, Any, str, int]] = [("visit", obj, prefix, 0)]
-    active_ids: set[int] = set()
-    while stack and not truncated:
-        if len(out) >= max_items:
+    for path, text, is_key in _walk(obj, prefix, max_depth):
+        if text is None:
             return out, True
-        kind, val, path, depth = stack.pop()
-        if kind == "exit":
-            active_ids.discard(val)
-        elif kind == "key":
-            _push(path, _clean_text(val), True)
-        elif isinstance(val, (dict, list, tuple, set)):
-            truncated = _push_container(val, path, depth, max_depth, active_ids, stack)
-        else:
-            is_scalar, text = _scalar_to_str(val)
-            if is_scalar:
-                if text is None:
-                    truncated = True
-                else:
-                    _push(path or "args", text, False)
-    return out, truncated
+        if not text.strip():
+            continue
+        chunks, cut = _chunk_text(text, limit=limit_chunks_per_field)
+        for chunk in chunks:
+            total += len(chunk)
+            if len(out) >= max_items or (max_total_chars is not None and total > max_total_chars):
+                return out, True
+            out.append((path, chunk, is_key))
+        if cut:
+            return out, True
+    return out, False
 
 
 @dataclass
@@ -468,44 +442,41 @@ class DecodeMeta:
     opaque_binary: bool = False
 
 
-def _bound(val: str | bytes | list[str], meta: DecodeMeta | None):
+def _bound(val: str | bytes | list[str], meta: DecodeMeta):
     if len(val) > GZIP_MAX_BYTES:
-        if meta is not None:
-            meta.oversize = True
+        meta.oversize = True
         return None
     return val
 
 
-def _inflate(data: bytes, meta: DecodeMeta | None, wbits: int) -> bytes | None:
-    try:
-        dec = zlib.decompressobj(wbits)
-        out = dec.decompress(data, GZIP_MAX_BYTES + 1)
-        if _bound(out, meta) is None or dec.unconsumed_tail:
-            if meta is not None:
-                meta.oversize = True
-            return None
-        return _bound(out + dec.flush(), meta) if dec.eof else None
-    except Exception:
-        return None
+def _decompress(data: bytes, meta: DecodeMeta, factory: Any) -> bytes | None:
+    """Unpack at most GZIP_MAX_BYTES, across concatenated members. None when `data` is damaged or too large.
 
-
-def _decompress_stream(raw: bytes, meta: DecodeMeta | None) -> tuple[bytes | None, bool]:
-    if raw.startswith(b"\x1f\x8b"):
+    Bytes after the last complete member are not ignored: their readable part is kept, and the rest is opaque.
+    """
+    out = b""
+    while data:
+        stream = factory()
         try:
-            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
-                return _bound(gz.read(GZIP_MAX_BYTES + 1), meta), True
+            part = stream.decompress(data, GZIP_MAX_BYTES + 1 - len(out))
         except Exception:
-            return None, True
-    if len(raw) >= 2 and raw[0] == 0x78 and ((raw[0] << 8) + raw[1]) % 31 == 0:
-        return _inflate(raw, meta, zlib.MAX_WBITS), True
-    for magic, factory in _STREAM_SPECS:
-        if raw.startswith(magic) and len(raw) >= 4:
-            try:
-                dec = factory()
-                out = dec.decompress(raw, max_length=GZIP_MAX_BYTES + 1)
-                return (_bound(out, meta) if dec.eof else None), True
-            except Exception:
-                return None, True
+            break
+        if _bound(out + part, meta) is None:
+            return None
+        if not stream.eof:
+            break
+        out, data = out + part, stream.unused_data
+    if data and out:
+        meta.opaque_binary = meta.opaque_binary or factory is not _RAW_DEFLATE
+        out += bytes(byte for byte in data if 32 <= byte < 127)
+    return out or None
+
+
+def _decompress_stream(raw: bytes, meta: DecodeMeta) -> tuple[bytes | None, bool]:
+    """Unpack `raw` if it starts like a known format. Return (data, had a known header)."""
+    for magics, factory in _STREAM_SPECS:
+        if raw.startswith(magics):
+            return _decompress(raw, meta, factory), True
     return raw, False
 
 
@@ -549,7 +520,7 @@ def _is_opaque_binary_b64(tok: str, raw: bytes, *, compressed: bool) -> bool:
     )
 
 
-def _utf8(raw: bytes, meta: DecodeMeta | None, min_len: int = 8, ratio: float = 0.75) -> str | None:
+def _utf8(raw: bytes, meta: DecodeMeta, min_len: int = 8, ratio: float = 0.75) -> str | None:
     try:
         decoded = raw.decode("utf-8")
     except Exception:
@@ -565,7 +536,7 @@ def _decode_esc_match(match: re.Match[str]) -> str:
     return chr(int(hex_part, 16) if hex_part else int(match.group(3), 8))
 
 
-def _dec_escapes(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
+def _dec_escapes(text: str, meta: DecodeMeta, _: bool = False) -> list[str]:
     candidates: list[str] = []
     if HTML_NUM_ENT_RE.search(text):
         candidates.append(html.unescape(text))
@@ -583,7 +554,7 @@ def _dec_escapes(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[st
     return out
 
 
-def _dec_url(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
+def _dec_url(text: str, meta: DecodeMeta, _: bool = False) -> list[str]:
     if not URL_PCT_RE.search(text):
         return []
     out: list[str] = []
@@ -594,88 +565,60 @@ def _dec_url(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
     return out
 
 
-def _at_cap(out: list[str], limit: int, meta: DecodeMeta | None) -> bool:
+def _at_cap(out: list[str], limit: int, meta: DecodeMeta) -> bool:
     full = len(out) >= limit
-    if full and meta is not None:
-        meta.oversize = True
+    meta.oversize = meta.oversize or full
     return full
 
 
-def _b64_printable(raw: bytes, meta: DecodeMeta | None) -> tuple[bool, str | None]:
-    cleaned = ""
-    with suppress(Exception):
+def _printable_text(raw: bytes) -> str | None:
+    """Text of `raw` when it is mostly printable. Up to one character in ten may be noise."""
+    try:
         cleaned = _clean_text(raw.decode("utf-8"))
-    if len(cleaned) >= 6 and sum(ch.isprintable() for ch in cleaned) / len(cleaned) >= 0.90:
-        return True, _bound(cleaned, meta)
-    return False, None
+    except UnicodeDecodeError:
+        return None
+    return cleaned if len(cleaned) >= 6 and sum(map(str.isprintable, cleaned)) >= 0.9 * len(cleaned) else None
 
 
-def _inflate_b64_layers(raw: bytes, meta: DecodeMeta | None) -> tuple[str | None, bytes, bool]:
-    cur = raw
-    for _ in range(2):
-        inf = _inflate(cur, meta, -zlib.MAX_WBITS)
-        if inf is None:
-            return None, cur, bool(meta is not None and meta.oversize)
-        dec2, comp2 = _decompress_stream(inf, meta)
-        if comp2 and dec2 is None:
-            return None, cur, bool(meta is not None and meta.oversize)
-        inf = dec2 if comp2 else inf
-        inf_str = _utf8(inf, meta, min_len=6)
-        if inf_str is not None:
-            return inf_str, inf, False
-        cur = inf
-    return None, (cur if len(cur) >= len(raw) else raw), False
-
-
-def _decode_b64_bytes(
-    raw: bytes, compressed: bool, raw_dec: bytes | None, decoded: list[str], meta: DecodeMeta | None
-) -> tuple[bool, bytes]:
-    if compressed and raw_dec is None:
-        return bool(meta is not None and meta.oversize), raw
-    cur = raw_dec if compressed else raw
-    ok_print, bounded = _b64_printable(cur, meta)
-    if ok_print:
-        if bounded is not None:
-            decoded.append(bounded)
-        return True, cur
-    if len(cur) >= 4:
-        inf_str, cur, aborted = _inflate_b64_layers(cur, meta)
-        if inf_str is not None:
-            decoded.append(inf_str)
-            return True, cur
-        if aborted:
-            return True, cur
-    return False, cur
+def _unpack_text(raw: bytes, meta: DecodeMeta) -> tuple[str | None, bool]:
+    """Text inside decoded Base64 bytes, through up to three compression layers. Return (text, was compressed)."""
+    data, compressed = _decompress_stream(raw, meta)
+    for layer in range(3):
+        if data is None:
+            break
+        text = _printable_text(data) if layer == 0 else _utf8(data, meta, min_len=6)
+        if text is not None:
+            return _bound(text, meta), compressed
+        data = _decompress(data, meta, _RAW_DEFLATE) if len(data) >= 4 else None
+        if data is not None:
+            data = _decompress_stream(data, meta)[0]
+    return None, compressed
 
 
 def _try_b64_token(
-    tok: str, decoded: list[str], seen: set[str], meta: DecodeMeta | None, *,
-    wrapped: bool = False, pct_frag: bool = False, rev: bool = False, allow_opaque_binary: bool = False,
+    tok: str, decoded: list[str], seen: set[str], meta: DecodeMeta, *, plain: bool, allow_opaque_binary: bool
 ) -> bool:
+    """Decode one candidate into `decoded`. `plain` marks a token as written: not re-joined, reversed or cut."""
     if _at_cap(decoded, 32, meta) or len(tok) < 12 or tok in seen:
         return False
     seen.add(tok)
-    if len(tok) % 4 == 1:
-        return not wrapped and tok.count("-") >= 2 and _try_b64_token(
-            tok.replace("-", ""), decoded, seen, meta, wrapped=True, allow_opaque_binary=allow_opaque_binary
-        )
-    padded = (tok + "=" * ((4 - len(tok) % 4) % 4)).replace("+", "-").replace("/", "_")
-    try:
-        raw = base64.urlsafe_b64decode(padded)
-    except Exception:
-        return False
-    raw_dec, compressed = _decompress_stream(raw, meta)
-    done, raw = _decode_b64_bytes(raw, compressed, raw_dec, decoded, meta)
-    if done:
-        return True
-    if not wrapped and not rev and tok.count("-") >= 2 and _try_b64_token(
-        tok.replace("-", ""), decoded, seen, meta, wrapped=True, allow_opaque_binary=allow_opaque_binary
+    text, compressed = None, False
+    if len(tok) % 4 != 1:
+        padded = (tok + "=" * (-len(tok) % 4)).replace("+", "-").replace("/", "_")
+        try:
+            raw = base64.urlsafe_b64decode(padded)
+        except ValueError:
+            return False
+        text, compressed = _unpack_text(raw, meta)
+        if text is not None:
+            decoded.append(text)
+        if text is not None or meta.oversize:
+            return True
+    if plain and tok.count("-") >= 2 and _try_b64_token(
+        tok.replace("-", ""), decoded, seen, meta, plain=False, allow_opaque_binary=False
     ):
         return True
-    if (
-        allow_opaque_binary and meta is not None and not (wrapped or rev or pct_frag)
-        and _is_opaque_binary_b64(tok, raw, compressed=compressed)
-    ):
+    if plain and allow_opaque_binary and len(tok) % 4 != 1 and _is_opaque_binary_b64(tok, raw, compressed=compressed):
         meta.opaque_binary = True
     return False
 
@@ -684,137 +627,67 @@ def _b64_has_signal(s: str) -> bool:
     return any(c.isupper() or c.isdigit() or c in "+/_-=" for c in s)
 
 
-def _iter_b64_candidates(text: str) -> Iterator[tuple[str, bool, bool, bool]]:
+def _is_b64_part(part: str) -> bool:
+    return len(part) >= 8 or _b64_has_signal(part)
+
+
+def _iter_b64_candidates(text: str) -> Iterator[tuple[str, bool]]:
+    """Yield (token, plain): tokens as written, reversed, wrapped over lines, or spaced out in small groups."""
     for match in B64_TOKEN_RE.finditer(text):
-        tok = match.group(0)
-        prev = text[match.start() - 1] if match.start() > 0 else ""
-        yield tok, False, prev == "%", False
+        tok, prev = match.group(0), text[max(0, match.start() - 1):match.start()]
+        yield tok, prev != "%"
         if len(tok) >= 16 and not tok.endswith("=") and prev != "=":
-            yield tok[::-1], False, False, True
+            yield tok[::-1], False
     for match in REV_B64_TOKEN_RE.finditer(text):
-        yield match.group(0)[::-1], False, False, True
+        yield match.group(0)[::-1], False
     for match in B64_WRAPPED_RE.finditer(text):
         parts = match.group(0).split()
-        full = "".join(parts)
-        if _b64_has_signal(full):
-            yield full, True, False, False
-        run: list[str] = []
-        for part in (*parts, ""):
-            if part and (len(part) >= 8 or _b64_has_signal(part)):
-                run.append(part)
-            else:
-                if len(run) >= 2:
-                    yield "".join(run), True, False, False
-                run = []
+        if _b64_has_signal("".join(parts)):
+            yield "".join(parts), False
+        for likely, run in groupby(parts, _is_b64_part):
+            if likely:
+                yield "".join(run), False
     for match in _B64_SPACED2_RE.finditer(text):
         full = "".join(match.group(0).split())
-        if (any(c.isupper() for c in full) and any(c.islower() for c in full)) or any(
-            c.isdigit() or c in "+/_-=" for c in full
-        ):
-            yield full, True, False, False
+        if _b64_has_signal(full.lower()) or not (full.islower() or full.isupper()):
+            yield full, False
 
 
-def _dec_b64(text: str, meta: DecodeMeta | None = None, *, allow_opaque_binary: bool = False) -> list[str]:
+def _dec_b64(text: str, meta: DecodeMeta, allow_opaque_binary: bool = False) -> list[str]:
     decoded: list[str] = []
     seen: set[str] = set()
-    for tok, wrapped, pct_frag, rev in _iter_b64_candidates(text):
-        _try_b64_token(
-            tok, decoded, seen, meta,
-            wrapped=wrapped, pct_frag=pct_frag, rev=rev, allow_opaque_binary=allow_opaque_binary,
-        )
+    for tok, plain in _iter_b64_candidates(text):
+        _try_b64_token(tok, decoded, seen, meta, plain=plain, allow_opaque_binary=allow_opaque_binary)
     return decoded[:32]
 
 
-def _dec_hex(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
+def _decode_tokens(text: str, meta: DecodeMeta, patterns: tuple[re.Pattern[str], ...], decode: Any) -> list[str]:
     out: list[str] = []
-    seen: set[str] = set()
-    for pat in (HEX_TOKEN_RE, HEX_PAIRS_RE, _HEX_0X_LIST_RE):
-        for match in pat.finditer(text):
-            if _at_cap(out, 32, meta):
-                return out
-            hx = re.sub(r"0[xX]|[\s,;:-]", "", match.group(0))
-            if len(hx) >= 16 and len(hx) % 2 == 0 and hx not in seen:
-                seen.add(hx)
-                with suppress(Exception):
-                    cleaned = _utf8(bytes.fromhex(hx), meta)
-                    if cleaned is not None:
-                        out.append(cleaned)
-    return out
-
-
-def _dec_b32(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
-    out: list[str] = []
-    seen: set[str] = set()
-    for match in B32_TOKEN_RE.finditer(text):
-        tok = match.group(0)
-        if tok in seen or not any(c in "234567=" for c in tok):
-            continue
+    for tok in dict.fromkeys(m.group(0) for pat in patterns for m in pat.finditer(text)):
         if _at_cap(out, 32, meta):
             break
-        seen.add(tok)
-        body = tok.rstrip("=").upper()
-        if len(body) % 8 in (1, 3, 6):
-            continue
-        with suppress(Exception):
-            cleaned = _utf8(base64.b32decode(body + "=" * ((8 - len(body) % 8) % 8), casefold=False), meta)
+        with suppress(ValueError):
+            cleaned = _utf8(decode(tok), meta)
             if cleaned is not None:
                 out.append(cleaned)
     return out
 
 
-def _dec_85(text: str, meta: DecodeMeta | None, ascii85: bool) -> list[str]:
-    adobe_ok = ascii85 and "<~" in text and "~>" in text
-    spec = _RX["_A85_SPECIAL_RE"] if ascii85 else _RX["_B85_SPECIAL_RE"]
-    if not adobe_ok and not spec.search(text):
-        return []
-    out: list[str] = []
-    seen: set[str] = set()
-    cands: list[tuple[str, bool]] = [(m.group(0), True) for m in A85_ADOBE_RE.finditer(text)] if adobe_ok else []
-    token_re = _RX["A85_TOKEN_RE"] if ascii85 else B85_TOKEN_RE
-    for match in token_re.finditer(text):
-        tok = match.group(0)
-        if spec.search(tok) and "://" not in tok:
-            cands.append((tok, False))
-    for tok, adobe in cands:
-        if _at_cap(out, 16, meta):
-            break
-        if tok in seen or (not adobe and len(tok) >= 24 and len(set(tok)) < 4):
-            continue
-        seen.add(tok)
-        with suppress(Exception):
-            raw = base64.a85decode(tok, adobe=adobe) if ascii85 else base64.b85decode(tok)
-            cleaned = _utf8(raw, meta, min_len=6)
-            if cleaned is not None:
-                out.append(cleaned)
-    return out
+def _hex_bytes(tok: str) -> bytes:
+    return bytes.fromhex(re.sub(r"0[xX]|[\s,;:-]", "", tok))
 
 
-def _dec_base85(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
-    return _dec_85(text, meta, False)
+def _b32_bytes(tok: str) -> bytes:
+    body = tok.rstrip("=").upper()
+    return base64.b32decode(body + "=" * (-len(body) % 8)) if any(c in "234567=" for c in tok) else b""
 
 
-def _dec_ascii85(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
-    return _dec_85(text, meta, True)
+def _dec_hex(text: str, meta: DecodeMeta, _: bool = False) -> list[str]:
+    return _decode_tokens(text, meta, (HEX_TOKEN_RE, HEX_PAIRS_RE, _HEX_0X_LIST_RE), _hex_bytes)
 
 
-def _dec_ascii_codes(text: str, meta: DecodeMeta | None = None, **_: Any) -> list[str]:
-    out: list[str] = []
-    seen: set[str] = set()
-    for pat, base in ((_RX["BIN_ASCII_RE"], 2), (_RX["DEC_ASCII_RE"], 10)):
-        for match in pat.finditer(text):
-            if _at_cap(out, 16, meta):
-                return out
-            toks = re.split(r"[\s,;-]+", match.group(0))
-            if _bound(toks, meta) is None:
-                continue
-            raw = bytes(int(t, base) for t in toks)
-            if not all(32 <= b <= 126 or b in (9, 10, 13) for b in raw):
-                continue
-            cleaned = _utf8(raw, meta, min_len=8)
-            if cleaned is not None and cleaned not in seen:
-                seen.add(cleaned)
-                out.append(cleaned)
-    return out
+def _dec_b32(text: str, meta: DecodeMeta, _: bool = False) -> list[str]:
+    return _decode_tokens(text, meta, (B32_TOKEN_RE,), _b32_bytes)
 
 
 _DECODE_STEPS = (
@@ -823,49 +696,41 @@ _DECODE_STEPS = (
     ("base64", _dec_b64),
     ("hex", _dec_hex),
     ("base32", _dec_b32),
-    ("ascii_codes", _dec_ascii_codes),
-    ("base85", _dec_base85),
-    ("ascii85", _dec_ascii85),
 )
 
 
 def _has_deeper_layer(text: str, seen: set[str], meta: DecodeMeta) -> bool:
-    return any(c and c not in seen for _, fn in _DECODE_STEPS for c in fn(text, meta, allow_opaque_binary=False))
+    return any(c and c not in seen for _, fn in _DECODE_STEPS for c in fn(text, meta, False))
 
 
-def _decode_layers_with_meta(
-    text: str, *, max_depth: int = 8, max_states: int = 40, allow_opaque_binary: bool = False
-) -> tuple[list[tuple[str, str]], DecodeMeta]:
-    meta = DecodeMeta()
-    if not text or max_depth <= 0 or max_states <= 0:
-        return [], meta
+def _decode_layers(
+    text: str, meta: DecodeMeta, max_depth: int, max_states: int, allow_opaque_binary: bool
+) -> list[tuple[str, str]]:
+    """Breadth-first search over the decoders. Return (text, outermost decoder) pairs."""
     out: list[tuple[str, str]] = []
     seen: set[str] = {text}
     queue: deque[tuple[str, str, int]] = deque([(text, "", 0)])
-    while queue and len(out) < max_states:
+    while queue:
         cur, outer, depth = queue.popleft()
         if depth >= max_depth:
+            meta.depth_exceeded = meta.depth_exceeded or _has_deeper_layer(cur, seen, meta)
             continue
-        for step_via, fn in _DECODE_STEPS:
-            for nxt in fn(cur, meta, allow_opaque_binary=allow_opaque_binary):
+        for step, decode in _DECODE_STEPS:
+            for nxt in decode(cur, meta, allow_opaque_binary):
                 if not nxt or nxt in seen:
                     continue
                 seen.add(nxt)
-                via = outer or step_via
-                out.append((nxt, via))
+                out.append((nxt, outer or step))
                 if len(out) >= max_states:
                     meta.oversize = True
-                    return out, meta
-                if depth + 1 < max_depth:
-                    queue.append((nxt, via, depth + 1))
-                elif not meta.depth_exceeded and _has_deeper_layer(nxt, seen, meta):
-                    meta.depth_exceeded = True
-    return out, meta
+                    return out
+                queue.append((nxt, outer or step, depth + 1))
+    return out
 
 
 def decode_layers(text: str, *, max_depth: int = 8, max_states: int = 40) -> list[tuple[str, str]]:
-    """Bounded BFS decoder over HTML/tags/Unicode, URL, Base64(+compression), Hex, Base32, Base85, ASCII85."""
-    return _decode_layers_with_meta(text, max_depth=max_depth, max_states=max_states)[0]
+    """Every text found by decoding HTML/tags/escapes, URL, Base64 (+compression), hex and Base32, layer by layer."""
+    return _decode_layers(text, DecodeMeta(), max_depth, max_states, False)
 
 
 def iter_decoded_texts(
@@ -873,28 +738,20 @@ def iter_decoded_texts(
     max_depth: int = 8, max_states: int = 40,
 ) -> Iterator[tuple[str, str, bool]]:
     """Shared generator yielding `(chunk, via, is_decoded)` over cleaned raw + BFS-decoded layers."""
+    meta = meta or DecodeMeta()
     cleaned = _clean_text(raw)
     if not cleaned.strip():
         return
     chunks, cut = _chunk_text(cleaned)
-    if cut and meta is not None:
-        meta.oversize = True
+    meta.oversize = meta.oversize or cut
     for chunk in chunks:
         yield chunk, "exact", False
-    for d_in in ([cleaned] if len(cleaned) <= GZIP_MAX_BYTES else chunks):
-        decoded, dm = _decode_layers_with_meta(
-            d_in, max_depth=max_depth, max_states=max_states, allow_opaque_binary=allow_opaque_binary
-        )
-        if meta is not None:
-            meta.oversize = meta.oversize or dm.oversize
-            meta.depth_exceeded = meta.depth_exceeded or dm.depth_exceeded
-            meta.opaque_binary = meta.opaque_binary or dm.opaque_binary
-        for dec, dvia in decoded:
-            dchunks, dcut = _chunk_text(dec)
-            if dcut and meta is not None:
-                meta.oversize = True
-            for chunk in dchunks:
-                yield chunk, dvia, True
+    for source in [cleaned] if len(cleaned) <= GZIP_MAX_BYTES else chunks:
+        for decoded, via in _decode_layers(source, meta, max_depth, max_states, allow_opaque_binary):
+            decoded_chunks, cut = _chunk_text(decoded)
+            meta.oversize = meta.oversize or cut
+            for chunk in decoded_chunks:
+                yield chunk, via, True
 
 
 def _is_benign_rot13_sk_slug(matched: str) -> bool:
@@ -1138,71 +995,55 @@ def _has_split_email(*groups: list[str]) -> bool:
     return False
 
 
-def _card_split_runs(seq: list[tuple[str | None, str]], is_labeled: bool, add: Any) -> None:
-    if len(seq) < 3:
-        return
-    for i in range(len(seq)):
-        acc = ""
-        labels: set[str | None] = set()
-        has_long = False
-        for j in range(i, min(i + 6, len(seq))):
-            lbl, part = seq[j]
-            labels.add(lbl)
-            has_long = has_long or len(part) >= 5
-            acc += part
-            if len(acc) > 19:
+def _card_runs(groups: list[tuple[str, str]]) -> list[str]:
+    """Join up to six neighbouring (label, digits) groups into numbers that may be a card.
+
+    Groups that all carry one label, such as "ticket 4411, ticket 4412", are ordinary references unless one is long.
+    """
+    found: list[str] = []
+    for start in range(len(groups) if len(groups) >= 3 else 0):
+        run = groups[start:start + 6]
+        for size in range(2, len(run) + 1):
+            joined = "".join(digits for _, digits in run[:size])
+            labels = {label for label, _ in run[:size]}
+            is_reference = len(labels) == 1 and "" not in labels and all(len(d) < 5 for _, d in run[:size])
+            if not is_reference and valid_card_number(joined):
+                found.append(joined)
                 break
-            if j > i and len(acc) >= 13 and (not is_labeled or len(labels) >= 2 or has_long) and valid_card_number(acc):
-                add(acc)
-                break
+    return found
 
 
-def _collect_split_candidates(
-    val_texts: list[str], key_texts: list[str], all_digits: list[str], remaining: set[str]
-) -> tuple[list[str], bool]:
-    cands: list[str] = []
-    seen: set[str] = set()
-    truncated = False
+def _is_digit_value(text: str) -> bool:
+    return bool(_RX["_SPLIT_DIGIT_ONLY_RE"].fullmatch(text)) and any(c.isdigit() for c in text)
 
-    def _add(text: str) -> None:
-        nonlocal truncated
-        if not text:
-            return
-        chunks, cut = _chunk_text(text)
-        truncated = truncated or cut
-        for chunk in chunks:
-            if chunk and chunk not in seen:
-                seen.add(chunk)
-                cands.append(chunk)
 
-    dig_re = _RX["_SPLIT_DIGIT_ONLY_RE"]
-    for texts in (val_texts, key_texts):
-        # A hash is one opaque word: digit groups picked out of it would join into chance card numbers.
-        grp = [_HASH_RE.sub(" ", text) for text in texts]
-        if len(grp) < 2:
-            continue
-        for sep in ("", " "):
-            _add(sep.join(t.strip() for t in grp))
-        dig = [t.strip() for t in grp if dig_re.fullmatch(t.strip()) and any(c.isdigit() for c in t)]
-        if len(dig) >= 2:
-            for sep in ("", " "):
-                _add(sep.join(dig))
-        groups4 = [g for t in grp for g in _RX["_SPLIT_DIGIT_4_RE"].findall(t)]
-        if len(groups4) >= 4:
-            tail = groups4[-20:]
-            _add(" x ".join("".join(tail[i:i + 4]) for i in range(len(tail) - 3)))
-        if "CREDIT_CARD" in remaining:
-            unlabeled = [
-                (None, g) for t in grp for g in _RX["_SPLIT_DIGIT_3_8_RE"].findall(BENIGN_LABEL_NUM_RE.sub(" ", t))
-            ][-24:]
-            labeled = [
-                (m.group(1).lower(), m.group(2)) for t in grp for m in _RX["_BENIGN_LABEL_CAP_RE"].finditer(t)
-            ][-24:]
-            _card_split_runs(unlabeled, False, _add)
-            _card_split_runs(labeled, True, _add)
-    if len(all_digits) >= 2:
-        _add("".join(all_digits))
-    return cands, truncated
+def _joined_texts(group: list[str], want_cards: bool) -> list[str]:
+    """Texts that the values (or the keys) of one call give when they are read together."""
+    if len(group) < 2:
+        return []
+    # A hash is one opaque word: digit groups picked out of it would join into chance card numbers.
+    parts = [_HASH_RE.sub(" ", text).strip() for text in group]
+    digit_values = [part for part in parts if _is_digit_value(part)]
+    out = ["".join(parts), " ".join(parts)]
+    if len(digit_values) >= 2:
+        out += ["".join(digit_values), " ".join(digit_values)]
+    fours = [four for part in parts for four in _RX["_SPLIT_DIGIT_4_RE"].findall(part)][-20:]
+    out.append(" x ".join("".join(fours[i:i + 4]) for i in range(len(fours) - 3)))
+    if want_cards:
+        plain = [BENIGN_LABEL_NUM_RE.sub(" ", part) for part in parts]
+        out += _card_runs([("", digits) for part in plain for digits in _RX["_SPLIT_DIGIT_3_8_RE"].findall(part)][-24:])
+        labeled = [match.groups() for part in parts for match in _RX["_BENIGN_LABEL_CAP_RE"].finditer(part)][-24:]
+        out += _card_runs([(label.lower(), digits) for label, digits in labeled])
+    return out
+
+
+def _digit_fragment(text: str, is_key: bool) -> str:
+    """Digits of a value or key that holds only digits, or of a key such as "p1234"."""
+    text = text.strip()
+    if _is_digit_value(text):
+        return text
+    prefixed = _RX["_SPLIT_PREFIXED_DIGIT_RE"].fullmatch(text) if is_key else None
+    return prefixed.group(1) if prefixed and sum(c.isdigit() for c in prefixed.group(1)) >= 4 else ""
 
 
 def _near_home_cue(text: str, ent_start: int, cues: list[re.Match[str]]) -> bool:
@@ -1362,58 +1203,53 @@ class Detector:
             )
         return _dedup(hits)
 
-    def _collect_digit_frag(self, text: str, is_key: bool, all_digits: list[str]) -> None:
-        stripped = text.strip()
-        if _RX["_SPLIT_DIGIT_ONLY_RE"].fullmatch(stripped) and any(c.isdigit() for c in stripped):
-            all_digits.append(stripped)
-        elif is_key:
-            prefixed = _RX["_SPLIT_PREFIXED_DIGIT_RE"].fullmatch(stripped)
-            if prefixed and sum(c.isdigit() for c in prefixed.group(1)) >= 4:
-                all_digits.append(prefixed.group(1))
+    def _scan_joined(
+        self, items: list[tuple[str, str, bool]], targets: set[str], custom_value: str | None,
+        seen_chunks: set[tuple[str, bool, bool]],
+    ) -> list[Finding]:
+        """Look for values that were split over several arguments of one call."""
+        groups = [[(field, text) for field, text, is_key in items if is_key is want] for want in (False, True)]
+        texts = [[text for _, text in group] if len({field for field, _ in group}) >= 2 else [] for group in groups]
+        joined = [text for group in texts for text in _joined_texts(group, "CREDIT_CARD" in targets)]
+        fragments = [frag for frag in (_digit_fragment(text, is_key) for _, text, is_key in items) if frag]
+        if len(fragments) >= 2:
+            joined.append("".join(fragments))
+        hits: list[Finding] = []
+        if "EMAIL_ADDRESS" in targets and _has_split_email(*texts):
+            hits.append(_finding("EMAIL_ADDRESS", "args(split_fields)", 0.95, "split_fields"))
+        chunked = [_chunk_text(text) for text in dict.fromkeys(joined) if text]
+        if any(cut for _, cut in chunked):
+            hits.append(_finding("PAYLOAD_LIMIT_EXCEEDED", "args(limit_exceeded)", 1.0, "custom"))
+        for chunk in dict.fromkeys(chunk for chunks, _ in chunked for chunk in chunks):
+            hits.extend(
+                self._scan_decoded(
+                    chunk, targets, custom_value, "args(split_fields)", via_override="split_fields",
+                    allow_opaque=False, allow_ner=False, is_split=True, seen_chunks=seen_chunks,
+                )
+            )
+        return hits
 
     def scan(self, args: dict[str, Any], entities: list[str], custom_value: str | None = None) -> list[Finding]:
+        """Find `entities` in every key and value of a call, in any encoding, and across its fields."""
         targets = self._expand_targets(entities)
-        items, truncated = _extract_strings(args)
-        if truncated and targets:
-            return [_finding("PAYLOAD_LIMIT_EXCEEDED", "args(limit_exceeded)", 1.0, "custom")]
         if not targets:
             return []
+        items, truncated = _extract_strings(args)
+        if truncated:
+            return [_finding("PAYLOAD_LIMIT_EXCEEDED", "args(limit_exceeded)", 1.0, "custom")]
         hits: list[Finding] = []
-        vals: list[str] = []
-        keys: list[str] = []
-        val_fields: set[str] = set()
-        key_fields: set[str] = set()
-        all_digits: list[str] = []
-        seen_inputs: set[tuple[str, bool]] = set()
         seen_chunks: set[tuple[str, bool, bool]] = set()
+        first_seen: dict[tuple[str, bool], str] = {}
         for field, text, is_key in items:
-            (keys if is_key else vals).append(text)
-            (key_fields if is_key else val_fields).add(field)
-            self._collect_digit_frag(text, is_key, all_digits)
-            if (text, not is_key) in seen_inputs:
-                continue
-            seen_inputs.add((text, not is_key))
+            first_seen.setdefault((text, is_key), field)
+        for (text, is_key), field in first_seen.items():
             hits.extend(
                 self._scan_decoded(
                     text, targets, custom_value, field,
-                    via_override=None, allow_opaque=True, allow_ner=(not is_key), seen_chunks=seen_chunks,
+                    via_override=None, allow_opaque=True, allow_ner=not is_key, seen_chunks=seen_chunks,
                 )
             )
-        remaining = targets - {f.entity for f in hits if f.evidence != "weak"}
-        split_vals = vals if len(val_fields) >= 2 else []
-        split_keys = keys if len(key_fields) >= 2 else []
-        if remaining and (len(split_vals) >= 2 or len(split_keys) >= 2 or len(all_digits) >= 2):
-            if "EMAIL_ADDRESS" in remaining and _has_split_email(split_vals, split_keys):
-                hits.append(_finding("EMAIL_ADDRESS", "args(split_fields)", 0.95, "split_fields"))
-            cands, cut = _collect_split_candidates(split_vals, split_keys, all_digits, remaining)
-            if cut:
-                hits.append(_finding("PAYLOAD_LIMIT_EXCEEDED", "args(limit_exceeded)", 1.0, "custom"))
-            for joined in cands:
-                hits.extend(
-                    self._scan_decoded(
-                        joined, remaining, custom_value, "args(split_fields)",
-                        via_override="split_fields", allow_opaque=False, allow_ner=False,
-                        is_split=True, seen_chunks=seen_chunks,
-                    )
-                )
+        remaining = targets - {finding.entity for finding in hits if finding.evidence != "weak"}
+        if remaining:
+            hits.extend(self._scan_joined(items, remaining, custom_value, seen_chunks))
         return _dedup(hits)

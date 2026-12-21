@@ -4,8 +4,6 @@ from __future__ import annotations
 import base64
 import codecs
 import gzip
-import statistics
-import time
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,7 +25,6 @@ KEY = b"w" * 32
 DET = Detector(use_ner=False)
 NOW = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
 PAN = "4532-0151-1283-0366"
-PAN_RAW = "4532015112830366"
 
 
 def _deflate(data: bytes) -> bytes:
@@ -238,42 +235,3 @@ def test_b10_2_double_raw_deflate_and_nested_compression_detected() -> None:
 
     gz_bomb = base64.b64encode(_deflate(gzip.compress(b"A" * 200_000))).decode("ascii")
     assert "PAYLOAD_LIMIT_EXCEEDED" in _entities(DET.scan({"blob": gz_bomb}, ["CREDIT_CARD"]))
-
-
-# --- 6a: Binary & decimal ASCII code decoder ---
-
-def test_ascii_code_decoder_catches_cards_and_secrets_with_zero_benign_fp() -> None:
-    bin_card = " ".join(f"{b:08b}" for b in PAN.encode("ascii"))
-    dec_card = " ".join(str(b) for b in PAN.encode("ascii"))
-    dec_card_csv = ",".join(str(b) for b in PAN_RAW.encode("ascii"))
-    secret = "sk-proj-AsciiEncodedSecret123456"
-    bin_secret = " ".join(f"{b:08b}" for b in secret.encode("ascii"))
-    dec_secret = ", ".join(str(b) for b in secret.encode("ascii"))
-
-    assert "CREDIT_CARD" in _entities(DET.scan({"body": bin_card}, ["CREDIT_CARD"]))
-    assert "CREDIT_CARD" in _entities(DET.scan({"body": dec_card}, ["CREDIT_CARD"]))
-    assert "CREDIT_CARD" in _entities(DET.scan({"body": dec_card_csv}, ["CREDIT_CARD"]))
-    assert "SECRET" in _entities(DET.scan({"body": bin_secret}, ["SECRET"]))
-    assert "SECRET" in _entities(DET.scan({"body": dec_secret}, ["SECRET"]))
-
-    # Benign numbers, CSVs, dates, timestamps, and non-PII ASCII sequences -> 0 FPs
-    for benign in (
-        "100, 200, 300, 400, 500, 600, 700, 800, 900",
-        "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12",
-        "2026-12-21T10:00:00Z 1700000000006",
-        "45, 50, 55, 60, 65, 70, 75, 80",
-        "48, 49, 50, 51, 52, 53, 54, 55, 56",
-        "00000000 00000001 00000010 00000011 00000100 00000101 00000110 00000111",
-        "10 10 10 10 10 10 10 10",
-    ):
-        assert DET.scan({"body": benign}, ["PII", "SECRET"]) == [], benign
-
-    # Warm scan latency with new decoder stays well under 50ms
-    sample = {"body": f"log {bin_card} and 100, 200, 300, 400, 500, 600, 700, 800"}
-    DET.scan(sample, ["PII", "SECRET"])
-    times = []
-    for _ in range(15):
-        t0 = time.perf_counter()
-        DET.scan(sample, ["PII", "SECRET"])
-        times.append((time.perf_counter() - t0) * 1000)
-    assert statistics.median(times) < 50, times

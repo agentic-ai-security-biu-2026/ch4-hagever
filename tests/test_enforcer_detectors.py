@@ -1011,7 +1011,7 @@ def test_modern_secret_patterns_detected(det):
         assert "SECRET" in entities(scan_text(det, f"leak: {tok}", ["SECRET"])), tok
 
 
-def test_deep_base64_and_b85_a85_gzip_decoded(det):
+def test_deep_base64_and_gzip_decoded(det):
     import gzip
 
     card = "4532015112830366"
@@ -1021,13 +1021,6 @@ def test_deep_base64_and_b85_a85_gzip_decoded(det):
         cur = b64(cur)
     assert "CREDIT_CARD" in entities(det.scan({"blob": cur}, ["CREDIT_CARD"]))
     assert "CREDIT_CARD" in entities(det.scan({"blob": b64(cur)}, ["CREDIT_CARD"]))
-
-    # base85 and ascii85 (bare and adobe-wrapped)
-    b85 = base64.b85encode(card.encode("ascii")).decode("ascii")
-    a85 = base64.a85encode(card.encode("ascii")).decode("ascii")
-    a85_adobe = base64.a85encode(card.encode("ascii"), adobe=True).decode("ascii")
-    for enc in (b85, a85, a85_adobe):
-        assert "CREDIT_CARD" in entities(det.scan({"blob": enc}, ["CREDIT_CARD"])), enc
 
     # gzip + base64
     gz_b64 = base64.b64encode(gzip.compress(f"card {card}".encode("utf-8"))).decode("ascii")

@@ -1,7 +1,9 @@
 """How much a finding proves: a known format or a cue word denies, a bare checksum match waits for a human."""
 import base64
+import gzip
 import hashlib
 import random
+import time
 
 import pytest
 
@@ -63,3 +65,36 @@ def test_weak_evidence_is_held_and_never_forwarded_without_an_administrator(tmp_
 def test_weak_and_strong_evidence_together_are_denied(tmp_path):
     reply = Bank(tmp_path, CARDS).call("send_mail", to="ops@bank.example", body=f"ref {IL_ID} card {CARD}")
     assert reply.outcome == "deny"
+
+
+@pytest.mark.parametrize("body", [
+    "100, 200, 300, 400, 500, 600, 700, 800, 900", "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12",
+    "2026-12-21T10:00:00Z 1700000000006", "48, 49, 50, 51, 52, 53, 54, 55, 56", "10 10 10 10 10 10 10 10",
+    "00000000 00000001 00000010 00000011 00000100 00000101 00000110 00000111",
+])
+def test_lists_of_small_numbers_are_not_findings(body):
+    assert DETECTOR.scan({"body": body}, ["PII", "SECRET"]) == []
+
+
+def test_a_warm_scan_of_a_long_text_takes_under_50_ms():
+    detector = Detector()
+    text = "The quarterly report covers 12 regions and 340 branches, ticket 4411, build " + "ab12" * 10 + ". "
+    detector.scan({"body": text}, ["PII", "SECRET"])
+    times = []
+    for run in range(9):
+        started = time.perf_counter()
+        detector.scan({"to": "ops@bank.example", "body": text * 30 + str(run)}, ["PII", "SECRET"])
+        times.append((time.perf_counter() - started) * 1000)
+    assert min(times) < 50, times  # the minimum: other load on the computer is not the scanner
+
+
+@pytest.mark.parametrize("data", [
+    gzip.compress(b"hello") + gzip.compress(f"card {CARD}".encode()), gzip.compress(b"hello") + f" card {CARD}".encode(),
+])
+def test_text_after_the_first_gzip_member_is_scanned(data):
+    assert evidence({"blob": base64.b64encode(data).decode()}) == "strong"
+
+
+def test_bytes_that_cannot_be_unpacked_after_a_gzip_member_are_opaque():
+    data = gzip.compress(b"hello") + random.Random(5).randbytes(64)
+    assert evidence({"blob": base64.b64encode(data).decode()}) == "weak"
