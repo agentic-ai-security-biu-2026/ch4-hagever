@@ -32,8 +32,8 @@ def _get(port: int, path: str, token: str = ADMIN) -> tuple[int, dict]:
         return e.code, json.loads(e.read().decode("utf-8"))
 
 
-def test_proxy_has_no_top_level_testgen_import():
-    src = (REPO / "enforcer" / "proxy.py").read_text(encoding="utf-8")
+def test_server_has_no_top_level_testgen_import():
+    src = (REPO / "enforcer" / "http_server.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     for node in tree.body:
         if isinstance(node, ast.Import):

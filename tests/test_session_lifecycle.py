@@ -130,7 +130,6 @@ def test_non_reset_end_and_revoke_preserve_taint_window_and_session_budget(tmp_p
 
 def test_decide_escalation_refuses_ended_and_revoked_session_without_policy_e(tmp_path: Path) -> None:
     """Adjacent bug: decide_escalation must never issue a warrant for an ended/revoked session."""
-    import threading
     from tests.test_escalation_hitl import held
 
     state_dir = tmp_path / "state"
