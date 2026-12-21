@@ -197,9 +197,12 @@ class ToolRegistry:
     def _approved(self, name: str) -> ToolRecord | None:
         return rec if (rec := self.load().get(name)) is not None and rec.status == "approved" else None
 
-    def is_approved(self, name: str) -> bool: return self._approved(name) is not None
-    def fs_write_for(self, name: str) -> bool: return bool(r.fs_write) if (r := self._approved(name)) else True
-    def categories_for(self, name: str) -> set[str]: return set(r.categories) if (r := self._approved(name)) else set(RISK_CATEGORIES)
+    def is_approved(self, name: str) -> bool:
+        return self._approved(name) is not None
+    def fs_write_for(self, name: str) -> bool:
+        return bool(r.fs_write) if (r := self._approved(name)) else True
+    def categories_for(self, name: str) -> set[str]:
+        return set(r.categories) if (r := self._approved(name)) else set(RISK_CATEGORIES)
 
     def data_classes_for(self, name: str) -> set[str]:
         tools = self.load()
@@ -210,13 +213,12 @@ class ToolRegistry:
 
     def is_quarantined_or_unknown(self, name: str) -> tuple[bool, str | None]:
         tools = self.load()
-        if not tools:
-            return False, None
-        rec = tools.get(name)
-        if rec is None:
-            return True, f"`{name}`: unregistered tool is quarantined pending admin /approve-tool"
-        if rec.status != "approved":
-            return True, f"`{name}`: tool is quarantined pending admin /approve-tool"
+        if not tools or (rec := tools.get(name)) is None or rec.status != "approved":
+            if not tools:
+                return False, None
+            msg = ("unregistered tool is quarantined pending admin /approve-tool" if rec is None
+                   else "tool is quarantined pending admin /approve-tool")
+            return True, f"`{name}`: {msg}"
         return False, None
 
 
@@ -225,10 +227,9 @@ def _tokens(text: str) -> set[str]:
 
 
 def _pick(raw: str, close: list[str], matched: str) -> dict[str, Any]:
-    if len(close) > 1:
-        return {"resolved": None, "ambiguous": True, "matched": "ambiguous", "candidates": close,
-                "question": f"Which tool did you mean by '{raw}': {', '.join(close)}?"}
-    return {"resolved": close[0], "ambiguous": False, "matched": matched, "candidates": close}
+    return ({"resolved": None, "ambiguous": True, "matched": "ambiguous", "candidates": close,
+             "question": f"Which tool did you mean by '{raw}': {', '.join(close)}?"} if len(close) > 1
+            else {"resolved": close[0], "ambiguous": False, "matched": matched, "candidates": close})
 
 
 def resolve_tool(span: str, registry: ToolRegistry) -> dict[str, Any]:
@@ -242,20 +243,16 @@ def resolve_tool(span: str, registry: ToolRegistry) -> dict[str, Any]:
         if rec.name.lower() == raw.lower() or tool_name(rec.name) == norm:
             return {"resolved": rec.name, "ambiguous": False, "matched": "exact", "candidates": [rec.name]}
     q_toks = _tokens(raw)
-    name_scored = sorted((
-        (max(SequenceMatcher(None, norm, tool_name(r.name)).ratio(),
+    name_scored = sorted(((max(SequenceMatcher(None, norm, tool_name(r.name)).ratio(),
              (len(q_toks & rt) / len(q_toks | rt)) if (q_toks and (rt := _tokens(r.name))) else 0.0,
              (0.78 + 0.12 * (len(q_toks) / max(len(rt), 1))) if (q_toks and q_toks < rt) else 0.0), r.name)
-        for r in records
-    ), key=lambda x: (-x[0], x[1]))
+        for r in records), key=lambda x: (-x[0], x[1]))
     if name_scored and name_scored[0][0] >= 0.72:
         close = [n for sc, n in name_scored if name_scored[0][0] - sc <= 0.08 and sc >= 0.65]
         return _pick(raw, close, "fuzzy")
     q_emb, q_lex = embed_text(raw), featurize(raw)
-    sem_scored = sorted((
-        (0.45 * max(cos, 0.0) + 0.55 * max(lex, 0.0), cos, lex, r.name)
-        for r in records
-        for doc in (f"{r.name} {r.description}".strip(),)
+    sem_scored = sorted(((0.45 * max(cos, 0.0) + 0.55 * max(lex, 0.0), cos, lex, r.name)
+        for r in records for doc in (f"{r.name} {r.description}".strip(),)
         for cos, lex in ((float(np.dot(q_emb, embed_text(doc))), float(np.dot(q_lex, featurize(doc)))),)
     ), key=lambda x: (-x[0], x[3]))
     if sem_scored and sem_scored[0][0] >= 0.40 and (sem_scored[0][2] >= 0.12 or sem_scored[0][1] >= 0.75):

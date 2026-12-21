@@ -135,7 +135,8 @@ def _tiny_core(d):
     graph = helper.make_graph(nodes, "tiny_lora", inputs, outputs, inits)
     onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)]), str(d / "core.int8.onnx"))
     sha = hashlib.sha256((d / "core.int8.onnx").read_bytes()).hexdigest()
-    (d / "meta.json").write_text(json.dumps({"max_len": 32, "core_sha256": sha}))
+    tok_sha = hashlib.sha256((d / "tokenizer.json").read_bytes()).hexdigest()
+    (d / "meta.json").write_text(json.dumps({"max_len": 32, "core_sha256": sha, "tokenizer_sha256": tok_sha}))
 
 
 def _pack(packs, lang, scale=5.0, core_sha=None, shape_h=H):

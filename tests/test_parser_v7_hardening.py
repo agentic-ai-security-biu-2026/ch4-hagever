@@ -234,7 +234,7 @@ def test_b7_norm_host_entry_rejects_malformed(bad):
     ("[::1]", "[::1]"),
     ("[::1]:8443", "[::1]:8443"),
     ("[::1]:*", "[::1]:*"),
-    ("::1", "::1"),
+    ("::1", "[::1]"),
     ("*.example.com", "*.example.com"),
     ("API.Example.COM.:443", "api.example.com:443"),
 ])

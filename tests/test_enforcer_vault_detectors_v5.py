@@ -190,7 +190,7 @@ def test_1char_keys_and_mixed_split_hex_handles_blocked_on_egress(tmp_path):
     blocked_payloads = [
         {f"c{i}": ch for i, ch in enumerate(hid)},
         {f"k{i}": val for i, val in enumerate([x for ch in hid for x in (ch, "nonhex_filler")])},
-        {f"{hid[i:i + 2]}": f"ok_{i}" for i in range(0, 16, 2)},
+        {"chunks": [{f"{hid[i:i + 2]}": f"ok_{i}"} for i in range(0, 16, 2)]},
         {hid[:4]: hid[4:8], hid[8:12]: hid[12:]},
         {hid[:1]: hid[1:2], "note": "filler", hid[2:4]: hid[4:8], "z": hid[8:]},
     ]

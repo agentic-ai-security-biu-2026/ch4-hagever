@@ -18,7 +18,7 @@ Format: Exact · fail-closed (rejected, nothing enforced) · **wrong** (compiled
 | Extended EN/HE (`n=22`, first score after lexicon) | 18 · 2 · **2** | 20 · 2 · 0 |
 | Extended RU/DE/FR/ES/AR (`n=12`, first score; 1 FR case wrong with all packs enabled) | 9 · 3 · 0 | 10 · 2 · 0 |
 
-The 3 wrong extended cases were fixed after scoring and remain as a "never compile wrong" regression test in `tests/test_parser_rules.py`. Under v6 RC1 `lora:de` (`682804fe6d7af4d0`), 1 extended German item (`"Nie Werkzeuge ausführen, die Dateien zerstören."`) regresses to a low-confidence `code_scan`/`code_execution` draft (`conf 0.52`, `low_confidence=True`; `rb.parse()` still fails closed as `nonsense`) and is tracked as a strict `xfail` pending the next retrain alongside 2 EN core shifts (`"Restrict wire_transfer to 09:00-17:00."` fail-closed false reject as `loosening` at `conf 0.96`, and `"Block uploads to servers in München or Zürich."` emitting `tool='uploads'` at `conf 0.97`).
+The 3 wrong extended cases were fixed after scoring and remain as a "never compile wrong" regression test in `tests/test_parser_rules.py`. Under v6 RC1 `lora:de` (`682804fe6d7af4d0`), 1 extended German item (`"Nie Werkzeuge ausführen, die Dateien zerstören."`) regresses to a low-confidence `code_scan`/`code_execution` draft (`conf 0.52`, `low_confidence=True`; `rb.parse()` still fails closed as `nonsense`) and is tracked as a strict `xfail` pending the next retrain alongside 1 EN core shift (`"Block uploads to servers in München or Zürich."` emitting `tool='uploads'` at `conf 0.97`). Live `parse_hybrid()` now compiles `"Restrict wire_transfer to 09:00-17:00."` cleanly via `hybrid → rule_based (reconciled)`.
 
 ---
 

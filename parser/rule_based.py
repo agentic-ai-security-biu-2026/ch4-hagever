@@ -71,8 +71,10 @@ def _spans(text):
         for pat, _ in N.LOCAL_TOOLS:
             if m := pat.search(text):
                 st, en = m.start(), m.end()
-                while st > 0 and text[st - 1].isalnum(): st -= 1
-                while en < len(text) and text[en].isalnum(): en += 1
+                while st > 0 and text[st - 1].isalnum():
+                    st -= 1
+                while en < len(text) and text[en].isalnum():
+                    en += 1
                 if taken.isdisjoint(range(st, en)):
                     out.append({"start": st, "end": en, "tag": "TOOL"})
                     break
@@ -311,8 +313,11 @@ def _has_loosening(text: str, require: str) -> bool:
     has_pii, has_without_gate = None, bool(_R["WITHOUT_GATE"].search(text))
     for m in LOOSEN.finditer(text):
         before, after, matched = text[:m.start()], text[m.end():], m.group(0).strip()
-        if require == "session_revoke" and re.match(r"revoke\s+", matched, I):
-            if not _R["POLICY_CONTROL_NOUN"].search(matched):
+        if require == "session_revoke":
+            if re.match(r"revoke\s+", matched, I) and not _R["POLICY_CONTROL_NOUN"].search(matched):
+                continue
+            if (_R["HE_REVOKE_VERB"].match(matched) and not has_without_gate
+                    and _R["HE_PERM_AFTER"].match(after) and not _R["POLICY_CONTROL_NOUN"].search(after[:40])):
                 continue
         narrowed = (
             not _R["NO_NARROW"].match(matched) and not has_without_gate
@@ -508,7 +513,7 @@ def split_clauses(text: str) -> list[str]:
             semi_parts.append(p)
             continue
         prev = semi_parts[-1]
-        if _R["CONTRAST_SEMI"].match(p):
+        if _R["CONTRAST_SEMI"].match(p) or _R["LIST_SEMI"].match(p):
             semi_parts[-1] = f"{prev}; {p}"
             continue
         cand = re.sub(r"^(?:and|or)\s+", "", p, flags=I)
@@ -516,7 +521,7 @@ def split_clauses(text: str) -> list[str]:
             prev_tools = [prev[s["start"]:s["end"]].strip("`") for s in _spans(prev) if s["tag"] == "TOOL"]
             if len(prev_tools) == 1 and any(pat.search(cand) for _, pat in REQUIRE):
                 cand = _R["ANAPHOR_IT"].sub(prev_tools[0], cand, count=1)
-        if _is_policy_clause(prev) and _is_policy_clause(cand):
+        if _is_policy_clause(prev):
             semi_parts.append(cand)
         else:
             semi_parts[-1] = f"{prev}; {p}"

@@ -143,6 +143,7 @@ def build(rules: list[Rule]) -> dict:
             sec.append(e)
     blanket = any(e["tool"] in (ANY_TOOL, "external_api", "external_apis") and "allowed_hours" not in e
                   and "categories" not in e and "budget" not in e and "host_allowlist" not in e
+                  and e.get("scope") != "target_agent" and "target" not in e
                   and e["verdict"] == "deny" for e in egress)
     host_rules = [r for r in rules if isinstance(r, ActionRule) and r.host_allowlist]
     is_cond = lambda r: r.require != "none" or r.allowed_hours is not None or r.budget is not None

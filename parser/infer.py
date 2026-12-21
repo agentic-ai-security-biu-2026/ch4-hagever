@@ -87,8 +87,11 @@ def _model():
         if not isinstance(want, str) or not want.strip() or lang_packs._sha256(path) != want:
             raise lang_packs.PackTamperError("ONNX model sha256 missing or mismatch")
         tok_path, want_tok = os.path.join(found[0], "tokenizer.json"), meta.get("tokenizer_sha256")
-        if want_tok and (not os.path.isfile(tok_path) or lang_packs._sha256(tok_path) != want_tok):
-            raise lang_packs.PackTamperError("tokenizer.json sha256 mismatch")
+        tok_req = found[1] == CORE_FILE or bool(meta.get("core_sha256"))
+        tok_bad = (not isinstance(want_tok, str) or not want_tok.strip()
+                   or not os.path.isfile(tok_path) or lang_packs._sha256(tok_path) != want_tok)
+        if (tok_req or want_tok is not None) and tok_bad:
+            raise lang_packs.PackTamperError("tokenizer.json sha256 missing or mismatch")
         tok = Tokenizer.from_file(tok_path)
         tok.enable_truncation(int(meta["max_len"]))  # _predict raises TooLong when truncated
         return ort.InferenceSession(path, providers=["CPUExecutionProvider"]), tok

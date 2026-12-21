@@ -255,7 +255,7 @@ def test_h3_vault_benign_mid_split_leaf_pan_scrubbed(tmp_path):
     scrubbed, info = vault.scrub_response("s1", "read_inbox", payload, active_entities=["CREDIT_CARD"], ts=TS)
     assert info["dirty"] is True and HANDLE_RE.fullmatch(scrubbed["p1"])
     assert scrubbed["port"] == 8080
-    dumped = json.dumps(scrubbed)
+    dumped = HANDLE_RE.sub("<<REF:MASKED>>", json.dumps(scrubbed))
     for part in ("4532", "0151", "1283", "0366"):
         assert part not in dumped
 

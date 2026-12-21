@@ -14,6 +14,7 @@ Covers:
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
@@ -1205,7 +1206,8 @@ def test_guide_example1_post_call_response_and_pre_call_data_classes(tmp_path):
         assert "4532" not in resp_txt and "0366" not in resp_txt and "Alice" not in resp_txt
 
         raw_audit = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
-        assert "4532" not in raw_audit and "0366" not in raw_audit and "Alice" not in raw_audit
+        audit_no_hashes = re.sub(r"\b[0-9a-f]{64}\b", "<HASH>", raw_audit)
+        assert "4532" not in audit_no_hashes and "0366" not in audit_no_hashes and "Alice" not in audit_no_hashes
         _, audit = http(base, "GET", "/admin/audit", ADMIN)
         assert audit["valid"] is True
         assert audit["entries"][-1]["outcome"] == "response_denied"

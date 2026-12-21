@@ -2,6 +2,7 @@
 import ipaddress
 import posixpath
 from typing import Annotated, Literal
+import zoneinfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -10,6 +11,7 @@ from parser.labels import HEADS, SPAN_TAGS
 
 MAX_TEXT = 1000  # input is untrusted: cap its length
 TZ = "Asia/Jerusalem"
+_VALID_TZS = frozenset(zoneinfo.available_timezones()) | {"UTC"}
 
 Lang = Literal["en", "he", "mixed", "ru", "ar", "de", "fr", "es"]
 Verdict = Literal[tuple(HEADS["verdict"])]
@@ -47,6 +49,8 @@ def _check(rule):
         raise ValueError("assumed needs allowed_hours")
     if (rule.scope == "target_agent") != (rule.target is not None):
         raise ValueError("target is required exactly when scope is target_agent")
+    if rule.tz is not None and rule.tz not in _VALID_TZS:
+        raise ValueError(f"invalid timezone: {rule.tz!r}")
 
 
 class DataRule(_Model):
@@ -86,26 +90,24 @@ class DataRule(_Model):
 
 def _norm_host_entry(raw: str) -> str:
     s = raw.strip().strip("`'\"").lower()
-    if not s or any(ch.isspace() for ch in s):
+    if not s or any(ch.isspace() or ch in "@/\\?#" for ch in s):
         raise ValueError(f"invalid host_allowlist entry: {raw!r}")
     if s.startswith("["):
         if "]" not in s:
             raise ValueError(f"invalid host_allowlist entry: {raw!r}")
         inner, rest = s[1:].split("]", 1)
         try:
-            ipaddress.IPv6Address(inner)
+            host = f"[{ipaddress.IPv6Address(inner)}]"
         except ValueError:
             raise ValueError(f"invalid IPv6 host_allowlist entry: {raw!r}") from None
-        host = f"[{inner}]"
     else:
         if "[" in s or "]" in s:
             raise ValueError(f"invalid host_allowlist entry: {raw!r}")
         if s.count(":") > 1:
             try:
-                ipaddress.IPv6Address(s)
+                return f"[{ipaddress.IPv6Address(s)}]"
             except ValueError:
                 raise ValueError(f"invalid host_allowlist entry: {raw!r}") from None
-            return s
         host, rest = (s.split(":", 1)[0], ":" + s.split(":", 1)[1]) if ":" in s else (s, "")
         host = host.rstrip(".")
         if not host or host.startswith(".") or ".." in host:
@@ -161,10 +163,13 @@ class ActionRule(_Model):
     def _norm_path_prefixes(cls, v):
         out: set[str] = set()
         for raw in v:
-            p = raw.strip().strip("`'\"")
-            if not p or "\x00" in p:
-                raise ValueError("path_prefixes entries must be non-empty paths without NUL bytes")
-            out.add(posixpath.normpath(p.replace("\\", "/")))
+            p = raw.strip().strip("`'\"").replace("\\", "/")
+            if not p or "\x00" in p or not p.startswith("/") or p.startswith("//"):
+                raise ValueError("path_prefixes entries must be absolute single-slash paths without NUL bytes")
+            np = posixpath.normpath(p)
+            if not np.startswith("/") or np.startswith("//"):
+                raise ValueError("path_prefixes entries must normalize to an absolute single-slash path")
+            out.add(np)
         return sorted(out)
 
     @field_validator("host_allowlist")

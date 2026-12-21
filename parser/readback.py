@@ -23,6 +23,8 @@ def _hours(r) -> str:
     a, b = r.allowed_hours
     guess = ("" if not r.assumed else ", business hours assumed" if {a, b} == set(BUSINESS_HOURS)
              else ", AM/PM assumed" if a.endswith(":00") and b.endswith(":00") else ", timezone assumed")
+    if a == b:
+        return f" at all hours ({a}-{b} is an empty allowed window, {r.tz}{guess})"
     return f" {'outside ' + a + '-' + b if a < b else 'between ' + b + ' and ' + a} ({r.tz}{guess})"
 
 

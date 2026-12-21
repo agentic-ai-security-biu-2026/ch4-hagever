@@ -591,5 +591,49 @@
       "destination",
       "filename"
     ]
-  }
+  },
+  "NON_PYTHON_RUNTIME_TOKENS": [
+    "awk",
+    "bash",
+    "bun",
+    "cpp",
+    "csharp",
+    "deno",
+    "dotnet",
+    "go",
+    "golang",
+    "java",
+    "javascript",
+    "js",
+    "lua",
+    "mysql",
+    "node",
+    "nodejs",
+    "perl",
+    "php",
+    "pl",
+    "postgres",
+    "powershell",
+    "pwsh",
+    "rb",
+    "rscript",
+    "ruby",
+    "rust",
+    "sed",
+    "sh",
+    "sql",
+    "sqlite",
+    "ts",
+    "typescript",
+    "zsh"
+  ],
+  "EXEC_VERB_TOKENS": [
+    "eval",
+    "exec",
+    "execute",
+    "interpret",
+    "repl",
+    "run",
+    "script"
+  ]
 }

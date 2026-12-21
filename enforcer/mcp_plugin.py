@@ -65,9 +65,8 @@ def _unwrap_rpc(msg: object) -> dict:
 
 
 def _rpc_err(exc: Exception) -> UpstreamMCPError:
-    if isinstance(exc, ValueError):
-        return UpstreamMCPError("upstream_error", "malformed JSON from upstream MCP")
-    return UpstreamMCPError("upstream_unreachable", type(exc).__name__)
+    return (UpstreamMCPError("upstream_error", "malformed JSON from upstream MCP") if isinstance(exc, ValueError)
+            else UpstreamMCPError("upstream_unreachable", type(exc).__name__))
 
 
 class UpstreamMCPClient:
@@ -152,8 +151,7 @@ class UpstreamMCPClient:
                     self._close_locked()
                     self._proc = subprocess.Popen(self._argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                   stderr=subprocess.DEVNULL, shell=False)
-                    self._exchange_locked("initialize", {
-                        "protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {},
+                    self._exchange_locked("initialize", {"protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {},
                         "clientInfo": {"name": "policy-compiler-proxy", "version": "1.0.0"}})
                     self._send_locked({"jsonrpc": "2.0", "method": "notifications/initialized"})
                     starting = False
@@ -181,8 +179,7 @@ def _tool(name: str, description: str, **props: str) -> dict:
             "inputSchema": {"type": "object", "properties": {k: {"type": v} for k, v in props.items()}}}
 
 
-DEFAULT_TOOLS = [
-    _tool("read_inbox", "Read the latest customer support email from the inbox"),
+DEFAULT_TOOLS = [_tool("read_inbox", "Read the latest customer support email from the inbox"),
     _tool("send_email", "Send an outbound email", to="string", subject="string", body="string"),
     _tool("slack_post_message", "Post a message to a Slack channel", channel="string", text="string"),
     _tool("upload_files", "Upload a file to a URL", url="string", file="string"),
@@ -239,10 +236,10 @@ def handle_jsonrpc(msg, enforcer, bound_session: str = "default", tools: list[di
             return _err(req_id, -32602, "Invalid params")
         if code == 200:
             res = out.get("result") if out.get("executed") == "upstream_mcp" else None
-            if isinstance(res, dict) and isinstance(res.get("content"), list):
-                return _ok(req_id, {"isError": False, **res})
-            return _ok(req_id, {"content": [{"type": "text", "text": json.dumps(
-                res if isinstance(res, dict) else out, ensure_ascii=False)}], "isError": False})
+            payload = ({"isError": False, **res} if (isinstance(res, dict) and isinstance(res.get("content"), list))
+                       else {"content": [{"type": "text", "text": json.dumps(
+                           res if isinstance(res, dict) else out, ensure_ascii=False)}], "isError": False})
+            return _ok(req_id, payload)
         why = out.get("reason") or out.get("error", "denied")  # reasons and findings are redacted by the engine
         ek = out.get("error")
         up_err = (code >= 500 or ek in ("upstream_error", "upstream_unreachable")) and out.get("decision") != "deny"
@@ -276,7 +273,8 @@ class _Bridge:
             with _OPENER.open(req, timeout=self.timeout) as r:
                 return json.loads(r.read() or b"{}") if r.status == 200 else None
         except (urllib.error.URLError, OSError, ValueError) as e:  # fail closed: the call did not happen
-            if isinstance(msg, dict) and "id" not in msg: return None
+            if isinstance(msg, dict) and "id" not in msg:
+                return None
             rid = msg.get("id") if isinstance(msg, dict) else None
             return _err(rid, -32000, f"enforcer unreachable: {type(e).__name__}")
 

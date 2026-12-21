@@ -183,6 +183,8 @@
       "474946383761",
       "474946383961"
     ],
+    "HEX_0X_LIST_RE": "(?<![A-Za-z0-9])(?:0[xX][0-9A-Fa-f]{2}[\\s,;]+){7,}0[xX][0-9A-Fa-f]{2}(?![A-Za-z0-9])",
+    "B64_SPACED2_RE": "(?<![A-Za-z0-9+/_-])(?:[A-Za-z0-9+/_-]{2,3}\\s+){7,}(?:[A-Za-z0-9+/_-]{1,4}={0,2}|={1,2})(?:\\s+=)?(?![A-Za-z0-9+/_-])",
     "confusable": [
       "аеорсухіјѕкԁԛԝАВЕКМНОРСТХУІαεικνορτχΑΒΕΖΗΙΚΜΝΟΡΤΧ",
       "aeopcyxijskdqwABEKMHOPCTXYIaeiknoptxABEZHIKMNOPTX"
@@ -310,10 +312,12 @@
       ],
       "_CODE_EXEC_TOKENS": [
         "bash",
+        "bun",
         "calc",
         "calculator",
         "cmd",
         "command",
+        "deno",
         "eval",
         "evaluate",
         "evaluator",
@@ -321,9 +325,12 @@
         "exec_sql",
         "expr",
         "formula",
+        "golang",
         "interpret",
         "interpreter",
         "ipython",
+        "javascript",
+        "js",
         "jupyter",
         "lua",
         "node",
@@ -332,19 +339,26 @@
         "perl",
         "php",
         "powershell",
+        "pwsh",
         "py",
         "python",
         "python3",
         "repl",
+        "rscript",
         "ruby",
         "run_sql",
         "runner",
+        "rust",
         "script",
+        "scriptlet",
         "sh",
         "shell",
+        "snippet",
         "sql",
         "subprocess",
         "terminal",
+        "ts",
+        "typescript",
         "zsh"
       ],
       "_CODE_NOUN_GUARDS": [
@@ -793,7 +807,16 @@
         "transfer_money",
         "wire_transfer"
       ]
-    ]
+    ],
+    "exec_verb_tokens": [
+      "eval",
+      "exec",
+      "execute",
+      "interpret",
+      "repl",
+      "run"
+    ],
+    "code_like_pattern": "(?:(?:^|[;\\n])\\s*import\\s+[A-Za-z_][\\w.]*|\\bimport\\s+[A-Za-z_][\\w.]*\\s*(?:;|\\bas\\b|\\n|$)|\\bfrom\\s+[A-Za-z_][\\w.]*\\s+import\\s+[A-Za-z_*]|\\bdef\\s+[A-Za-z_]\\w*\\s*\\(|\\brequire\\s*\\(|\\bprocess\\.[A-Za-z_]\\w*|\\bos\\.[A-Za-z_]\\w*|\\bsubprocess\\b|\\bsystem\\s*\\(|\\beval\\s*\\(|\\bexec\\s*\\(|#!/|=>|\\bfunction\\s*(?:[A-Za-z_]\\w*\\s*)?\\()"
   },
   "vault": {
     "canary_map": {

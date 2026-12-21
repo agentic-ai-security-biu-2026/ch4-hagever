@@ -42,6 +42,7 @@ REQ_PATTERNS: dict[str, str] = {k: "|".join(v) for k, v in _LEX["REQ_PATTERNS"].
 _REQ_CUES = tuple((k, re.compile(p, I)) for k, p in REQ_PATTERNS.items())
 _RX = compile_rx("ASM_RX")
 _COORD_STOP, _COORD_LIST_SEP = "(?:" + "|".join(_LEX["COORD_STOP_ALTS"]) + ")", _AP["COORD_LIST_SEP"]
+_COORD_STOP_RE = re.compile(_COORD_STOP, I)
 _SETS = _LEX["ASM_SETS"]
 _CONSERVED_PII, _SCOPED_REQUIRES = frozenset(_SETS["CONSERVED_PII"]), frozenset(_SETS["SCOPED_REQUIRES"])
 _BUDGET_EXCL_OPS = tuple(_SETS["BUDGET_EXCL_OPS"])
@@ -50,6 +51,13 @@ _BUDGET_EXCL_OPS = tuple(_SETS["BUDGET_EXCL_OPS"])
 def is_vague_catchall(rules) -> bool:
     return any(r.type == "action" and r.tool is None and not r.categories and r.scope == "n/a"
                and r.require not in _SCOPED_REQUIRES and not r.path_prefixes and not r.host_allowlist for r in rules)
+
+
+def _is_net_action(r) -> bool:
+    if r.type != "action" or r.path_prefixes:
+        return False
+    return (r.tool in (None, "external_api", "external_apis") or "network" in r.categories
+            or bool(r.host_allowlist) or bool(_RX["NET_TOOL_CUE"].search(r.tool or "")))
 
 
 def _target_in_span(target: str, span: str) -> bool:
@@ -292,8 +300,11 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
             continue
         if "@" in h:
             clars.append(_MSG["outside_email"].format(h=h))
-        elif not (acts := [i for i, r in enumerate(rules) if r.type == "action" and not r.path_prefixes]):
-            clars.append(_MSG["outside_data"].format(h=h))
+        elif not (acts := [i for i, r in enumerate(rules) if _is_net_action(r)]):
+            tools = ", ".join(dict.fromkeys(r.tool for r in rules if r.type == "action"
+                                            and not r.path_prefixes and r.tool))
+            clars.append(_MSG["outside_non_net"].format(h=h, tool=tools) if tools
+                         else _MSG["outside_data"].format(h=h))
         else:
             for idx in acts:
                 hl = sorted(set(rules[idx].host_allowlist) | {h})
@@ -362,9 +373,13 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
         pat = re.compile(re.escape(val) + rf"`?{_COORD_LIST_SEP}`?([^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*){{0,2}}?)"
                          rf"(?=\s+{_COORD_STOP}(?!\w)|[,;.!?]|$)", I)
         cm = pat.search(nl)
-        if cm and (bl := cm.group(1).strip().lower()) not in covered_other and bl not in covered_targets:
+        if (cm and (bl := cm.group(1).strip().lower()) not in covered_other and bl not in covered_targets
+                and not _COORD_STOP_RE.fullmatch(bl)):
             if not any(e in covered_ents for e in detect_entities(cm.group(1))):
                 clars.append(_MSG["coord_miss"].format(label=label, found=cm.group(1).strip(), val=val))
+    for r in rules:
+        if r.allowed_hours and r.allowed_hours[0] == r.allowed_hours[1]:
+            clars.append(_MSG["empty_hours"].format(a=r.allowed_hours[0], b=r.allowed_hours[1]))
     if not has_hours and _RX["SINGLE_BOUND_TIME"].search(nl):
         clars.append(_MSG["single_time"])
     dedup = list(dict.fromkeys(clars))

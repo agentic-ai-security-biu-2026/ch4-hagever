@@ -105,9 +105,10 @@ class PackManager:
                 continue
             try:
                 meta = self._meta(lang)
-                verified = _sha256(npz) == meta["sha256"]
+                core_ok = (not self.core_sha256) or (meta.get("core_sha256") == self.core_sha256)
+                verified = (_sha256(npz) == meta["sha256"]) and core_ok
             except PackTamperError:
-                meta, verified = {}, False
+                meta, verified, core_ok = {}, False, False
             rows.append({**meta, "lang": lang, "name": name, "size_kb": round(npz.stat().st_size / 1024, 1),
-                         "enabled": lang in self.enabled, "verified": verified})
+                         "enabled": lang in self.enabled, "verified": verified, "core_sha_match": core_ok})
         return rows

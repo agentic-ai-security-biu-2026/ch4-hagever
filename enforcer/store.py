@@ -497,9 +497,8 @@ class StateManager:
     def _check_anchored(self, store, anchor: tuple[int, str] | None, label: str) -> tuple[int, str | None, str | None]:
         try:
             count, mac = len(store.load()), store.current_hmac()
-            if anchor is not None and anchor != (count, mac):
-                return count, None, f"{label} rollback or deletion detected"
-            return count, mac, None
+            bad = anchor is not None and anchor != (count, mac)
+            return (count, None, f"{label} rollback or deletion detected") if bad else (count, mac, None)
         except TamperError as e:
             return 0, None, str(e)
 
@@ -516,9 +515,8 @@ class StateManager:
                 return False, True, "audit_wiped: audit log behind witness head"
             if w["seq"] > 0 and self.audit.entry_hash_at(w["seq"]) != w["tail_hash"]:
                 return False, True, "audit_wiped: witness tail hash mismatch"
-            if aseq == w["seq"] and live_root is not None and live_root != w["state_root"]:
-                return False, False, "witness state root mismatch"
-            return True, True, None
+            bad_root = aseq == w["seq"] and live_root is not None and live_root != w["state_root"]
+            return (False, False, "witness state root mismatch") if bad_root else (True, True, None)
         except TamperError as e:
             return False, True, str(e)
 

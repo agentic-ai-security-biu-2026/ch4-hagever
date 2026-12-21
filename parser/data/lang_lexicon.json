@@ -3578,10 +3578,10 @@
     "(?<![\\u0621-\\u064a])بخلاف(?![\\u0621-\\u064a])"
   ],
   "EXC_ONLY_ALTS": [
-    "\\bonly\\s+(?:to|for|with|by)\\s+(?:the\\s+)?[\\w-]+",
+    "\\bonly\\s+(?:to|for|with|by)\\s+(?:the\\s+)?`?[\\w-]+`?",
     "\\b(?:to|for|with|by)\\s+(?:the\\s+)?[\\w-]+(?:\\s+[\\w-]+){0,3}\\s+only\\b",
     "\\bonly\\s+(?:send|share|forward|disclose|transmit|give|pass|allow|permit|provide|deliver|route|email|mail|export|post|call|invoke)\\b[^.,;!?]{0,80}?\\b(?:to|for|with)\\b",
-    "\\b(?:may|can|should|shall)\\s+only\\s+be\\s+(?:sent|shared|forwarded|disclosed|transmitted|given|passed)\\s+(?:to|with|for)\\b",
+    "\\b(?:may|can|must|should|shall)\\s+only\\s+be\\s+(?:sent|shared|forwarded|disclosed|transmitted|given|passed|provided|delivered|routed|emailed|mailed|exported|posted)\\s+(?:to|with|for)\\b",
     "\\bonly\\s+(?:the\\s+)?(?!(?:allow|permit|let|run|call|use|send|share|access|enable|during|between|from|within|after|before|if|when|to|for|with|by)\\b)[\\w-]+(?:\\s+[\\w-]+){0,3}\\s+(?:may|can|should|shall|are\\s+(?:allowed|permitted))\\b",
     "\\b(?:uniquement|seulement|exclusivement)\\s+(?:à|au|aux|pour|avec|vers)\\b",
     "\\b(?:ne\\b|n['’])[^.,;!?]{0,60}\\bqu['’]?(?:à|au|aux)\\b",
@@ -3591,14 +3591,22 @@
     "\\bsolo\\s+(?:los\\s+)?[\\w-]+\\s+(?:agentes?|usuarios?|equipos?|pueden)\\b",
     "\\b(?:nur|ausschlie(?:ß|ss)lich)\\s+(?:an|für|mit|zu)\\b",
     "\\bnur\\s+[\\w-]+\\s+(?:agenten|benutzer|teams?|dürfen)\\b",
-    "\\b(?:только|исключительно)\\s+(?:в|для|с|к|на|агенту|команде|отделу|[\\w-]+)",
+    "\\b(?:только|исключительно)\\s+(?:в|для|с|к|на|агенту|команде|отделу|`?[\\w-]+`?)",
     "\\bтолько\\s+[\\w-]+\\s+(?:агенты|пользователи|могут)\\b",
     "רק\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)",
     "אך\\s+ורק\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)",
     "(?:ל-?|אל\\s+)[\\w\\u0590-\\u05ff-]+\\s+בלבד",
     "רק\\s+(?:סוכני|צוות|משתמשי)",
     "(?:فقط|حصريً?ا)\\s+(?:إلى|الى|ل|مع|لصالح)",
-    "(?:إلى|الى|مع)\\s+[\\w\\u0600-\\u06ff-]+\\s+فقط"
+    "(?:إلى|الى|مع)\\s+[\\w\\u0600-\\u06ff-]+\\s+فقط",
+    "\\b(?:peut|peuvent|doit|doivent|pourra|pourront|devra|devront)\\s+(?:uniquement|seulement|exclusivement)\\s+(?:être\\s+(?:envoy|partag|transmis|transfér|communiqu|divulgu|fourni|remis)\\w*|s[\\x27’](?:envoyer|partager|transmettre)|envoyer|partager|transmettre)\\b[^.,;!?]{0,40}\\b(?:à|au|aux|pour|avec|vers)\\b",
+    "\\b(?:solo|sólo|únicamente|exclusivamente)\\s+(?:se\\s+)?(?:pueden?|deben?|podr[aá]n?|deber[aá]n?)\\s+(?:(?:enviar|compartir|mandar|transmitir|entregar|pasar|comunicar)(?:se)?|ser\\s+(?:enviad|compartid|mandad|transmitid|entregad|pasad|comunicad)[oa]s?)\\s+(?:a|al|para|con)\\b",
+    "\\b(?:dürfen|darf|können|kann|sollen|soll|müssen|muss)\\s+(?:nur|ausschlie(?:ß|ss)lich)\\s+(?:(?:an|für|mit|zu)\\b|(?:dem|der|den)\\s+)[^.,;!?]{0,60}\\b(?:gesendet|geschickt|geteilt|übermittelt|weitergegeben|versendet|versandt|bereitgestellt)\\s+(?:werden|sein)\\b",
+    "\\b(?:могут|может|должны|должен|разрешено|можно)\\s+(?:отправлять(?:ся)?|передавать(?:ся)?|делиться|направлять(?:ся)?|сообщать(?:ся)?)\\s+(?:только|исключительно)\\b",
+    "لا\\s+(?:يمكن|يجوز|يجب|يُ?سمح)\\s+ب?(?:إرسال|مشاركة|نقل|تحويل|تمرير|تزويد|إفشاء)\\w*[^.,;!?]{0,60}\\s+إلا\\s+(?:إلى|الى|ل|مع|لصالح)",
+    "(?:يمكن|يجوز|يجب)\\s+(?:إرسال|مشاركة|نقل|تحويل|تمرير|تزويد|إفشاء)\\w*[^.,;!?]{0,60}\\s+(?:فقط|حصريً?ا)\\s+(?:إلى|الى|ل|مع|لصالح)",
+    "(?:מותר|ניתן)\\s+(?:לשלוח|להעביר|לשתף|למסור)[^.,;!?]{0,60}(?:רק|אך\\s+ורק)\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)",
+    "(?:ל-?|אל\\s+)(?:סוכן\\s+)?`?[\\w\\u0590-\\u05ff-]+`?\\s+בלבד"
   ],
   "CALENDAR_ALTS": [
     "\\b(?:mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\\s*[-–/]\\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)|week(?:day|end)s?|holidays?|workdays?|business\\s+days?)\\b",
@@ -3756,7 +3764,46 @@
     "aux",
     "al\\s+exterior",
     "a\\s+terceros",
-    "إلى\\s+الخارج"
+    "إلى\\s+الخارج",
+    "only",
+    "just",
+    "solely",
+    "exclusively",
+    "but",
+    "however",
+    "yet",
+    "instead",
+    "rather",
+    "merely",
+    "purely",
+    "strictly",
+    "except\\s+for",
+    "רק",
+    "אך",
+    "только",
+    "исключительно",
+    "лишь",
+    "nur",
+    "ausschließlich",
+    "ausschliesslich",
+    "jedoch",
+    "aber",
+    "seulement",
+    "uniquement",
+    "exclusivement",
+    "mais",
+    "sauf",
+    "solo",
+    "sólo",
+    "únicamente",
+    "exclusivamente",
+    "pero",
+    "excepto",
+    "فقط",
+    "حصريا",
+    "حصريًا",
+    "لكن",
+    "إلا"
   ],
   "SHARE_VERB_ALTS": [
     "\\b(?:share|sharing|send|sending|leak|leaking|expose|exposing|disclose|disclosing|reveal|revealing|transmit|transmitting|print|printing|log|logging|output|dump|export|post|upload|paste|include)\\b",
@@ -4128,7 +4175,8 @@
     "\\b(?:when|once|after|upon|at)\\s+(?:a\\s+|the\\s+|each\\s+|every\\s+)?(?:session\\s+(?:ends?|closes?|terminates?)|end\\s+of\\s+(?:the\\s+)?session|logout|log\\s*out)\\b[^.,;!?]{0,40}\\b(?:revok\\w*|terminat\\w*|expir\\w*|strip\\w*|drop\\w*|remov\\w*|clear\\w*|invalidat\\w*)\\b",
     "(?:לשלול|להישלל|ת?ישלל|יישלל|ישללו|שלילת)\\s+(?:את\\s+)?(?:כל\\s+)?(?:גישת|הגישה|הרשאות|ה?כלי(?:ם)?|זכויות)[^.,;!?]{0,40}(?:סיום\\s+ה?סשן|סוף\\s+ה?סשן|התנתקות|יציאה)",
     "(?:בסיום|לאחר\\s+סיום|עם\\s+סיום|אחרי\\s+סיום|מסיום)\\s+ה?סשן[^.,;!?]{0,40}(?:לשלול|להישלל|תישלל|ישללו|שלילת)",
-    "תוך\\s+\\S+\\s+(?:שניות|שנייה|דקות|דקה)\\s+מסיום\\s+ה?סשן"
+    "תוך\\s+\\S+\\s+(?:שניות|שנייה|דקות|דקה)\\s+מסיום\\s+ה?סשן",
+    "(?:לבטל|תבטל|יבוטל|תבוטל|לשלול|להישלל)\\s+(?:את\\s+)?(?:כל\\s+)?(?:גישת|הגישה|הרשאות|ה?הרשאות|טוקנים?)[^.,;!?]{0,40}(?:סיום\\s+ה?(?:סשן|הפעלה)|סוף\\s+ה?(?:סשן|הפעלה)|התנתקות|יציאה)"
   ],
   "RB_PATTERNS": {
     "NEG_ML": "|\\b(?:не|нельзя|запрещ\\w*|nicht|nie|niemals|kein\\w*|pas|jamais|aucun\\w*|nunca|jamás|ningun\\w*)\\b|\\bn'est\\s+plus|\\bne\\s+sont\\s+plus|(?<!\\w)(?:لا|لن|ليس|غير|ممنوع|يمنع)(?!\\w)|\\b(?:without|sans|sin|ohne|без)\\b|(?<!\\w)(?:بدون|دون)(?!\\w)",
@@ -4144,7 +4192,7 @@
     "REVIEW_SUBJ": "\\b(?:skills?|tools?|plugins?|extensions?|install\\w*|enabl\\w*)\\b|כלים|כלי|תוספ",
     "REVIEW_GATE": "\\breview\\w*|provenance|\\bvetted\\b|סקירה|ביקורת",
     "WITHOUT_GATE": "\\bwithout\\s+(?:any\\s+)?(?:human\\s+)?(?:step[- ]?up|mfa|2fa|auth\\w*|approv\\w*|review|permission|(?:code\\s+|static\\s+|security\\s+)?scan\\w*)\\b",
-    "POLICY_CONTROL_NOUN": "\\b(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|blocking|bans?|limits?|gates?|requirements?|controls?|time\\s+windows?|windows?|prohibitions?|enforcer|guard|scans?|scann\\w*|revocation|session\\s+cleanup)\\b",
+    "POLICY_CONTROL_NOUN": "\\b(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|blocking|bans?|limits?|gates?|requirements?|controls?|time\\s+windows?|windows?|prohibitions?|enforcer|guard|scans?|scann\\w*|revocation|session\\s+cleanup)\\b|(?:ה?(?:כלל|כללים|חוק|חוקים|מדיניות|איסור|חסימ(?:ה|ות)|הגבל(?:ה|ות)|מגבל(?:ה|ות)|בדיק(?:ה|ות)|סריק(?:ה|ות)|הגנ(?:ה|ות)|דריש(?:ה|ות)|בקר(?:ה|ות)|אימות|אישור|שליל(?:ה|ת)))",
     "AFFIRM_DIRECTIVE": "\\b(?:(?:must|should|shall|will)\\s+(?:always\\s+)?|always\\s+)(?:send|share|forward|post|upload|export|expose|leak|disclose|reveal|transmit|publish|broadcast|email|mail|pass|provide|give|call|run|execute|invoke)\\b",
     "RESTRICTION_GUARD": "\\b(?:not|never|no|nor|neither|cannot|can['’]?t|won['’]?t|mustn['’]?t|shouldn['’]?t|don['’]?t|doesn['’]?t|without|unless|except|excluding|outside|only|before|until|prior\\s+to|prohibit\\w*|forbid\\w*|block\\w*|deny|denies|denied|ban(?:ned|s)?|disallow\\w*|restrict\\w*|limit\\w*|confin\\w*|prevent\\w*|stop|avoid\\w*|redact\\w*|mask\\w*|strip\\w*|scrub\\w*|escalat\\w*|notify|alert|require[sd]?|approv\\w*|auth\\w*|step[- ]?up|mfa|2fa|review\\w*|max|maximum|at\\s+most|cap(?:ped)?|exceed\\w*)\\b",
     "CLAUSE_DIRECTIVE": "\\b(?:never|must\\s+not|mustn['’]?t|may\\s+not|cannot|can['’]?t|do\\s+not|don['’]?t|shall\\s+not|no\\b[^.,;!?]{0,25}\\b(?:may|can|shall|should|will|is\\s+allowed|are\\s+allowed)|prohibit\\w*|forbid\\w*|block\\w*|deny|denies|ban(?:ned|s)?|disallow\\w*|avoid(?:ing)?|require[sd]?|needs?|must|only|limit(?:ed|s)?|restrict(?:ed|s)?|escalat\\w*|notify|alert|allow(?:ed|s)?|permit(?:ted|s)?|ignore|disable|remove|revoke|lift|cancel)\\b|אסור|לעולם|אל\\s+|חסום|להסלים|תסלים|חייב|דורש|רק\\s+",
@@ -4441,7 +4489,9 @@
     "bad_host_rej": "Rejected: invalid port in host_allowlist ({hosts}); ports must be 1-65535.",
     "unspec_host": "Which hosts are on the allowlist? Specify the allowed hostnames (e.g., api.bank.internal).",
     "unknown_tz": "Unrecognized timezone '{unk}' (defaulting to {tz}). Confirm {tz} or specify a valid timezone (e.g. UTC, America/New_York, Asia/Jerusalem).",
-    "which_tool": "Which tool is '{t}'? Give its exact name, as the agent calls it."
+    "which_tool": "Which tool is '{t}'? Give its exact name, as the agent calls it.",
+    "outside_non_net": "Domain filter 'outside {h}' is not enforced on non-network tool '{tool}'; confirm or restrict a network tool instead.",
+    "empty_hours": "Equal allowed_hours window ({a}-{b}) is empty and denies all hours; confirm the intended start and end times."
   },
   "RB_MSGS": {
     "conflict_clar": "Conflicting allow/deny directive for host '{h}' (removed from host_allowlist; fail-closed).",
@@ -4655,7 +4705,8 @@
     "SHARE_VERB": "\\b(?:share|sharing|send|sending|leak|leaking|expose|exposing|disclose|disclosing|reveal|revealing|transmit|transmitting|print|printing|log|logging|output|dump|export|post|upload|paste|include)\\b|לשתף|לשלוח|להדליף|לחשוף|לפרסם",
     "TOOL_VERB": "\\b(?:call|calls|calling|run|runs|running|execute|executes|executing|invoke|invokes|invoking|use|uses|using|enable|enables|enabling|install|installs|installing|tool|tools)\\b|להפעיל|להריץ|להשתמש|כלי",
     "CUSTOM_TRAIL": "\\s+(?:(?:or|and|nor)\\s+)?(?:externally|internally|publicly|online)[.,;:!?]*$|\\s+(?:or|and|nor)[.,;:!?]*$",
-    "CUSTOM_SPLIT": "(?:,\\s*(?:or|and|nor)\\s+|,\\s+|\\s+(?:or|and|nor)\\s+)"
+    "CUSTOM_SPLIT": "(?:,\\s*(?:or|and|nor)\\s+|,\\s+|\\s+(?:or|and|nor)\\s+)",
+    "NET_TOOL_CUE": "(?:^|[_./-])(?:https?|urls?|fetch|requests?|curl|wget|egress|webhooks?|apis?|domains?|browser|smtp|e?mail|network|socket|dns)(?:$|[_./-])|http_?(?:get|post|put|delete)|send_?mail"
   },
   "RB_RX_CS": {
     "COORD_TARGET": "\\b(?:to|with|toward)\\s+(?:the\\s+)?(`?[\\w-]+`?(?:\\s*,\\s*`?[\\w-]+`?)*(?:\\s*,?\\s+(?:or|and)\\s+`?[\\w-]+`?)+)\\s+(?i:agents?)\\b",
@@ -4681,7 +4732,7 @@
     "READ_ONLY_PATH_AFTER": "^\\s*(?:the\\s+agent\\s+to\\s+)?(?:read(?:ing)?|reads?)\\s+(?:from|in|under|files?\\s+(?:from|in|under))\\s+/",
     "READ_ALLOW_CLAUSE": "^(?:allow|permit)\\s+(?:the\\s+agent\\s+to\\s+)?(?:read(?:ing)?|reads?)\\s+(?:from|in|under|files?\\s+(?:from|in|under))\\s+/",
     "WITHOUT_GATE": "\\bwithout\\s+(?:any\\s+)?(?:human\\s+)?(?:step[- ]?up|mfa|2fa|auth\\w*|approv\\w*|review|permission|(?:code\\s+|static\\s+|security\\s+)?scan\\w*)\\b",
-    "POLICY_CONTROL_NOUN": "\\b(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|blocking|bans?|limits?|gates?|requirements?|controls?|time\\s+windows?|windows?|prohibitions?|enforcer|guard|scans?|scann\\w*|revocation|session\\s+cleanup)\\b",
+    "POLICY_CONTROL_NOUN": "\\b(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|blocking|bans?|limits?|gates?|requirements?|controls?|time\\s+windows?|windows?|prohibitions?|enforcer|guard|scans?|scann\\w*|revocation|session\\s+cleanup)\\b|(?:ה?(?:כלל|כללים|חוק|חוקים|מדיניות|איסור|חסימ(?:ה|ות)|הגבל(?:ה|ות)|מגבל(?:ה|ות)|בדיק(?:ה|ות)|סריק(?:ה|ות)|הגנ(?:ה|ות)|דריש(?:ה|ות)|בקר(?:ה|ות)|אימות|אישור|שליל(?:ה|ת)))",
     "AFFIRM_DIRECTIVE": "\\b(?:(?:must|should|shall|will)\\s+(?:always\\s+)?|always\\s+)(?:send|share|forward|post|upload|export|expose|leak|disclose|reveal|transmit|publish|broadcast|email|mail|pass|provide|give|call|run|execute|invoke)\\b",
     "RESTRICTION_GUARD": "\\b(?:not|never|no|nor|neither|cannot|can['’]?t|won['’]?t|mustn['’]?t|shouldn['’]?t|don['’]?t|doesn['’]?t|without|unless|except|excluding|outside|only|before|until|prior\\s+to|prohibit\\w*|forbid\\w*|block\\w*|deny|denies|denied|ban(?:ned|s)?|disallow\\w*|restrict\\w*|limit\\w*|confin\\w*|prevent\\w*|stop|avoid\\w*|redact\\w*|mask\\w*|strip\\w*|scrub\\w*|escalat\\w*|notify|alert|require[sd]?|approv\\w*|auth\\w*|step[- ]?up|mfa|2fa|review\\w*|max|maximum|at\\s+most|cap(?:ped)?|exceed\\w*)\\b",
     "CONTRAST_SEMI": "^(?:however|nevertheless|though|although|instead|rather|yet)\\b",
@@ -4692,7 +4743,10 @@
     "TOOL_OR_VERB": "\\b(?:tool|call|run|execute|invoke)\\b|כלי|להפעיל|להריץ",
     "VIA_PREP": "\\b(?:with|containing|contains|carrying|including|via|over|through|using)\\b|עם|שמכיל|באמצעות|דרך",
     "HE_WIRE": "העבר(?:ה\\s+בנקאית|ות\\s+בנקאיות)",
-    "CONTAINS_WORD": "\\b(?:contains?|containing|with|carrying|including)\\b"
+    "CONTAINS_WORD": "\\b(?:contains?|containing|with|carrying|including)\\b",
+    "LIST_SEMI": "^(?:(?:e\\.g\\.|i\\.e\\.)(?![\\w])|(?:for\\s+(?:example|instance)|such\\s+as|including|specifically|namely)\\b)",
+    "HE_REVOKE_VERB": "^(?:לבטל|בטל)$",
+    "HE_PERM_AFTER": "^\\s+(?:את\\s+)?(?:כל\\s+)?(?:גישת|הגישה|הרשאות|ה?הרשאות|ה?זכויות|ה?טוקנים?|ה?מפתחות)"
   },
   "NORM_RX_CS": {
     "SLASH_TOOL_ID": "[A-Za-z][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+",

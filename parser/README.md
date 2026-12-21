@@ -16,8 +16,8 @@ Both the ONNX encoder and the rule-based fallback emit head labels and character
 |---|---|
 | `labels.py`, `schema.py` | Single source of truth for closed label vocabularies and Pydantic v2 models (`DataRule`, `ActionRule`, `Reject`, `ParseResult`, `Record`). |
 | `normalize.py` | Multilingual normalizers (EN, HE, RU, AR, DE, FR, ES) for tool IDs, durations, 12h/24h clocks, business hours, and blocked/allowed windows. |
-| `lang_router.py` | `<0.02 ms` stdlib script-and-stopword router selecting the EN/HE core (`zero_adapter`) or an enabled `ru`/`ar`/`de`/`fr`/`es` LoRA pack. |
-| `lang_packs.py` | Selective pack loader (`lang_config.json`), SHA-256 and `core_sha256` verification (`allow_pickle=False`), and ONNX `Gather` vocabulary pruner (`prune_core_vocab`). |
+| `lang_router.py` | `<0.02 ms` stdlib Closed-World Allowlist Language Gate and router selecting the EN/HE core (`zero_adapter`) or an enabled `ru`/`ar`/`de`/`fr`/`es` LoRA pack while rejecting unsupported scripts and unsupported Latin-script languages. |
+| `lang_packs.py` | Selective pack loader (`lang_config.json`), SHA-256 and `core_sha256` verification (`allow_pickle=False`), and `list_installed()` verification metadata. |
 | `assemble.py` | Deterministic assembly into `ParseResult`, multi-scope splitting (for example `logs` + `target_agent`), and fail-closed clarifications (ambiguous hours, unknown units, catch-all actions, non-ASCII tool IDs). |
 | `readback.py` | Fixed English read-back sentences rendered from deterministic templates (never from the model). |
 | `rule_based.py` | Deterministic EN/HE fallback compiler plus a 7-language defense-in-depth loosening veto (catches double negations, agent-discretion clauses, compound tighten+loosen statements, and zero-width evasion). |
@@ -53,7 +53,7 @@ git checkout training
 ## Model Discovery, Integrity, and Fallback
 
 1. **Default precedence:** `infer.py` loads `$PARSER_CORE/core.int8.onnx` (default `checkpoints/core/core.int8.onnx`, Dynamic-LoRA core) first, then `$PARSER_MODEL/model.int8.onnx` (default `checkpoints/best/model.int8.onnx`), then `rule_based.parse`. Setting `$PARSER_MODEL` explicitly overrides default core precedence (used by version benchmarks).
-2. **Integrity verification:** ONNX weights are SHA-256 verified against `core_sha256` or `model_sha256` in `meta.json`, raising fail-closed `PackTamperError` on mismatch. Corrupt or missing files fall back cleanly to `rule_based.parse`. Each optional language pack (`adapter.npz`) is verified against both its SHA-256 and `core_sha256` with `allow_pickle=False` before loading. Unselected languages in `lang_config.json` never touch disk or RAM.
+2. **Integrity verification:** ONNX weights are SHA-256 verified against `core_sha256` or `model_sha256` in `meta.json`, and `tokenizer.json` is SHA-256 verified against `tokenizer_sha256` (required for dynamic-LoRA cores and whenever present in `meta.json`), raising fail-closed `PackTamperError` on mismatch. Corrupt or missing files fall back cleanly to `rule_based.parse`. Each optional language pack (`adapter.npz`) is verified against both its SHA-256 and `core_sha256` with `allow_pickle=False` before loading. Unselected languages in `lang_config.json` never touch disk or RAM.
 3. **Token cap:** Inputs exceeding `max_len` (96 tokens) are never silently truncated. Loosening attacks are rejected as `loosening`, and other oversized inputs fail closed as `out_of_scope` (`low_confidence=True`).
 
 ## Footprint and Performance
@@ -61,15 +61,14 @@ git checkout training
 | Artifact | Size | CPU Latency (p50 / p95) | Notes |
 |---|---:|---:|---|
 | `checkpoints/core/core.int8.onnx` | `283.04 MiB` | `19.94 / 22.89 ms` EN/HE (`19.57 / 21.36 ms` 5-lang) | 7-lang pruned int8 embeddings + fp16 matmul weight storage (`Cast` to fp32 compute; 8-class `require` head: `+code_scan`, `+session_revoke`; 100% head / `99.96–99.98%` BIO token PyTorch parity, zero `torch`) |
-| Pruned `en+he` core (`prune_core_vocab`) | `228.1 MiB` | `~6.5 ms` | `-64.6%` vocab (`-54.9 MiB` vs. 7-lang pruned core), bit-identical on EN/HE |
 | Per-language LoRA pack (`adapter.npz`) | `643.0 KB` | `~0 ms` delta | 5 packs combined = `3.14 MiB` (0.12% trainable params) |
 | `rule_based.py` fallback | `0 MB` | `1.38 / 3.03 ms` | Runs immediately on a fresh clone with no checkpoints |
 
-For full gold-set evaluation metrics (Pure ONNX, ONNX+veto, and Hybrid `0.90` across EN/HE and RU/AR/DE/FR/ES), see `reports/eval_summary.md` and `reports/multilingual_lora_eval.md`.
+For full gold-set evaluation metrics (Pure ONNX, ONNX+veto, and Hybrid `0.80` with runtime temperature calibration across EN/HE and RU/AR/DE/FR/ES), see `reports/eval_summary.md` and `reports/multilingual_lora_eval.md`.
 
 ## Safety Invariants
 
 - **Monotonic tightening:** Laws may only tighten existing rules, never loosen them (`Reject(loosening)`).
 - **Fail-closed clarifications:** Ambiguous bare hours (`2 to 4`), assumed business hours (`08:00-18:00`), unparseable duration units, catch-all `ActionRule(tool=None, scope="n/a")`, and non-ASCII or homoglyph tool IDs set `low_confidence=True` and block activation until explicitly resolved.
-- **Language-guard scope:** `detect_unsupported_lang()` rejects non-Latin scripts, Greek, and CJK characters; unsupported Latin-script languages (such as `pt`, `it`, `nl`, `pl`, and `tr`) are outside the current script-based guard.
+- **Closed-World Allowlist Language Gate:** `detect_unsupported_lang()` in `parser/lang_router.py` enforces exact per-script allowed alphabets for `{en, he, ru, ar, de, fr, es}` (rejecting unsupported scripts, non-Russian Cyrillic, Persian/Urdu Arabic, mixed-script homoglyph obfuscation, and non-`{de,fr,es}` Latin diacritics) plus a Latin prose coverage floor to fail closed on unsupported Latin-script languages (`pt`, `it`, `nl`, `pl`, `tr`, `sv`, `ro`, `cs`, etc.).
 - **Deterministic canonical output:** Inference uses zero sampling, sorts `entities` in `labels.py` order, and produces byte-identical JSON across repeated calls.

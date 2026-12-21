@@ -42,13 +42,16 @@ def _clean_pair(texts: list[str]) -> tuple[list[str], list[str]]:
 def _build_win4(hist_groups: list[str], cur_groups: list[str]) -> list[str]:
     out, seen = [], set()
     def _emit(hist: list[str], cur: list[str], *, mixed_only: bool) -> None:
-        if not hist or not cur: return
+        if not hist or not cur:
+            return
         tail_hist = hist[-16:]
         combined, cur_start = tail_hist + cur[-_MAX_GROUPS_PER_MSG:], len(tail_hist)
         for i in range(len(combined) - 3):
-            if not (i < cur_start <= i + 3): continue
+            if not (i < cur_start <= i + 3):
+                continue
             chunk = [_split_tag(t) for t in combined[i:i + 4]]
-            if mixed_only and len(lbls := {lbl for lbl, _ in chunk}) == 1 and next(iter(lbls)): continue
+            if mixed_only and len(lbls := {lbl for lbl, _ in chunk}) == 1 and next(iter(lbls)):
+                continue
             if (cand := "".join(d for _, d in chunk)) not in seen:
                 seen.add(cand)
                 out.append(cand)
@@ -58,22 +61,26 @@ def _build_win4(hist_groups: list[str], cur_groups: list[str]) -> list[str]:
     return out
 
 def _build_short_wins(hist_entries: list[list[str]], cur_short: list[str]) -> list[str]:
-    if not hist_entries or not cur_short: return []
+    if not hist_entries or not cur_short:
+        return []
     out, seen = [], set()
     def _scan(hist: list[str], cur: list[str]) -> None:
-        if not hist or not cur: return
+        if not hist or not cur:
+            return
         tail_hist = hist[-16:]
         cur_start, combined, added = len(tail_hist), tail_hist + cur, 0
         for i in range(cur_start):
             acc = ""
             for j in range(i, len(combined)):
                 acc += combined[j]
-                if len(acc) > 19: break
+                if len(acc) > 19:
+                    break
                 if j >= cur_start and (len(acc) == 9 or 13 <= len(acc) <= 19) and acc not in seen:
                     seen.add(acc)
                     out.append(acc)
                     added += 1
-                    if added >= _MAX_SHORT_CANDIDATES: return
+                    if added >= _MAX_SHORT_CANDIDATES:
+                        return
     _scan([g for e in hist_entries for g in e], cur_short)
     if len(cur_short) > 1 or any(len(e) > 1 for e in hist_entries):
         for pick in (-1, 0):
@@ -82,7 +89,8 @@ def _build_short_wins(hist_entries: list[list[str]], cur_short: list[str]) -> li
     return out
 
 def _keep_head_and_tail(text: str, limit: int = _MAX_SNIPPET_CHARS) -> str:
-    if len(text) <= limit: return text
+    if len(text) <= limit:
+        return text
     half = limit // 2
     if mid_groups := " ".join(_extract_digits(text[half:-half], _SHORT_DIGIT_RE)[-_MAX_GROUPS_PER_MSG:]):
         keep_each = max(64, (limit - len(mid_groups) - 2) // 2)
@@ -99,7 +107,8 @@ def extract_outbound_texts(args: Any) -> OutboundTexts:
     vals, keys = [], []
     items, _ = _extract_strings(args, max_items=2 * _MAX_OUTBOUND_ITEMS, limit_chunks_per_field=False)
     for _, text, is_key in items:
-        if not (c := text.strip()): continue
+        if not (c := text.strip()):
+            continue
         target = keys if is_key else vals
         if len(target) < _MAX_OUTBOUND_ITEMS:
             target.append(_keep_head_and_tail(c))
@@ -119,26 +128,34 @@ class SessionWindow:
             state = self._store.load() if self._store is not None else None
             win = state["window"] if state is not None else self._history
             changed = True
-            if entry is not None: win[session_id] = (self._prune_entries(win.get(session_id, []), now_ts) + [entry])[-self.max_messages:]
-            elif session_id is None: changed, _ = bool(win), win.clear()
-            else: changed = win.pop(session_id, None) is not None
-            if state is not None and changed: self._store.save(state)
+            if entry is not None:
+                win[session_id] = (self._prune_entries(win.get(session_id, []), now_ts) + [entry])[-self.max_messages:]
+            elif session_id is None:
+                changed, _ = bool(win), win.clear()
+            else:
+                changed = win.pop(session_id, None) is not None
+            if state is not None and changed:
+                self._store.save(state)
 
     def candidates(self, session_id: str, current_texts: list[str], now_ts: float) -> list[str]:
         cur_vals, cur_keys = _clean_pair(current_texts)
-        if not cur_vals and not cur_keys: return []
+        if not cur_vals and not cur_keys:
+            return []
         with self._lock:
             table = self._store.read()["window"] if self._store is not None else self._history
             entries = self._prune_entries(table.get(session_id, []), now_ts)
-        if not entries: return []
+        if not entries:
+            return []
         out: list[str] = []
         def _add(s: str) -> None:
-            if s and s not in out: out.append(s)
+            if s and s not in out:
+                out.append(s)
         cur_vg4 = _extract_four_digits(" ".join(cur_vals)) if cur_vals else []
         cur_kg4 = _extract_four_digits(" ".join(cur_keys)) if cur_keys else []
         for idx, g_idx, s_idx, cur, cur_g4 in ((1, 3, 5, cur_vals, cur_vg4), (2, 4, 6, cur_keys, cur_kg4)):
             hist = [e[idx] for e in entries if e[idx]]
-            if not (hist and cur): continue
+            if not (hist and cur):
+                continue
             cur_full = " ".join(cur)
             seq = hist + [cur_full]
             _add(" ".join(seq)[-self.max_chars:])
@@ -148,22 +165,23 @@ class SessionWindow:
                 _add(" ".join(s[-per_msg:] for s in seq)[-self.max_chars:])
             if (hist_g := [g for e in entries for g in e[g_idx]]) and (win4 := _build_win4(hist_g, cur_g4)):
                 _add(" x ".join(win4)[-self.max_chars:])
-            if (hist_s := [e[s_idx] for e in entries if e[s_idx]]):
-                if sw := _build_short_wins(hist_s, _extract_short_chunks(cur_full)):
-                    _add(" x ".join(sw)[-self.max_chars:])
+            if (hist_s := [e[s_idx] for e in entries if e[s_idx]]) and (
+                sw := _build_short_wins(hist_s, _extract_short_chunks(cur_full))):
+                _add(" x ".join(sw)[-self.max_chars:])
         cur_comb = (cur_vg4 + cur_kg4)[-_MAX_GROUPS_PER_MSG:]
         hist_comb = [g for e in entries for g in (*e[3], *e[4])]
-        if cur_comb and hist_comb and (w4 := _build_win4(hist_comb, cur_comb)): _add(" x ".join(w4)[-self.max_chars:])
+        if cur_comb and hist_comb and (w4 := _build_win4(hist_comb, cur_comb)):
+            _add(" x ".join(w4)[-self.max_chars:])
         return out
 
     def record(self, session_id: str, current_texts: list[str], now_ts: float) -> None:
         vals, keys = _clean_pair(current_texts)
-        if not vals and not keys: return
+        if not vals and not keys:
+            return
         pair = (" ".join(vals), " ".join(keys))
-        entry: list[Any] = [float(now_ts),
-                             *(_keep_head_and_tail(s, _MAX_SNIPPET_CHARS) if s else "" for s in pair),
-                             *(_extract_four_digits(s)[-_MAX_GROUPS_PER_MSG:] if s else [] for s in pair),
-                             *(_extract_short_chunks(s) if s else [] for s in pair)]
+        entry: list[Any] = [float(now_ts), *(_keep_head_and_tail(s, _MAX_SNIPPET_CHARS) if s else "" for s in pair),
+                            *(_extract_four_digits(s)[-_MAX_GROUPS_PER_MSG:] if s else [] for s in pair),
+                            *(_extract_short_chunks(s) if s else [] for s in pair)]
         self._update(session_id, now_ts, entry)
 
     def clear(self, session_id: str | None = None) -> None:
