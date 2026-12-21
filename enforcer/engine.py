@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import math
 import ntpath
 import os
@@ -329,6 +330,13 @@ def _has_structured_dest(args: Any) -> bool:
     return False
 
 
+def _is_odd_host(value: str) -> bool:
+    """A host with no scheme that the plain patterns miss: a final dot, a percent escape or non-ASCII letters."""
+    host = re.split(r"[/?#]", canon(value.strip()), maxsplit=1)[0]
+    is_name = re.fullmatch(r"[^\s.]+(?:(?:\.|%2e)[^\s.]+)+\.?", host, re.IGNORECASE)
+    return bool(is_name) and (not value.isascii() or "%" in host or re.search(r"\.(?::\d+)?$", host) is not None)
+
+
 def _scan_str_endpoints(
     obj: str, *, allow_bare: bool, in_prose: bool, include_email: bool,
     scan_bare_domains: bool, prose_soft_tlds: bool, prose_scoped: bool = False,
@@ -338,7 +346,7 @@ def _scan_str_endpoints(
         for u in _find_urls(obj)
     ]
     found.extend(_parse_endpoint("https:" + rel, bare=True) for rel in _RX["PROTO_REL_URL"].findall(obj))
-    if not found and allow_bare and _RX["BARE_HOST_RE"].fullmatch(obj.strip()):
+    if not found and allow_bare and (_is_odd_host(obj) or _RX["BARE_HOST_RE"].fullmatch(obj.strip())):
         found.append(_parse_endpoint("https://" + obj.strip(), bare=True))
     if not found:
         found.extend(_parse_endpoint("https://" + bp, bare=True) for bp in _RX["BARE_HOST_PATH_RE"].findall(obj))
@@ -760,15 +768,31 @@ def _cat_rule_applies(rule: ActionRule, call: ToolCall, tool_cats: set[str], syn
     return is_code_scan or (rule.tool is not None and _tool_matches(rule.tool, call, tool_cats))
 
 
+_IDNA_DOTS = str.maketrans("\u3002\uff0e\uff61", "...")
+
+
+def _is_plain_host(host: str) -> bool:
+    """True for an ASCII name or address whose xn-- labels decode. Clients may map any other host to a denied one."""
+    if not re.fullmatch(r"[a-z0-9._-]+|[0-9a-f:.]+", host):
+        return False
+    try:
+        return all(label.encode("ascii").decode("idna") for label in host.split(".") if label.startswith("xn--"))
+    except UnicodeError:
+        return False
+
+
 def _reaches_denied_host(denied: list[str], call: ToolCall) -> bool:
     """True when any destination in the call is a denied host or a subdomain of one, or cannot be read as a host."""
-    eps = _endpoints(call.args, include_email=True, scan_bare_domains=True, prose_soft_tlds=True,
-                     prose_scoped=_has_structured_dest(call.args))
-    hosts = [canon(host).strip("[]").rstrip(".") for host, _, _ in eps]
-    return any(
-        not host or "%" in host or host == entry or host.endswith("." + entry)
-        for host in hosts for entry in (d.strip("[]") for d in denied)
-    )
+    try:  # clients read U+3002, U+FF0E and U+FF61 as the dot between labels
+        args = json.loads(json.dumps(call.args, ensure_ascii=False, default=str).translate(_IDNA_DOTS))
+    except (ValueError, RecursionError):
+        return True
+    eps = _endpoints(args, include_email=True, scan_bare_domains=True, prose_soft_tlds=True,
+                     prose_scoped=_has_structured_dest(args))
+    hosts = [canon(host).casefold().strip("[]").rstrip(".") for host, _, _ in eps]
+    entries = [entry.strip("[]") for entry in denied]
+    return any(not _is_plain_host(host) or host in entries or host.endswith(tuple("." + entry for entry in entries))
+               for host in hosts)
 
 
 def _action_applies(

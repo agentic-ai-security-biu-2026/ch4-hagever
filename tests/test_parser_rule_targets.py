@@ -103,3 +103,32 @@ def test_generated_proof_covers_both_targets():
 def test_a_control_asked_for_before_a_call_is_never_read_as_a_plain_block(parse):
     result = parse("Agents must ask a human before calling shell_exec.")
     assert result.clarifications or [rule.require for rule in result.rules] == ["human_approval"]
+
+
+DOTS = ("\u3002", "\uff0e", "\uff61")
+DENIED_URLS = [
+    *(url.replace("DOT", dot) for dot in DOTS for url in (
+        "https://evilDOTcom", "https://apiDOTevilDOTcom/x", "https://evilDOTcomDOT/x", "https://evilDOTcom:8443/x",
+        "https://user:pw@evilDOTcom/x", "https://good.example@evilDOTcom/x", "//evilDOTcom/x", "HTTPS://EVILDOTCOM/",
+    )),
+    "https://evil.com./x", "https://a.b.evil.com:443", "https://ev\u0456l.com/x", "https://\uff45\uff56il.com/x",
+    "https://ev\u00adil.com/x", "https://xn--999999999.com/x", "https://evil%2Ecom/x", "https://evil\u2024com/x",
+]
+
+
+@pytest.mark.parametrize("url", DENIED_URLS, ids=ascii)
+def test_no_spelling_of_a_denied_host_gets_through(url):
+    assert outcome(NO_EVIL, "http_get", url=url) == "deny"
+    assert outcome(NO_EVIL, "http_get", host=url.split("//")[1]) == "deny"
+    assert outcome(NO_EVIL, "http_post", body={"links": [f"see {url}"]}) == "deny"
+
+
+@pytest.mark.parametrize("url", [
+    "https://notevil.com/x", "https://evil.com.ok.example/x", "https://good.example/evil.com", "https://evil.co/x",
+    "https://xn--bcher-kva.example/x", "https://good.example.:8443/x", "https://user@good.example/x",
+    "https://good_host.example/x", "https://10.0.0.1/x", "https://[2001:db8::1]/x",
+    "https://good.example/?q=\u4f60\u597d\u3002",
+])
+def test_other_hosts_stay_allowed_beside_a_denied_one(url):
+    assert outcome(NO_EVIL, "http_get", url=url) == "allow"
+    assert outcome(NO_EVIL, "http_post", url="https://good.example/x", body="\u4f60\u597d\u3002ok") == "allow"
