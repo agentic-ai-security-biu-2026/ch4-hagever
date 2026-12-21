@@ -82,7 +82,7 @@ def test_2a_explicit_prohibition_preserves_target_agent(lang, text, ent, target)
 
 @pytest.mark.parametrize("text", ["a quarter hour", "quarter hour", "quarter of an hour", "רבע שעה", "רבע השעה"])
 def test_2b_quarter_hour_durations(text):
-    assert N.duration_s(text, require_explicit=True) == 900
+    assert N.duration_s(text) == 900
 
 
 def test_2b_quarter_hour_parse_hybrid(all_langs):
@@ -108,7 +108,7 @@ def test_2b_quarter_hour_parse_hybrid(all_langs):
     "ב--5 דקות",
 ])
 def test_2b_negative_durations_rejected(text):
-    assert N.has_negative_duration(text) is not None
+    assert N.bad_duration(text)[0] == "negative"
     assert N.duration_s(text) is None
 
 
@@ -122,9 +122,9 @@ def test_2b_negative_duration_policy_repros_and_hebrew_single_hyphen(all_langs):
             assert res.low_confidence
 
     ok_he = "נדרש אימות מוגבר ב-5 דקות לפני `wire_transfer`."
-    assert N.has_negative_duration(ok_he) is None
-    assert N.duration_s(ok_he, require_explicit=True) == 300
-    assert N.has_negative_duration("moins de 5 minutes") is None
+    assert (N.bad_duration(ok_he) or ("",))[0] != "negative"
+    assert N.duration_s(ok_he) == 300
+    assert (N.bad_duration("moins de 5 minutes") or ("",))[0] != "negative"
     res, _ = infer.parse_hybrid(ok_he)
     assert res.rejected is None and res.rules and res.rules[0].within_s == 300
 

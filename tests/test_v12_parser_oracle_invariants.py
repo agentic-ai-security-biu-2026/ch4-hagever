@@ -243,8 +243,7 @@ def test_parser_helpers_linear_time_under_100ms(text):
     )
     for fn in (
         N.parse_budgets,
-        N.has_subsecond_duration,
-        N.has_excessive_duration,
+        N.bad_duration,
         rb.extract_path_prefixes,
         rb.extract_host_allowlist,
         rb.detect_entities,
@@ -326,11 +325,8 @@ def test_duration_join_regex_linear_time() -> None:
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     assert res == 3600
     assert elapsed_ms < 50.0, f"duration_s took {elapsed_ms:.2f}ms"
-    for conn in ("", " ", ",", " , ", ", and ", "and", "&", "ו-", "и", "und", "et", "y", "و"):
-        assert N._DUR_JOIN_RE.fullmatch(conn), conn
-    t0 = time.perf_counter()
-    assert N._DUR_JOIN_RE.fullmatch(" " * 2000 + "!") is None
-    assert (time.perf_counter() - t0) * 1000.0 < 50.0
+    for conn in ("", ",", ", and", "and", "&", "ו-", "и", "und", "et", "y", "و"):
+        assert N.duration_s(f"1 hour {conn} 30 minutes") == 5400, conn
 
 
 def test_cidr_candidate_regex_linear_time_and_detects_cidrs() -> None:

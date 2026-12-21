@@ -51,9 +51,9 @@ def all_langs():
     ("0.5 ثانية", "0.5 ثانية"),
 ])
 def test_subsecond_duration_detected_and_none_from_duration_s(text, expected):
-    assert N.has_subsecond_duration(text) == expected
+    assert N.bad_duration(text) == ("sub-second", expected)
     assert N.duration_s(text) is None
-    assert N.duration_s(text, require_explicit=True) is None
+    assert N.duration_s(text) is None
 
 
 @pytest.mark.parametrize("text,expected_s", [
@@ -65,7 +65,7 @@ def test_subsecond_duration_detected_and_none_from_duration_s(text, expected):
     ("2s", 2),
 ])
 def test_valid_fractional_durations_allowed(text, expected_s):
-    assert N.has_subsecond_duration(text) is None
+    assert (N.bad_duration(text) or ("",))[0] != "sub-second"
     assert N.duration_s(text) == expected_s
 
 
@@ -81,7 +81,7 @@ def test_valid_fractional_durations_allowed(text, expected_s):
     "v0.5s",
 ])
 def test_subsecond_currency_and_non_positive_no_false_positives(text):
-    assert N.has_subsecond_duration(text) is None
+    assert (N.bad_duration(text) or ("",))[0] != "sub-second"
 
 
 @pytest.mark.parametrize("text", [
@@ -329,8 +329,8 @@ def test_parser_ast_readability_gate():
 def test_half_minute_and_subsecond_phrases(all_langs):
     assert N.duration_s("half a minute") == 30
     assert N.duration_s("חצי דקה") == 30
-    assert N.duration_s("half a second") is None and N.has_subsecond_duration("half a second")
-    assert N.duration_s("500 ms") is None and N.has_subsecond_duration("500 ms")
+    assert N.duration_s("half a second") is None and N.bad_duration("half a second")[0] == "sub-second"
+    assert N.duration_s("500 ms") is None and N.bad_duration("500 ms")[0] == "sub-second"
     res_hm, _ = infer.parse_hybrid("Require step-up auth within half a minute for wire_transfer.")
     assert res_hm.rules and res_hm.rules[0].within_s == 30
     res_ms, _ = infer.parse_hybrid("Revoke agent tools within 500 ms of session end.")

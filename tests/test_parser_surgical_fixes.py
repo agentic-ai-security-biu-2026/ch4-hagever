@@ -118,12 +118,12 @@ def test_assemble_duration_fallback_without_span():
 ])
 def test_multilingual_duration_parsing(text):
     assert N.duration_s(text) == 300
-    assert N.duration_s(text, require_explicit=True) == 300
+    assert N.duration_s(text) == 300
 
 
 def test_duration_fallback_ignores_business_hours():
-    assert N.duration_s("Require 2FA during business hours", require_explicit=True) is None
-    assert N.duration_s("Require 2FA during off hours", require_explicit=True) is None
+    assert N.duration_s("Require 2FA during business hours") is None
+    assert N.duration_s("Require 2FA during off hours") is None
 
 
 # --- Probe 4: Cap wire_transfer at 5000 USD per day. ---

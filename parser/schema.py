@@ -5,7 +5,7 @@ import re
 from typing import Annotated, Literal
 import zoneinfo
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 from parser.categories import RISK_CATEGORIES
 from parser.labels import HEADS, SPAN_TAGS
@@ -211,6 +211,12 @@ class ActionRule(_Model):
         if (self.require == "time_window") != (self.allowed_hours is not None):
             raise ValueError("allowed_hours is required exactly when require is time_window")
         return self
+
+    @model_serializer(mode="wrap")
+    def _omit_unused_targets(self, dump):
+        """Leave the two newest fields out when empty, so stored laws that do not use them keep their old form."""
+        out = dump(self)
+        return {k: v for k, v in out.items() if v or k not in ("except_tools", "denied_hosts")}
 
 
 class Reject(_Model):

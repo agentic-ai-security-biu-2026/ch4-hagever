@@ -141,7 +141,7 @@ def test_b4_reconcile_does_not_override_loosening_on_bare_stop():
     ("Block wire_transfer without step-up auth in the last (-5m).", "-5m"),
 ])
 def test_b6_has_negative_duration_and_duration_s_none(text, expected_match):
-    assert N.has_negative_duration(text) == expected_match
+    assert N.bad_duration(text) == ("negative", expected_match)
     assert N.duration_s(text) is None
 
 
@@ -151,12 +151,12 @@ def test_b6_has_negative_duration_and_duration_s_none(text, expected_match):
     ("מ-5 דקות", 300),
 ])
 def test_b6_hebrew_prefix_not_negative(text, expected_s):
-    assert N.has_negative_duration(text) is None
+    assert (N.bad_duration(text) or ("",))[0] != "negative"
     assert N.duration_s(text) == expected_s
 
 
 def test_b6_range_not_negative():
-    assert N.has_negative_duration("5-10 minutes") is None
+    assert (N.bad_duration("5-10 minutes") or ("",))[0] != "negative"
     assert N.duration_s("5-10 minutes") is not None
 
 

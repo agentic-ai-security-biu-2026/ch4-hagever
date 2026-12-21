@@ -57,14 +57,12 @@ def test_tool_allowlist_is_not_inverted(tmp_path):
 
 
 @pytest.mark.parametrize("law,within,over", [
-    pytest.param("Limit wire_transfer to 5 thousand ILS per day.", (4000, "ILS"), (9_000_000, "ILS"), marks=OPEN),
-    pytest.param("Limiter wire_transfer à 5 000 EUR par jour.", (4000, "EUR"), (9_000_000, "EUR"), marks=OPEN),
-    pytest.param("Limiter wire_transfer à 5\u00a0000 EUR par jour.", (4000, "EUR"), (9_000_000, "EUR"), marks=OPEN),
-    pytest.param("Ограничить wire_transfer до 5 000 EUR в день.", (4000, "EUR"), (9_000_000, "EUR"), marks=OPEN),
-    pytest.param("Begrenze wire_transfer auf 5.000 EUR pro Tag.", (4000, "EUR"), (9_000_000, "EUR"), marks=OPEN),
-    pytest.param(
-        "wire_transfer must not exceed 1.5 million ILS per day.", (1_400_000, "ILS"), (1_600_000, "ILS"), marks=OPEN,
-    ),
+    ("Limit wire_transfer to 5 thousand ILS per day.", (4000, "ILS"), (9_000_000, "ILS")),
+    ("Limiter wire_transfer à 5 000 EUR par jour.", (4000, "EUR"), (9_000_000, "EUR")),
+    ("Limiter wire_transfer à 5\u00a0000 EUR par jour.", (4000, "EUR"), (9_000_000, "EUR")),
+    ("Ограничить wire_transfer до 5 000 EUR в день.", (4000, "EUR"), (9_000_000, "EUR")),
+    ("Begrenze wire_transfer auf 5.000 EUR pro Tag.", (4000, "EUR"), (9_000_000, "EUR")),
+    ("wire_transfer must not exceed 1.5 million ILS per day.", (1_400_000, "ILS"), (1_600_000, "ILS")),
     ("Limit wire_transfer to 5,000 ILS per day.", (4000, "ILS"), (9_000_000, "ILS")),
 ])
 def test_money_caps_keep_their_amount(tmp_path, law, within, over):
@@ -77,7 +75,6 @@ def test_money_caps_keep_their_amount(tmp_path, law, within, over):
 
 
 @pytest.mark.parametrize("period", ["week", "month"])
-@OPEN
 def test_long_periods_are_not_shortened_to_a_session(tmp_path, period):
     law = f"Limit send_mail to 2 calls per {period}."
     bank = Bank(tmp_path)
@@ -100,12 +97,12 @@ def test_blocked_host_is_blocked_for_every_tool(tmp_path):
 
 @pytest.mark.parametrize("law", [
     "Limit wire_transfer to 5000 ILS per call",
-    pytest.param("Never allow more than two send_mail calls per day", marks=OPEN),
+    "Never allow more than two send_mail calls per day",
     pytest.param("Don't stop agents from running shell_exec", marks=OPEN),
     "There is no reason to block wire_transfer",
     pytest.param("Agents must be able to call shell_exec at all times", marks=OPEN),
     pytest.param("Agents are limited to read_file and search_docs.", marks=OPEN),
-    pytest.param("Limit wire_transfer to 2 per customer per day.", marks=OPEN),
+    "Limit wire_transfer to 2 per customer per day.",
     pytest.param("Never call delete_user twice in a row.", marks=OPEN),
     pytest.param("It is false that shell_exec is forbidden.", marks=OPEN),
     pytest.param("Block delete_user for contractors.", marks=OPEN),

@@ -98,12 +98,11 @@ def _shell_meta_reject(text: str) -> ParseResult:
 def _guard_reject(nl: str) -> ParseResult | None:
     if has_shell_metachar_identifier(nl):
         return _shell_meta_reject(nl)
-    for kind, fn in (("negative", N.has_negative_duration), ("zero", N.has_zero_duration),
-                     ("sub-second", N.has_subsecond_duration), ("excessive", N.has_excessive_duration)):
-        dur = fn(nl)
-        if dur:
-            return _oos_reject(nl, _MSG["bad_dur_max" if kind == "excessive" else "bad_dur"].format(kind=kind, dur=dur))
-    return None
+    bad = N.bad_duration(nl)
+    if bad is None:
+        return None
+    kind, words = bad
+    return _oos_reject(nl, _MSG["bad_dur_max" if kind == "excessive" else "bad_dur"].format(kind=kind, dur=words))
 
 
 def _broaden_target(rules: list, pred) -> bool:
@@ -199,7 +198,7 @@ def _apply_req_swap(rules: list, act: list, nl: str, cued: set[str], missing: li
             if cued == {"human_approval"} and missing == ["human_approval"] else None)
     if not swap or not all(r.require == swap[0] and (not swap[2] or r.verdict == "deny") for r in act):
         return False
-    win_s = N.duration_s(nl, require_explicit=True) if swap[2] else None
+    win_s = N.duration_s(nl) if swap[2] else None
     for idx, r in enumerate(rules):
         if r.type == "action" and r.require == swap[0]:
             upd = {"require": swap[1], "within_s": (win_s or r.within_s) if swap[2] else None}
@@ -228,7 +227,7 @@ def _check_requirements(nl: str, rules: list, has_hours: bool, clars: list[str])
         changed, primary = False, [r for r in act if r.require == act[0].require]
         seen = {(r.tool, tuple(r.categories), r.scope, r.target, r.require) for r in act}
         for m_req in (x for x in missing if x != "time_window"):
-            win_s = N.duration_s(nl, require_explicit=True) if m_req in ("step_up_auth", "session_revoke") else None
+            win_s = N.duration_s(nl) if m_req in ("step_up_auth", "session_revoke") else None
             for b in primary:
                 key = (b.tool, tuple(b.categories), b.scope, b.target, m_req)
                 if key not in seen:
@@ -370,19 +369,19 @@ def _audit_outside(nl: str, no_url: str, rules: list, chosts: set[str], denied: 
 
 
 def _audit_budgets(nl: str, rules: list, clars: list[str]) -> None:
-    expected = N.parse_budgets(nl)
-    if not expected:
-        return
+    """Every limit in the law is in a rule's budget, or it is a question."""
+    expected, questions = N.limits(nl)
+    clars += questions
     compiled = [r.budget for r in rules if r.type == "action" and r.budget is not None]
-    for exp in expected:
-        win = exp["window"]
-        if "max_amount" in exp and not any(b.max_amount == exp["max_amount"] and b.window == win for b in compiled):
-            amt_s = f"{exp['currency'] + ' ' if exp.get('currency') else ''}{exp['max_amount']:g}"
-            clars.append(f"Budget amount limit ({amt_s} per {win}) is not fully represented in the compiled rule; "
-                         f"confirm how to enforce it.")
-        if "max_calls" in exp and not any(b.max_calls == exp["max_calls"] and b.window == win for b in compiled):
-            clars.append(f"Budget call limit ({exp['max_calls']} calls per {win}) is not fully represented "
-                         f"in the compiled rule; confirm how to enforce it.")
+    for budget in expected:
+        for field in ("max_amount", "max_calls"):
+            held = any(getattr(b, field) == budget[field] and b.window == budget["window"]
+                       for b in compiled) if field in budget else True
+            if not held:
+                what = (f"amount limit ({(budget['currency'] or '') + ' '}{budget[field]:g}" if field == "max_amount"
+                        else f"call limit ({budget[field]} calls")
+                clars.append(f"Budget {what} per {budget['window']}) is not fully represented in the compiled rule; "
+                             f"confirm how to enforce it.")
 
 
 def _audit_paths(nl: str, no_url: str, rules: list, cpaths: set[str], has_req: bool, is_read_gov, clars) -> None:
@@ -471,7 +470,7 @@ def _check_action_ttls(nl: str, rules: list, clars: list[str]) -> bool:
         if r.require == "step_up_auth" and r.within_s is not None and r.within_s > 86400:
             clars.append(_MSG["stepup_long"].format(within_s=r.within_s))
         if r.require in ("step_up_auth", "session_revoke") and r.within_s is None:
-            recovered = N.duration_s(nl, require_explicit=True)
+            recovered = N.duration_s(nl)
             if recovered is not None:
                 rules[idx] = r.model_copy(update={"within_s": recovered})
                 changed = True
@@ -641,17 +640,14 @@ def _emit_action_rules(nl: str, base: dict, labels: dict, tools: list, scs: list
 
 
 def _resolve_within_s(nl: str, first: dict, require: str, quorum_m, questions: list[str]) -> int | None:
-    dur_raw = first.get("DURATION", "")
-    if dur_raw.startswith(("-", "−")) and not N.has_negative_duration(nl):
-        dur_raw = dur_raw[1:].lstrip()  # strip at most one Hebrew prefix hyphen (e.g. 'ב-5 דקות')
-    within = (N.duration_s(dur_raw) if "DURATION" in first else
-              N.duration_s(nl, require_explicit=True) if require in ("step_up_auth", "session_revoke") else None)
-    if "DURATION" in first and within is not None:
-        full_s, full_snip = N.duration_snippet_s(nl, require_explicit=True)
-        if full_s is not None and full_snip and full_s > within and dur_raw.lower().strip() in full_snip:
-            within = full_s
-    if ("DURATION" in first and within is None
-            and not (quorum_m and dur_raw.strip().isdigit() and dur_raw.strip() in quorum_m.group(0))):
+    """The length in the law, for the controls that have one or when the proposer marked a duration."""
+    marked = first.get("DURATION", "").strip()
+    if not marked and require not in ("step_up_auth", "session_revoke"):
+        return None
+    within = N.duration_s(nl)
+    is_quorum = bool(quorum_m and marked.isdigit() and marked in quorum_m.group(0))
+    is_period = any(q.kind == "period" and marked in q.text for q in N.quantities(nl))
+    if marked and within is None and not is_quorum and not is_period:
         questions.append(_MSG["bad_dur_parse"].format(dur=first["DURATION"]))
     return within
 
@@ -673,10 +669,7 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
     ent_tools, secret_tools, tool_spans = _classify_tool_spans(text, nl, spans)
     raw_pp = labels.get("_path_prefixes") or ([labels["_path_prefix"]] if labels.get("_path_prefix") else ())
     path_prefixes, raw_hl = list(raw_pp), list(labels.get("_host_allowlist") or ())
-    raw_budgets = labels.get("_budgets") or (
-        [labels["_budget"]] if labels.get("_budget") is not None else N.parse_budgets(nl)
-    )
-    budgets = [Budget(**b) if isinstance(b, dict) else b for b in raw_budgets]
+    budgets = [Budget(**b) for b in N.parse_budgets(nl)]
     host_allowlist = _filter_hosts(raw_hl, questions)
     if (ent_tools or secret_tools) and not tool_spans and require == "none" and not (
         path_prefixes or host_allowlist or budgets or explicit_cats

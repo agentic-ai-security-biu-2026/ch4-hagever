@@ -335,7 +335,7 @@ def test_b9_openshell_escalate_defaults_and_conditional_allow_hosts():
     ("0 שניות", "0 שניות"),
 ])
 def test_b10_has_zero_duration_matches(text, expected):
-    assert N.has_zero_duration(text) == expected
+    assert N.bad_duration(text) == ("zero", expected)
 
 
 @pytest.mark.parametrize("text", [
@@ -352,7 +352,7 @@ def test_b10_has_zero_duration_matches(text, expected):
     "1.0 minutes",
 ])
 def test_b10_has_zero_duration_no_false_positives(text):
-    assert N.has_zero_duration(text) is None
+    assert (N.bad_duration(text) or ("",))[0] != "zero"
 
 
 @pytest.mark.parametrize("text", [
