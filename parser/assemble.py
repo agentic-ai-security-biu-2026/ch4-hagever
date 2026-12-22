@@ -17,7 +17,7 @@ from parser.categories import (
 )
 from parser.labels import APPLIES, HEADS
 from parser.lang_router import _LEX, compile_rx
-from parser.predicate import excepted_tools, is_no_name, is_spared, unclear_receiver, words
+from parser.predicate import excepted_tools, is_no_name, is_spared, unclear_receiver, without_receivers, words
 from parser.readback import readback
 from parser.schema import (
     MAX_TEXT,
@@ -649,7 +649,7 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
         for st, en, _ in tool_spans:
             lo, hi = max(0, st), min(len(masked), en)
             masked[lo:hi] = [" "] * (hi - lo)
-        extra_cats = extract_explicit_categories("".join(masked))
+        extra_cats = extract_explicit_categories(without_receivers("".join(masked)))
     cats = list(labels.get("_categories") or explicit_cats) if (tools == [None] or path_prefixes) else []
     code_ctx = bool(_CODE_EXEC_BEFORE_RUN.search(nl) and not _REVIEW_CTX.search(nl))
     if code_ctx and require == "review_before_enable":
@@ -664,7 +664,7 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
             and require not in _SCOPED_REQUIRES and not (path_prefixes or host_allowlist)
             and not N.EXTERNAL_API.search(nl) and not _RX["GENERIC_CATCHALL"].search(nl)):
         try:
-            cats, _ = predict_categories(nl, threshold=0.80)
+            cats, _ = predict_categories(without_receivers(nl), threshold=0.80)
         except Exception:
             cats = []
     rules = _emit_action_rules(nl, base, labels, tools, scs, tool_spans, require, within, cats, extra_cats,
@@ -708,7 +708,7 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
     base = {"nl": nl, "lang": N.lang(nl), "verdict": N.verdict(text, labels.get("verdict"))}
     tz_kw = {"tz": tz_name} if tz_name else {}
     base |= {"allowed_hours": hrs[:2], "assumed": hrs[2] or bool(unknown_tz), **tz_kw} if hrs else {}
-    explicit_cats = extract_explicit_categories(nl)
+    explicit_cats = extract_explicit_categories(without_receivers(nl))
     if kind == "data":
         rules = _build_data_rules(nl, base, labels, found, explicit_cats, questions)
         if not rules:

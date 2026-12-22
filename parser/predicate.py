@@ -60,6 +60,12 @@ _AGENT_NOUN, _AGENT_PLURAL, _RECEIVER_NOUN, _TOWARD, _RECEIVER_SKIP, _ADJECTIVE,
     re.compile(words(key), _I) for key in (
         "AGENT_NOUN", "AGENT_PLURAL", "RECEIVER_NOUN", "TOWARD", "RECEIVER_SKIP", "RECEIVER_ADJECTIVE",
         "RECEIVER_NOT", "INFINITIVE"))
+_PRONOUN, _TRANSFER = (re.compile(words(key), _I) for key in ("PRONOUN", "TRANSFER"))
+_SAME = re.compile(rf"{words('SAME')}(?:\s+{words('SAME_FOR')})*", _I)
+_TO_EVERYONE = re.compile(rf"{words('TOWARD')}\s+(?!(?:the|a|an)\s){words('NO_NAME')}", _I)
+_NOR_TO = re.compile(
+    rf"\W*(?:{words('RECEIVER_SKIP')}\s+)?(?:{words('ALSO')}\s+)?(?:{words('NEGATED')}|{words('NOR')})\s+"
+    rf"(?:{words('ALSO')}\s+)?(?:{words('TOWARD')}|{words('RECEIVER_NOUN')})", _I)
 _ROLE = re.compile(rf"[\u05d5\u05dc]?\u05d4?(?:\u0627\u0644|\u0644\u0644)?(?:{'|'.join(_P['ROLE'])})", _I)
 _EN_NOUN = re.compile(r"(?:agent|bot|assistant|team|department)s?", _I)
 _QUOTES = "`\"'\u201c\u201d"
@@ -191,11 +197,11 @@ def _is_name(word: str, text: str) -> bool:
     return bool(is_marked or _ROLE.fullmatch(word))
 
 
-def _receiver_words(tokens: list[str], at: int, step: int) -> tuple[list[str], bool]:
-    """(content words beside the token `at`, True when a word such as "to" or "with" starts the phrase)."""
-    found: list[str] = []
-    beside = tokens[:at][:-9:-1] if step < 0 else tokens[at + 1:at + 9]
-    for token in beside:
+def _receiver_words(tokens: list[str], at: int, step: int) -> tuple[list[int], bool]:
+    """(places of the content words beside `at`, True when a word such as "to" or "with" starts the phrase)."""
+    found: list[int] = []
+    for place in range(at + step, max(at - 9, -1) if step < 0 else min(at + 9, len(tokens)), step):
+        token = tokens[place]
         word = token.strip(_QUOTES)
         if step < 0 and (_TOWARD.fullmatch(token) or _RECEIVER_NOUN.fullmatch(token)):
             return found, True
@@ -206,8 +212,28 @@ def _receiver_words(tokens: list[str], at: int, step: int) -> tuple[list[str], b
         ends = _KNOWN.fullmatch(word) or not re.match(r"\w", word) or step > 0 and _INFINITIVE.fullmatch(word)
         if not is_content and ends:
             break
-        found.append(word)
+        found.append(place)
     return found, False
+
+
+def _receiver_phrases(tokens: list[str], names: list[str]) -> list[tuple[int, list[int]]]:
+    """(place of the agent noun or of a name in `names`, places of the words beside it) for each receiver."""
+    phrases = []
+    for at, token in enumerate(tokens):
+        is_noun = _AGENT_NOUN.fullmatch(token)
+        if not is_noun and token.strip(_QUOTES).lower() not in names:
+            continue
+        if _RECEIVER_NOUN.fullmatch(token):  # the noun itself says "to"
+            found = [at - 1] if at and _ADJECTIVE.fullmatch(tokens[at - 1]) else []
+        else:
+            found, is_receiver = _receiver_words(tokens, at, -1)
+            found.reverse()
+            if not is_receiver:
+                continue
+        if is_noun and not (_EN_NOUN.fullmatch(token) and (found or _AGENT_PLURAL.fullmatch(token))):
+            found += _receiver_words(tokens, at, 1)[0]
+        phrases.append((at, found))
+    return phrases
 
 
 def unclear_receiver(targets: list[str], text: str) -> str:
@@ -221,27 +247,86 @@ def unclear_receiver(targets: list[str], text: str) -> str:
         if not all(_is_name(word, text) for word in ([target] if f"`{target}`" in text else target.split())):
             return target
     tokens = _TOKEN.findall(text)
-    for at, token in enumerate(tokens):
-        is_noun = _AGENT_NOUN.fullmatch(token)
-        if not is_noun and token.strip(_QUOTES).lower() not in held.split():
-            continue
-        if _RECEIVER_NOUN.fullmatch(token):  # the noun itself says "to"
-            found = [tokens[at - 1]] if at and _ADJECTIVE.fullmatch(tokens[at - 1]) else []
-        else:
-            found, is_receiver = _receiver_words(tokens, at, -1)
-            found.reverse()
-            if not is_receiver:
-                continue
-        is_plural = bool(_AGENT_PLURAL.fullmatch(token))
-        if is_noun and not (_EN_NOUN.fullmatch(token) and (found or is_plural)):
-            found += _receiver_words(tokens, at, 1)[0]
+    for at, places in _receiver_phrases(tokens, held.split()):
+        found = [tokens[place].strip(_QUOTES) for place in places]
         names = [word for word in found if not _NO_NAME.fullmatch(word)]
         unnamed = [word for word in names if not _is_name(word, text)]
         dropped = [word for word in names if held and word.lower() not in held]
+        is_plural = _AGENT_PLURAL.fullmatch(tokens[at])
         group = is_plural and len(names) == 1 and f"`{names[0]}`" not in text  # "sales agents", not "A or B agents"
         if names and (unnamed or dropped or group or len(names) < len(found)):
             return " ".join(found)
     return ""
+
+
+def _receiver_places(text: str) -> tuple[list[re.Match[str]], set[int]]:
+    """The tokens of `text` and the places of the words that name a receiver, with or without an agent noun."""
+    matches = list(_TOKEN.finditer(text))
+    tokens = [match[0] for match in matches]
+    marked = [token for token in tokens if token.strip(_QUOTES) != token or _ROLE.fullmatch(token)]
+    places: set[int] = set()
+    for at, found in _receiver_phrases(tokens, [name.strip(_QUOTES).lower() for name in marked]):
+        places |= {*found, *([] if _AGENT_NOUN.fullmatch(tokens[at]) else [at])}
+    return matches, {place for place in places if not _NO_NAME.fullmatch(tokens[place])}
+
+
+def receivers(text: str) -> list[str]:
+    """The names of the receivers in a clause. Role words side by side are one name ("customer support")."""
+    matches, places = _receiver_places(text)
+    names: list[str] = []
+    last = None
+    for place in sorted(places):
+        word = matches[place][0]
+        if last == place - 1 and word.strip(_QUOTES) == word:
+            names[-1] += " " + word
+        else:
+            names.append(word.strip(_QUOTES))
+        last = place
+    return list(dict.fromkeys(names))
+
+
+def without_receivers(text: str) -> str:
+    """The text with blanks for the words before or after an agent noun: "the billing agent" is no financial tool."""
+    tokens = _TOKEN.findall(text)
+    if not any(_AGENT_NOUN.fullmatch(token) for token in tokens):
+        return text
+    matches = list(_TOKEN.finditer(text))
+    for _, places in _receiver_phrases(tokens, []):
+        for place in places:
+            text = text[:matches[place].start()] + " " * len(matches[place][0]) + text[matches[place].end():]
+    return text
+
+
+def refers_back(text: str) -> str:
+    """"same" for "the same for X" or "nor to X", "pronoun" for "do not send them to X", else an empty string."""
+    if _SAME.search(text) or _NOR_TO.match(text):
+        return "same"
+    is_order = _NEGATED.search(text) or orders_block(without_names(text))
+    return "pronoun" if is_order and _PRONOUN.search(text) else ""
+
+
+def is_negated(text: str) -> bool:
+    return bool(_NEGATED.search(text))
+
+
+def names_everyone(text: str) -> bool:
+    """True for "to anyone" and "with other agents": no exact name is missing there."""
+    return bool(_TO_EVERYONE.search(text)) and not _EXCEPTION.search(text)
+
+
+def without_reference(text: str) -> str:
+    """"The same goes for X" as "to X", so that X reads as a receiver."""
+    return _SAME.sub(" to ", text)
+
+
+def unread_words(text: str) -> str:
+    """The words of a clause that refers back which are no receiver, pronoun, transfer verb or function word."""
+    matches, places = _receiver_places(text)
+    for place in places:
+        text = text[:matches[place].start()] + " " * len(matches[place][0]) + text[matches[place].end():]
+    for shape in (_SAME, _PRONOUN, _TRANSFER, _TOWARD, _AGENT_NOUN, _NO_NAME, _KNOWN, _RECEIVER_SKIP):
+        text = shape.sub(N._blank_match, text)
+    return " ".join(re.findall(r"[^\W_]{2,}", text))
 
 
 def unexplained(text: str, held: str) -> str:

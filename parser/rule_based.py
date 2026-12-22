@@ -9,9 +9,10 @@ import re
 import unicodedata
 
 from parser import normalize as N
-from parser.account import allowed_tools, is_opposite, question
+from parser.account import account, allowed_tools, is_opposite, question
 from parser.assemble import (
     _CODE_EXEC_BEFORE_RUN,
+    _COVERED,
     _REVIEW_CTX,
     _RX,
     DOMAIN_RE,
@@ -42,7 +43,21 @@ from parser.lang_router import (
     detect_unsupported_lang,
     fold_mixed_word,
 )
-from parser.predicate import excepted_tools, missing_control, without_contrast
+from parser.predicate import (
+    excepted_receivers,
+    excepted_tools,
+    is_negated,
+    missing_control,
+    names_everyone,
+    receivers,
+    refers_back,
+    unclear_receiver,
+    unread_words,
+    without_contrast,
+    without_receivers,
+    without_reference,
+    words,
+)
 from parser.readback import REJECT, readback
 from parser.schema import MAX_TEXT, Clause, ParseResult, Reject, _norm_host_entry
 
@@ -473,7 +488,7 @@ def category_law(text: str, force: bool = False) -> list[str]:
     """Categories of a whole-category law ('never run anything that moves money'), else []."""
     if has_arg_constraint(text) or UNSUPPORTED_PII.search(text):
         return []
-    cats = category_cues(text)
+    cats = category_cues(without_receivers(text))
     if (not cats or not (force or TOOL_WORD.search(text)) or N.parse_budget(text) is not None
             or any(s["tag"] == "TOOL" for s in _spans(text)) or any(p.search(text) for p, _ in N.LOCAL_TOOLS)
             or detect_entities(text) or any(p.search(text) for p in CUSTOM)):
@@ -665,11 +680,11 @@ def _labels(text, spans, force=False):
     cat_law = category_law(text, force)
     entities = [] if cat_law else [label for label, pat in ENTITY if pat.search(text)]
     require = _infer_require(text)
-    if (require == "session_revoke" and cat_law and not extract_explicit_categories(text)):
+    if (require == "session_revoke" and cat_law and not extract_explicit_categories(without_receivers(text))):
         cat_law, entities = [], [label for label, pat in ENTITY if pat.search(text)]
     verdict = N.lexical_verdict(text)  # same deny/escalate words in all 7 languages
     budget = N.parse_budget(text)
-    explicit_cats = cat_law or extract_explicit_categories(text)
+    explicit_cats = cat_law or extract_explicit_categories(without_receivers(text))
     tighten = bool(
         TIGHTEN.search(text) or N.ESCALATE.search(text) or N.DENY.search(text) or verdict == "escalate"
         or budget is not None or (cat_law and require != "none")
@@ -694,7 +709,7 @@ def _labels(text, spans, force=False):
             if tool_ov:
                 extra["_tool_override"] = tool_ov
             else:
-                found_cues = category_cues(text)
+                found_cues = category_cues(without_receivers(text))
                 if found_cues:
                     extra["_categories"] = found_cues
         return _emit("action", _scope(text, tags, "all_outbound" if OUTBOUND.search(text) else "n/a"),
@@ -901,9 +916,65 @@ def compile_law(text: str, compile_clause) -> ParseResult:
     veto = loosening_veto(text) or affirmative_directive_reject(text)
     if veto or has_shell_metachar_identifier(text):
         return veto or _shell_meta_reject(text)
-    clauses = split_clauses(text) or [text]
-    return merge_clause_results(text, clauses, [
-        _with_control(clause, compile_clause(clause)) for clause in map(without_contrast, clauses)])
+    clauses = [part for clause in split_clauses(text) or [text] for part in _split_reference(clause)]
+    results: list[ParseResult] = []
+    for clause in map(without_contrast, clauses):
+        results.append(_referring_clause(clause, results) or _with_control(clause, compile_clause(clause)))
+    return merge_clause_results(text, clauses, results)
+
+
+_JOIN = rf"(?<!\w)(?:{'|'.join(_LEX['ACCOUNT']['LIST_JOIN'])})(?!\w)\s*(?:{words('ALSO')}\s+)?"
+_CUT = re.compile(rf"(?:[,\u060c]\s*)?(?:{_JOIN}"
+                  rf"|(?:{words('ALSO')}\s+)?(?={words('NEGATED')}|{words('NOR')}|{words('SAME')}))", I)
+
+
+def _names_own_object(clause: str) -> bool:
+    plain = without_receivers(clause)
+    for name in receivers(clause):
+        plain = plain.replace(f"`{name}`", " ")
+    return bool(detect_entities(plain) or N.TOOL_ID.search(plain) or _SECRET_ASSET_RE.search(plain)
+                or any(p.search(plain) for p in CUSTOM))
+
+
+def _split_reference(clause: str) -> list[str]:
+    """Cut before "and do not send them to B" when the words before it forbid some data and name a receiver."""
+    for cut in _CUT.finditer(clause) if _CUT.search(clause) and detect_entities(clause) else ():
+        head, tail = clause[:cut.start()].rstrip(" ,\u060c"), clause[cut.end():]
+        if (refers_back(tail[:200]) and detect_entities(head) and is_negated(head) and receivers(head)
+                and receivers(without_reference(tail)) and not _names_own_object(tail)):
+            return [head, *_split_reference(tail)]
+    return [clause]
+
+
+def _referring_clause(clause: str, before: list[ParseResult]) -> ParseResult | None:
+    """"Do not send them to B", "the same for B": the data rules of the clause before it, with the receiver B.
+
+    What is not certain is a question, and the rule then covers every receiver. None when the clause has an object
+    of its own, or when no clause before it is about data.
+    """
+    data = [[rule for rule in result.rules or () if rule.type == "data"] for result in before]
+    earlier = next((rules for rules in reversed(data) if rules), None)
+    kind = refers_back(clause) if earlier else ""
+    if not kind or _names_own_object(clause):
+        return None
+    plain = without_reference(clause)
+    names, unread = receivers(plain), unread_words(plain)
+    unclear = unclear_receiver(names, plain) or ("" if names or names_everyone(plain) else clause.strip())
+    is_near = bool(data[-1]) and len(data[-1]) == len(before[-1].rules or ())
+    questions = [question("agent_name", unclear)] if unclear else []
+    questions += [question("refers", clause.strip())] if not is_near else []
+    questions += [question("unexplained", unread)] if unread else []
+    is_wide = bool(questions or excepted_receivers(clause))
+    rules = []
+    for rule in earlier:
+        change = {} if kind == "same" else {"verdict": "deny", "allowed_hours": None, "tz": None}
+        for name in [None] if is_wide or not names else names:
+            scope = "target_agent" if name else "all_outbound"
+            new = rule.model_copy(update={**change, "nl": clause, "scope": scope, "target": name})
+            rules += [] if new in rules else [new]
+    questions += account(clause, rules, [], _COVERED, detect_entities)
+    return ParseResult(rules=rules, clarifications=list(dict.fromkeys(questions)), low_confidence=bool(questions),
+                       readback=" ".join(readback(rule) for rule in rules))
 
 
 def _with_control(clause: str, result: ParseResult) -> ParseResult:
