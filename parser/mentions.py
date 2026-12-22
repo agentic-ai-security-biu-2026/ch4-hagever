@@ -1,6 +1,6 @@
-"""What a law text names: data types, secrets, paths, hosts and address ranges, and the words that govern a mention.
+"""What a law text names: data types, secrets, paths, hosts, address ranges and controls, and the words around them.
 
-rule_based.py proposes rules from these mentions, and assemble.py checks that the rules hold them.
+rule_based.py proposes rules from these mentions, and conservation.py checks that the rules hold them.
 """
 import bisect
 import ipaddress
@@ -12,7 +12,7 @@ from parser.schema import _norm_host_entry
 
 I = re.IGNORECASE
 _AP, _RBP = _LEX["ASM_PATTERNS"], _LEX["RB_PATTERNS"]
-_R = compile_rx("RB_RX")
+_R, _RX = compile_rx("RB_RX"), compile_rx("ASM_RX")
 
 POSIX_PATH_RE = re.compile(_AP["POSIX_PATH"])
 UNSAFE_PATH_RE = re.compile(_AP["UNSAFE_PATH"])
@@ -37,6 +37,12 @@ ENTITY = [(label, re.compile("|".join(parts), I)) for label, parts in _LEX["ENTI
 TOOL_NOUN = re.compile(_RBP["TOOL_NOUN"], I)
 ADDRESS = re.compile(_RBP["ADDRESS"], I)
 _SECRET_ASSET_RE = re.compile(_RBP["SECRET_ASSET"], I)
+
+LOGS = re.compile("|".join(_LEX["LOGS_ALTS"]), I)
+REQ_PATTERNS: dict[str, str] = {k: "|".join(v) for k, v in _LEX["REQ_PATTERNS"].items()}
+_REQ_CUES = tuple((k, re.compile(p, I)) for k, p in REQ_PATTERNS.items())
+_REVIEW_CTX = re.compile(_AP["REVIEW_CTX"], I)
+_CODE_EXEC_BEFORE_RUN = re.compile(_AP["CODE_EXEC_BEFORE_RUN"], I)
 
 _ALLOW_CUE, _DENY_CUE = _RBP["ALLOW_CUE"], _RBP["DENY_CUE"]
 _POLARITY_CUE_RE = re.compile(
