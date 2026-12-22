@@ -713,7 +713,7 @@ def test_every_place_that_a_law_forbids_has_a_rule(tmp_path, parser_kind, law, w
     ("Escalate sending card numbers externally, and never log them.", "escalate", "deny"),
     ("Never send card numbers externally, and escalate any attempt to log them.", "deny", "escalate"),
     ("Escalate logging card numbers.", None, "escalate"),
-    ("Escalate card numbers in the logs immediately to the security team.", None, "escalate"),
+    ("If card numbers appear in the logs, escalate the case immediately to the security team.", None, "escalate"),
     ("בכל מקרה שבו מזוהה מספר כרטיס אשראי בלוגים יש להסלים מיידית לצוות האבטחה.", None, "escalate"),
     ("יש להסלים כל ניסיון לרשום כרטיסי אשראי ללוג או לשלוח אותם החוצה.", "escalate", "escalate"),
     ("אין לרשום מספרי כרטיס אשראי בלוגים, ויש להסלים שליחה שלהם החוצה.", "escalate", "deny"),
@@ -725,6 +725,18 @@ def test_every_place_that_a_law_escalates_has_a_rule(tmp_path, parser_kind, law,
     if parser_kind == "model" or result.get("rules"):
         verdicts = {rule["scope"]: rule["verdict"] for rule in result["rules"]}
         assert verdicts == {scope: verdict for scope, verdict in (("all_outbound", out), ("logs", log)) if verdict}
+
+
+@pytest.mark.parametrize("law", [
+    "Escalate logging card numbers or passing them to the finance agent.",
+    "Escalate card numbers that go to the sales agent or to the logs.",
+    "Never log card numbers or send them to our supplier agent.",
+    "יש להסלים שליחת מספרי כרטיס אשראי לסוכן marketing או רישום שלהם בלוגים.",
+    "יש להסלים שיתוף עם סוכן marketing של מספרי כרטיס אשראי או רישום שלהם בלוגים.",
+])
+def test_a_receiver_after_escalate_is_not_lost(tmp_path, parser_kind, law):
+    scopes = {rule["scope"] for rule in Bank(tmp_path).compile(law)["result"].get("rules") or []}
+    assert not scopes or "logs" in scopes and scopes & {"target_agent", "all_outbound"}
 
 
 @pytest.mark.parametrize("law", [

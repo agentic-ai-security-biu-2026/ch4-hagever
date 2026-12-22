@@ -161,9 +161,11 @@ def _add_places(rules: list, nl: str, clars: list[str]) -> bool:
                 if state in ("forbidden", "escalated")}
     forbidden = list(verdicts)
     is_mixed = len(set(verdicts.values())) > 1
-    agents = [name for name in receivers(nl)
-              if forbidden and not unclear_receiver([name], nl) and not is_informed(name, nl)]
-    wanted = [(scope, None) for scope in forbidden] + [("target_agent", name) for name in agents]
+    agents = [name for name in receivers(nl) if forbidden and not is_informed(name, nl)]
+    clear = [name for name in agents if not unclear_receiver([name], nl)]
+    is_wide = len(clear) < len(agents) and named.get("all_outbound") != "allowed"  # the question for a name says so
+    wanted = [(scope, None) for scope in dict.fromkeys([*forbidden, *(["all_outbound"] if is_wide else [])])]
+    wanted += [("target_agent", name) for name in clear]
     for rule in data:
         for scope, target in wanted:
             verdict = verdicts.get(scope, rule.verdict) if is_mixed else rule.verdict

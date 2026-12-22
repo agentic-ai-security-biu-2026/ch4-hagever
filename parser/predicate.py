@@ -62,7 +62,8 @@ _AGENT_NOUN, _AGENT_PLURAL, _RECEIVER_NOUN, _TOWARD, _RECEIVER_SKIP, _ADJECTIVE,
     re.compile(words(key), _I) for key in (
         "AGENT_NOUN", "AGENT_PLURAL", "RECEIVER_NOUN", "TOWARD", "RECEIVER_SKIP", "RECEIVER_ADJECTIVE",
         "RECEIVER_NOT", "INFINITIVE"))
-_PRONOUN, _TRANSFER = (re.compile(words(key), _I) for key in ("PRONOUN", "TRANSFER"))
+_PRONOUN, _TRANSFER, _INFORM_FILLER = (
+    re.compile(words(key), _I) for key in ("PRONOUN", "TRANSFER", "INFORM_FILLER"))
 _SAME = re.compile(rf"{words('SAME')}(?:\s+{words('SAME_FOR')})*", _I)
 _TO_EVERYONE = re.compile(rf"{words('TOWARD')}\s+(?!(?:the|a|an)\s){words('NO_NAME')}(?!\.\w)", _I)
 _NOR_TO = re.compile(
@@ -301,10 +302,16 @@ def receivers(text: str) -> list[str]:
 
 
 def is_informed(name: str, text: str) -> bool:
-    """True when `name` receives the escalation, not the data: "escalate at once to the security team"."""
+    """True when `name` receives the escalation, not the data: "escalate at once to the security team".
+
+    Any other word between the order and the name ("escalate sending them to X") makes `name` a receiver of the data.
+    """
     at = text.lower().find(name.lower())
     orders = [match for match in N.ESCALATE.finditer(text) if match.end() <= at]
-    return bool(orders) and not _TRANSFER.search(text[orders[-1].end():at])
+    between = text[orders[-1].end():at] if orders else "none"
+    for shape in (_INFORM_FILLER, _PRONOUN, _TOWARD, _RECEIVER_NOUN, _AGENT_NOUN, _RECEIVER_SKIP):
+        between = shape.sub(N._blank_match, between)
+    return not re.search(r"\w{2}", between)
 
 
 def without_receivers(text: str) -> str:
