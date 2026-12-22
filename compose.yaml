@@ -84,12 +84,13 @@ services:
     mem_limit: 768m
     memswap_limit: 768m
     pids_limit: 32
-    # Root-owned and not writable, so nothing passes from one run to the next.
+    # Root-owned and not writable, so nothing passes from one run to the next (and /home is empty).
     tmpfs:
       - /tmp:size=1m,mode=0555
       - /var/tmp:size=1m,mode=0555
       - /run:size=1m,mode=0555
       - /dev/shm:size=1m,mode=0555
+      - /home:size=1m,mode=0555
     volumes:
       - runner-socket:/var/lib/enforcer-runner
       - /dev/null:/etc/passwd:ro

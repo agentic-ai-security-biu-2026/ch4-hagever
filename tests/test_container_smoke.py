@@ -238,11 +238,76 @@ def test_compose_runner_is_locked_down_and_shares_only_a_socket():
     assert "no-new-privileges" in runner["security_opt"] and not runner["user"].startswith("0")
     assert runner["mem_limit"] == runner["memswap_limit"] and runner["pids_limit"] <= 32
     assert all("mode=0555" in mount for mount in runner["tmpfs"])
+    assert any(mount.startswith("/home:") for mount in runner["tmpfs"])
     assert set(runner["volumes"]) - set(proxy["volumes"]) == {"/dev/null:/etc/passwd:ro"}
     assert set(runner["volumes"]) & set(proxy["volumes"]) == {"runner-socket:/var/lib/enforcer-runner"}
     assert list(runner["environment"]) == ["ENFORCER_RUNNER_SOCKET"], "the runner must not receive any secret"
     assert proxy["environment"]["ENFORCER_RUNNER_SOCKET"] == runner["environment"]["ENFORCER_RUNNER_SOCKET"]
     assert "runner" in proxy["depends_on"]
+
+
+def test_runner_network_check_allows_down_tunnel_stubs_and_rejects_active_interfaces(monkeypatch, tmp_path):
+    import struct
+    import pytest
+    from enforcer import runner
+
+    fcntl = pytest.importorskip("fcntl")
+
+    v4 = tmp_path / "route"
+    v6 = tmp_path / "ipv6_route"
+    v4.write_text("Iface\tDestination\tGateway\n", encoding="utf-8")
+    v6.write_text("00000000000000000000000000000001 80 00 00 00 00 00 00 00 lo\n", encoding="utf-8")
+
+    real_path = runner.Path
+
+    def fake_path(p):
+        if str(p) == "/proc/net/route":
+            return v4
+        if str(p) == "/proc/net/ipv6_route":
+            return v6
+        return real_path(p)
+
+    monkeypatch.setattr(runner, "Path", fake_path)
+
+    flags_by_name: dict[str, int] = {
+        "lo": runner._IFF_UP | runner._IFF_LOOPBACK,
+        "tunl0": 0x80,
+        "gre0": 0x80,
+        "sit0": 0x80,
+        "ip6tnl0": 0x80,
+    }
+
+    def fake_ioctl(_fd, _req, buf):
+        name = buf[:16].split(b"\x00", 1)[0].decode("utf-8")
+        return struct.pack("16sH22s", name.encode("utf-8"), flags_by_name[name], b"")
+
+    monkeypatch.setattr(runner.socket, "if_nameindex", lambda: list(enumerate(flags_by_name, 1)))
+    monkeypatch.setattr(fcntl, "ioctl", fake_ioctl)
+
+    assert runner._has_no_network() is True
+
+    # An UP non-loopback interface must fail closed
+    flags_by_name["eth0"] = runner._IFF_UP
+    assert runner._has_no_network() is False
+    del flags_by_name["eth0"]
+
+    # An UP interface named "lo" without IFF_LOOPBACK must fail closed
+    flags_by_name["lo"] = runner._IFF_UP
+    assert runner._has_no_network() is False
+    flags_by_name["lo"] = runner._IFF_UP | runner._IFF_LOOPBACK
+
+    # A non-loopback IPv4 route must fail closed
+    v4.write_text("Iface\tDestination\tGateway\neth0\t00000000\t010011AC\n", encoding="utf-8")
+    assert runner._has_no_network() is False
+    v4.write_text("Iface\tDestination\tGateway\n", encoding="utf-8")
+
+    # A non-loopback IPv6 route must fail closed
+    v6.write_text("00000000000000000000000000000000 00 00 00 00 00 00 00 00 eth0\n", encoding="utf-8")
+    assert runner._has_no_network() is False
+
+    # Missing /proc/self/status must fail closed (False) rather than raise
+    monkeypatch.setattr(runner, "Path", lambda _p: tmp_path / "missing")
+    assert runner._is_contained() is False
 
 
 def test_compose_healthcheck_rejects_unhealthy_and_503():

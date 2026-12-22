@@ -133,14 +133,55 @@ def run_code(source: str) -> dict[str, Any]:
         raise RunnerUnavailable(f"the sandbox failed ({type(exc).__name__})") from exc
 
 
+_SIOCGIFFLAGS = 0x8913
+_IFF_UP = 0x1
+_IFF_LOOPBACK = 0x8
+
+
+def _has_no_network() -> bool:
+    """True when no non-loopback interface is UP and no non-loopback route exists.
+
+    Linux kernels with built-in tunneling drivers (e.g. Docker Desktop LinuxKit, WSL2) create
+    dormant DOWN fallback devices (tunl0, gre0, sit0, ...) even in network_mode: none namespaces;
+    with CapBnd=0 and NoNewPrivs=1 the container cannot bring them up.
+    """
+    import fcntl
+    import struct
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        for _, name in socket.if_nameindex():
+            raw = name.encode("utf-8")
+            if len(raw) >= 16:
+                return False
+            req = struct.pack("16sH22s", raw, 0, b"")
+            flags = struct.unpack("16sH22s", fcntl.ioctl(sock.fileno(), _SIOCGIFFLAGS, req))[1]
+            if (flags & _IFF_UP) and not (flags & _IFF_LOOPBACK):
+                return False
+    for line in Path("/proc/net/route").read_text().splitlines()[1:]:
+        parts = line.split()
+        if parts and parts[0] != "lo":
+            return False
+    v6_route_file = Path("/proc/net/ipv6_route")
+    if v6_route_file.exists():
+        for line in v6_route_file.read_text().splitlines():
+            parts = line.split()
+            if parts and parts[-1] != "lo":
+                return False
+    return True
+
+
 def _is_contained() -> bool:
     """True inside a container without network, privileges or a writable root: the only place the service may run."""
-    status = dict(line.split(":\t", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":\t" in line)
-    interfaces = {name for _, name in socket.if_nameindex()}
-    return (
-        os.getuid() != 0 and interfaces <= {"lo"} and bool(os.statvfs("/").f_flag & os.ST_RDONLY)
-        and status["NoNewPrivs"] == "1" and int(status["CapBnd"], 16) == 0
-    )
+    try:
+        status = dict(
+            line.split(":\t", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":\t" in line
+        )
+        return (
+            os.getuid() != 0 and _has_no_network() and bool(os.statvfs("/").f_flag & os.ST_RDONLY)
+            and status["NoNewPrivs"] == "1" and int(status["CapBnd"], 16) == 0
+        )
+    except (OSError, ImportError, KeyError, ValueError):
+        return False
 
 
 class _Request(socketserver.StreamRequestHandler):
