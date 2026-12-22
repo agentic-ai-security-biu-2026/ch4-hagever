@@ -260,6 +260,22 @@ def _collect_group_conflicts(
     return conflicts
 
 
+def _shared_items(items: list[str], always: list[str] | None, intersect_fn) -> list[str]:
+    """The items of a conditional rule that the unconditional rules allow too. `always` is None without such rules."""
+    return items if always is None else intersect_fn([always, items])
+
+
+def _conflicts_with_always(shares: list[tuple[ActionRule, list[str]]], attr: str, conflict_key: str) -> list[dict]:
+    """One marker for each conditional rule that shares no item with the unconditional rules."""
+    reason = f"unsatisfiable: empty intersection with unconditional {attr}"
+    return [_conflict([r.id], conflict_key, list(getattr(r, attr)), reason) for r, items in shares if not items]
+
+
+def _joint_conflict(rules: list[ActionRule], attr: str, conflict_key: str, reason: str) -> dict:
+    items = sorted({item for r in rules for item in getattr(r, attr)})
+    return _conflict([r.id for r in rules], conflict_key, items, reason)
+
+
 def _resolve_allowlist_rules(
     rules: list[ActionRule],
     attr: str,
@@ -272,33 +288,23 @@ def _resolve_allowlist_rules(
         return [], [], [], []
     uncond = [r for r in rules if not _is_conditional(r)]
     cond = [r for r in rules if _is_conditional(r)]
+    always = intersect_fn([getattr(r, attr) for r in uncond]) if uncond else None
     uncond_reason = f"unsatisfiable: empty intersection across unconditional {attr} rules"
+    conflicts = _uncond_conflict(uncond, always, attr, conflict_key, uncond_reason) if uncond else []
+    if not cond:
+        return always, [], [], conflicts
     same_reason = f"unsatisfiable: empty intersection across conditional {attr} rules"
     joint_reason = f"unsatisfiable: empty joint intersection across conditional {attr} rules"
-    if not cond:
-        inter = intersect_fn([getattr(r, attr) for r in uncond])
-        return inter, [], [], _uncond_conflict(uncond, inter, attr, conflict_key, uncond_reason)
     # Under deny-overrides conjunction, any active conditional rule gates all access.
     cond_all = intersect_fn([getattr(r, attr) for r in rules])
-    uncond_inter = intersect_fn([getattr(r, attr) for r in uncond]) if uncond else None
-    conflicts = (_uncond_conflict(uncond, uncond_inter, attr, conflict_key, uncond_reason)
-                 if uncond_inter is not None else [])
-    constraints: list[dict] = []
-    satisfiable: list[tuple[ActionRule, list[str]]] = []
-    for r in cond:
-        vals = list(getattr(r, attr))
-        r_inter = vals if uncond_inter is None else intersect_fn([uncond_inter, vals])
-        constraints.append(_conditional_constraint(r, r_inter, item_key))
-        if uncond_inter is not None and not r_inter:
-            msg = f"unsatisfiable: empty intersection with unconditional {attr}"
-            conflicts.append(_conflict([r.id], conflict_key, vals, msg))
-        else:
-            satisfiable.append((r, r_inter))
+    shares = [(r, _shared_items(list(getattr(r, attr)), always, intersect_fn)) for r in cond]
+    constraints = [_conditional_constraint(r, items, item_key) for r, items in shares]
+    satisfiable = [(r, items) for r, items in shares if always is None or items]
+    conflicts += _conflicts_with_always(shares, attr, conflict_key) if uncond else []
     if group_by_cond:
         conflicts.extend(_collect_group_conflicts(satisfiable, same_reason, joint_reason))
     elif len(cond) >= 2 and not cond_all and not conflicts:
-        vals = sorted({p for r in cond for p in getattr(r, attr)})
-        conflicts.append(_conflict([r.id for r in cond], conflict_key, vals, joint_reason))
+        conflicts.append(_joint_conflict(cond, attr, conflict_key, joint_reason))
     return [], cond_all, constraints, conflicts
 
 
@@ -409,6 +415,20 @@ def _fallback_section(
     return deny
 
 
+def _build_code_scan_doc(entries: list[dict]) -> dict:
+    if not entries:
+        return {}
+    on_failure = "deny" if any(e["verdict"] == "deny" for e in entries) else "escalate"
+    return {"required": True, "rules": entries, "on_failure": on_failure}
+
+
+def _build_session_doc(entries: list[dict]) -> dict:
+    if not entries:
+        return {}
+    delays = [e["within_s"] for e in entries if e.get("within_s") is not None]
+    return {"revoke_on_end": True, "max_revoke_delay_s": min(delays) if delays else None, "rules": entries}
+
+
 def build(rules: list[Rule]) -> dict:
     """Project rules orthogonally into every applicable sandbox section."""
     approvals = {name: [] for name in GATES.values()} | {"escalate_tools": []}
@@ -435,32 +455,18 @@ def build(rules: list[Rule]) -> dict:
     sandbox = {
         "credentials": {"provider_keys_in_agent": False},
         "approvals": approvals,
-        "tools": {"deny": deny, "time_windows": windows, "budgets": budgets},
-        "egress": _build_egress_doc(rules, egress),
+        "tools": _attach_optional({"deny": deny, "time_windows": windows, "budgets": budgets},
+                                  (("allow_only", _build_allow_only(allow_only) if allow_only else {}),)),
+        "egress": _attach_optional(_build_egress_doc(rules, egress),
+                                   (("deny_hosts", sorted({h for e in deny_hosts for h in e["denied_hosts"]})),
+                                    ("deny_host_rules", deny_hosts))),
         "data_guards": guards,
     }
-    if allow_only:
-        sandbox["tools"]["allow_only"] = _build_allow_only(allow_only)
-    if deny_hosts:
-        sandbox["egress"]["deny_hosts"] = sorted({h for e in deny_hosts for h in e["denied_hosts"]})
-        sandbox["egress"]["deny_host_rules"] = deny_hosts
-    fs_doc = _build_filesystem_doc(rules, fs_write, fs_read)
-    if fs_doc:
-        sandbox["filesystem"] = fs_doc
-    if code_scan_rules:
-        sandbox["code_scan"] = {
-            "required": True,
-            "rules": code_scan_rules,
-            "on_failure": "deny" if any(e["verdict"] == "deny" for e in code_scan_rules) else "escalate",
-        }
-    if session_revoke_rules:
-        delays = [e["within_s"] for e in session_revoke_rules if e.get("within_s") is not None]
-        sandbox["session_lifecycle"] = {
-            "revoke_on_end": True,
-            "max_revoke_delay_s": min(delays) if delays else None,
-            "rules": session_revoke_rules,
-        }
-    return {"sandbox": sandbox}
+    return {"sandbox": _attach_optional(sandbox, (
+        ("filesystem", _build_filesystem_doc(rules, fs_write, fs_read)),
+        ("code_scan", _build_code_scan_doc(code_scan_rules)),
+        ("session_lifecycle", _build_session_doc(session_revoke_rules)),
+    ))}
 
 
 def to_openshell_yaml(rules: list[Rule]) -> str:

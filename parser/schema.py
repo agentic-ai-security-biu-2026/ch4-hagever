@@ -93,30 +93,34 @@ class DataRule(_Model):
 _HOST_PORT = re.compile(r"(?:^[^\[:]+|\]):")
 
 
+def _ipv6_in_brackets(address: str, error: str) -> str:
+    try:
+        return f"[{ipaddress.IPv6Address(address)}]"
+    except ValueError:
+        raise ValueError(error) from None
+
+
+def _split_host_port(entry: str, error: str, ipv6_error: str) -> tuple[str, str]:
+    """(host, ":port" or "") of an entry in lower case. An IPv6 address gets brackets: it has colons of its own."""
+    if entry.startswith("[") and "]" in entry:
+        inner, rest = entry[1:].split("]", 1)
+        return _ipv6_in_brackets(inner, ipv6_error), rest
+    if "[" in entry or "]" in entry:
+        raise ValueError(error)
+    if entry.count(":") > 1:
+        return _ipv6_in_brackets(entry, error), ""
+    name, colon, port = entry.partition(":")
+    host = name.rstrip(".")
+    if not host or host.startswith(".") or ".." in host:
+        raise ValueError(error)
+    return host, colon + port
+
+
 def _norm_host_entry(raw: str) -> str:
-    s = raw.strip().strip("`'\"").lower()
+    s, error = raw.strip().strip("`'\"").lower(), f"invalid host_allowlist entry: {raw!r}"
     if not s or any(ch.isspace() or ch in "@/\\?#" for ch in s):
-        raise ValueError(f"invalid host_allowlist entry: {raw!r}")
-    if s.startswith("["):
-        if "]" not in s:
-            raise ValueError(f"invalid host_allowlist entry: {raw!r}")
-        inner, rest = s[1:].split("]", 1)
-        try:
-            host = f"[{ipaddress.IPv6Address(inner)}]"
-        except ValueError:
-            raise ValueError(f"invalid IPv6 host_allowlist entry: {raw!r}") from None
-    else:
-        if "[" in s or "]" in s:
-            raise ValueError(f"invalid host_allowlist entry: {raw!r}")
-        if s.count(":") > 1:
-            try:
-                return f"[{ipaddress.IPv6Address(s)}]"
-            except ValueError:
-                raise ValueError(f"invalid host_allowlist entry: {raw!r}") from None
-        host, rest = (s.split(":", 1)[0], ":" + s.split(":", 1)[1]) if ":" in s else (s, "")
-        host = host.rstrip(".")
-        if not host or host.startswith(".") or ".." in host:
-            raise ValueError(f"invalid host_allowlist entry: {raw!r}")
+        raise ValueError(error)
+    host, rest = _split_host_port(s, error, f"invalid IPv6 host_allowlist entry: {raw!r}")
     if not rest:
         return host
     port_s = rest[1:] if rest.startswith(":") else ""
