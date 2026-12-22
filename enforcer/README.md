@@ -121,7 +121,7 @@ The MCP host launches `python -m enforcer.mcp_plugin` and communicates with newl
 - **Decision and state together:** A decision and the state it changes are one line, flushed to disk before the call goes out. If the write fails, the call is denied and memory stays unchanged. Several proxies can share a folder; a file lock keeps their events in order and their budgets common.
 - **Fail-closed evaluation:** Any exception during evaluation produces a deny decision.
 - **Immediate revocation:** Revocation applies on the next request. A revoked minted token returns `401`. `AGENT_TOKEN` stays valid, while its `"default"` session drops all grants.
-- **No raw personal data on disk:** Entries name entity types, never matched values. Words in a law text that look like personal data or a secret become `[REDACTED]`. State that needs the real text (the sliding window, honeytokens) is sealed with a key derived from `ENFORCER_HMAC_KEY`.
+- **No raw personal data on disk:** Entries name entity types, never matched values. Words in a law text that look like personal data or a secret become `[REDACTED]`. State that needs the real text (the sliding window, honeytokens) is sealed with a key derived from `ENFORCER_HMAC_KEY`. The log only grows, so sealed text of old messages stays in it: whoever has the log and the key can read it. Set your own key, and do not store it next to the log.
 - **Local-only forwarding:** Upstream requests ignore `HTTP(S)_PROXY` environment variables and do not follow redirects.
 
 ## Known Limitations
