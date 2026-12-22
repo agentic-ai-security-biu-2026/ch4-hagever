@@ -2,7 +2,7 @@
 
 - **Challenge:** Challenge #4: Policy Compiler ([GUIDE.md](GUIDE.md))
 - **Team:** Hagever
-- **Members:** Niv Dantes (`@Niv075`), Oren Chakon (`@OrenChakon`), Sarel Lieberman (`@sarellieberman`), Yehonatan Margalit (`@yehonatan-margalit`), Tom Groman (`@TomGroman`)
+- **Members:** Niv Dantes (`@Niv075`), Oren Chakon (`@OrenChakon`), Sarel Lieberman (`@sarellieberman`), Yehonatan Margalit (`@yehonatan-margalit`), Tom Groman (`@TomGroman`), Natan Levin (`@Voodoo-999`)
 - **Demo / Presentation:** [Demo video (3:56 MP4)](docs/demo/policy-compiler-demo.mp4) · [Slides (8-slide PDF)](docs/demo/slides.pdf)
 - **License:** Apache-2.0
 
