@@ -1,5 +1,25 @@
 {
   "detectors": {
+    "IBAN_COUNTRIES_BY_LENGTH": {
+      "15": "NO",
+      "16": "BE",
+      "18": "DK FI FK FO GL NL SD",
+      "19": "MK SI",
+      "20": "AT BA EE KZ LT LU MN XK",
+      "21": "CH HR LI LV",
+      "22": "BG BH CR DE GB GE IE ME RS VA",
+      "23": "AE GI IL IQ OM SO TL",
+      "24": "AD CZ ES MD PK RO SA SE SK TN VG",
+      "25": "LY PT ST",
+      "26": "IS TR",
+      "27": "BI DJ FR GR IT MC MR SM",
+      "28": "AL AZ BY CY DO GT HN HU LB NI PL SV",
+      "29": "BR EG PS QA UA",
+      "30": "JO KW MU YE",
+      "31": "MT SC",
+      "32": "LC",
+      "33": "RU"
+    },
     "patterns": {
       "INVISIBLE_RE": "[\\u200b-\\u200f\\u202a-\\u202e\\u2060\\ufeff]",
       "CTRL_RE": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]",
@@ -21,7 +41,7 @@
       "EMAIL_RE": "(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b",
       "IL_PHONE_RE": "(?<!\\d)(?:\\+972|0)[-\\s]?(?:5\\d|[23489])[-\\s]?\\d{3}[-\\s]?\\d{4}(?!\\d)",
       "US_PHONE_RE": "(?<!\\d)(?:\\+?1[-\\s.]?)?\\(?\\d{3}\\)?[-\\s.]\\d{3}[-\\s.]\\d{4}(?!\\d)",
-      "INTL_PHONE_RE": "(?<!\\d)\\+[1-9]\\d{0,2}(?:[\\s.\\-()]{0,3}\\d){7,14}(?!\\d)",
+      "INTL_PHONE_RE": "(?<!\\d)\\+[1-9](?:[\\s.\\-()]{0,3}\\d){7,14}(?!\\d)",
       "HOME_ADDR_EU_RE": [
         "\\b[A-ZÄÖÜ][a-zäöüß-]{2,30}(?:straße|strasse|allee|platz|gasse|chaussee|weg|str\\.)\\s+\\d{1,4}[a-z]?\\b|\\b\\d{1,5}(?:\\s*(?:bis|ter))?,?\\s+(?:rue|avenue|boulevard|allée|impasse|chemin|quai|place\\s+(?:de|du|des|d'))\\s+[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ' -]{1,35}\\b|\\b(?:calle|avenida|avda\\.?|paseo|camino|ronda|plaza\\s+(?:mayor|de|del))\\s+[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ' -]{1,35}\\s+(?:n[º°.]?\\s*)?\\d{1,4}[a-z]?\\b|(?:ул\\.|улица|проспект|пр-т|переулок|пер\\.|бульвар)\\s+[А-ЯЁа-яё][А-ЯЁа-яё\\s-]{2,30},?\\s*(?:д\\.?\\s*)?\\d{1,4}\\b",
         2

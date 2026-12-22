@@ -59,7 +59,6 @@ BENIGN_LABEL_WORD_RE = _RX["BENIGN_LABEL_WORD_RE"]
 HEX_PAIRS_RE = _RX["HEX_PAIRS_RE"]
 HEX_TOKEN_RE = _RX["HEX_TOKEN_RE"]
 HTML_NUM_ENT_RE = _RX["HTML_NUM_ENT_RE"]
-IBAN_RE = _RX["IBAN_RE"]
 ID_CUE_RE = _RX["ID_CUE_RE"]
 INVISIBLE_RE = _RX["INVISIBLE_RE"]
 NON_HOME_ADDR_PREFIX_RE = _RX["NON_HOME_ADDR_PREFIX_RE"]
@@ -156,6 +155,34 @@ def valid_iban(raw: str) -> bool:
         return False
     numeric = "".join(str(ord(c) - 55) if c.isalpha() else c for c in compact[4:] + compact[:4])
     return int(numeric) % 97 == 1
+
+
+_IBAN_START_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{2})[\s.\-/_:|]{0,2}\d{2}", re.IGNORECASE)
+_IBAN_BY_COUNTRY = {
+    country: re.compile(rf"[A-Z]{{2}}(?:[\s.\-/_:|]{{0,2}}[A-Z0-9]){{{int(length) - 2}}}(?![A-Z0-9])", re.IGNORECASE)
+    for length, countries in _T["IBAN_COUNTRIES_BY_LENGTH"].items() for country in countries.split()
+}
+
+
+class _IbanPattern:
+    """Finds IBANs in the way of a compiled pattern.
+
+    The country gives the length, so the words and numbers around an IBAN cannot hide it.
+    """
+
+    def finditer(self, text: str, start: int = 0, end: int | None = None) -> Iterator[re.Match[str]]:
+        end = len(text) if end is None else end
+        for match in _RX["IBAN_RE"].finditer(text, start, end):
+            if valid_iban(match.group(0)):
+                yield match
+        for head in _IBAN_START_RE.finditer(text, start, end):
+            shape = _IBAN_BY_COUNTRY.get(head.group(1).upper())
+            exact = shape.match(text, head.start(), end) if shape else None
+            if exact and _digit_count(exact.group(0)) >= 8 and valid_iban(exact.group(0)):
+                yield exact
+
+
+IBAN_RE = _IbanPattern()
 
 
 def valid_intl_phone(raw: str) -> bool:
