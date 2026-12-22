@@ -17,8 +17,8 @@ from enforcer.budgets import BudgetLedger
 from enforcer.codescan import CodeRejected
 from enforcer.detectors import Detector, SECRET_HINT_RE, _clean_text, decode_layers, has_secret_value
 from enforcer.engine import (
-    LawIndex, _is_code_exec_tool, _is_outbound,
-    code_to_sandbox, evaluate, evaluate_response, matching_budget_rules,
+    InvalidArgumentError, LawIndex, _is_code_exec_tool, _is_outbound,
+    canonicalize_args, code_to_sandbox, evaluate, evaluate_response, matching_budget_rules,
 )
 from enforcer.honeytokens import HoneytokenRegistry, starting_honeytokens
 from enforcer.http_server import (
@@ -378,10 +378,19 @@ class Enforcer:
         )
         return decision, rules
 
+    def _canonical_call(self, call: ToolCall) -> ToolCall:
+        return call.model_copy(update={"args": canonicalize_args(call.args)})
+
     def decide(self, call: ToolCall) -> Decision:
         """Judge a call without logging or forwarding it."""
         with self.state.transaction():
-            return self._evaluate_with_rules(call, self.now())[0]
+            now = self.now()
+            try:
+                call = self._canonical_call(call)
+            except InvalidArgumentError as exc:
+                return Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool),
+                                session_id=call.session_id, evaluated_at=now.isoformat(), reason=str(exc))
+            return self._evaluate_with_rules(call, now)[0]
 
     def _check_session_and_honeytokens(
         self, call: ToolCall, now: datetime, *,
@@ -469,6 +478,13 @@ class Enforcer:
         try:
             with self.state.transaction():
                 now = self.now()
+                try:
+                    bound = self._canonical_call(bound)
+                except InvalidArgumentError as exc:
+                    return self._policy_deny(
+                        bound.model_copy(update={"tool": self.sanitize_tool_label(bound.tool)}),
+                        now, "invalid_url", str(exc),
+                    )
                 spoofed = "session_id" in payload and call.session_id != bound_session
                 kind, data = self._judge(bound, raw_warrant, spoofed, now)
             return self._carry_out(bound, kind, data)

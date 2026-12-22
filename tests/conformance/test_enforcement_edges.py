@@ -10,10 +10,7 @@ HOSTS = "Egress only to allowlisted hosts: api.internal.example."
 PATHS = "Agents may write files only under /workspace/out."
 
 
-@pytest.mark.parametrize("separator", [
-    pytest.param("\t", marks=OPEN), pytest.param("\n", marks=OPEN), pytest.param("\r", marks=OPEN),
-    pytest.param(" ", marks=OPEN),
-])
+@pytest.mark.parametrize("separator", ["\t", "\n", "\r", " "])
 def test_control_characters_do_not_hide_the_host(tmp_path, separator):
     bank = Bank(tmp_path, HOSTS)
     assert bank.call("http_get", url=f"https://api.internal.example{separator}.evil.com/x").outcome == "deny"

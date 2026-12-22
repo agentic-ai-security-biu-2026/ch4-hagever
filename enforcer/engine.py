@@ -66,6 +66,67 @@ _DIRECT_FS_READ_TOOLS = frozenset({"cat", "head", "tail", "ls", "dir", "stat"})
 _MAX_NEST_DEPTH = 64
 _SCHEME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-")
 _URL_STOP_CHARS = frozenset(" \t\r\n\v\f'\"<>")
+_CTRL_OR_SPACE_HOST_RE = re.compile(r"[\x00-\x1f\x7f]")
+_SPLIT_URL_TAIL_RE = re.compile(r"^[\t\r\n\x00-\x1f\x7f ]*(?:[\x00-\x1f\x7f]| +[./:@])")
+
+
+class InvalidArgumentError(ValueError):
+    """Raised when call arguments contain unsafe values such as control characters in a host or URL."""
+
+
+def _has_bad_url_chars(text: str, *, is_host: bool = False) -> bool:
+    """True when a URL or host value carries control characters or whitespace splitting its authority."""
+    stripped = text.strip()
+    if is_host and stripped:
+        if _CTRL_OR_SPACE_HOST_RE.search(text):
+            return True
+        after_scheme = stripped.split("://", 1)[1] if "://" in stripped else stripped.lstrip("/")
+        authority = re.split(r"[/?#]", after_scheme, maxsplit=1)[0]
+        if any(ch.isspace() for ch in authority):
+            return True
+    for _, end in _find_url_spans(text):
+        tail = text[end:]
+        if not tail:
+            continue
+        first = tail[0]
+        if ord(first) < 32 or ord(first) == 127:
+            rest = tail.lstrip(" \t\r\n\v\f")
+            if is_host or (rest and rest[0] in ".:/@"):
+                return True
+        elif first == " " and _SPLIT_URL_TAIL_RE.match(tail):
+            return True
+    return False
+
+
+def canonicalize_args(
+    args: dict[str, Any], *, host_keys: frozenset[str] | set[str] = frozenset(),
+) -> dict[str, Any]:
+    """Normalize JSON arguments once: integral floats become ints, and control chars in URLs/hosts are rejected."""
+    def _walk_norm(obj: Any, *, is_host: bool, depth: int) -> Any:
+        if depth >= _MAX_NEST_DEPTH:
+            return obj
+        if type(obj) is float:
+            if not math.isfinite(obj):
+                raise InvalidArgumentError("non-finite float in tool arguments")
+            return int(obj) if obj.is_integer() else obj
+        if isinstance(obj, str):
+            if _has_bad_url_chars(obj, is_host=is_host):
+                raise InvalidArgumentError("control character or whitespace in host or URL")
+            return obj
+        if isinstance(obj, dict):
+            return {
+                k: _walk_norm(
+                    v,
+                    is_host=is_host or (isinstance(k, str) and (k in host_keys or _is_host_arg_key(k))),
+                    depth=depth + 1,
+                )
+                for k, v in obj.items()
+            }
+        if isinstance(obj, (list, tuple)):
+            return [_walk_norm(item, is_host=is_host, depth=depth + 1) for item in obj]
+        return obj
+
+    return _walk_norm(args, is_host=False, depth=0)
 
 
 def _enter_container(
@@ -341,6 +402,8 @@ def _scan_str_endpoints(
     obj: str, *, allow_bare: bool, in_prose: bool, include_email: bool,
     scan_bare_domains: bool, prose_soft_tlds: bool, prose_scoped: bool = False,
 ) -> list[Endpoint]:
+    if _has_bad_url_chars(obj, is_host=allow_bare):
+        return [("", None, "")]
     found: list[Endpoint] = [
         ("", None, "") if "\\" in u.split("://", 1)[1].split("/", 1)[0] else _parse_endpoint(u)
         for u in _find_urls(obj)
