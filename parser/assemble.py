@@ -16,11 +16,11 @@ from parser.categories import (
 from parser.conservation import audit_semantic_conservation
 from parser.guards import _guard_reject, _oos_reject
 from parser.labels import APPLIES, HEADS
-from parser.lang_router import _LEX
+from parser.lexicon import LEXICON
 from parser.mentions import (
     _CODE_EXEC_BEFORE_RUN,
     _REVIEW_CTX,
-    _RX,
+    RESULT_RX,
     _SECRET_ASSET_RE,
     LOGS,
     REQ_PATTERNS,
@@ -40,10 +40,10 @@ from parser.schema import (
 )
 
 I, THRESHOLD, QUOTES = re.IGNORECASE, 0.7, "\"'`“”"
-_MSG: dict[str, str] = _LEX["ASM_MSGS"]
+_MSG: dict[str, str] = LEXICON["result_messages"]
 LITERAL_ENTITY_SET = frozenset(e for e in HEADS["entity"] if e != "OTHER")
-QUESTION: dict[str, str] = dict(_LEX["ASM_QUESTIONS"])
-_SCOPED_REQUIRES = frozenset(_LEX["ASM_SETS"]["SCOPED_REQUIRES"])
+QUESTION: dict[str, str] = dict(LEXICON["questions_low_confidence"])
+_SCOPED_REQUIRES = frozenset(LEXICON["result_checks"]["SCOPED_REQUIRES"])
 _LITERAL_NOUN = re.compile(rf"^{words('LITERAL_NOUN')}\s+", I)
 
 
@@ -122,8 +122,8 @@ def _filter_hosts(raw_hosts, questions: list[str]) -> list[str]:
 def _split_custom(raw: str) -> list[str]:
     s = raw.strip(QUOTES + ",;: ")
     s = _LITERAL_NOUN.sub("", s).strip(QUOTES + ",;: ") or s  # "the word invoice" is the value "invoice"
-    c = _RX["CUSTOM_TRAIL"].sub("", re.sub(r"^(?:The\s+|ה-)", "", s)).strip(",;: ") or s
-    parts = [p.strip(QUOTES + ",;: ") for p in _RX["CUSTOM_SPLIT"].split(c) if p.strip(QUOTES + ",;: ")]
+    c = RESULT_RX["CUSTOM_TRAIL"].sub("", re.sub(r"^(?:The\s+|ה-)", "", s)).strip(",;: ") or s
+    parts = [p.strip(QUOTES + ",;: ") for p in RESULT_RX["CUSTOM_SPLIT"].split(c) if p.strip(QUOTES + ",;: ")]
     return parts if len(parts) > 1 and any(_SECRET_ASSET_RE.search(p) for p in parts) else ([c] if c else [])
 
 
@@ -171,10 +171,10 @@ def _classify_tool_spans(text: str, nl: str, spans: list[dict]):
         if not raw_t:
             continue
         is_bt, ident = _is_bt_wrap(text, st, en), raw_t.strip("`'\" ")
-        if ident.upper() in LITERAL_ENTITY_SET and not (is_bt and _RX["TOOL_INVOKE_PREFIX"].search(text[:st])):
+        if ident.upper() in LITERAL_ENTITY_SET and not (is_bt and RESULT_RX["TOOL_INVOKE_PREFIX"].search(text[:st])):
             ent_tools.append((st, en, raw_t))
-        elif (is_bt and _RX["SECRET_ID"].search(ident) and _RX["SHARE_VERB"].search(nl)
-              and not _RX["TOOL_VERB"].search(nl)):
+        elif (is_bt and RESULT_RX["SECRET_ID"].search(ident) and RESULT_RX["SHARE_VERB"].search(nl)
+              and not RESULT_RX["TOOL_VERB"].search(nl)):
             secret_tools.append(ident)
         elif (_is_code_tool_span(text, st, en) or any(p.search(raw_t) for p, _ in N.LOCAL_TOOLS)
               or not (extract_explicit_categories(raw_t) or any(st < ce and cs < en for _, cs, ce in cat_spans))):
@@ -252,7 +252,7 @@ def _resolve_within_s(nl: str, first: dict, require: str, quorum_m, questions: l
 def _resolve_require(nl: str, labels: dict, hrs, quorum_m) -> str:
     """The control of the rule: a reviewer count means that a person approves, and clock hours mean a time window."""
     require = labels.get("require") or "none"
-    if (quorum_m and require in ("step_up_auth", "none") and not _RX["STEPUP_TTL_CUE"].search(nl)
+    if (quorum_m and require in ("step_up_auth", "none") and not RESULT_RX["STEPUP_TTL_CUE"].search(nl)
             and not re.search(REQ_PATTERNS["step_up_auth"], nl, I)):
         require = "human_approval"
     return "time_window" if require == "none" and hrs else require
@@ -325,7 +325,7 @@ def _fit_code_control(nl: str, require: str, cats: list[str], names_tool: bool) 
 def _predicted_categories(nl: str, require: str, scopes: list[dict]) -> list[str]:
     """Risk categories from the words of a law that names no tool, category, place, path or host."""
     if (any(sc["scope"] != "n/a" for sc in scopes) or require in _SCOPED_REQUIRES
-            or N.EXTERNAL_API.search(nl) or _RX["GENERIC_CATCHALL"].search(nl)):
+            or N.EXTERNAL_API.search(nl) or RESULT_RX["GENERIC_CATCHALL"].search(nl)):
         return []
     try:
         cats, _ = predict_categories(without_receivers(nl), threshold=0.80)
@@ -347,7 +347,7 @@ def _reject_unusable_hosts(nl: str, tools: list, limits: _Limits, require: str, 
 def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: list[dict], found: dict,
                         first: dict, hrs, tz_kw: dict, explicit_cats: list[str], questions: list[str]):
     """The rules of an action law and None, or None and the reject for a law with only unusable hosts."""
-    quorum_m = _RX["QUORUM"].search(nl)
+    quorum_m = RESULT_RX["QUORUM"].search(nl)
     require = _resolve_require(nl, labels, hrs, quorum_m)
     base = _fit_hours(base, require, hrs, tz_kw)
     within = _resolve_within_s(nl, first, require, quorum_m, questions)

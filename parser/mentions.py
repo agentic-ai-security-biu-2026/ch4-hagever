@@ -7,19 +7,19 @@ import ipaddress
 import re
 
 from parser import normalize as N
-from parser.lang_router import _LEX, compile_rx
+from parser.lexicon import LEXICON, alternatives, compile_rx
 from parser.schema import _norm_host_entry
 
 I = re.IGNORECASE
-_AP, _RBP = _LEX["ASM_PATTERNS"], _LEX["RB_PATTERNS"]
-_R, _RX = compile_rx("RB_RX"), compile_rx("ASM_RX")
+_RESULT_PATTERNS, _CLAUSE_PATTERNS = LEXICON["result_patterns"], LEXICON["clause_patterns"]
+CLAUSE_RX, RESULT_RX = compile_rx("clause_patterns"), compile_rx("result_patterns")
 
-POSIX_PATH_RE = re.compile(_AP["POSIX_PATH"])
-UNSAFE_PATH_RE = re.compile(_AP["UNSAFE_PATH"])
-URL_HOST_RE = re.compile(_AP["URL_HOST"], I)
-DOMAIN_RE = re.compile(_AP["DOMAIN"], I)
-IPV4_RE = re.compile(_AP["IPV4"])
-IPV6_BRACKET_RE = re.compile(_RBP["IPV6_BRACKET"])
+POSIX_PATH_RE = re.compile(_RESULT_PATTERNS["POSIX_PATH"])
+UNSAFE_PATH_RE = re.compile(_RESULT_PATTERNS["UNSAFE_PATH"])
+URL_HOST_RE = re.compile(_RESULT_PATTERNS["URL_HOST"], I)
+DOMAIN_RE = re.compile(_RESULT_PATTERNS["DOMAIN"], I)
+IPV4_RE = re.compile(_RESULT_PATTERNS["IPV4"])
+IPV6_BRACKET_RE = re.compile(_CLAUSE_PATTERNS["IPV6_BRACKET"])
 _LOCALHOST_RE = re.compile(
     r"(?<![A-Za-z0-9@._/*-])(localhost)"
     r"(?::((?:\*|[A-Za-z0-9_-]+)(?:[:.]+(?:\*|[A-Za-z0-9_-]+))*))?"
@@ -33,18 +33,18 @@ _CIDR_CAND_RE = re.compile(
     r"(?![A-Za-z0-9_/]|[.-][A-Za-z0-9])"
 )
 
-ENTITY = [(label, re.compile("|".join(parts), I)) for label, parts in _LEX["ENTITY"].items()]
-TOOL_NOUN = re.compile(_RBP["TOOL_NOUN"], I)
-ADDRESS = re.compile(_RBP["ADDRESS"], I)
-_SECRET_ASSET_RE = re.compile(_RBP["SECRET_ASSET"], I)
+ENTITY = [(label, re.compile("|".join(parts), I)) for label, parts in LEXICON["entity_patterns"].items()]
+TOOL_NOUN = re.compile(_CLAUSE_PATTERNS["TOOL_NOUN"], I)
+ADDRESS = re.compile(_CLAUSE_PATTERNS["ADDRESS"], I)
+_SECRET_ASSET_RE = re.compile(_CLAUSE_PATTERNS["SECRET_ASSET"], I)
 
-LOGS = re.compile("|".join(_LEX["LOGS_ALTS"]), I)
-REQ_PATTERNS: dict[str, str] = {k: "|".join(v) for k, v in _LEX["REQ_PATTERNS"].items()}
+LOGS = re.compile(alternatives("log_words"), I)
+REQ_PATTERNS: dict[str, str] = {k: "|".join(v) for k, v in LEXICON["requirement_patterns"].items()}
 _REQ_CUES = tuple((k, re.compile(p, I)) for k, p in REQ_PATTERNS.items())
-_REVIEW_CTX = re.compile(_AP["REVIEW_CTX"], I)
-_CODE_EXEC_BEFORE_RUN = re.compile(_AP["CODE_EXEC_BEFORE_RUN"], I)
+_REVIEW_CTX = re.compile(_RESULT_PATTERNS["REVIEW_CTX"], I)
+_CODE_EXEC_BEFORE_RUN = re.compile(_RESULT_PATTERNS["CODE_EXEC_BEFORE_RUN"], I)
 
-_ALLOW_CUE, _DENY_CUE = _RBP["ALLOW_CUE"], _RBP["DENY_CUE"]
+_ALLOW_CUE, _DENY_CUE = _CLAUSE_PATTERNS["ALLOW_CUE"], _CLAUSE_PATTERNS["DENY_CUE"]
 _POLARITY_CUE_RE = re.compile(
     rf"(?<![\w])(?:(?P<allow>{_ALLOW_CUE})|(?P<deny>{_DENY_CUE}))(?![\w])",
     I,
@@ -78,7 +78,7 @@ class _PolarityIndex:
             for m in _POLARITY_CUE_RE.finditer(text)
         ]
         self._cue_pos = [pos for pos, _ in self._cues]
-        self._trail_allow_pos = [m.start() for m in _R["TRAIL_ALLOW"].finditer(text)]
+        self._trail_allow_pos = [m.start() for m in CLAUSE_RX["TRAIL_ALLOW"].finditer(text)]
 
     def at(self, pos: int) -> str:
         bi = bisect.bisect_right(self._bounds, pos)
@@ -100,7 +100,7 @@ class _IoVerbIndex:
     def __init__(self, text: str) -> None:
         self._bounds = [m.end() for m in _IO_CLAUSE_SEP_RE.finditer(text)]
         self._verbs: list[tuple[int, bool, bool]] = []
-        for m in _R["PATH_IO_VERB"].finditer(text):
+        for m in CLAUSE_RX["PATH_IO_VERB"].finditer(text):
             gd = m.groupdict()
             is_r = bool(gd.get("r") or gd.get("rh") or gd.get("ra"))
             is_w = bool(gd.get("w") or gd.get("wh") or gd.get("wa"))
@@ -124,7 +124,7 @@ class _IoVerbIndex:
 
 def _parse_host_entry(raw: str) -> tuple[str, str | None]:
     s = raw.strip().rstrip(".,;:!?").strip("`'\"").lower()
-    m = _R["URL_HOST_PORT"].match(s) or _R["BARE_HOST_PORT"].match(s)
+    m = CLAUSE_RX["URL_HOST_PORT"].match(s) or CLAUSE_RX["BARE_HOST_PORT"].match(s)
     host = m.group(1).rstrip(".") if m else ""
     if not host:
         return "", (s if "[" in s else None)

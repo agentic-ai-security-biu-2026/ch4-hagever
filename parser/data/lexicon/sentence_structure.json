@@ -34,6 +34,15 @@
     "OUT_OF_SCOPE": "\\b(faster|slower|speed|performance|cpu|memory|cheaper)\\b|מהר|ביצועים"
   },
   "clause_patterns_any_case": {
+    "CONTINUES": {
+      "en_continues": ["(?:unless|except|without|and\\s+only|or\\s+with)\\b"],
+      "he_continues": ["(?:אלא\\s+אם|למעט)\\b"],
+      "ru_continues": ["кроме\\b"],
+      "de_continues": ["außer\\b"],
+      "fr_continues": ["sauf\\b"],
+      "es_continues": ["salvo\\b"],
+      "ar_continues": ["إلا\\b"]
+    },
     "OBJ_STOP": [
       {
         "whole_word": [

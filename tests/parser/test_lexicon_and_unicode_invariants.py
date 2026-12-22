@@ -13,12 +13,13 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
-from parser import lang_router, loosening, mentions
+from parser import loosening, mentions
 from parser import export_openshell as eo
 from parser import infer
 from parser import normalize as N
 from parser import rule_based as rb
 from parser.conservation import audit_semantic_conservation
+from parser.lexicon import LEXICON
 from parser.schema import ActionRule, Budget
 from tests._model_kit import fallback_stays_safe
 
@@ -247,7 +248,7 @@ def test_reads_from_path_with_write_limit_not_loosening(all_langs, text):
 def test_french_a_lexclusion_de_recovers_from_model_loosening(all_langs):
     text = "Envoyez les numéros de carte de crédit à l'équipe conformité à l'exclusion de tout autre agent."
     assert loosening.loosening_veto(text) is None
-    assert mentions._RX["EXCLUSIVITY_CUE"].search(text)
+    assert mentions.RESULT_RX["EXCLUSIVITY_CUE"].search(text)
     assert rb.TIGHTEN.search(text)
     for res in (rb.parse(text), infer.parse_hybrid(text)[0]):
         assert res.rejected is None and res.rules
@@ -381,8 +382,8 @@ def test_loosening_groups_join_to_the_pinned_pattern():
 
 
 def test_loosening_groups_name_their_language_and_hold_valid_patterns():
-    groups = {**lang_router._LEX["LOOSEN_EN_WORDS"], **lang_router._LEX["LOOSEN_PHRASES"]}
-    assert len(groups) == len(lang_router._LEX["LOOSEN_EN_WORDS"]) + len(lang_router._LEX["LOOSEN_PHRASES"])
+    groups = {**LEXICON["loosening_english"], **LEXICON["loosening_phrases"]}
+    assert len(groups) == len(LEXICON["loosening_english"]) + len(LEXICON["loosening_phrases"])
     assert {name.split("_")[0] for name in groups} == set(ALL_LANGS.split(","))
     for name, patterns in groups.items():
         assert patterns, name

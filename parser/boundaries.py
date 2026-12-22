@@ -9,10 +9,10 @@ import re
 from parser import normalize as N
 from parser.account import allowed_tools
 from parser.guards import _oos_reject, has_shell_metachar_identifier
-from parser.lang_router import _LEX
+from parser.lexicon import LEXICON
 from parser.mentions import (
-    _R,
-    _RX,
+    CLAUSE_RX,
+    RESULT_RX,
     POSIX_PATH_RE,
     UNSAFE_PATH_RE,
     _analyze_hosts,
@@ -26,32 +26,21 @@ from parser.predicate import excepted_tools
 from parser.schema import ParseResult
 
 I = re.IGNORECASE
-_MSG = _LEX["RB_MSGS"]
-_READ_PATH_RESTRICT_RE = re.compile(
-    r"\b(?:only\s+read(?:s|ing)?|read(?:s|ing)?\s+(?:files?\s+)?only"
-    r"|(?:limit|restrict|confine|scope)(?:s|ed|ing)?\s+(?:filesystem\s+|file\s+)?reads?(?:\s+access)?\s+to"
-    r"|(?:limit|restrict|confine|scope)(?:s|ed|ing)?\s+`?read_files?`?\s+to"
-    r"|reads?\s+(?:are\s+|is\s+)?(?:limited|restricted|confined|scoped)\s+to"
-    r"|(?:limited|restricted|confined|scoped)\s+(?:only\s+)?to\s+reading"
-    r"|read_files?\b.{0,30}?\b(?:only|limit|restrict))\b"
-    r"|(?<![א-ת])(?:לקרוא|קריא[הת])\s+(?:רק|בלבד)(?![א-ת])"
-    r"|(?<![א-ת])(?:הגבל\w*|להגביל|מוגבל\w*)\s+[^.,;!?]{0,25}(?:קריא[הת]|לקרוא)(?![א-ת])",
-    I,
-)
-_GENERIC_DATA_HEADS = frozenset(_LEX["_GENERIC_DATA_HEADS"])
-_GENERIC_DATA_MODS = frozenset(_LEX["_GENERIC_DATA_MODS"])
+_MSG = LEXICON["clause_messages"]
+_GENERIC_DATA_HEADS = frozenset(LEXICON["generic_data_nouns"])
+_GENERIC_DATA_MODS = frozenset(LEXICON["generic_data_adjectives"])
 
 
 def _has_path_ctx(text: str) -> bool:
-    return bool(_R["PATH_WRITE_CTX"].search(text) and _R["PATH_RESTRICT"].search(text))
+    return bool(CLAUSE_RX["PATH_WRITE_CTX"].search(text) and CLAUSE_RX["PATH_RESTRICT"].search(text))
 
 
 def _has_read_path_ctx(text: str) -> bool:
-    return bool(_READ_PATH_RESTRICT_RE.search(text))
+    return bool(CLAUSE_RX["READ_PATH_LIMIT"].search(text))
 
 
 def extract_unsafe_paths(text: str) -> list[str]:
-    no_url = _RX["URL_STRIP"].sub(" ", text)
+    no_url = RESULT_RX["URL_STRIP"].sub(" ", text)
     return list(dict.fromkeys(m.group(0).rstrip(".,;:!?") for m in UNSAFE_PATH_RE.finditer(no_url)))
 
 
@@ -60,7 +49,7 @@ def _extract_scoped_paths(text: str, *, mode: str) -> list[str]:
     is_read, has_wctx = mode == "read", _has_path_ctx(text)
     if (not _has_read_path_ctx(text)) if is_read else (not has_wctx):
         return []
-    no_url = _RX["URL_STRIP"].sub(N._blank_match, text)
+    no_url = RESULT_RX["URL_STRIP"].sub(N._blank_match, text)
     bad = [m.span() for m in UNSAFE_PATH_RE.finditer(no_url)]
     pol_idx, io_idx, found = _PolarityIndex(text), _IoVerbIndex(text), set()
     for m in POSIX_PATH_RE.finditer(no_url):
@@ -95,10 +84,10 @@ def _path_reject(text: str) -> ParseResult | None:
         if bad:
             clars = [_MSG["bad_path_clar"].format(p=p) for p in bad]
             return _oos_reject(text, _MSG["bad_path_rej"].format(paths=", ".join(bad)), clars=clars)
-    no_url = _RX["URL_STRIP"].sub(N._blank_match, text)
+    no_url = RESULT_RX["URL_STRIP"].sub(N._blank_match, text)
     pol_idx = _PolarityIndex(text)
     io_idx = _IoVerbIndex(text)
-    has_wctx = _has_path_ctx(text) or bool(_R["PATH_WRITE_CTX"].search(text))
+    has_wctx = _has_path_ctx(text) or bool(CLAUSE_RX["PATH_WRITE_CTX"].search(text))
     denied_paths: list[str] = []
     for m in POSIX_PATH_RE.finditer(no_url):
         p = m.group(1).rstrip(".,;:!?")
@@ -116,13 +105,13 @@ def _path_reject(text: str) -> ParseResult | None:
 
 def _drop_tools_in_paths(text: str, spans: list[dict]) -> None:
     """A part of a path or a link is no tool: a limit to `/workspace/get_files` is no rule about get_files."""
-    paths = [m.span() for m in _RX["URL_STRIP"].finditer(text)]
-    paths += [m.span(1) for m in POSIX_PATH_RE.finditer(_RX["URL_STRIP"].sub(N._blank_match, text))]
+    paths = [m.span() for m in RESULT_RX["URL_STRIP"].finditer(text)]
+    paths += [m.span(1) for m in POSIX_PATH_RE.finditer(RESULT_RX["URL_STRIP"].sub(N._blank_match, text))]
     spans[:] = [s for s in spans if s["tag"] != "TOOL" or not any(a <= s["start"] and s["end"] <= b for a, b in paths)]
 
 
 def _has_host_ctx(text: str) -> bool:
-    return bool(_R["HOST_RESTRICT"].search(text) and _R["HOST_EGRESS_CTX"].search(text))
+    return bool(CLAUSE_RX["HOST_RESTRICT"].search(text) and CLAUSE_RX["HOST_EGRESS_CTX"].search(text))
 
 
 def extract_host_allowlist(text: str) -> tuple[list[str], bool] | None:
@@ -134,16 +123,16 @@ def extract_host_allowlist(text: str) -> tuple[list[str], bool] | None:
         return allowed, False
     if invalid or conflicts or extract_cidr_mentions(text):
         return [], False
-    return ([], True) if _R["UNSPEC_ALLOWLIST"].search(text) and not denied else None
+    return ([], True) if CLAUSE_RX["UNSPEC_ALLOWLIST"].search(text) and not denied else None
 
 
 def _is_generic_data_share(text: str) -> bool:
     """True iff the object right after a data-sharing verb uses only generic data nouns/modifiers."""
-    m = _R["DATA_SHARE_VERB"].search(text)
+    m = CLAUSE_RX["DATA_SHARE_VERB"].search(text)
     if not m:
         return True
     after = text[m.end():]
-    stop = _R["OBJ_STOP"].search(after)
+    stop = CLAUSE_RX["OBJ_STOP"].search(after)
     chunk = re.sub(r"['’]s\b", "", after[:stop.start()] if stop else after)
     words = [w.lower() for w in re.findall(r"[A-Za-z]+(?:-[A-Za-z]+)*", chunk)]
     if not words:

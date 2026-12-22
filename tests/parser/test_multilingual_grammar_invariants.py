@@ -385,7 +385,7 @@ def test_long_stepup_window_emits_clarification(all_langs):
     "2 דקות ואישור",
 ])
 def test_quorum_does_not_match_duration_plus_conjunction(text):
-    assert mentions._RX["QUORUM"].search(text) is None
+    assert mentions.RESULT_RX["QUORUM"].search(text) is None
 
 
 @pytest.mark.parametrize("text", [
@@ -395,7 +395,7 @@ def test_quorum_does_not_match_duration_plus_conjunction(text):
     "Two managers must approve wire_transfer.",
 ])
 def test_quorum_still_matches_real_quorums(text):
-    assert mentions._RX["QUORUM"].search(text) is not None
+    assert mentions.RESULT_RX["QUORUM"].search(text) is not None
 
 
 # --- 6. Finding #9 follow-up: HE אל preposition, FR ne...que, orthogonal fs+egress rules ---

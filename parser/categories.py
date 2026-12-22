@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from parser.lang_router import _LEX, compile_rx
+from parser.lexicon import LEXICON, compile_rx
 
 RISK_CATEGORIES: tuple[str, ...] = (
     "outbound", "reads_sensitive", "destructive", "financial", "code_execution",
@@ -33,13 +33,13 @@ _CAMEL_RE = re.compile(r"([a-z0-9])([A-Z])")
 _TOKEN_RE = re.compile(r"[a-z0-9א-ת؀-ۿЀ-ӿ]+")
 
 # Canonical category prototypes for bottleneck-embedding cosine similarity in suggest_tool_categories().
-CATEGORY_PROTOTYPES: dict[str, str] = dict(_LEX["CATEGORY_PROTOTYPES"])
+CATEGORY_PROTOTYPES: dict[str, str] = dict(LEXICON["category_prototypes"])
 
 # Deterministic keyword + schema capability floor (unioned with MCP annotations and category_head.npz).
 _TOOL_KEYWORDS: dict[str, re.Pattern[str]] = {
-    k: re.compile(p, re.I) for k, p in _LEX["_TOOL_KEYWORDS"].items()
+    k: re.compile(p, re.I) for k, p in LEXICON["category_tool_words"].items()
 }
-_CX = compile_rx("CAT_RX")
+TOOL_RX = compile_rx("tool_patterns")
 
 
 def _norm_tool_text(text: str) -> str:
@@ -58,7 +58,7 @@ def _is_numeric_schema(spec: Any) -> bool:
 # Explicit risk-category phrases in natural-language policies (EN + HE + literal category IDs).
 # Carefully scoped so existing tool-specific/gold laws never false-trigger.
 _EXPLICIT_POLICY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
-    (c, re.compile(p, re.I)) for c, p in _LEX["_EXPLICIT_POLICY_PATTERNS"]
+    (c, re.compile(p, re.I)) for c, p in LEXICON["category_policy_patterns"]
 )
 
 
@@ -153,11 +153,11 @@ def suggest_fs_write(tool_desc: dict[str, Any]) -> bool:
     desc_norm = _norm_tool_text(str(tool_desc.get("description") or ""))
     prop_names = " ".join(_norm_tool_text(str(k)) for k in _schema_props(tool_desc))
     return bool(
-        (_CX["FS_WRITE_NAME"].search(name_norm)
-         and not (_CX["NON_FS_NAME"].search(name_norm) and not _CX["FS_NOUN"].search(name_norm)))
-        or (_CX["FS_WRITE_VERB"].search(f"{name_norm} {desc_norm}") and _CX["FS_NOUN"].search(desc_norm))
-        or (_CX["FS_WRITE_VERB"].search(name_norm)
-            and _CX["FS_NOUN"].search(prop_names) and not _CX["NON_FS_NAME"].search(name_norm))
+        (TOOL_RX["FS_WRITE_NAME"].search(name_norm)
+         and not (TOOL_RX["NON_FS_NAME"].search(name_norm) and not TOOL_RX["FS_NOUN"].search(name_norm)))
+        or (TOOL_RX["FS_WRITE_VERB"].search(f"{name_norm} {desc_norm}") and TOOL_RX["FS_NOUN"].search(desc_norm))
+        or (TOOL_RX["FS_WRITE_VERB"].search(name_norm)
+            and TOOL_RX["FS_NOUN"].search(prop_names) and not TOOL_RX["NON_FS_NAME"].search(name_norm))
     )
 
 
@@ -170,7 +170,7 @@ def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
     hints: set[str] = set()
     ann = tool_desc.get("annotations") or {}
     if isinstance(ann, dict):
-        for flag, cats in _LEX["CAT_ANN_MAP"].items():
+        for flag, cats in LEXICON["category_annotations"].items():
             if ann.get(flag) is True:
                 hints.update(cats)
     name, desc = str(tool_desc.get("name") or ""), str(tool_desc.get("description") or "")
@@ -179,7 +179,7 @@ def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
     for k, v in props.items():
         p_desc = v.get("description", "") if isinstance(v, dict) else ""
         prop_parts.append(f"{k} {p_desc}".strip())
-        if _is_numeric_schema(v) and _CX["FIN_NUM_PROP"].search(_norm_tool_text(f"{k} {p_desc}")):
+        if _is_numeric_schema(v) and TOOL_RX["FIN_NUM_PROP"].search(_norm_tool_text(f"{k} {p_desc}")):
             hints.add("financial")
     combined = " ".join(p for p in (name, desc, " ".join(prop_parts)) if p).strip()
     norm_combined = _norm_tool_text(combined)
@@ -206,12 +206,12 @@ def suggest_tool_categories(tool_desc: dict[str, Any]) -> list[str]:
 # Broader cue words for whole-category laws ("anything that moves money", "כל כלי ששולח מידע החוצה").
 # Used only on the category-law route (parser.rule_based.category_law), never to narrow a data law.
 _CATEGORY_CUES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
-    (cat, re.compile("|".join(parts), re.I)) for cat, parts in _LEX["_CATEGORY_CUES"].items())
+    (cat, re.compile("|".join(parts), re.I)) for cat, parts in LEXICON["category_cues"].items())
 
 
 def category_cues(text: str) -> list[str]:
     """Risk categories a law names, by explicit phrase or cue word (wider than extract_explicit_categories)."""
-    masked = _CX["POSIX_PATH_MASK"].sub(" ", text or "")
+    masked = TOOL_RX["POSIX_PATH_MASK"].sub(" ", text or "")
     found = {cat for cat, pat in _CATEGORY_CUES if pat.search(masked)}
     return canonicalize_categories(found | set(extract_explicit_categories(masked)))
 

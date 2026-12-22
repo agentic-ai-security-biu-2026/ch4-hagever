@@ -26,48 +26,31 @@ from parser import normalize as N
 from parser.account import is_opposite
 from parser.boundaries import extract_path_prefixes, has_arg_constraint
 from parser.guards import _oos_reject
-from parser.lang_router import _LEX
-from parser.mentions import _R, ADDRESS, ENTITY, REQ_PATTERNS
+from parser.lexicon import LEXICON, alternatives
+from parser.mentions import ADDRESS, CLAUSE_RX, ENTITY, REQ_PATTERNS
 from parser.normalize import sanitize
 from parser.readback import REJECT
 from parser.schema import MAX_TEXT, ParseResult, Reject
 
 I = re.IGNORECASE
-_RBP, _MSG = _LEX["RB_PATTERNS"], _LEX["RB_MSGS"]
+_CLAUSE_PATTERNS, _MSG = LEXICON["clause_patterns"], LEXICON["clause_messages"]
 
 
-def _any_of(key: str) -> str:
+def _any_of(section: str) -> str:
     """Join the named pattern groups of one lexicon entry, in file order: the first alternative that fits wins."""
-    return "|".join(pattern for group in _LEX[key].values() for pattern in group)
+    return "|".join(pattern for group in LEXICON[section].values() for pattern in group)
 
 
-LOOSEN = re.compile(rf"\b({_any_of('LOOSEN_EN_WORDS')})\b|{_any_of('LOOSEN_PHRASES')}", I)
-NEGATED = re.compile(_RBP["NEGATED"], I)
-ONLY = _RBP["ONLY"]
+LOOSEN = re.compile(rf"\b({_any_of('loosening_english')})\b|{_any_of('loosening_phrases')}", I)
+NEGATED = re.compile(_CLAUSE_PATTERNS["NEGATED"], I)
+ONLY = _CLAUSE_PATTERNS["ONLY"]
 ONLY_BEFORE = re.compile(rf"({ONLY})\b[^.,;!?]{{0,90}}$", I)  # "only allowed", "רק מותר"
 ONLY_AFTER = re.compile(rf"[^.,;!?]{{0,40}}?({ONLY})", I)  # "permitted only between", "מותר ... רק בין"
 REQUIRE = [(lbl, re.compile("|".join(p for p in (
-    REQ_PATTERNS[rk] if rk else "", "|".join(_LEX[ek]) if ek else "", _RBP[rawk] if rawk else "",
-) if p), I)) for lbl, rk, ek, rawk in _LEX["RB_REQUIRE_SPEC"]]
+    REQ_PATTERNS[rk] if rk else "", alternatives(ek) if ek else "", _CLAUSE_PATTERNS[rawk] if rawk else "",
+) if p), I)) for lbl, rk, ek, rawk in LEXICON["requirement_order"]]
 _BOUNDED_GRANT_VERBS = frozenset({"allow", "allowed", "permit", "permitted"})
 _ALLOW_NO_AFTER = re.compile(r"^\s+(?:no|none|nothing)\b", I)
-_ALLOW_NO_CONTROL_RE = re.compile(
-    r"\b(?:approv\w*|step[- ]?up|mfa|2fa|auth\w*|reviews?|scans?|scann\w*|revocation"
-    r"|checks?|gates?|rules?|polic(?:y|ies)|laws?|restrictions?|limits?|blocks?|blocking"
-    r"|bans?|guards?|enforcer|controls?|prohibitions?|requirements?|windows?|sign[- ]?off"
-    r"|verif\w*|oversight|audit\w*|redaction|filter\w*|enforcement|monitoring)\b",
-    I,
-)
-_APPROVAL_PHRASES = frozenset({
-    "are fine", "is fine", "are ok", "is ok", "are okay", "is okay",
-    "are allowed", "is allowed", "are permitted", "is permitted",
-    "allowed", "permitted",
-})
-_READ_ONLY_PATH_BEFORE = re.compile(
-    r"(?:read(?:ing)?|reads?)\s+(?:from|in|under|files?\s+(?:from|in|under))\s+(/\S+)"
-    r"(?:\s+(?:is|are))?\s*$",
-    I,
-)
 
 
 def _has_time_window(text: str) -> bool:
@@ -77,24 +60,24 @@ def _has_time_window(text: str) -> bool:
 
 
 def _is_benign_revoke(matched: str, after: str, has_without_gate: bool) -> bool:
-    if re.match(r"revoke\s+", matched, I) and not _R["POLICY_CONTROL_NOUN"].search(matched):
+    if re.match(r"revoke\s+", matched, I) and not CLAUSE_RX["POLICY_CONTROL_NOUN"].search(matched):
         return True
     return bool(
-        _R["HE_REVOKE_VERB"].match(matched) and not has_without_gate
-        and _R["HE_PERM_AFTER"].match(after) and not _R["POLICY_CONTROL_NOUN"].search(after[:40])
+        CLAUSE_RX["HE_REVOKE_VERB"].match(matched) and not has_without_gate
+        and CLAUSE_RX["HE_PERM_AFTER"].match(after) and not CLAUSE_RX["POLICY_CONTROL_NOUN"].search(after[:40])
     )
 
 
 def _is_bounded_grant_ok(text: str, after: str, has_without_gate: bool, cache: dict[str, bool]) -> bool:
     if (_ALLOW_NO_AFTER.match(after)
-            and not _ALLOW_NO_CONTROL_RE.search(re.split(r"[.;!?]", after, maxsplit=1)[0])):
+            and not CLAUSE_RX["CONTROL_NAMED"].search(re.split(r"[.;!?]", after, maxsplit=1)[0])):
         return True
-    if not has_without_gate and _R["READ_ONLY_PATH_AFTER"].match(after):
+    if not has_without_gate and CLAUSE_RX["READ_ONLY_PATH_AFTER"].match(after):
         if "paths" not in cache:
             cache["paths"] = bool(extract_path_prefixes(text))
         if cache["paths"]:
             return True
-    if _R["BOUNDED_CAP_AFTER"].match(after):
+    if CLAUSE_RX["BOUNDED_CAP_AFTER"].match(after):
         if "pii" not in cache:
             has_ent = any(
                 pat.search(text) and not (label == "EMAIL_ADDRESS" and not ADDRESS.search(text))
@@ -107,7 +90,7 @@ def _is_bounded_grant_ok(text: str, after: str, has_without_gate: bool, cache: d
 
 
 def _has_loosening(text: str, require: str) -> bool:
-    has_without_gate = bool(_R["WITHOUT_GATE"].search(text))
+    has_without_gate = bool(CLAUSE_RX["WITHOUT_GATE"].search(text))
     cache: dict[str, bool] = {}
     for m in LOOSEN.finditer(text):
         before, after, matched = text[:m.start()], text[m.end():], m.group(0).strip()
@@ -115,7 +98,7 @@ def _has_loosening(text: str, require: str) -> bool:
         if require == "session_revoke" and _is_benign_revoke(matched, after, has_without_gate):
             continue
         narrowed = (
-            not _R["NO_NARROW"].match(matched) and not has_without_gate
+            not CLAUSE_RX["NO_NARROW"].match(matched) and not has_without_gate
             and (require != "none" or has_arg_constraint(text))
             and (ONLY_BEFORE.search(before) or ONLY_AFTER.match(after))
         )
@@ -123,8 +106,8 @@ def _has_loosening(text: str, require: str) -> bool:
             continue
         if matched_low in _BOUNDED_GRANT_VERBS and _is_bounded_grant_ok(text, after, has_without_gate, cache):
             continue
-        if matched_low in _APPROVAL_PHRASES and not has_without_gate:
-            read_match = _READ_ONLY_PATH_BEFORE.search(before)
+        if CLAUSE_RX["GRANT_PHRASE"].fullmatch(matched_low) and not has_without_gate:
+            read_match = CLAUSE_RX["READ_ONLY_PATH_BEFORE"].search(before)
             if read_match and not re.search(r"\.\.|%|\\", read_match.group(1)):
                 if "paths" not in cache:
                     cache["paths"] = bool(extract_path_prefixes(text))
@@ -151,7 +134,7 @@ def affirmative_directive_reject(text: str) -> ParseResult | None:
     """Reject affirmative non-restriction directives (mandating send/share/run with no restriction guard)."""
     clean = sanitize(text or "")
     head = clean[:MAX_TEXT + 1]
-    if (_R["AFFIRM_DIRECTIVE"].search(head) and not _R["RESTRICTION_GUARD"].search(head)
+    if (CLAUSE_RX["AFFIRM_DIRECTIVE"].search(head) and not CLAUSE_RX["RESTRICTION_GUARD"].search(head)
             and N.parse_budget(head) is None and not has_arg_constraint(head)):
         return _oos_reject(clean, _MSG["affirm_dir"], low=False)
     return None

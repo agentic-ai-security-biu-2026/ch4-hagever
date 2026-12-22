@@ -5,23 +5,24 @@ import unicodedata
 from functools import cache
 from zoneinfo import available_timezones
 
-from parser.lang_router import _INVISIBLE, _LEX, compile_rx, detect_lang, fold_mixed_word
+from parser.lang_router import _INVISIBLE, detect_lang, fold_mixed_word
+from parser.lexicon import LEXICON, alternatives, compile_rx
 from parser.quantity import DIGITS, bad_duration, duration, duration_s, limits, parse_budget, parse_budgets, quantities
 
 HE = "א-ת"
 BUSINESS_HOURS = ("08:00", "18:00")
 HE_CHAR = re.compile(f"[{HE}]")
 
-_NP: dict[str, str] = _LEX["NORM_PATTERNS"]
-_NX = compile_rx("NORM_RX")
-IANA_ZONE = _NX["IANA_CAND"]
-BUSINESS = re.compile("|".join(_LEX["BUSINESS_ALTS"]), re.IGNORECASE)
-ALLOWED_WINDOW = re.compile(_NP["ALLOWED_WINDOW"], re.IGNORECASE)
-CLOCK = re.compile(_NP["CLOCK"], re.IGNORECASE)
-TIMES = re.compile(_NP["TIMES"], re.IGNORECASE)
-RANGE = re.compile(_NP["RANGE"], re.IGNORECASE)
-BARE = re.compile(_NP["BARE"])
-H24 = re.compile(_NP["H24"], re.IGNORECASE)
+_PATTERNS: dict[str, str] = LEXICON["text_patterns"]
+TEXT_RX = compile_rx("text_patterns")
+IANA_ZONE = TEXT_RX["IANA_CAND"]
+BUSINESS = re.compile(alternatives("business_hours"), re.IGNORECASE)
+ALLOWED_WINDOW = re.compile(_PATTERNS["ALLOWED_WINDOW"], re.IGNORECASE)
+CLOCK = re.compile(_PATTERNS["CLOCK"], re.IGNORECASE)
+TIMES = re.compile(_PATTERNS["TIMES"], re.IGNORECASE)
+RANGE = re.compile(_PATTERNS["RANGE"], re.IGNORECASE)
+BARE = re.compile(_PATTERNS["BARE"])
+H24 = re.compile(_PATTERNS["H24"], re.IGNORECASE)
 
 
 def _bare(text: str) -> str:
@@ -29,9 +30,9 @@ def _bare(text: str) -> str:
     return re.sub(r"^the\s+|(?:\s+|-)(?:tool|agent(?:en)?)$", "", t, flags=re.IGNORECASE).strip("`'\"")
 
 
-GERUND: dict[str, str] = dict(_LEX["GERUND"])
-DETERMINER: set[str] = set(_LEX["DETERMINER"])
-EXTERNAL_API = re.compile(_NP["EXTERNAL_API"], re.IGNORECASE)
+GERUND: dict[str, str] = dict(LEXICON["verb_stems"])
+DETERMINER: set[str] = set(LEXICON["determiners"])
+EXTERNAL_API = re.compile(_PATTERNS["EXTERNAL_API"], re.IGNORECASE)
 
 
 def external_api(text: str) -> str | None:
@@ -40,18 +41,18 @@ def external_api(text: str) -> str | None:
     return None if not m else "external_apis" if m[1].lower() == "is" else "external_api"
 
 
-LOCAL_TOOLS = [(re.compile(p, re.IGNORECASE), name) for p, name in _LEX["LOCAL_TOOLS"]]
+LOCAL_TOOLS = [(re.compile(p, re.IGNORECASE), name) for p, name in LEXICON["local_tools"]]
 
 
-ESCALATE = re.compile("|".join(_LEX["ESCALATE_ALTS"]), re.IGNORECASE)
-HANDOFF = re.compile(ESCALATE.pattern + "|" + "|".join(_LEX["HANDOFF_EXTRA_ALTS"]), re.IGNORECASE)
-DENY = re.compile("|".join(_LEX["DENY_ALTS"]), re.IGNORECASE)
-NOT_BEFORE = re.compile(_NP["NOT_BEFORE"], re.IGNORECASE)
+ESCALATE = re.compile(alternatives("escalate_words"), re.IGNORECASE)
+HANDOFF = re.compile(ESCALATE.pattern + "|" + alternatives("handoff_extra"), re.IGNORECASE)
+DENY = re.compile(alternatives("deny_words"), re.IGNORECASE)
+NOT_BEFORE = re.compile(_PATTERNS["NOT_BEFORE"], re.IGNORECASE)
 TOOL_ID = re.compile(r"`[^`]*`|\b\w*_\w*\b")  # tool names are not cue words ("approve_loan", "`escalate_ticket`")
 
-COND = re.compile(_NP["COND"], re.IGNORECASE)
-ALWAYS = re.compile(_NP["ALWAYS"], re.IGNORECASE)
-NARROW = re.compile(_NP["NARROW"], re.IGNORECASE)
+COND = re.compile(_PATTERNS["COND"], re.IGNORECASE)
+ALWAYS = re.compile(_PATTERNS["ALWAYS"], re.IGNORECASE)
+NARROW = re.compile(_PATTERNS["NARROW"], re.IGNORECASE)
 
 
 def _blank_match(m: re.Match[str]) -> str:
@@ -119,7 +120,7 @@ def tool_name(text: str) -> str:
     bare = _bare(text)
     if EXTERNAL_API.fullmatch(bare):
         return external_api(text) or bare.casefold()
-    if _NX["SLASH_TOOL_ID"].fullmatch(bare) and ".." not in bare:
+    if TEXT_RX["SLASH_TOOL_ID"].fullmatch(bare) and ".." not in bare:
         return bare.casefold()
     words = [w for w in re.split(r"\W+", bare.casefold()) if w and w not in DETERMINER]
     words = [GERUND.get(words[0], words[0]), *words[1:]] if words else []
@@ -152,7 +153,7 @@ def _strip_end_punct(raw: str) -> str:
         return m.group(1) or ""
 
     cleaned = raw.strip().lstrip("-–— ")
-    return _NX["END_PUNCT"].sub(_keep_ampm, cleaned)
+    return TEXT_RX["END_PUNCT"].sub(_keep_ampm, cleaned)
 
 
 def pick_clock_window(starts: list[str] | tuple[str, ...],
@@ -203,7 +204,7 @@ def _readings(raw: tuple[str, str]) -> list[tuple[str, str]]:
     return list(dict.fromkeys(out))
 
 
-_BLOCKED_BUSINESS = re.compile(_LEX["NORM_PATTERNS"]["BLOCKED_BUSINESS"], re.IGNORECASE)
+_BLOCKED_BUSINESS = re.compile(LEXICON["text_patterns"]["BLOCKED_BUSINESS"], re.IGNORECASE)
 
 
 def _time_clause(text: str, raw: tuple[str, str] | None) -> str:
@@ -237,19 +238,19 @@ def hours(text: str, start: str | None = None, end: str | None = None) -> tuple[
 
 
 # Names that other modules read from here
-_CURR_MAP: dict[str, str] = dict(_LEX["_CURR_MAP"])
+_CURR_MAP: dict[str, str] = dict(LEXICON["currencies"])
 __all__ = ["bad_duration", "duration", "duration_s", "limits", "parse_budget", "parse_budgets", "quantities"]
 
-TZ_ABBREV: dict[str, str] = dict(_LEX["TZ_ABBREV"])
+TZ_ABBREV: dict[str, str] = dict(LEXICON["time_zone_short_names"])
 _TZ_ABBREV_RE = re.compile(r"\b(" + "|".join(sorted(TZ_ABBREV, key=len, reverse=True)) + r")\b")
-_NON_TZ_CAPS = frozenset(_LEX["NON_TZ_CAPS"])
-TZ_CITY_MAP: dict[str, str] = dict(_LEX["TZ_CITY_MAP"])
+_NON_TZ_CAPS = frozenset(LEXICON["capitals_not_time_zones"])
+TZ_CITY_MAP: dict[str, str] = dict(LEXICON["time_zone_cities"])
 _TZ_CITY_RE = re.compile(
     r"\b(" + "|".join(re.escape(k) for k in sorted(TZ_CITY_MAP, key=len, reverse=True)) + r")"
     r"\s+(?:(?:local|standard|daylight|summer|winter)\s+)?time\b",
     re.IGNORECASE,
 )
-_NON_TZ_TIME_NAMES = frozenset(_LEX["NON_TZ_TIME_NAMES"])
+_NON_TZ_TIME_NAMES = frozenset(LEXICON["words_not_time_zones"])
 _UNKNOWN_TZ_TIME_RE = re.compile(
     r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:(?:local|standard|daylight|summer|winter)\s+)?time\b"
 )
@@ -263,7 +264,7 @@ def _iana_map() -> dict[str, str]:
 def _written_timezone(text: str) -> str | None:
     """The zone that the text writes in a known form: IANA name, "Paris time", abbreviation, "Z", then "utc"."""
     iana = _iana_map()
-    for m in _NX["IANA_CAND"].finditer(text):
+    for m in TEXT_RX["IANA_CAND"].finditer(text):
         cand = m.group(1).lower()
         if cand in iana:
             return iana[cand]
@@ -273,19 +274,19 @@ def _written_timezone(text: str) -> str | None:
     m = _TZ_ABBREV_RE.search(text)
     if m:
         return TZ_ABBREV[m.group(1)]
-    if _NX["TZ_Z"].search(text):
+    if TEXT_RX["TZ_Z"].search(text):
         return "UTC"
-    m_utc = _NX["TZ_LOWER_UTC"].search(text)
+    m_utc = TEXT_RX["TZ_LOWER_UTC"].search(text)
     return TZ_ABBREV[m_utc.group(1).upper()] if m_utc else None
 
 
 def _timezone_token(text: str) -> tuple[str | None, str | None]:
     """(zone, unknown token) from a word where a zone must stand: "Area/City", after a time, or after "timezone"."""
     iana = _iana_map()
-    for m in _NX["IANA_FAKE"].finditer(text):
+    for m in TEXT_RX["IANA_FAKE"].finditer(text):
         if m.group(1).lower() not in iana:
             return None, m.group(1)
-    for pat in (_NX["TZ_AFTER_TIME"], _NX["TZ_EXPLICIT_KW"]):
+    for pat in (TEXT_RX["TZ_AFTER_TIME"], TEXT_RX["TZ_EXPLICIT_KW"]):
         for m in pat.finditer(text):
             tok = m.group(1)
             if tok in TZ_ABBREV:

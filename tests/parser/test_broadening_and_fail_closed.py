@@ -162,7 +162,7 @@ def test_2b_quorum_repros(all_langs, text, expected_req):
     "موافقة من 2 مشرفين",
 ])
 def test_2b_quorum_multilingual_regex(phrase):
-    assert mentions._RX["QUORUM"].search(phrase), phrase
+    assert mentions.RESULT_RX["QUORUM"].search(phrase), phrase
 
 
 # --- Invariant 2B: Paths (B13) ---

@@ -7,9 +7,9 @@ import itertools
 import re
 
 from parser import normalize as N
-from parser.lang_router import _LEX
+from parser.lexicon import LEXICON, alternatives
 
-_P = _LEX["PREDICATE"]
+_WORDS = LEXICON["predicate_words"]
 _I = re.IGNORECASE
 
 
@@ -19,7 +19,7 @@ _KNOWN_WORDS = ("BLOCK_ORDER", "BLOCK_STATE", "BLOCK_BARE", "BLOCK_ANY", "NEGATE
 
 def words(key: str) -> str:
     """The word list `key` in all languages, as whole words. Hebrew and Arabic write "and" as the first letter."""
-    return r"(?<!\w)[\u05d5\u0648\u0641]?(?:" + "|".join(_P[key]) + r")(?!(?<=\w)\w)"
+    return r"(?<!\w)[\u05d5\u0648\u0641]?(?:" + "|".join(_WORDS[key]) + r")(?!(?<=\w)\w)"
 
 
 _FIRST = rf"(?:^|[,:;\u060c\u061b\u2013\u2014]|(?<=\s)-\s|{words('START')})\s*"
@@ -28,7 +28,7 @@ _ORDERS_BLOCK = re.compile(rf"{_FIRST}(?P<order>{words('BLOCK_ORDER')})|(?P<stat
 _BLOCK_AT_EDGE = re.compile(rf"(?:^|\s){words('BLOCK_BARE')}[\s.!]*$|^\s*{words('BLOCK_BARE')}", _I)
 _BLOCK, _NEGATED, _UNDONE, _CONTROL = (
     re.compile(words(key), _I) for key in ("BLOCK_ANY", "NEGATED", "UNDONE", "CONTROL"))
-_EXCLUSIVE = re.compile(_LEX["ASM_RX_CI"]["EXCLUSIVITY_CUE"], _I)
+_EXCLUSIVE = re.compile(LEXICON["result_patterns_any_case"]["EXCLUSIVITY_CUE"], _I)
 _BLOCK_NOTHING = re.compile(rf"{words('BLOCK_ANY')}\s+{words('NONE_AFTER')}", _I)
 _SUBORDINATE = re.compile(rf"{words('SUBORDINATE')}[^,;:\u060c]*$", _I)
 _RECORD = re.compile(rf"(?:{_FIRST}|{words('RECORD_LEAD')}\s+)(?P<verb>{words('RECORD')})", _I)
@@ -36,7 +36,7 @@ _PERMIT, _ALL_TOOLS, _NEED = (re.compile(words(key), _I) for key in ("PERMIT", "
 _LITERAL_TEXT = re.compile(r"\"[^\"]*\"")
 # A word with "_" is read once from its first letter to its end (possessive), so "x_x_x_..." takes linear time.
 NAME = r"(?:`[A-Za-z][\w.-]*+`|(?<![A-Za-z_])[A-Za-z](?=\w*_\w)\w*+)"
-_LINK = rf"\s*(?:,|\u060c|(?:,\s*)?(?<![^\W\d_])(?:{'|'.join(_LEX['ACCOUNT']['LIST_JOIN'])})(?![^\W\d_-]))\s*"
+_LINK = rf"\s*(?:,|\u060c|(?:,\s*)?(?<![^\W\d_])(?:{alternatives('account_words', 'LIST_JOIN')})(?![^\W\d_-]))\s*"
 _LIST = rf"{NAME}(?:{_LINK}(?:{words('TOOL_FILLER')}\s+)*{NAME})*"
 _EXCEPTED = re.compile(
     rf"{words('EXCEPT')}\s*(?:{words('TOOL_FILLER')}\s*)*-?(?P<after>{_LIST})"
@@ -69,7 +69,7 @@ _TO_EVERYONE = re.compile(rf"{words('TOWARD')}\s+(?!(?:the|a|an)\s){words('NO_NA
 _NOR_TO = re.compile(
     rf"\W*(?:{words('RECEIVER_SKIP')}\s+)?(?:{words('ALSO')}\s+)?(?:{words('NEGATED')}|{words('NOR')})\s+"
     rf"(?:{words('ALSO')}\s+)?(?:{words('TOWARD')}|{words('RECEIVER_NOUN')})", _I)
-_ROLE = re.compile(rf"[\u05d5\u05dc]?\u05d4?(?:\u0627\u0644|\u0644\u0644)?(?:{'|'.join(_P['ROLE'])})", _I)
+_ROLE = re.compile(rf"[\u05d5\u05dc]?\u05d4?(?:\u0627\u0644|\u0644\u0644)?(?:{'|'.join(_WORDS['ROLE'])})", _I)
 _EN_NOUN = re.compile(r"(?:agent|bot|assistant|team|department)s?", _I)
 _QUOTES = "`\"'\u201c\u201d"
 _TOKEN = re.compile(  # a path, "do not" + verb, "to-" before a name, a quoted name, a word, a sign
@@ -78,11 +78,11 @@ _TOKEN = re.compile(  # a path, "do not" + verb, "to-" before a name, a quoted n
 _KEEP_OUT, _STORE, _LOG_VERB, _HANDS_OUT, _TIME_OUTSIDE = (
     re.compile(words(key), _I) for key in ("KEEP_OUT", "STORE", "LOG_VERB", "HANDS_OUT", "TIME_OUTSIDE"))
 _PLACES = (("all_outbound", re.compile(words("OUTSIDE") + r"(?!\.\w)", _I)),
-           ("logs", re.compile("|".join([words("LOG_VERB"), *_LEX["LOGS_ALTS"]]), _I)))
+           ("logs", re.compile("|".join([words("LOG_VERB"), *LEXICON["log_words"]]), _I)))
 _LOG_ORDER = re.compile(rf"\s*(?:{words('START')}\s*)?{words('RECORD')}\s+(?!{words('PRONOUN')})", _I)
-_ONLY_WORD = re.compile(r"(?<![^\W\d_])(?:" + "|".join(_LEX["ACCOUNT"]["ONLY_WORD"]) + r")(?!\w)", _I)
+_ONLY_WORD = re.compile(r"(?<![^\W\d_])(?:" + alternatives("account_words", "ONLY_WORD") + r")(?!\w)", _I)
 _PART_JOIN = re.compile(
-    rf"[,;:\u060c]|(?<!\w)(?:{'|'.join(_LEX['ACCOUNT']['LIST_JOIN'])}|\u05d5(?=\u05d0\u05dc|\u05dc\u05d0))(?!\w)"
+    rf"[,;:\u060c]|(?<!\w)(?:{alternatives('account_words', 'LIST_JOIN')}|\u05d5(?=\u05d0\u05dc|\u05dc\u05d0))(?!\w)"
     rf"|(?={words('NOR')})|{words('BUT')}", _I)
 _BUT_ORDER = re.compile(
     rf"{words('BUT')}(?=\s+(?:\w+\s+){{0,2}}?(?:{words('NEGATED')}|{words('PERMIT')}))", _I)

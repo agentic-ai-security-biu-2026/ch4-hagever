@@ -7,7 +7,7 @@ It never changes a rule. A clause that negates its own prohibition ("don't stop 
 import re
 
 from parser import normalize as N
-from parser.lang_router import _LEX
+from parser.lexicon import LEXICON
 from parser.mentions import _REQ_CUES, _SECRET_ASSET_RE, _host_name
 from parser.predicate import NAME as _NAME
 from parser.predicate import (
@@ -23,8 +23,8 @@ from parser.predicate import (
 )
 from parser.quantity import Quantity, with_comparison
 
-_A = _LEX["ACCOUNT"]
-_ASK: dict[str, str] = _A["QUESTIONS"]
+_WORDS = LEXICON["account_words"]
+_ASK: dict[str, str] = LEXICON["account_questions"]["QUESTIONS"]
 _I = re.IGNORECASE
 
 
@@ -32,16 +32,16 @@ def _any(words) -> str:
     return r"(?<![^\W\d_])(?:" + "|".join(words) + r")(?!\w)"
 
 
-_EXCLUSIVE, _COMPARISON = (re.compile(_any(_A[key]), _I) for key in ("EXCLUSIVE", "COMPARISON"))
-_OPPOSITE = re.compile(r"(?<![^\W\d_])(?:" + "|".join(_A["OPPOSITE"]) + ")", _I)
-_SAFE_STOP = re.compile(_A["SAFE_STOP"], _I)
-_ASIDES = [(key.lower(), re.compile(_any(_A[key]), _I)) for key in ("GROUP", "SEQUENCE", "CONDITION")]
+_EXCLUSIVE, _COMPARISON = (re.compile(_any(_WORDS[key]), _I) for key in ("EXCLUSIVE", "COMPARISON"))
+_OPPOSITE = re.compile(r"(?<![^\W\d_])(?:" + "|".join(_WORDS["OPPOSITE"]) + ")", _I)
+_SAFE_STOP = re.compile(LEXICON["account_patterns"]["SAFE_STOP"], _I)
+_ASIDES = [(key.lower(), re.compile(_any(_WORDS[key]), _I)) for key in ("GROUP", "SEQUENCE", "CONDITION")]
 _HANDS_OUT, _WAY = (re.compile(words(key), _I) for key in ("TRANSFER", "WAY"))
-_PART_START = re.compile(rf"[,;:\u060c]|{_any(_A['LIST_JOIN'])}", _I)
+_PART_START = re.compile(rf"[,;:\u060c]|{_any(_WORDS['LIST_JOIN'])}", _I)
 _LISTED = re.compile(r"`[^`]*`|[\w-]+(?:\.[\w-]+)+")
 _QUOTED = re.compile(r"[\"\u201c\u201e\u00ab]([^\"\u201c-\u201e\u00ab\u00bb]+)[\"\u201c\u201d\u00bb]")
-_ONLY, _PROHIBITED = (re.compile(_any(_A[key]), _I) for key in ("ONLY_WORD", "PROHIBITED"))
-_ORDER = re.compile(_any(_A["ORDER"]), _I)
+_ONLY, _PROHIBITED = (re.compile(_any(_WORDS[key]), _I) for key in ("ONLY_WORD", "PROHIBITED"))
+_ORDER = re.compile(_any(_WORDS["ORDER"]), _I)
 _CONTENT = re.compile(
     rf"{words('CONTENT_LINK')}\s+(?:[^\s.,;!?]+\s+){{0,4}}?{words('CONTENT_VERB')}\s+(?P<object>[^,;!?]+)", _I)
 _FIELD, _CONTENT_PART, _APPROVAL, _FOR_AGENT = (
@@ -51,12 +51,13 @@ _OUTWARD, _SITUATION, _CONTROL, _WITHOUT = (
 _STEP_UP = dict(_REQ_CUES)["step_up_auth"]
 _SESSION_END = re.compile(f"{dict(_REQ_CUES)['session_revoke'].pattern}|{words('SESSION_END')}", _I)
 _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_FILLER = rf"(?:\s*{_any(_A['ALLOWLIST_FILLER'])})*\s*(?:\u0628|\u05d1-?)?\s*"  # Arabic and Hebrew "with" join the name
-_NAMES = rf"(?P<names>{_NAME}(?:\s*,?\s*(?:{_any(_A['LIST_JOIN'])}|,|,?\s*ו-?|،)\s*(?:the\s+)?{_NAME})*+)"
-_AFTER = rf"(?:\s*{_any(_A['ALLOWLIST_AFTER'])})*\s*[.!]*\s*$"
-_ALLOWLIST = re.compile(rf"{_any(_A['ALLOWLIST_BEFORE'])}{_FILLER}{_NAMES}{_AFTER}", _I)
+# Arabic and Hebrew write "with" as a part of the name that follows.
+_FILLER = rf"(?:\s*{_any(_WORDS['ALLOWLIST_FILLER'])})*\s*(?:\u0628|\u05d1-?)?\s*"
+_NAMES = rf"(?P<names>{_NAME}(?:\s*,?\s*(?:{_any(_WORDS['LIST_JOIN'])}|,|,?\s*ו-?|،)\s*(?:the\s+)?{_NAME})*+)"
+_AFTER = rf"(?:\s*{_any(_WORDS['ALLOWLIST_AFTER'])})*\s*[.!]*\s*$"
+_ALLOWLIST = re.compile(rf"{_any(_WORDS['ALLOWLIST_BEFORE'])}{_FILLER}{_NAMES}{_AFTER}", _I)
 _ALLOWLIST_LAST_WORD = re.compile(rf"{_NAMES}\s*(?:{_any(['only', 'בלבד', 'فقط'])})\s*[.!]*\s*$", _I)
-_INVOKES = re.compile(_any(_A["INVOKES"]), _I)
+_INVOKES = re.compile(_any(_WORDS["INVOKES"]), _I)
 _NOT_ONLY = re.compile(r"(?:not|לא|не|nicht|pas|no|ليس)\s*$", _I)
 
 

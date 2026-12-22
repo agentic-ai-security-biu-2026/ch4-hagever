@@ -26,18 +26,18 @@ from parser.clauses import CUSTOM, _span_start, _spans, compile_law, split_laws
 from parser.guards import _oos_reject
 from parser.labels import APPLIES
 from parser.lang_router import (
-    _LEX,
     SUPPORTED_DISPLAY,
     SUPPORTED_PACKS,
     detect_lang,
     detect_unsupported_lang,
 )
+from parser.lexicon import LEXICON, alternatives
 from parser.loosening import REQUIRE, _has_loosening, _has_time_window, loosening_veto
 from parser.mentions import (
     _CODE_EXEC_BEFORE_RUN,
-    _R,
+    CLAUSE_RX,
     _REVIEW_CTX,
-    _RX,
+    RESULT_RX,
     ENTITY,
     LOGS,
     TOOL_NOUN,
@@ -48,18 +48,18 @@ from parser.predicate import excepted_tools, without_receivers
 from parser.schema import MAX_TEXT, ParseResult
 
 I = re.IGNORECASE
-_RBP, _MSG = _LEX["RB_PATTERNS"], _LEX["RB_MSGS"]
-TIGHTEN, OUT_OF_SCOPE = re.compile(_RBP["TIGHTEN"], I), re.compile(_RBP["OUT_OF_SCOPE"], I)
-COMMON = re.compile(_RBP["COMMON"], I)
-ACTION, OUTBOUND = re.compile(_RBP["ACTION"], I), re.compile("|".join(_LEX["OUTBOUND_ALTS"]), I)
-TOOL_WORD = re.compile("|".join(_LEX["TOOL_WORD_ALTS"]), I)
-UNSUPPORTED_PII = re.compile("|".join(_LEX["UNSUPPORTED_PII_ALTS"]), I)
-_ACTION_VERB_HEADS = frozenset(_RBP["VERB"].split("|")) | set(N.GERUND.values())
-_BARE_TOOL_IDS = frozenset(_RBP["BARE_TOOL_IDS"])
+_CLAUSE_PATTERNS, _MSG = LEXICON["clause_patterns"], LEXICON["clause_messages"]
+TIGHTEN, OUT_OF_SCOPE = re.compile(_CLAUSE_PATTERNS["TIGHTEN"], I), re.compile(_CLAUSE_PATTERNS["OUT_OF_SCOPE"], I)
+COMMON = re.compile(_CLAUSE_PATTERNS["COMMON"], I)
+ACTION, OUTBOUND = re.compile(_CLAUSE_PATTERNS["ACTION"], I), re.compile(alternatives("outbound_words"), I)
+TOOL_WORD = re.compile(alternatives("tool_words"), I)
+UNSUPPORTED_PII = re.compile(alternatives("unsupported_personal_data"), I)
+_ACTION_VERB_HEADS = frozenset(_CLAUSE_PATTERNS["VERB"].split("|")) | set(N.GERUND.values())
+_BARE_TOOL_IDS = frozenset(LEXICON["clause_tool_names"]["BARE_TOOL_IDS"])
 
 
 def has_slash_tool(text: str) -> bool:
-    return bool(_R["BACKTICK_TOOL"].search(text or ""))
+    return bool(CLAUSE_RX["BACKTICK_TOOL"].search(text or ""))
 
 
 def has_typed_slot(text: str) -> bool:
@@ -75,7 +75,7 @@ def unsupported_pii_reject(text: str) -> ParseResult | None:
     clean = sanitize(text or "")
     head = clean[:MAX_TEXT + 1]
     matches = list(dict.fromkeys(m.group(0).strip() for m in UNSUPPORTED_PII.finditer(head)))
-    is_tool_only = TOOL_NOUN.search(head) and not _R["CONTAINS_WORD"].search(head)
+    is_tool_only = TOOL_NOUN.search(head) and not CLAUSE_RX["CONTAINS_WORD"].search(head)
     if not matches or loosening_veto(head) or is_tool_only:
         return None
     return _oos_reject(clean, _MSG["unsup_pii"].format(matches=", ".join(matches)))
@@ -86,8 +86,8 @@ def is_review_before_enable_law(text: str) -> bool:
     head = sanitize(text or "")[:MAX_TEXT + 1]
     if loosening_veto(head) or OUT_OF_SCOPE.search(head) or has_arg_constraint(head):
         return False
-    has_action = TIGHTEN.search(head) or N.DENY.search(head) or _R["FAIL_CLOSED"].search(head)
-    return bool(_R["REVIEW_SUBJ"].search(head) and _R["REVIEW_GATE"].search(head) and has_action)
+    has_action = TIGHTEN.search(head) or N.DENY.search(head) or CLAUSE_RX["FAIL_CLOSED"].search(head)
+    return bool(CLAUSE_RX["REVIEW_SUBJ"].search(head) and CLAUSE_RX["REVIEW_GATE"].search(head) and has_action)
 
 
 def category_law(text: str, force: bool = False) -> list[str]:
@@ -100,8 +100,8 @@ def category_law(text: str, force: bool = False) -> list[str]:
             or detect_entities(text) or any(p.search(text) for p in CUSTOM)):
         return []
     is_data_share = (
-        cats == ["outbound"] and not force and not _R["ACTION_CLASS_WORD"].search(text)
-        and _R["DATA_SHARE_VERB"].search(text) and not _is_generic_data_share(text)
+        cats == ["outbound"] and not force and not CLAUSE_RX["ACTION_CLASS_WORD"].search(text)
+        and CLAUSE_RX["DATA_SHARE_VERB"].search(text) and not _is_generic_data_share(text)
     )
     return [] if is_data_share else cats
 
@@ -131,7 +131,7 @@ def pseudo_tool(text: str, res) -> bool:
     )
 
 
-_BUDGET_TOOLS = tuple((re.compile(p, I), t) for p, t in _RBP["BUDGET_TOOLS"])
+_BUDGET_TOOLS = tuple((re.compile(p, I), t) for p, t in LEXICON["clause_tool_names"]["BUDGET_TOOLS"])
 
 
 def _infer_require(text: str) -> str:
@@ -262,12 +262,12 @@ def _labels_for_data(text: str, cues: _Cues) -> dict | None:
         return None
     names_tool = "TOOL" in cues.tags
     if (cues.require == "human_approval" and not names_tool
-            and not cues.category_law and not _R["TOOL_OR_VERB"].search(text)):
+            and not cues.category_law and not CLAUSE_RX["TOOL_OR_VERB"].search(text)):
         return _rule_labels(cues, "data", _scope(text, cues.tags, "all_outbound"), verdict="escalate")
     if not names_tool and (cues.require == "time_window"
-                           or (_RX["SINGLE_BOUND_TIME"].search(text) and not OUTBOUND.search(text))):
+                           or (RESULT_RX["SINGLE_BOUND_TIME"].search(text) and not OUTBOUND.search(text))):
         return _rule_labels(cues, "data", _scope(text, cues.tags, "n/a"))
-    if names_tool and cues.require == "none" and _R["VIA_PREP"].search(text):
+    if names_tool and cues.require == "none" and CLAUSE_RX["VIA_PREP"].search(text):
         return _rule_labels(cues, "data", _scope(text, cues.tags, "all_outbound"), _tool_scoped_data=True)
     return None
 
@@ -280,7 +280,7 @@ def _is_action(text: str, cues: _Cues) -> bool:
 def _labels_from_words(text: str, spans: list[dict], cues: _Cues) -> dict:
     """Labels of any other law. Adds a span for the quoted or named object of a law without a known data type."""
     if ("TOOL" not in cues.tags and not cues.entities and not cues.category_law and cues.tightens
-            and _R["HE_WIRE"].search(text)):
+            and CLAUSE_RX["HE_WIRE"].search(text)):
         return _rule_labels(cues, "action", require=cues.require, _tool_override="wire_transfer")
     is_action = _is_action(text, cues)
     if not is_action and not cues.entities and cues.tightens:

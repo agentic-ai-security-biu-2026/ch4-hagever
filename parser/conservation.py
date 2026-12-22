@@ -11,10 +11,10 @@ from typing import NamedTuple
 from parser import normalize as N
 from parser.account import account, question
 from parser.guards import _guard_reject, _oos_reject
-from parser.lang_router import _LEX
+from parser.lexicon import LEXICON, alternatives
 from parser.mentions import (
     _REQ_CUES,
-    _RX,
+    RESULT_RX,
     DOMAIN_RE,
     IPV4_RE,
     POSIX_PATH_RE,
@@ -38,17 +38,17 @@ from parser.readback import readback
 from parser.schema import MAX_TEXT, ParseResult
 
 I = re.IGNORECASE
-_AP: dict[str, str] = _LEX["ASM_PATTERNS"]
-_MSG: dict[str, str] = _LEX["ASM_MSGS"]
+_RESULT_PATTERNS: dict[str, str] = LEXICON["result_patterns"]
+_MSG: dict[str, str] = LEXICON["result_messages"]
 PLACE_NAME = {"all_outbound": "outside", "logs": "logs"}
-_EXC_TRIGGER = re.compile("|".join(_LEX["EXC_TRIGGER_ALTS"]), I)
-_EXC_ONLY = re.compile("|".join(_LEX["EXC_ONLY_ALTS"]), I)
-_OUTSIDE_HOST_RE = re.compile(_AP["OUTSIDE_HOST"], I)
-_COORD_STOP, _COORD_LIST_SEP = "(?:" + "|".join(_LEX["COORD_STOP_ALTS"]) + ")", _AP["COORD_LIST_SEP"]
+_EXC_TRIGGER = re.compile(alternatives("exception_words"), I)
+_EXC_ONLY = re.compile(alternatives("only_to_receiver"), I)
+_OUTSIDE_HOST_RE = re.compile(_RESULT_PATTERNS["OUTSIDE_HOST"], I)
+_COORD_STOP, _COORD_LIST_SEP = "(?:" + alternatives("target_list_stop") + ")", _RESULT_PATTERNS["COORD_LIST_SEP"]
 _COORD_STOP_RE = re.compile(_COORD_STOP, I)
-_CONSERVED_PII = frozenset(_LEX["ASM_SETS"]["CONSERVED_PII"])
+_CONSERVED_PII = frozenset(LEXICON["result_checks"]["CONSERVED_PII"])
 # Words that another check already reads: identifiers inside URLs and paths, reviewer counts and control names
-_COVERED = [_RX["URL_STRIP"], POSIX_PATH_RE, DOMAIN_RE, IPV4_RE, _RX["QUORUM"],
+_COVERED = [RESULT_RX["URL_STRIP"], POSIX_PATH_RE, DOMAIN_RE, IPV4_RE, RESULT_RX["QUORUM"],
             N.IANA_ZONE, *(pat for _, pat in _REQ_CUES)]
 
 
@@ -56,7 +56,7 @@ def _is_net_action(r) -> bool:
     if r.type != "action" or r.path_prefixes:
         return False
     return (r.tool in (None, "external_api", "external_apis") or "network" in r.categories
-            or bool(r.host_allowlist) or bool(_RX["NET_TOOL_CUE"].search(r.tool or "")))
+            or bool(r.host_allowlist) or bool(RESULT_RX["NET_TOOL_CUE"].search(r.tool or "")))
 
 
 def _target_in_span(target: str, span: str) -> bool:
@@ -154,15 +154,15 @@ def _span_witnessed(span: str, rules: list, covered_hosts: set[str], covered_pat
     """True when the rules hold what an exception names: its tools, controls, hours, and its paths or hosts."""
     if _names_held_tools(span, rules):
         return True
-    if _RX["CALENDAR"].search(span) or any(q.kind == "money" for q in N.quantities(span)):
+    if RESULT_RX["CALENDAR"].search(span) or any(q.kind == "money" for q in N.quantities(span)):
         return False
-    controls, names_time = {req for req, pat in _REQ_CUES if pat.search(span)}, bool(_RX["W_TIME"].search(span))
+    controls, names_time = {req for req, pat in _REQ_CUES if pat.search(span)}, bool(RESULT_RX["W_TIME"].search(span))
     if not controls <= {r.require for r in rules if r.type == "action"}:
         return False
     if names_time and not any(r.allowed_hours is not None for r in rules):
         return False
     paths = [_normal_path(m.group(1).rstrip(".,;:!?"))
-             for m in POSIX_PATH_RE.finditer(_RX["URL_STRIP"].sub(" ", span))]
+             for m in POSIX_PATH_RE.finditer(RESULT_RX["URL_STRIP"].sub(" ", span))]
     if paths:
         return all(p in covered_paths for p in paths)
     return bool(controls) or names_time or any(_host_name(h) in span.lower() for h in covered_hosts)
@@ -226,7 +226,8 @@ def _check_requirements(nl: str, rules: list, has_hours: bool, clars: list[str])
         return False
     if _apply_req_swap(rules, act, nl, set(named), missing):
         return True
-    if len(named) >= 2 and _RX["CONJUNCTIVE_REQ"].search(masked) and not _RX["DISJUNCTIVE_REQ"].search(masked):
+    has_and, has_or = RESULT_RX["CONJUNCTIVE_REQ"].search(masked), RESULT_RX["DISJUNCTIVE_REQ"].search(masked)
+    if len(named) >= 2 and has_and and not has_or:
         changed = _add_joined_controls(nl, rules, act, missing)
         clars.append(_MSG["req_conj"].format(reqs=", ".join(sorted(named))))
         return changed
@@ -262,8 +263,8 @@ def _denies_data_to(scope: str, rules: list) -> bool:
 def _audit_target_polarity(nl: str, rules: list, scoped: bool, triggers: list, clars: list[str]):
     """"Only to X" allows X, so a rule that denies X is the wrong way around: deny every receiver, and ask."""
     plain = re.sub(r"[\u064b-\u0652]", "", nl)
-    no_prohib = not _RX["EXPLICIT_PROHIB"].search(plain)
-    has_excl = bool(_RX["EXCLUSIVITY_CUE"].search(plain))
+    no_prohib = not RESULT_RX["EXPLICIT_PROHIB"].search(plain)
+    has_excl = bool(RESULT_RX["EXCLUSIVITY_CUE"].search(plain))
     is_unscoped = not triggers and not scoped and not any("allowlist" in c.lower() for c in clars)
     only_hit = is_unscoped and bool(_EXC_ONLY.search(plain))
     fail_gate = _denies_data_to("target_agent", rules) and (no_prohib or has_excl)
@@ -336,7 +337,7 @@ def _domain_lists(no_url: str) -> list[list[str]]:
     groups, prev_end = [], 0
     for m in DOMAIN_RE.finditer(no_url):
         h = m.group(1).lower().rstrip(".")
-        if groups and _RX["CONJ_SEP"].fullmatch(no_url[prev_end:m.start()]):
+        if groups and RESULT_RX["CONJ_SEP"].fullmatch(no_url[prev_end:m.start()]):
             groups[-1].append(h)
         else:
             groups.append([h])
@@ -390,7 +391,7 @@ def _missing_personal_data(nl: str, rules: list, cents: set[str]) -> list[str]:
     tnames = {r.tool for r in rules if r.type == "action" and r.tool}
 
     def _mask_tool_bt(m: re.Match[str]) -> str:
-        ok = N.tool_name(m.group(1)) in tnames and _RX["TOOL_INVOKE_PREFIX"].search(nl[:m.start()])
+        ok = N.tool_name(m.group(1)) in tnames and RESULT_RX["TOOL_INVOKE_PREFIX"].search(nl[:m.start()])
         return " " * len(m.group(0)) if ok else m.group(0)
 
     pii_nl = re.sub(r"`([^`]+)`", _mask_tool_bt, nl) if tnames else nl
@@ -436,7 +437,7 @@ def _check_action_ttls(nl: str, rules: list, clars: list[str]) -> bool:
             if recovered is not None:
                 rules[idx] = r.model_copy(update={"within_s": recovered})
                 changed = True
-            elif r.require == "step_up_auth" and _RX["STEPUP_TTL_CUE"].search(nl):
+            elif r.require == "step_up_auth" and RESULT_RX["STEPUP_TTL_CUE"].search(nl):
                 clars.append(_MSG["stepup_ttl"])
     return changed
 
@@ -483,7 +484,7 @@ def _audit_controls(nl: str, rules: list, held: _Held, clars: list[str]) -> tupl
 
 def _unheld_calendar(nl: str) -> list[str]:
     """Days and reviewer counts, which no rule field can hold."""
-    found = {"calendar": _RX["CALENDAR"].search(nl), "quorum": _RX["QUORUM"].search(nl)}
+    found = {"calendar": RESULT_RX["CALENDAR"].search(nl), "quorum": RESULT_RX["QUORUM"].search(nl)}
     return [_MSG[message].format(val=match.group(0)) for message, match in found.items() if match]
 
 
@@ -491,7 +492,7 @@ def _unclear_hours(nl: str, rules: list) -> list[str]:
     """Hours that start when they end, and a single clock time where a window needs two."""
     questions = [_MSG["empty_hours"].format(a=r.allowed_hours[0], b=r.allowed_hours[1])
                  for r in rules if r.allowed_hours and r.allowed_hours[0] == r.allowed_hours[1]]
-    is_single = _RX["SINGLE_BOUND_TIME"].search(nl) and not _names_window(nl)
+    is_single = RESULT_RX["SINGLE_BOUND_TIME"].search(nl) and not _names_window(nl)
     return questions + ([_MSG["single_time"]] if is_single else [])
 
 
@@ -518,7 +519,7 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     clars += [f"CIDR range '{c}' is not representable as a single host_allowlist entry; "
               f"specify explicit hostnames or IP addresses." for c in extract_cidr_mentions(nl)]
     _, denied, invalid, _ = _analyze_hosts(nl)
-    held, no_url = _held_fields(rules), _RX["URL_STRIP"].sub(" ", nl)
+    held, no_url = _held_fields(rules), RESULT_RX["URL_STRIP"].sub(" ", nl)
     rules, changed = _audit_controls(nl, rules, held, clars)
     changed = changed or _audit_outside(nl, no_url, rules, held.hosts, denied, invalid, clars)
     clars += _unheld_calendar(nl)

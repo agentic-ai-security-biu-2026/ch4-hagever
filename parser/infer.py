@@ -19,8 +19,9 @@ from parser.clauses import compile_law, split_laws
 from parser.guards import _oos_reject as _rej, has_shell_metachar_identifier
 from parser.labels import APPLIES, HEADS, IGNORE_INDEX, MULTI_LABEL, bio_spans
 from parser.lang_router import (
-    SUPPORTED_DISPLAY, SUPPORTED_PACKS, _LEX, detect_lang, detect_unsupported_lang, route_adapter,
+    SUPPORTED_DISPLAY, SUPPORTED_PACKS, detect_lang, detect_unsupported_lang, route_adapter,
 )
+from parser.lexicon import LEXICON
 from parser.mentions import DOMAIN_RE, detect_entities
 from parser.predicate import missing_control, orders_block, without_names
 from parser.schema import MAX_TEXT, ParseResult
@@ -36,8 +37,8 @@ LANG_CONFIG = os.environ.get("PARSER_LANG_CONFIG", "checkpoints/lang_config.json
 LORA_INPUTS = model_pins.REQUIRED_ADAPTER_KEYS
 HYBRID_THRESHOLD = 0.80
 
-_ROUTE: dict[str, str] = _LEX["INF_ROUTES"]
-_MSG: dict[str, str] = _LEX["INF_MSGS"]
+_ROUTE: dict[str, str] = LEXICON["routes"]
+_MSG: dict[str, str] = LEXICON["model_messages"]
 
 
 _TIGHTENS = re.compile(rule_based.TIGHTEN.pattern.replace("|stop|", "|") + r"|\bscop(?:e|es|ed|ing)\b", re.I)

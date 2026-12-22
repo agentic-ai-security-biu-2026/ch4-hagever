@@ -1,16 +1,14 @@
 """WS-1 parser hardening regression tests (v5): lexicon separation, polarity, ports, loosening, conservation."""
 from __future__ import annotations
 
-import json
-from pathlib import Path
 import sys
 
 import pytest
 
 from parser import assemble as A, categories as C, infer, lang_router as lr, rule_based as rb
 from parser.conservation import audit_semantic_conservation
+from parser.lexicon import LEXICON
 
-ROOT = Path(__file__).resolve().parents[2]
 ALL_LANGS = "en,he,ru,ar,de,fr,es"
 
 
@@ -29,11 +27,9 @@ def all_langs():
 # --- 1. Static lexicon separation & forbidden runtime deps ---
 
 def test_static_lexicon_loaded_and_exports_intact():
-    lex_path = ROOT / "parser" / "data" / "lang_lexicon.json"
-    assert lex_path.is_file()
-    lex = json.loads(lex_path.read_text(encoding="utf-8"))
-    for key in ("WORDS", "_CORE_EXTRA", "_UNSUP_RAW", "_UNSUP_CYR", "_RU_ANCHORS", "_UNSUP_ARAB_PERSIAN"):
-        assert key in lex
+    for section in ("language_words", "language_words_extra", "unsupported_latin_words", "unsupported_cyrillic_words",
+                    "russian_law_words", "persian_urdu_words"):
+        assert LEXICON[section]
     assert isinstance(lr.WORDS, dict) and all(isinstance(v, set) for v in lr.WORDS.values())
     assert isinstance(lr.CORE_WORDS, dict) and isinstance(lr.ALL_CORE_WORDS, frozenset)
     assert isinstance(lr._UNSUP_RAW, dict) and all(isinstance(v, str) for v in lr._UNSUP_RAW.values())

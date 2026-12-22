@@ -9,19 +9,21 @@ import re
 import pytest
 
 from parser import lexicon
-from parser.lang_router import _LEX
+from parser.lexicon import LEXICON
 
 PARSER_DIR = Path(lexicon.__file__).resolve().parent
-TOPIC_FILES = sorted(path for path in (lexicon.DATA_DIR / "lexicon").glob("*.json") if path.name != lexicon.SHARED_FILE)
-SHARED = lexicon.read_file(lexicon.DATA_DIR / "lexicon" / lexicon.SHARED_FILE)
+TOPIC_FILES = sorted(path for path in lexicon.LEXICON_DIR.glob("*.json") if path.name != lexicon.SHARED_FILE)
+SHARED = lexicon.read_file(lexicon.LEXICON_DIR / lexicon.SHARED_FILE)
 GROUP_NAME = re.compile(r"(?:en|he|ru|ar|de|fr|es|any)_\w+")
-PATTERN_SHAPES = (lexicon.WORDS, lexicon.WORD_TABLE, lexicon.PATTERN_TABLE)
+PATTERN_SECTIONS = lexicon.WORD_LISTS | lexicon.WORD_TABLES | lexicon.PATTERN_TABLES
 # Tables whose entries the code reads one by one, by name. The code goes through all entries of every other table.
 READ_BY_NAME = re.compile(
-    r"(?:RB|ASM|NORM|LR)_PATTERNS|\w+_RX_C[SI]|\w+_MSGS|ASM_SETS|INF_ROUTES|PREDICATE|ACCOUNT|QUANTITY")
+    r"\w+_patterns(?:_(?:any|exact)_case)?|script_letters|clause_tool_names|result_checks|routes|\w+_messages"
+    r"|(?:account|quantity)_\w+|predicate_words")
+GONE_THROUGH = {"category_policy_patterns", "entity_patterns", "requirement_patterns", "span_patterns"}  # patterns read in a loop
 
 # A deliberate change of any word or pattern must update this hash. The order counts: the first match wins.
-LEXICON_SHA256 = "2995382dd291917840b0db383725539204333a06e313bf841b919df41e4c3b12"
+LEXICON_SHA256 = "38272d09e30c332a40df3b815cbda5750cd781704316594387272751335791b0"
 
 
 def _sections():
@@ -51,28 +53,26 @@ def _strings(value):
 
 
 def test_lexicon_is_the_pinned_one():
-    canonical = json.dumps(_LEX, ensure_ascii=False, separators=(",", ":"))
+    canonical = json.dumps(LEXICON, ensure_ascii=False, separators=(",", ":"))
     assert hashlib.sha256(canonical.encode("utf-8")).hexdigest() == LEXICON_SHA256
 
 
 def test_every_file_says_what_it_holds():
-    for path in [lexicon.DATA_DIR / "lang_lexicon.json", *(lexicon.DATA_DIR / "lexicon").glob("*.json")]:
+    for path in lexicon.LEXICON_DIR.glob("*.json"):
         assert next(iter(json.loads(path.read_text(encoding="utf-8")))) == "_about", path.name
 
 
 def _write_files(folder: Path, topics: dict[str, str]) -> Path:
-    (folder / "lexicon").mkdir()
-    (folder / "lang_lexicon.json").write_text("{}", encoding="utf-8")
     shared = json.dumps({"word_edges": {"any_of": ["(?:", ")"]}, "shared_patterns": {"yes": {"any_of": ["y", "yes"]}}})
     for name, text in {lexicon.SHARED_FILE: shared, **topics}.items():
-        (folder / "lexicon" / name).write_text(text, encoding="utf-8")
+        (folder / name).write_text(text, encoding="utf-8")
     return folder
 
 
 @pytest.mark.parametrize("topics", [
     {"a.json": '{"deny_words": ["no"]}', "b.json": '{"deny_words": ["never"]}'},
     {"a.json": '{"predicate_words": {"BUT": ["but"]}}', "b.json": '{"predicate_words": {"BUT": ["yet"]}}'},
-    {"a.json": '{"clause_patterns": {"ONLY": "only"}}', "b.json": '{"clause_tool_names": {"ONLY": ["only"]}}'},
+    {"a.json": '{"clause_patterns": {"ONLY": "only"}}', "b.json": '{"clause_patterns": {"ONLY": "just"}}'},
     {"a.json": '{"predicate_words": {"BUT": ["but"], "BUT": ["yet"]}}'},
 ])
 def test_a_name_that_is_defined_twice_is_refused(tmp_path, topics):
@@ -84,41 +84,41 @@ def test_a_pattern_tree_joins_its_groups_in_file_order(tmp_path):
     tree = {"en_first": [{"parts": ["a", {"any_of": ["b", "c"]}]}], "he_second": ["<<yes>>", "z"]}
     topics = {"a.json": json.dumps({"clause_patterns": {"X": tree}, "deny_words": tree})}
     loaded = lexicon.load(_write_files(tmp_path, topics))
-    assert loaded["RB_PATTERNS"]["X"] == "a(?:b|c)|(?:y|yes)|z"
-    assert loaded["DENY_ALTS"] == ["a(?:b|c)", "(?:y|yes)", "z"]
+    assert loaded["clause_patterns"]["X"] == "a(?:b|c)|(?:y|yes)|z"
+    assert loaded["deny_words"] == ["a(?:b|c)", "(?:y|yes)", "z"]
 
 
 def test_a_pattern_is_in_one_table_only():
-    for area in ("RB", "ASM", "NORM", "LR"):
-        names = [name for table in ("PATTERNS", "RX_CS", "RX_CI") for name in _LEX.get(f"{area}_{table}", {})]
-        assert len(names) == len(set(names)), area
+    for area in ("clause", "result", "text", "tool", "script"):
+        tables = (f"{area}_patterns", f"{area}_patterns_any_case", f"{area}_patterns_exact_case")
+        names = [name for table in tables for name in LEXICON.get(table, {})]
+        assert names and len(names) == len(set(names)), area
 
 
 def test_every_group_name_starts_with_its_language():
     names = []
     for _, section, content in _sections():
-        shape = lexicon.SECTIONS[section][1]
-        for tree in content.values() if shape in (lexicon.PATTERN_TABLE, lexicon.WORD_TABLE) else [content]:
-            names += _group_names(tree) if shape in PATTERN_SHAPES else []
+        for tree in [content] if section in lexicon.WORD_LISTS else content.values() if section in PATTERN_SECTIONS else []:
+            names += _group_names(tree)
     assert len(names) > 300
     assert [name for name in names if not GROUP_NAME.fullmatch(name)] == []
 
 
 def test_every_pattern_compiles():
-    for _, section, _ in _sections():
-        name, shape = lexicon.SECTIONS[section]
-        if shape in PATTERN_SHAPES:
-            for pattern in _strings(_LEX[name]):
-                re.compile(pattern)
+    assert PATTERN_SECTIONS <= set(LEXICON)
+    for section in PATTERN_SECTIONS:
+        for pattern in _strings(LEXICON[section]):
+            re.compile(pattern)
 
 
 def test_every_entry_is_read_by_the_code():
     sources = [path.read_text(encoding="utf-8") for path in PARSER_DIR.glob("*.py") if path.name != "lexicon.py"]
     quoted = set(re.findall(r"""["'](\w+)["']""", "\n".join(sources)))
-    # Two tables name other entries, and compile_rx reads two tables by the start of their name.
-    named = quoted | set(_strings([_LEX["RB_REQUIRE_SPEC"], _LEX["LR_DISALLOWED_RANGES"]]))
-    unread = [table for table in _LEX if re.sub(r"_C[SI]$", "", table) not in named]
-    unread += [f"{table}.{entry}" for table, entries in _LEX.items() if READ_BY_NAME.fullmatch(table)
+    # Two sections name other entries, and compile_rx reads two sections by the start of their name.
+    named = quoted | set(_strings([LEXICON["requirement_order"], LEXICON["other_scripts"]]))
+    unread = [section for section in LEXICON if re.sub(r"_(?:any|exact)_case$", "", section) not in named]
+    unread += [f"{section}.{entry}" for section, entries in LEXICON.items()
+               if READ_BY_NAME.fullmatch(section) and section not in GONE_THROUGH
                for entry in entries if entry not in named]
     assert unread == []
 

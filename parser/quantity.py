@@ -6,21 +6,22 @@ law, gets value None ("not understood"). Callers must then ask; nothing here gue
 from dataclasses import dataclass, replace
 import re
 
-from parser.lang_router import _LEX, TOOL_ID, detect_lang
+from parser.lang_router import TOOL_ID, detect_lang
+from parser.lexicon import LEXICON, alternatives
 from parser.schema import MAX_WITHIN_S
 
-_Q = _LEX["QUANTITY"]
+_WORDS, _TABLES = LEXICON["quantity_words"], LEXICON["quantity_tables"]
 _I = re.IGNORECASE
 DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)  # Arabic-Indic and Persian digits
-CURRENCIES: dict[str, str] = dict(_LEX["_CURR_MAP"])
+CURRENCIES: dict[str, str] = dict(LEXICON["currencies"])
 WINDOWS = ("session", "day", "hour")  # the periods a Budget can enforce
 COMPACT_S = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 DECIMAL_POINT = ("en", "he", "mixed", "ar")  # in the other languages the decimal mark is a comma
 
-WORD_VALUE: dict[str, float] = {**_LEX["NUM"], **_Q["NUMBER_WORDS"]}
-MAGNITUDE = {word: float(value) for value, words in _Q["MAGNITUDE"].items() for word in words}
-HUNDRED = frozenset(_Q["HUNDRED"])
-ARTICLES, JOINERS = frozenset(_Q["ARTICLES"]), frozenset(_Q["NUMBER_JOINERS"])
+WORD_VALUE: dict[str, float] = {**LEXICON["number_words"], **_TABLES["NUMBER_WORDS"]}
+MAGNITUDE = {word: float(value) for value, words in _TABLES["MAGNITUDE"].items() for word in words}
+HUNDRED = frozenset(_WORDS["HUNDRED"])
+ARTICLES, JOINERS = frozenset(_WORDS["ARTICLES"]), frozenset(_WORDS["NUMBER_JOINERS"])
 
 
 def _words(alternatives, *, before: str = r"(?<![^\W\d])", after: str = r"(?!\w)") -> str:
@@ -32,19 +33,19 @@ _UNIT_GAP = re.compile(rf"{_GAP}-?{_GAP}")
 _PREFIX = r"(?:[ובלהכמש]{1,2}(?=[א-ת])|[وبل]?ال(?=[؀-ۿ]))?"  # Hebrew and Arabic one-letter words join the noun
 _UNIT = re.compile("|".join(
     rf"(?P<u{seconds}>{_words(words, before=r'(?<![^\W\d])' + _PREFIX)})"
-    for seconds, words in _Q["UNITS"].items()), _I)
-_ORDINAL_SECOND = re.compile(_Q["UNIT_NOT_AFTER_SECOND"], _I)
-_PLURAL_ALONE = re.compile(_words(_LEX["BARE_PLURAL_UNIT_ALTS"], before="^" + _PREFIX), _I)
-_PHRASES = [(re.compile(rf"(?:{pattern})(?!\w)", _I), seconds) for pattern, seconds in _LEX["SPECIAL"]]
-_AND_A_HALF = re.compile(_GAP + r"(?:" + _LEX["NORM_PATTERNS"]["HALF"] + ")", _I)
-_ADJECTIVE = re.compile(_GAP + _words(_LEX["UNIT_ADJ"]), _I)
-_CALLS = re.compile(_GAP + _words(_Q["CALLS"]), _I)
+    for seconds, words in _TABLES["UNITS"].items()), _I)
+_ORDINAL_SECOND = re.compile(LEXICON["quantity_patterns"]["UNIT_NOT_AFTER_SECOND"], _I)
+_PLURAL_ALONE = re.compile(_words(LEXICON["plural_units"], before="^" + _PREFIX), _I)
+_PHRASES = [(re.compile(rf"(?:{pattern})(?!\w)", _I), seconds) for pattern, seconds in LEXICON["fixed_durations"]]
+_AND_A_HALF = re.compile(_GAP + r"(?:" + LEXICON["text_patterns"]["HALF"] + ")", _I)
+_ADJECTIVE = re.compile(_GAP + _words(LEXICON["unit_adjectives"]), _I)
+_CALLS = re.compile(_GAP + _words(_WORDS["CALLS"]), _I)
 _CURRENCY = "|".join(re.escape(word) for word in sorted(CURRENCIES, key=len, reverse=True))
 _CURRENCY_BEFORE = re.compile(rf"(?<!\w)({_CURRENCY})\s*$", _I)
 _CURRENCY_AFTER = re.compile(rf"{_GAP}({_CURRENCY})(?!\w)", _I)
 _UNKNOWN_CURRENCY = re.compile(_GAP + r"[A-Z]{3}(?!\w)")
-_TIMES_WORD = re.compile(_words(_Q["TIMES_PATTERNS"]), _I)
-_SIGN = r"(?:(?:^|(?<=[\s(])|(?<=[-−]))[-−]\s*|(?:" + "|".join(_Q["MINUS"]) + r")\s+)?"
+_TIMES_WORD = re.compile(_words(_WORDS["TIMES_PATTERNS"]), _I)
+_SIGN = r"(?:(?:^|(?<=[\s(])|(?<=[-−]))[-−]\s*|(?:" + "|".join(_WORDS["MINUS"]) + r")\s+)?"
 _NUMERAL = re.compile(
     rf"(?P<sign>{_SIGN})(?<![\w.,:/@])"
     r"(?P<digits>\d{1,3}(?P<sep>[ \u00a0\u202f\u2009,.'])\d{3}(?:(?P=sep)\d{3})*(?:[.,]\d+)?"
@@ -58,21 +59,21 @@ _DURATION_JOIN = re.compile(r"\s*(?:,\s*)?(?:(?:and|&|и|und|et|y)\s|ו-?|و)?\s
 _SUBSECOND = re.compile(
     r"half\s+(?:a\s+)?second|חצי\s+שני[הי]"
     r"|(?<![\d.])\d+(?:\.\d+)?\s{0,3}(?:ms|msec|milliseconds?|µs|microseconds?)\b", _I)
-_EACH = rf"(?:{_words(_Q['EACH'])}\s+|/\s?|(?<![א-ת])(?:{'|'.join(_Q['EACH_PREFIX'])}))"
-_EACH_WEAK = rf"(?:{_words(_Q['EACH_WEAK'])}\s+|(?<![א-ת])(?:{'|'.join(_Q['EACH_PREFIX_WEAK'])}))"
-_PERIOD_NOUN = "|".join(rf"(?P<{name}>{'|'.join(nouns)})" for name, nouns in _Q["PERIOD_NOUNS"].items())
+_EACH = rf"(?:{_words(_WORDS['EACH'])}\s+|/\s?|(?<![א-ת])(?:{'|'.join(_WORDS['EACH_PREFIX'])}))"
+_EACH_WEAK = rf"(?:{_words(_WORDS['EACH_WEAK'])}\s+|(?<![א-ת])(?:{'|'.join(_WORDS['EACH_PREFIX_WEAK'])}))"
+_PERIOD_NOUN = "|".join(rf"(?P<{name}>{'|'.join(nouns)})" for name, nouns in _TABLES["PERIOD_NOUNS"].items())
 _PERIOD = re.compile(rf"{_EACH}(?:{_PERIOD_NOUN})(?!\w)", _I)
 _PERIOD_AFTER_COUNT = re.compile(rf"{_EACH_WEAK}(?:{_PERIOD_NOUN})(?!\w)", _I)  # "3 times a day", not "within a day"
 _PERIOD_ADVERB = re.compile("|".join(
-    rf"(?P<{name}>{_words(words)})" for name, words in _Q["PERIOD_ADVERBS"].items()), _I)
-_COMMA_DECIMAL = re.compile(_words(_Q["COMMA_DECIMAL_WORDS"]), _I)
-_CAP_BEFORE = re.compile(rf"{_words(_Q['CAP'], after='')}(?:\s+only)?\s*$", _I)
-_OVER_BEFORE = re.compile(rf"{_words(_Q['OVER'], after='')}\s*$", _I)
-_FORBIDS = re.compile("|".join([*_LEX["DENY_ALTS"], _words(_Q["NOT_MORE"]), r"n't\b"]), _I)
-_PER_OTHER = re.compile(rf"{_words(_Q['PER_OTHER'])}\s[^\W\d]\w*", _I)
+    rf"(?P<{name}>{_words(words)})" for name, words in _TABLES["PERIOD_ADVERBS"].items()), _I)
+_COMMA_DECIMAL = re.compile(_words(_WORDS["COMMA_DECIMAL_WORDS"]), _I)
+_CAP_BEFORE = re.compile(rf"{_words(_WORDS['CAP'], after='')}(?:\s+only)?\s*$", _I)
+_OVER_BEFORE = re.compile(rf"{_words(_WORDS['OVER'], after='')}\s*$", _I)
+_FORBIDS = re.compile("|".join([*LEXICON["deny_words"], _words(_WORDS["NOT_MORE"]), r"n't\b"]), _I)
+_PER_OTHER = re.compile(rf"{_words(_WORDS['PER_OTHER'])}\s[^\W\d]\w*", _I)
 _AND_LIMIT = re.compile(r"\s*(?:,\s*)?(?:(?:and|or|&|und|oder|et|ou|y|o|и|или|و|أو|ו-?)\s*)?", _I)
-_NOT_QUANTITY = [TOOL_ID, re.compile(r"https?://\S+"), re.compile(_LEX["NORM_PATTERNS"]["RANGE"], _I),
-                 re.compile(_LEX["NORM_PATTERNS"]["TIMES"], _I), re.compile("|".join(_LEX["BUSINESS_ALTS"]), _I),
+_NOT_QUANTITY = [TOOL_ID, re.compile(r"https?://\S+"), re.compile(LEXICON["text_patterns"]["RANGE"], _I),
+                 re.compile(LEXICON["text_patterns"]["TIMES"], _I), re.compile(alternatives("business_hours"), _I),
                  re.compile(r"\boff[- ]hours\b", _I)]
 
 
@@ -279,7 +280,7 @@ def quantities(text: str) -> list[Quantity]:
             found.append(item)
 
     for m in _TIMES_WORD.finditer(masked):
-        add(Quantity("calls", float(_Q["TIMES"][m[0].lower()]), m.start(), m.end(), m[0]))
+        add(Quantity("calls", float(_TABLES["TIMES"][m[0].lower()]), m.start(), m.end(), m[0]))
     for number, suffix in _numbers(masked, lang):
         typed = _typed(number, suffix, masked)
         if typed.exact or typed.kind == "duration":
@@ -361,7 +362,7 @@ def _limit_question(q: Quantity, period: Quantity | None, group: re.Match[str] |
         key = "unit"
     else:
         return None
-    return _Q["QUESTIONS"][key].format(
+    return LEXICON["quantity_questions"]["QUESTIONS"][key].format(
         text=" ".join(q.text.split()), period=period and period.text.strip(), group=group and group[0])
 
 

@@ -1,11 +1,11 @@
 """Fixed English templates: rule JSON -> one sentence the user confirms. No model involved."""
-from parser.lang_router import _LEX
+from parser.lexicon import LEXICON
 from parser.normalize import BUSINESS_HOURS
 from parser.schema import ActionRule, DataRule, Reject
 
-_RB = _LEX["READBACK"]
-ENTITY, REJECT, REQUIRE = _RB["ENTITY"], _RB["REJECT"], _RB["REQUIRE"]
-WHERE, ACTION_WHERE = _RB["WHERE"], _RB["ACTION_WHERE"]
+_PHRASES = LEXICON["readback"]
+ENTITY, REJECT, REQUIRE = _PHRASES["ENTITY"], _PHRASES["REJECT"], _PHRASES["REQUIRE"]
+WHERE, ACTION_WHERE = _PHRASES["WHERE"], _PHRASES["ACTION_WHERE"]
 
 
 def _join(items: list[str]) -> str:

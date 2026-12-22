@@ -42,6 +42,20 @@
     "IPV6_BRACKET": "(\\[[0-9a-fA-F:.]*:[0-9a-fA-F:.]*\\])(?::(\\*|[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*))?([A-Za-z0-9_.:-]*)"
   },
   "clause_patterns_any_case": {
+    "READ_PATH_LIMIT": {
+      "en_read_only": ["\\b(?:only\\s+read(?:s|ing)?|read(?:s|ing)?\\s+(?:files?\\s+)?only)\\b"],
+      "en_limit_reads_to": [
+        "\\b(?:limit|restrict|confine|scope)(?:s|ed|ing)?\\s+(?:filesystem\\s+|file\\s+)?reads?(?:\\s+access)?\\s+to\\b",
+        "\\b(?:limit|restrict|confine|scope)(?:s|ed|ing)?\\s+`?read_files?`?\\s+to\\b",
+        "\\breads?\\s+(?:are\\s+|is\\s+)?(?:limited|restricted|confined|scoped)\\s+to\\b",
+        "\\b(?:limited|restricted|confined|scoped)\\s+(?:only\\s+)?to\\s+reading\\b",
+        "\\bread_files?\\b.{0,30}?\\b(?:only|limit|restrict)\\b"
+      ],
+      "he_read_only": ["(?<![א-ת])(?:לקרוא|קריא[הת])\\s+(?:רק|בלבד)(?![א-ת])"],
+      "he_limit_reads_to": [
+        "(?<![א-ת])(?:הגבל\\w*|להגביל|מוגבל\\w*)\\s+[^.,;!?]{0,25}(?:קריא[הת]|לקרוא)(?![א-ת])"
+      ]
+    },
     "PATH_WRITE_CTX": {
       "en_write_file": [
         "\\b(?:filesystem|file\\s*system|files?|disk)\\b.{0,35}?\\b<<write_verb>>",

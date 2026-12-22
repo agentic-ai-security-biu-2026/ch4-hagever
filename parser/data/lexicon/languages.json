@@ -1,6 +1,6 @@
 {
-  "_about": "Word lists that detect the language of a law; everything else is in the folder lexicon.",
-  "WORDS": {
+  "_about": "Words that show the language of a law, and words of languages that the parser does not support.",
+  "language_words": {
     "en": [
       "the", "and", "not", "never", "to", "of", "with", "without", "must", "any", "my", "our", "is", "are", "be",
       "may", "can", "should", "from", "between", "or", "in", "on", "for", "this", "that", "only", "until", "unless",
@@ -46,7 +46,7 @@
       "siempre", "bloqueado", "bloqueada", "bloqueados", "excepciones", "excepción"
     ]
   },
-  "_CORE_EXTRA": {
+  "language_words_extra": {
     "en": [
       "a", "an", "i", "it", "we", "you", "they", "he", "she", "me", "us", "them", "him", "her", "its", "who", "what",
       "when", "where", "why", "how", "which", "while", "if", "then", "else", "than", "as", "at", "by", "into", "onto",
@@ -176,7 +176,7 @@
       "miércoles", "jueves", "viernes", "sabado", "sábado", "domingo"
     ]
   },
-  "_UNSUP_RAW": {
+  "unsupported_latin_words": {
     "Portuguese": [
       "não", "você", "sem", "com", "dados", "cartão", "cartoes", "cartao", "credito", "crédito", "envie",
       "compartilhar", "compartilhe", "chaves", "senha", "senhas", "arquivos", "apenas", "somente", "qualquer",
@@ -266,7 +266,7 @@
       "poista"
     ]
   },
-  "_UNSUP_CYR": {
+  "unsupported_cyrillic_words": {
     "Ukrainian": [
       "заборонено", "надсилати", "номери", "кредитних", "карток", "картки", "картку", "даних", "особистих",
       "персональних", "поширювати", "викликати", "виконувати", "запускати", "дозволено", "дозволяти",
@@ -291,7 +291,7 @@
       "користи", "блокирати", "ескалирати", "увек", "броеви", "картички", "изврши"
     ]
   },
-  "_RU_ANCHORS": [
+  "russian_law_words": [
     "запрещено", "запрещается", "запретить", "запрети", "нельзя", "никогда", "блокируй", "блокировать",
     "заблокирован", "эскалировать", "эскалируй", "эскалируйте", "эскалирован", "отправлять", "отправляй",
     "передавать", "передача", "вызывать", "вызывает", "вызов", "запускать", "запускай", "выполнять", "выполняют",
@@ -300,7 +300,7 @@
     "журналах", "ответах", "отмени", "разреши", "разрешено", "свободно", "домашними", "адресами", "чтобы", "отвечал",
     "быстрее", "меньше", "памяти", "удалять", "файлы", "пароли"
   ],
-  "_UNSUP_ARAB_PERSIAN": [
+  "persian_urdu_words": [
     "است", "نيست", "بايد", "نبايد", "كنيد", "نكنيد", "دهيد", "ندهيد", "بدهيد", "شود", "نشود", "باشد", "نباشد", "هست",
     "هستند", "شماره", "كارت", "بيرون", "براي", "همه", "ميشود", "نميشود", "نفرستيد", "بفرستيد", "نگذاريد", "را"
   ]

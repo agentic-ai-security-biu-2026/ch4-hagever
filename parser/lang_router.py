@@ -5,7 +5,7 @@ allowed alphabets; Step 2 enforces a Latin prose coverage floor plus distinctive
 """
 import re
 
-from parser.lexicon import LEXICON as _LEX
+from parser.lexicon import LEXICON, compile_rx
 
 SUPPORTED_PACKS, SUPPORTED_DISPLAY = ("ru", "ar", "de", "fr", "es"), "EN, HE, RU, AR, DE, FR, ES"
 HEBREW, LATIN = re.compile(r"[א-ת]"), re.compile(r"[A-Za-z]")
@@ -16,21 +16,12 @@ LETTERS = {"de": set("äöüß"), "fr": set("çœàèêëîïôûùâ"), "es": s
 SHARED = {w: ("fr", "es") for w in ("la", "de", "en", "que", "entre", "si", "un", "le", "ni", "responsable", "partir")}
 MIN_SCORE = 2
 
-_LRP: dict[str, str] = _LEX["LR_PATTERNS"]
-
-
-def compile_rx(prefix: str) -> dict[str, re.Pattern[str]]:
-    """Compile pre-grouped case-sensitive and case-insensitive regex dicts of one part of the lexicon."""
-    out = {k: re.compile(v) for k, v in _LEX.get(f"{prefix}_CS", {}).items()}
-    out.update({k: re.compile(v, re.I) for k, v in _LEX.get(f"{prefix}_CI", {}).items()})
-    return out
-
-
-_LRX = compile_rx("LR_RX")
-_INVISIBLE, _MIXED_WORD = _LRX["INVISIBLE"], _LRX["MIXED_WORD"]
-_CONFUSABLE = str.maketrans(_LRP["CONFUSABLE_FROM"], _LRP["CONFUSABLE_TO"])
-_LATIN_TO_CYR = str.maketrans(_LRP["LATIN_TO_CYR_FROM"], _LRP["LATIN_TO_CYR_TO"])
-_ALLOWED_LATIN_EXTRA = frozenset(_LRP["ALLOWED_LATIN_EXTRA"])
+_LETTERS: dict[str, str] = LEXICON["script_letters"]
+SCRIPT_RX = compile_rx("script_patterns")
+_INVISIBLE, _MIXED_WORD = SCRIPT_RX["INVISIBLE"], SCRIPT_RX["MIXED_WORD"]
+_CONFUSABLE = str.maketrans(_LETTERS["CONFUSABLE_FROM"], _LETTERS["CONFUSABLE_TO"])
+_LATIN_TO_CYR = str.maketrans(_LETTERS["LATIN_TO_CYR_FROM"], _LETTERS["LATIN_TO_CYR_TO"])
+_ALLOWED_LATIN_EXTRA = frozenset(_LETTERS["ALLOWED_LATIN_EXTRA"])
 
 
 def fold_mixed_word(word: str) -> str:
@@ -39,17 +30,17 @@ def fold_mixed_word(word: str) -> str:
     return word.translate(_LATIN_TO_CYR if is_cyr else _CONFUSABLE)
 
 
-WORDS = {k: set(v) for k, v in _LEX["WORDS"].items()}
-_CORE_EXTRA = {k: set(v) for k, v in _LEX["_CORE_EXTRA"].items()}
+WORDS = {k: set(v) for k, v in LEXICON["language_words"].items()}
+_CORE_EXTRA = {k: set(v) for k, v in LEXICON["language_words_extra"].items()}
 CORE_WORDS = {
     lang: WORDS[lang] | _CORE_EXTRA[lang] | {w for w, ls in SHARED.items() if lang in ls}
     for lang in ("en", "de", "fr", "es")
 }
 ALL_CORE_WORDS = frozenset().union(*CORE_WORDS.values())
-_UNSUP_RAW = {k: " ".join(v) for k, v in _LEX["_UNSUP_RAW"].items()}
+_UNSUP_RAW = {k: " ".join(v) for k, v in LEXICON["unsupported_latin_words"].items()}
 UNSUP_WORDS = {name: frozenset(words.split()) - ALL_CORE_WORDS for name, words in _UNSUP_RAW.items()}
-_UNSUP_CYR = {k: frozenset(v) for k, v in _LEX["_UNSUP_CYR"].items()}
-_RU_ANCHORS, _UNSUP_ARAB_PERSIAN = frozenset(_LEX["_RU_ANCHORS"]), frozenset(_LEX["_UNSUP_ARAB_PERSIAN"])
+_UNSUP_CYR = {k: frozenset(v) for k, v in LEXICON["unsupported_cyrillic_words"].items()}
+_RU_ANCHORS, _UNSUP_ARAB_PERSIAN = frozenset(LEXICON["russian_law_words"]), frozenset(LEXICON["persian_urdu_words"])
 _PERSIAN_STRONG = _UNSUP_ARAB_PERSIAN - {"همه", "را"}
 
 
@@ -81,8 +72,8 @@ def detect_lang(text: str) -> str:
 
 
 _DISALLOWED_SCRIPTS = [
-    (label, [tuple(r) for r in ranges], frozenset(_LRP[ck]) if ck else frozenset())
-    for label, ranges, ck in _LEX["LR_DISALLOWED_RANGES"]
+    (label, [tuple(r) for r in ranges], frozenset(_LETTERS[ck]) if ck else frozenset())
+    for label, ranges, ck in LEXICON["other_scripts"]
 ]
 
 
@@ -117,14 +108,14 @@ def _script_profile(clean: str) -> tuple[str | None, int, int, int, int]:
 def _check_non_latin_unsup(clean: str, cyr: int, arab: int) -> str | None:
     low_c = clean.lower()
     if cyr >= arab:
-        if _LRX["BG_HARD_SIGN"].search(low_c):
+        if SCRIPT_RX["BG_HARD_SIGN"].search(low_c):
             return "non-Russian Cyrillic (Bulgarian)"
-        cwords = _LRX["CYR_WORD"].findall(low_c)
+        cwords = SCRIPT_RX["CYR_WORD"].findall(low_c)
         hits = {name: sum(w in vocab for w in cwords) for name, vocab in _UNSUP_CYR.items()}
         top = max(hits, key=hits.get)
         need_ru = len(cwords) <= 3 or not any(w in _RU_ANCHORS for w in cwords)
         return f"non-Russian Cyrillic ({top})" if hits[top] >= 2 or (hits[top] >= 1 and need_ru) else None
-    awords = _LRX["ARAB_WORD"].findall(_LRX["ARAB_DIACRITIC"].sub("", low_c))
+    awords = SCRIPT_RX["ARAB_WORD"].findall(SCRIPT_RX["ARAB_DIACRITIC"].sub("", low_c))
     phits = sum(w in _UNSUP_ARAB_PERSIAN for w in awords)
     return "Persian/Urdu" if phits >= 2 or (phits >= 1 and any(w in _PERSIAN_STRONG for w in awords)) else None
 
@@ -135,7 +126,7 @@ def _fold_match(m: re.Match[str]) -> str:
 
 def _prose_words(clean: str) -> list[str]:
     """The Latin words of a law in lower case, without abbreviations in capitals."""
-    return [t.lower() for t in _LRX["PROSE_TOKEN"].findall(clean.replace("’", "'"))
+    return [t.lower() for t in SCRIPT_RX["PROSE_TOKEN"].findall(clean.replace("’", "'"))
             if not (len(t) >= 2 and t.isupper() and t.lower() not in ALL_CORE_WORDS)]
 
 
@@ -156,7 +147,7 @@ def _check_latin_unsup(words: list[str], mostly_hebrew: bool) -> str | None:
 
 def detect_unsupported_lang(text: str) -> str | None:
     """Closed-world allowlist language gate over {en, he, ru, ar, de, fr, es}."""
-    stripped = _LRX["NON_PROSE"].sub(" ", _INVISIBLE.sub("", text or ""))
+    stripped = SCRIPT_RX["NON_PROSE"].sub(" ", _INVISIBLE.sub("", text or ""))
     clean = _MIXED_WORD.sub(_fold_match, stripped)
     if any(LATIN.search(tok) and CYRILLIC.search(tok) for tok in re.findall(r"[^\W_]+", clean)):
         return "mixed-script obfuscation"

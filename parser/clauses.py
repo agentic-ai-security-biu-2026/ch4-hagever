@@ -10,14 +10,14 @@ import re
 
 from parser import normalize as N
 from parser.account import account, question
-from parser.boundaries import _READ_PATH_RESTRICT_RE, _drop_tools_in_paths, extract_path_prefixes, has_arg_constraint
+from parser.boundaries import _drop_tools_in_paths, extract_path_prefixes, has_arg_constraint
 from parser.categories import RISK_CATEGORY_SET, category_cues
 from parser.conservation import _COVERED
 from parser.guards import _oos_reject, _shell_meta_reject, has_shell_metachar_identifier
-from parser.lang_router import _LEX
+from parser.lexicon import LEXICON, alternatives
 from parser.loosening import REQUIRE, affirmative_directive_reject, loosening_veto
 from parser.mentions import (
-    _R,
+    CLAUSE_RX,
     _SECRET_ASSET_RE,
     DOMAIN_RE,
     ENTITY,
@@ -48,11 +48,11 @@ from parser.readback import REJECT, readback
 from parser.schema import MAX_TEXT, Clause, ParseResult, Reject
 
 I = re.IGNORECASE
-_RBP, _MSG = _LEX["RB_PATTERNS"], _LEX["RB_MSGS"]
-_RAW_SPANS = [tuple(x) for x in _LEX["RB_SPANS"]]
-_RAW_SPANS.insert(_LEX["RB_SPANS_EXT_IDX"], ("TOOL", "(?i)" + N.EXTERNAL_API.pattern, 0))
+_CLAUSE_PATTERNS, _MSG = LEXICON["clause_patterns"], LEXICON["clause_messages"]
+_RAW_SPANS = [tuple(x) for x in LEXICON["span_patterns"]]
+_RAW_SPANS.insert(LEXICON["external_api_span_position"], ("TOOL", "(?i)" + N.EXTERNAL_API.pattern, 0))
 SPANS = [(tag, re.compile(p), g) for tag, p, g in _RAW_SPANS]  # case-sensitive: tools are lowercase
-CUSTOM = [re.compile(_RBP["CUSTOM_EN"], I), re.compile(_RBP["CUSTOM_HE"])]
+CUSTOM = [re.compile(_CLAUSE_PATTERNS["CUSTOM_EN"], I), re.compile(_CLAUSE_PATTERNS["CUSTOM_HE"])]
 
 
 def _span_start(span: dict) -> int:
@@ -62,7 +62,7 @@ def _span_start(span: dict) -> int:
 def _coordinated_target_spans(text: str, taken: set[int]) -> list[dict]:
     """The names in a list of receivers ("agents A, B or C"). Adds their characters to `taken`."""
     found = []
-    for m in _R["COORD_TARGET"].finditer(text):
+    for m in CLAUSE_RX["COORD_TARGET"].finditer(text):
         for im in re.finditer(r"`?([\w-]+)`?", m.group(1)):
             if im.group(1).lower() not in ("or", "and"):
                 taken.update(range(m.start(1) + im.start(0), m.start(1) + im.end(0)))
@@ -116,9 +116,8 @@ def _spans(text):
 _CLAUSE_END = re.compile(r"`[^`]*`|(?P<stop>(?<!\s)[.!?]+(?=\s)|[;؛\n]+)")
 _ABBREVIATION = re.compile(r"(?:\b(?:e\.g|i\.e|a\.m|p\.m|vs|approx|incl|z\.\s?b|p\.\s?ej|т\.\s?е)|\d)\.$", I)
 _BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
-_CONTINUES = re.compile(r"(?:unless|except|without|and\s+only|or\s+with|אלא\s+אם|למעט|кроме|außer|sauf|salvo|إلا)\b", I)
-_LIMIT_JOIN = re.compile(rf"\s*(?:[,;\u060c]\s*)?(?:{'|'.join(_LEX['ACCOUNT']['LIST_JOIN'])})?\s*`?$", I)
-_JOIN = rf"(?<!\w)(?:{'|'.join(_LEX['ACCOUNT']['LIST_JOIN'])})(?!\w)\s*(?:{words('ALSO')}\s+)?"
+_LIMIT_JOIN = re.compile(rf"\s*(?:[,;\u060c]\s*)?(?:{alternatives('account_words', 'LIST_JOIN')})?\s*`?$", I)
+_JOIN = rf"(?<!\w)(?:{alternatives('account_words', 'LIST_JOIN')})(?!\w)\s*(?:{words('ALSO')}\s+)?"
 _BACKTICKS = re.compile(r"`[^`]*`")
 _ORDER_JOIN = re.compile(  # ", but also", a comma alone, or the "and" that Hebrew and Arabic write before a word
     rf"(?:[,\u060c]\s*)?(?:{words('ORDER_JOIN')}(?!\w)\s*)+|[,\u060c]\s*|(?<!\w)[\u05d5\u0648]-?(?=\w)", I)
@@ -153,31 +152,33 @@ def _sentences(text: str) -> list[tuple[str, bool]]:
 
 
 def _is_policy_clause(seg: str) -> bool:
-    if not _R["CLAUSE_DIRECTIVE"].search(seg):
+    if not CLAUSE_RX["CLAUSE_DIRECTIVE"].search(seg):
         return False
     return bool(
         any(s["tag"] == "TOOL" for s in _spans(seg))
         or any(p.search(seg) for p, _ in N.LOCAL_TOOLS) or any(p.search(seg) for _, p in ENTITY)
         or any(p.search(seg) for p in CUSTOM) or category_cues(seg) or has_arg_constraint(seg)
-        or N.parse_budget(seg) is not None or _R["REVIEW_SUBJ"].search(seg)
+        or N.parse_budget(seg) is not None or CLAUSE_RX["REVIEW_SUBJ"].search(seg)
         or URL_HOST_RE.search(seg) or DOMAIN_RE.search(seg) or IPV4_RE.search(seg)
-        or _R["PATH_WRITE_CTX"].search(seg) or _READ_PATH_RESTRICT_RE.search(seg) or POSIX_PATH_RE.search(seg)
+        or CLAUSE_RX["PATH_WRITE_CTX"].search(seg) or CLAUSE_RX["READ_PATH_LIMIT"].search(seg)
+        or POSIX_PATH_RE.search(seg)
     )
 
 
 def _only_modifies(sentence: str, after_semicolon: bool) -> bool:
     """A sentence that completes the one before it: "Unreviewed installs fail closed.", "; however, ..."."""
-    if after_semicolon and (_R["CONTRAST_SEMI"].match(sentence) or _R["LIST_SEMI"].match(sentence)):
+    if after_semicolon and (CLAUSE_RX["CONTRAST_SEMI"].match(sentence) or CLAUSE_RX["LIST_SEMI"].match(sentence)):
         return True
     names_target = any(s["tag"] == "TOOL" for s in _spans(sentence)) or detect_entities(sentence)
-    return bool(_CONTINUES.match(sentence)) or bool(_R["FAIL_CLOSED"].search(sentence) and not names_target)
+    fails_closed = CLAUSE_RX["FAIL_CLOSED"].search(sentence) and not names_target
+    return bool(CLAUSE_RX["CONTINUES"].match(sentence) or fails_closed)
 
 
 def _name_the_tool(sentence: str, previous: str) -> str:
     """'...; it requires approval': put the one tool of the clause before in place of "it"."""
     names = [previous[s["start"]:s["end"]].strip("`") for s in _spans(previous) if s["tag"] == "TOOL"]
     if len(names) == 1 and not _is_policy_clause(sentence) and any(pat.search(sentence) for _, pat in REQUIRE):
-        return _R["ANAPHOR_IT"].sub(names[0], sentence, count=1)
+        return CLAUSE_RX["ANAPHOR_IT"].sub(names[0], sentence, count=1)
     return sentence
 
 
@@ -206,16 +207,16 @@ def _joins(pattern: re.Pattern[str], text: str) -> list[re.Match[str]]:
 
 
 def _split_and_clauses(seg: str) -> list[str]:
-    if not _R["AND_SEP"].search(seg):
+    if not CLAUSE_RX["AND_SEP"].search(seg):
         return [seg]
-    cuts = _joins(_R["AND_SEP"], seg)
+    cuts = _joins(CLAUSE_RX["AND_SEP"], seg)
     if not cuts:
         return [seg]
     pts = [0, *(x for m in cuts for x in m.span()), len(seg)]
     groups = [[pts[0], pts[1]]]
     for st, en in zip(pts[2::2], pts[3::2], strict=False):
         left, right = seg[groups[-1][0]:groups[-1][1]].strip(), seg[st:en].strip()
-        paired = bool(_R["READ_ALLOW_CLAUSE"].match(left) and extract_path_prefixes(right))
+        paired = bool(CLAUSE_RX["READ_ALLOW_CLAUSE"].match(left) and extract_path_prefixes(right))
         if _is_policy_clause(left) and _is_policy_clause(right) and not paired:
             groups.append([st, en])
         else:

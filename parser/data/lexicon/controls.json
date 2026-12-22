@@ -413,10 +413,10 @@
   },
   "requirement_order": [
     ["human_approval", "human_approval", null, "HUMAN_APPROVAL_EXTRA"],
-    ["session_revoke", "session_revoke", "SESSION_REVOKE_EXTRA_ALTS", null],
-    ["step_up_auth", "step_up_auth", null, null], ["code_scan", "code_scan", "CODE_SCAN_EXTRA_ALTS", null],
+    ["session_revoke", "session_revoke", "session_revoke_extra", null],
+    ["step_up_auth", "step_up_auth", null, null], ["code_scan", "code_scan", "code_scan_extra", null],
     ["review_before_enable", "review_before_enable", null, null],
-    ["approval_flag", "approval_flag", "APPROVAL_FLAG_EXTRA_ALTS", null],
+    ["approval_flag", "approval_flag", "approval_flag_extra", null],
     ["time_window", null, null, "TIME_WINDOW_REQ"]
   ],
   "requirement_patterns": {

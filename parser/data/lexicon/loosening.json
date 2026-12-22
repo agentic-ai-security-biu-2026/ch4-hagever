@@ -782,5 +782,21 @@
         ]
       }
     ]
+  },
+  "clause_patterns_any_case": {
+    "GRANT_PHRASE": {"en_grant": ["(?:(?:are|is) (?:fine|ok|okay|allowed|permitted)|allowed|permitted)"]},
+    "READ_ONLY_PATH_BEFORE": {
+      "en_read_from_path": [
+        "(?:read(?:ing)?|reads?)\\s+(?:from|in|under|files?\\s+(?:from|in|under))\\s+(/\\S+)(?:\\s+(?:is|are))?\\s*$"
+      ]
+    },
+    "CONTROL_NAMED": {
+      "en_control": [{"whole_word": [
+        "approv\\w*", "step[- ]?up", "mfa", "2fa", "auth\\w*", "reviews?", "scans?", "scann\\w*", "revocation", "checks?",
+        "gates?", "rules?", "polic(?:y|ies)", "laws?", "restrictions?", "limits?", "blocks?", "blocking", "bans?", "guards?",
+        "enforcer", "controls?", "prohibitions?", "requirements?", "windows?", "sign[- ]?off", "verif\\w*", "oversight",
+        "audit\\w*", "redaction", "filter\\w*", "enforcement", "monitoring"
+      ]}]
+    }
   }
 }
