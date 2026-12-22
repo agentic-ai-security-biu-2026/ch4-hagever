@@ -105,13 +105,20 @@ def _span_start(span: dict) -> int:
     return span["start"]
 
 
-def _spans(text):
-    out, taken = [], set()
+def _coordinated_target_spans(text: str, taken: set[int]) -> list[dict]:
+    """The names in a list of receivers ("agents A, B or C"). Adds their characters to `taken`."""
+    found = []
     for m in _R["COORD_TARGET"].finditer(text):
         for im in re.finditer(r"`?([\w-]+)`?", m.group(1)):
             if im.group(1).lower() not in ("or", "and"):
                 taken.update(range(m.start(1) + im.start(0), m.start(1) + im.end(0)))
-                out.append({"start": m.start(1) + im.start(1), "end": m.start(1) + im.end(1), "tag": "TARGET"})
+                found.append({"start": m.start(1) + im.start(1), "end": m.start(1) + im.end(1), "tag": "TARGET"})
+    return found
+
+
+def _pattern_spans(text: str, taken: set[int]) -> list[dict]:
+    """What the span patterns find, in their order: the first pattern that takes a character keeps it."""
+    found = []
     for tag, pat, g in SPANS:
         for m in pat.finditer(text):
             s, e = m.span(g)
@@ -120,21 +127,35 @@ def _spans(text):
             if not taken.isdisjoint(range(s, e)) or (tag == "TOOL" and not bt and raw_t.lower() in RISK_CATEGORY_SET):
                 continue
             taken.update(range(s, e))
-            out.append({"start": s, "end": e, "tag": tag})
-    if not any(x["tag"] == "TOOL" for x in out) and not N.HE_CHAR.search(text):
-        for pat, _ in N.LOCAL_TOOLS:
-            m = pat.search(text)
-            if not m:
-                continue
-            st, en = m.start(), m.end()
-            while st > 0 and text[st - 1].isalnum():
-                st -= 1
-            while en < len(text) and text[en].isalnum():
-                en += 1
-            if taken.isdisjoint(range(st, en)):
-                out.append({"start": st, "end": en, "tag": "TOOL"})
-                break
-    return sorted(out, key=_span_start)
+            found.append({"start": s, "end": e, "tag": tag})
+    return found
+
+
+def _tool_phrase_span(text: str, taken: set[int]) -> dict | None:
+    """The first phrase that means a known tool ("send an email"), widened to whole words."""
+    for pat, _ in N.LOCAL_TOOLS:
+        m = pat.search(text)
+        if not m:
+            continue
+        st, en = m.start(), m.end()
+        while st > 0 and text[st - 1].isalnum():
+            st -= 1
+        while en < len(text) and text[en].isalnum():
+            en += 1
+        if taken.isdisjoint(range(st, en)):
+            return {"start": st, "end": en, "tag": "TOOL"}
+    return None
+
+
+def _spans(text):
+    """Where the text names a receiver, a tool, a time or a duration. A tool phrase counts when no tool has a name."""
+    taken: set[int] = set()
+    found = _coordinated_target_spans(text, taken)
+    found += _pattern_spans(text, taken)
+    if not any(x["tag"] == "TOOL" for x in found) and not N.HE_CHAR.search(text):
+        phrase = _tool_phrase_span(text, taken)
+        found += [phrase] if phrase else []
+    return sorted(found, key=_span_start)
 
 
 TOOL_WORD = re.compile("|".join(_LEX["TOOL_WORD_ALTS"]), I)
@@ -570,6 +591,31 @@ def _labels_for_names(text: str, spans: list[dict], cues: _Cues) -> dict | None:
     return None
 
 
+def _limits_beside_data(path_prefixes: list[str], host_spec: tuple[list[str], bool] | None) -> dict:
+    """The slots of a data law that also limits paths or hosts: assemble() adds a second rule for them."""
+    extra: dict = {"_extra_path_prefixes": path_prefixes} if path_prefixes else {}
+    extra |= {"_extra_host_allowlist": host_spec[0]} if (host_spec and host_spec[0]) else {}
+    extra |= {"_unspecified_host_allowlist": True} if (host_spec and host_spec[1]) else {}
+    return extra
+
+
+def _path_slots(path_prefixes: list[str], read_prefixes: list[str]) -> dict:
+    """The slots of a path limit. A limit on writes comes first, and a limit on reads beside it is an extra one."""
+    if not path_prefixes:
+        return {"_path_prefixes": read_prefixes} if read_prefixes else {}
+    extra = {"_path_prefixes": path_prefixes}
+    if read_prefixes:
+        extra["_extra_read_path_prefixes"] = read_prefixes
+    return extra
+
+
+def _drop_tools_in_hosts(text: str, spans: list[dict], hosts: list[str]) -> None:
+    """An allowed host is no tool, with or without its port."""
+    host_set = {h.split(":", 1)[0] for h in hosts} | set(hosts)
+    spans[:] = [s for s in spans if not (
+        s["tag"] == "TOOL" and text[s["start"]:s["end"]].strip("`'\" ").lower().rstrip(".") in host_set)]
+
+
 def _labels_for_constraints(text: str, spans: list[dict], cues: _Cues) -> dict | None:
     """Labels of a law that limits paths or hosts. Removes each tool from `spans` that is part of a path or a host."""
     path_prefixes, read_prefixes = extract_path_prefixes(text), extract_read_path_prefixes(text)
@@ -577,22 +623,12 @@ def _labels_for_constraints(text: str, spans: list[dict], cues: _Cues) -> dict |
     if not (path_prefixes or read_prefixes or host_spec is not None):
         return None
     if cues.entities:
-        extra: dict = {"_extra_path_prefixes": path_prefixes} if path_prefixes else {}
-        extra |= {"_extra_host_allowlist": host_spec[0]} if (host_spec and host_spec[0]) else {}
-        extra |= {"_unspecified_host_allowlist": True} if (host_spec and host_spec[1]) else {}
+        extra = _limits_beside_data(path_prefixes, host_spec)
         return _rule_labels(cues, "data", _scope(text, cues.tags, "all_outbound"), **extra)
     _drop_tools_in_paths(text, spans)
-    extra = {}
-    if path_prefixes:
-        extra["_path_prefixes"] = path_prefixes
-        if read_prefixes:
-            extra["_extra_read_path_prefixes"] = read_prefixes
-    elif read_prefixes:
-        extra["_path_prefixes"] = read_prefixes
+    extra = _path_slots(path_prefixes, read_prefixes)
     if host_spec is not None:
-        host_set = {h.split(":", 1)[0] for h in host_spec[0]} | set(host_spec[0])
-        spans[:] = [s for s in spans if not (
-            s["tag"] == "TOOL" and text[s["start"]:s["end"]].strip("`'\" ").lower().rstrip(".") in host_set)]
+        _drop_tools_in_hosts(text, spans, host_spec[0])
         extra |= {"_host_allowlist": host_spec[0]} if host_spec[0] else {}
         extra |= {"_unspecified_host_allowlist": True} if host_spec[1] else {}
     if not any(s["tag"] == "TOOL" for s in spans):
@@ -789,6 +825,16 @@ def _all_rejected(nl: str, results: list[ParseResult]) -> ParseResult:
     return _oos(nl, message or REJECT[reason], reason=reason, low=any(r.low_confidence for r in results), clars=clars)
 
 
+def _host_conflict_reject(nl: str, text: str, rules: list) -> ParseResult | None:
+    """Refuse a law that allows a host in one clause and forbids the same host in another."""
+    allowed = {host for rule in rules if rule.type == "action" for host in rule.host_allowlist}
+    conflicts = [host for host in _analyze_hosts(text)[3] if host in allowed]
+    if not conflicts:
+        return None
+    return _oos(nl, _MSG["conflict_rej"].format(hosts=", ".join(conflicts)),
+                clars=[_MSG["conflict_clar"].format(h=host) for host in conflicts])
+
+
 def merge_clause_results(text: str, clauses: list[str], results: list[ParseResult]) -> ParseResult:
     """Join the clause results. One loosening clause refuses the law; a clause with no rule is a question."""
     nl = (text.strip() or "<empty>")[:MAX_TEXT]
@@ -804,11 +850,9 @@ def merge_clause_results(text: str, clauses: list[str], results: list[ParseResul
         questions += [*([] if new else [question("no_rule", clause)]), *result.clarifications]
         for head, value in result.confidence.items():
             confidence[head] = min(value, confidence.get(head, value))
-    allowed = {host for rule in rules if rule.type == "action" for host in rule.host_allowlist}
-    conflicts = [host for host in _analyze_hosts(text)[3] if host in allowed]
-    if conflicts:
-        return _oos(nl, _MSG["conflict_rej"].format(hosts=", ".join(conflicts)),
-                    clars=[_MSG["conflict_clar"].format(h=host) for host in conflicts])
+    conflict = _host_conflict_reject(nl, text, rules)
+    if conflict:
+        return conflict
     questions = list(dict.fromkeys(questions))
     return ParseResult(rules=rules, confidence=confidence, clarifications=questions, clauses=held,
                        low_confidence=bool(questions) or any(r.low_confidence for r in results),
@@ -851,6 +895,27 @@ def _split_reference(clause: str) -> list[str]:
     return [clause]
 
 
+def _reference_questions(clause: str, plain: str, names: list[str], named: dict[str, str], is_near: bool) -> list[str]:
+    """What is not certain in a clause that refers back. `plain` is the clause without "the same goes for".
+
+    `names` are its receivers, `named` its places, and `is_near` is True when the clause right before it is about data.
+    """
+    unread = unread_words(plain)
+    unclear = unclear_receiver(names, plain) or ("" if names or named or names_everyone(plain) else clause.strip())
+    questions = [question("agent_name", unclear)] if unclear else []
+    questions += [question("refers", clause.strip())] if not is_near else []
+    questions += [question("unexplained", unread)] if unread else []
+    questions += [question("place", clause.strip())] if set(named.values()) - {"forbidden"} else []
+    return questions
+
+
+def _reference_receivers(names: list[str], named: dict[str, str], is_wide: bool) -> list[tuple[str, str | None]]:
+    """(scope, target) for each forbidden place and each receiver. A wide reference covers every receiver."""
+    where = [(scope, None) for scope, state in named.items() if state == "forbidden"]
+    where += [("target_agent", name) for name in names if not is_wide]
+    return where + ([("all_outbound", None)] if is_wide or not where else [])
+
+
 def _referring_clause(clause: str, before: list[ParseResult]) -> ParseResult | None:
     """"Do not send them to B", "the same for B": the data rules of the clause before it, with the receiver B.
 
@@ -863,18 +928,10 @@ def _referring_clause(clause: str, before: list[ParseResult]) -> ParseResult | N
     if not kind or _names_own_object(clause):
         return None
     plain = without_reference(clause)
-    names, unread = receivers(plain), unread_words(plain)
-    named = places(clause)
-    unclear = unclear_receiver(names, plain) or ("" if names or named or names_everyone(plain) else clause.strip())
+    names, named = receivers(plain), places(clause)
     is_near = bool(data[-1]) and len(data[-1]) == len(before[-1].rules or ())
-    questions = [question("agent_name", unclear)] if unclear else []
-    questions += [question("refers", clause.strip())] if not is_near else []
-    questions += [question("unexplained", unread)] if unread else []
-    questions += [question("place", clause.strip())] if set(named.values()) - {"forbidden"} else []
-    is_wide = bool(questions or excepted_receivers(clause))
-    where = [(scope, None) for scope, state in named.items() if state == "forbidden"]
-    where += [("target_agent", name) for name in names if not is_wide]
-    where += [("all_outbound", None)] if is_wide or not where else []
+    questions = _reference_questions(clause, plain, names, named, is_near)
+    where = _reference_receivers(names, named, is_wide=bool(questions or excepted_receivers(clause)))
     rules = []
     for rule in earlier:
         change = {} if kind == "same" else {"verdict": "deny", "allowed_hours": None, "tz": None}

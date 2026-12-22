@@ -245,30 +245,33 @@ def _iana_map() -> dict[str, str]:
     return {z.lower(): z for z in available_timezones()}
 
 
-def parse_timezone(text: str) -> tuple[str | None, str | None]:
-    """Return (valid_iana_tz, unknown_tz_token) from explicit timezone cues in text."""
-    t = text or ""
+def _written_timezone(text: str) -> str | None:
+    """The zone that the text writes in a known form: IANA name, "Paris time", abbreviation, "Z", then "utc"."""
     iana = _iana_map()
-    for m in _NX["IANA_CAND"].finditer(t):
+    for m in _NX["IANA_CAND"].finditer(text):
         cand = m.group(1).lower()
         if cand in iana:
-            return iana[cand], None
-    m_city = _TZ_CITY_RE.search(t)
+            return iana[cand]
+    m_city = _TZ_CITY_RE.search(text)
     if m_city:
-        return TZ_CITY_MAP[m_city.group(1).lower()], None
-    m = _TZ_ABBREV_RE.search(t)
+        return TZ_CITY_MAP[m_city.group(1).lower()]
+    m = _TZ_ABBREV_RE.search(text)
     if m:
-        return TZ_ABBREV[m.group(1)], None
-    if _NX["TZ_Z"].search(t):
-        return "UTC", None
-    m_utc = _NX["TZ_LOWER_UTC"].search(t)
-    if m_utc:
-        return TZ_ABBREV[m_utc.group(1).upper()], None
-    for m in _NX["IANA_FAKE"].finditer(t):
+        return TZ_ABBREV[m.group(1)]
+    if _NX["TZ_Z"].search(text):
+        return "UTC"
+    m_utc = _NX["TZ_LOWER_UTC"].search(text)
+    return TZ_ABBREV[m_utc.group(1).upper()] if m_utc else None
+
+
+def _timezone_token(text: str) -> tuple[str | None, str | None]:
+    """(zone, unknown token) from a word where a zone must stand: "Area/City", after a time, or after "timezone"."""
+    iana = _iana_map()
+    for m in _NX["IANA_FAKE"].finditer(text):
         if m.group(1).lower() not in iana:
             return None, m.group(1)
     for pat in (_NX["TZ_AFTER_TIME"], _NX["TZ_EXPLICIT_KW"]):
-        for m in pat.finditer(t):
+        for m in pat.finditer(text):
             tok = m.group(1)
             if tok in TZ_ABBREV:
                 return TZ_ABBREV[tok], None
@@ -276,17 +279,35 @@ def parse_timezone(text: str) -> tuple[str | None, str | None]:
                 return iana[tok.lower()], None
             if tok not in _NON_TZ_CAPS:
                 return None, tok
-    if _window(t, None, None) or BUSINESS.search(t):
-        for m in _UNKNOWN_TZ_TIME_RE.finditer(t):
-            name = m.group(1)
-            words = name.lower().split()
-            if words[0] in _NON_TZ_TIME_NAMES and len(words) > 1:
-                words = words[1:]
-                name = name.split(None, 1)[1]
-            if any(w in _NON_TZ_TIME_NAMES for w in words):
-                continue
-            return None, m.group(0) if name == m.group(1) else f"{name} time"
     return None, None
+
+
+def _unknown_place_time(text: str) -> str | None:
+    """"Springfield time" in a law with a time window: a place that no zone is known for."""
+    if not (_window(text, None, None) or BUSINESS.search(text)):
+        return None
+    for m in _UNKNOWN_TZ_TIME_RE.finditer(text):
+        name = m.group(1)
+        words = name.lower().split()
+        if words[0] in _NON_TZ_TIME_NAMES and len(words) > 1:
+            words = words[1:]
+            name = name.split(None, 1)[1]
+        if any(w in _NON_TZ_TIME_NAMES for w in words):
+            continue
+        return m.group(0) if name == m.group(1) else f"{name} time"
+    return None
+
+
+def parse_timezone(text: str) -> tuple[str | None, str | None]:
+    """Return (valid_iana_tz, unknown_tz_token) from explicit timezone cues in text."""
+    t = text or ""
+    written = _written_timezone(t)
+    if written:
+        return written, None
+    zone, unknown = _timezone_token(t)
+    if zone or unknown:
+        return zone, unknown
+    return None, _unknown_place_time(t)
 
 
 def hours_question(text: str, start: str | None = None, end: str | None = None,

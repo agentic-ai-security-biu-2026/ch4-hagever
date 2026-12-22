@@ -334,6 +334,25 @@ def refers_back(text: str) -> str:
     return "pronoun" if is_order and _PRONOUN.search(text) else ""
 
 
+def _order_of_part(part: str, before: str, escalates: bool) -> str:
+    """The order that one part of a clause gives, or `before`, the order of the part before it, when it gives none."""
+    is_log_order = _LOG_ORDER.match(part) and not _PRONOUN.search(part)
+    if escalates and N.ESCALATE.search(part):
+        return "escalated"
+    if _NEGATED.search(part) or orders_block(part):
+        return "forbidden"
+    return "allowed" if _PERMIT.search(part) or is_log_order else before
+
+
+def _places_of_part(part: str, has_log_order: bool) -> list[str]:
+    """The scopes that one part names. "Anyone" without a name means outside, and so does "hand out" beside a log."""
+    named = [scope for scope, shape in _PLACES if shape.search(part)]
+    is_open = not named and "\u25a1" not in part and not receivers(part)
+    if is_open and (names_everyone(part) or _HANDS_OUT.search(part) and has_log_order):
+        return ["all_outbound"]
+    return named
+
+
 def places(text: str, *, escalates: bool = False) -> dict[str, str]:
     """{scope: "forbidden", "escalated", "allowed" or "unclear"} for "outside" and "the logs" in a clause about data.
 
@@ -343,25 +362,16 @@ def places(text: str, *, escalates: bool = False) -> dict[str, str]:
     them, but never send them outside". A part without its own order continues the part before it.
     """
     plain = _KEEP_OUT.sub(" never in ", _TIME_OUTSIDE.sub(N._blank_match, without_names(text)))
-    has_log_order = _LOG_VERB.search(plain) or _KEEP_OUT.search(text)  # a second order: "send" keeps its own place
+    # A second order beside the log order: "send" keeps its own place
+    has_log_order = bool(_LOG_VERB.search(plain) or _KEEP_OUT.search(text))
     found: dict[str, str] = {}
     order = "forbidden" if _NEGATED.search(plain) or orders_block(plain) else "unclear"
     order = "escalated" if escalates else order
     starts = [0, *(match.end() for match in _PART_JOIN.finditer(plain))]
     for start, end in zip(starts, [*starts[1:], len(plain)], strict=True):
         part = plain[start:end]
-        is_log_order = _LOG_ORDER.match(part) and not _PRONOUN.search(part)
-        if escalates and N.ESCALATE.search(part):
-            order = "escalated"
-        elif _NEGATED.search(part) or orders_block(part):
-            order = "forbidden"
-        elif _PERMIT.search(part) or is_log_order:
-            order = "allowed"
-        named = [scope for scope, shape in _PLACES if shape.search(part)]
-        is_open = not named and "\u25a1" not in part and not receivers(part)
-        if is_open and (names_everyone(part) or _HANDS_OUT.search(part) and has_log_order):
-            named = ["all_outbound"]
-        for scope in named:
+        order = _order_of_part(part, order, escalates)
+        for scope in _places_of_part(part, has_log_order):
             is_limit = _ONLY_WORD.search(plain) or _EXCEPTION.search(_BUT_ORDER.sub(N._blank_match, plain)[:end])
             state = "unclear" if is_limit else order
             found[scope] = state if found.get(scope, state) == state else "unclear"
