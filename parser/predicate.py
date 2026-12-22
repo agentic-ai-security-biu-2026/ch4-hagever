@@ -300,6 +300,13 @@ def receivers(text: str) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+def is_informed(name: str, text: str) -> bool:
+    """True when `name` receives the escalation, not the data: "escalate at once to the security team"."""
+    at = text.lower().find(name.lower())
+    orders = [match for match in N.ESCALATE.finditer(text) if match.end() <= at]
+    return bool(orders) and not _TRANSFER.search(text[orders[-1].end():at])
+
+
 def without_receivers(text: str) -> str:
     """The text with blanks for the words before or after an agent noun: "the billing agent" is no financial tool."""
     tokens = _TOKEN.findall(text)

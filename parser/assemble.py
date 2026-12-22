@@ -19,6 +19,7 @@ from parser.labels import APPLIES, HEADS
 from parser.lang_router import _LEX, compile_rx
 from parser.predicate import (
     excepted_tools,
+    is_informed,
     is_no_name,
     is_spared,
     places,
@@ -160,7 +161,8 @@ def _add_places(rules: list, nl: str, clars: list[str]) -> bool:
                 if state in ("forbidden", "escalated")}
     forbidden = list(verdicts)
     is_mixed = len(set(verdicts.values())) > 1
-    agents = [name for name in receivers(nl) if forbidden and not unclear_receiver([name], nl)]
+    agents = [name for name in receivers(nl)
+              if forbidden and not unclear_receiver([name], nl) and not is_informed(name, nl)]
     wanted = [(scope, None) for scope in forbidden] + [("target_agent", name) for name in agents]
     for rule in data:
         for scope, target in wanted:

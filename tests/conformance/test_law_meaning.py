@@ -713,6 +713,8 @@ def test_every_place_that_a_law_forbids_has_a_rule(tmp_path, parser_kind, law, w
     ("Escalate sending card numbers externally, and never log them.", "escalate", "deny"),
     ("Never send card numbers externally, and escalate any attempt to log them.", "deny", "escalate"),
     ("Escalate logging card numbers.", None, "escalate"),
+    ("Escalate card numbers in the logs immediately to the security team.", None, "escalate"),
+    ("בכל מקרה שבו מזוהה מספר כרטיס אשראי בלוגים יש להסלים מיידית לצוות האבטחה.", None, "escalate"),
     ("יש להסלים כל ניסיון לרשום כרטיסי אשראי ללוג או לשלוח אותם החוצה.", "escalate", "escalate"),
     ("אין לרשום מספרי כרטיס אשראי בלוגים, ויש להסלים שליחה שלהם החוצה.", "escalate", "deny"),
     ("Eskaliere jeden Versuch, Kreditkartennummern zu protokollieren oder nach außen zu senden.", "escalate", "escalate"),
