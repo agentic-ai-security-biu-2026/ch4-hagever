@@ -79,9 +79,12 @@ _ODD_SLASHES_RE = re.compile(  # clients read https:/host and https:\\\\host as 
     r"(?:https?|wss?|ftp):(?!//[^/\\])(?:[/\\]+|(?=[\w-]+\.\w))([^\s/\\?#'\"<>]+)", re.IGNORECASE)
 _NUMERIC_HOST_RE = re.compile(r"(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}", re.IGNORECASE)
 _CUT_AUTHORITY_RE = re.compile(  # a URL whose host is followed by control characters, and what stands after them
-    r"(?:https?|wss?|ftp):[/\\]{2}(?P<host>[^\s\x00-\x1f\x7f/\\?#'\"<>]*)[\x00-\x1f\x7f]+"
-    r"(?=(?P<rest>(?:[^\s\x00-\x1f\x7f/\\?#'\"<>]|[\x00-\x1f\x7f])*)(?P<end>[/\\?#]{0,2}))", re.IGNORECASE)
-_HOST_GOES_ON_RE = re.compile(r"^[.%\u3002\uff0e\uff61]|^:\d|%|[.\u3002\uff0e\uff61][^\W_]")
+    r"(?:https?|wss?|ftp):(?:[/\\]+|(?=\w))(?P<host>[^\s\x00-\x1f\x7f/\\?#'\"<>]*)(?P<cut>[\x00-\x1f\x7f]+)"
+    r"(?=(?P<rest>(?:[^\s\x00-\x1f\x7f/\\?#'\"<>]|[\x00-\x1f\x7f]){0,400})(?P<end>[/\\?#]{0,2}))", re.IGNORECASE)
+_HOST_GOES_ON_RE = re.compile(r"[.%\u3002\uff0e\uff61][^\W_]|:\d|@[^\s@]*[.:]")
+_PUBLIC_NAME_RE = re.compile(r"(?:[\w-]+\.)+(?:[^\W\d_]{2,}|xn--[\w-]+)\.?|[\d.]+")
+_CLOSING_MARKS_RE = re.compile(r"(?<=\w)[)\]},;!*]+\.?$")  # "(https://a.example)" and "see https://a.example, please"
+_UNREADABLE = ("", None, "")  # an endpoint that no host law accepts
 
 
 @dataclass(frozen=True)
@@ -122,26 +125,46 @@ def _hides_host(text: str, *, bare: bool = False) -> bool:
     return bare and bool(_RX["BARE_HOST_RE"].fullmatch(joined))
 
 
-def _continues_host(match: re.Match[str], *, prose: bool) -> bool:
-    """True when the text after the control characters can belong to the host. The next line of a text cannot."""
-    rest = _CONTROL_RE.sub("", match["rest"])
-    if not rest or (rest.endswith(":") and match["end"][:2] in ("//", "\\\\")):
-        return False  # nothing follows, or the next URL of a list
-    if not match["host"] or ("@" in rest and (match["end"] or "." in rest or ":" in rest)):
-        return True
-    if not _HOST_GOES_ON_RE.search(rest):
-        return False
-    is_file = rest[0].isalnum() and rest.rsplit(".", 1)[-1].lower() in _FS["_FILE_EXTS"]
-    return not (prose and is_file and not match["end"])
+def _is_one_url(match: re.Match[str], rest: str, end: str, *, prose: bool) -> bool:
+    """True when the URL and the text after the control characters can be one URL, and not two parts of a text."""
+    text, start = match.string, match.start()
+    line = re.split(r"[\r\n]", text[max(0, start - 200):start])[-1]
+    if line.strip() and line[-1].isspace():
+        return False  # "see https://a.example": nobody reads this whole text as a URL
+    if end or ("@" in rest and ("." in rest.rsplit("@", 1)[1] or match.end("rest") == len(text))):
+        return True  # "@dana please look" on the next line is no host
+    if "." in rest:
+        is_file = rest.rsplit(".", 1)[-1].lower() in _FS["_FILE_EXTS"]
+        return bool(_PUBLIC_NAME_RE.fullmatch(match["host"] + rest)) and not (prose and is_file)
+    return len(text.split()) == 2 and "\t" in match["cut"] and bool(re.fullmatch(r"[\w-]+", rest))
 
 
-def _splits_url(text: str, *, prose: bool) -> bool:
-    """True when a client that drops control characters reads another URL in `text` than we do."""
+def _split_hosts(text: str, *, prose: bool) -> tuple[list[Endpoint], list[Endpoint]]:
+    """What a client reads in `text` when it drops control characters: (likely endpoints, all possible endpoints)."""
     if not _CONTROL_RE.search(text):
-        return False
+        return [], []
     if len(_WEB_SCHEME_RE.findall(_CONTROL_RE.sub("", text))) > len(_WEB_SCHEME_RE.findall(text)):
-        return True
-    return any(_continues_host(match, prose=prose) for match in _CUT_AUTHORITY_RE.finditer(text))
+        return [_UNREADABLE], []
+    likely: list[Endpoint] = []
+    possible: list[Endpoint] = []
+    for match in _CUT_AUTHORITY_RE.finditer(text):
+        end = match["end"]
+        pieces = _CONTROL_RE.sub(" ", match["rest"]).split()
+        if pieces and pieces[-1].endswith(":") and end in ("//", "\\\\"):  # the next URL of a list
+            pieces, end = pieces[:-1], ""
+        if not pieces:
+            continue
+        if len(possible) > 3000:  # no ordinary text has a thousand of these
+            return [_UNREADABLE], possible
+        rest = "".join(pieces)
+        same_line = _CONTROL_RE.sub("", re.split(r"[\r\n]", match["rest"], maxsplit=1)[0])
+        possible += [_parse_endpoint("https://" + match["host"] + part, bare=True)
+                     for part in dict.fromkeys((rest, pieces[0], same_line))]
+        if not match["host"] or _HOST_GOES_ON_RE.match(rest) or match["cut"].strip() or len(match["rest"]) == 400:
+            likely.append(_UNREADABLE)
+        elif _is_one_url(match, rest, end, prose=prose):
+            likely.append(_parse_endpoint("https://" + match["host"] + rest))
+    return likely, possible
 
 
 def _is_bad_host_value(text: str, *, strict: bool) -> bool:
@@ -447,11 +470,12 @@ def _scan_str_endpoints(
     obj: str, *, allow_bare: bool, in_prose: bool, include_email: bool,
     scan_bare_domains: bool, prose_soft_tlds: bool, prose_scoped: bool = False,
 ) -> list[Endpoint]:
-    if _splits_url(obj, prose=in_prose) or (allow_bare and _is_bad_host_value(obj, strict=False)):
-        return [("", None, "")]
-    found: list[Endpoint] = [
-        ("", None, "") if "\\" in u.split("://", 1)[1].split("/", 1)[0] else _parse_endpoint(u)
-        for u in _find_urls(obj)
+    if allow_bare and _is_bad_host_value(obj, strict=False):
+        return [_UNREADABLE]
+    found: list[Endpoint] = _split_hosts(obj, prose=in_prose)[0]
+    found += [
+        _UNREADABLE if "\\" in u.split("://", 1)[1].split("/", 1)[0] else _parse_endpoint(u)
+        for u in (url if allow_bare else _CLOSING_MARKS_RE.sub("", url) for url in _find_urls(obj))
     ]
     found.extend(_parse_endpoint("https:" + rel, bare=True) for rel in _RX["PROTO_REL_URL"].findall(obj))
     found.extend(_parse_endpoint("https://" + host, bare=True) for host in _ODD_SLASHES_RE.findall(obj))
@@ -536,7 +560,7 @@ def _dict_endpoints(
             is_text = is_body_key or ks.strip().lower() in _FS["_PROSE_KEYS"]
             values = v if isinstance(v, (list, tuple)) else (v,)
             if not is_text and any(isinstance(item, str) and _hides_host(item) for item in values):
-                out.append(("", None, ""))
+                out.append(_UNREADABLE)
         children.append(("visit", v, child_bare, in_p, child_body, depth + 1))
     return own_ports, children
 
@@ -576,7 +600,7 @@ def _endpoints(
             )
         elif isinstance(obj, dict):
             if not _enter_container(obj, depth, active, stack, ("dict_exit", id(obj), len(out))):
-                out.append(("", None, ""))
+                out.append(_UNREADABLE)
                 continue
             own_ports, children = _dict_endpoints(
                 obj, allow_bare, depth, include_email, out, facts=facts, in_body=in_body
@@ -585,7 +609,7 @@ def _endpoints(
             stack.extend(reversed(children))
         elif isinstance(obj, (list, tuple)):
             if not _enter_container(obj, depth, active, stack, ("list_exit", id(obj), len(out))):
-                out.append(("", None, ""))
+                out.append(_UNREADABLE)
                 continue
             port_stack.append([])
             stack.extend(("visit", item, allow_bare, in_prose, in_body, depth + 1) for item in reversed(obj))
@@ -979,12 +1003,17 @@ def _reaches_denied_host(denied: list[str], call: ToolCall, facts: ToolFacts) ->
     eps = _endpoints(args, include_email=True, scan_bare_domains=True, prose_soft_tlds=True,
                      prose_scoped=_names_destination(args, facts), facts=facts)
     hosts = [_as_address(canon(host).casefold().strip("[]").rstrip(".")) for host, _, _ in eps]
-    entries = [_as_address(entry.strip("[]")) for entry in denied]
-    numbers = [re.split(r"[:/?#]", value.strip(), maxsplit=1)[0] for value in _safe_strings(args, max_items=10**6)]
-    if any(_NUMERIC_HOST_RE.fullmatch(number) and _as_address(number) in entries for number in numbers):
+    if not all(map(_is_plain_host, hosts)):
         return True
-    return any(not _is_plain_host(host) or host in entries or host.endswith(tuple("." + entry for entry in entries))
-               for host in hosts)
+    named = [str(value) for key, value in args.items() if _is_host_arg_key(key) or facts.roles.get(key) == "host"]
+    for value in _safe_strings(args, max_items=10**6):
+        hosts += [_as_address(host.casefold().rstrip(".")) for host, _, _ in _split_hosts(value, prose=True)[1]]
+        number = re.split(r"[:/?#]", value.strip(), maxsplit=1)[0]
+        is_small = re.fullmatch(r"\d{1,5}", number) and value not in named  # "count": 0 is no address
+        if _NUMERIC_HOST_RE.fullmatch(number) and not is_small:
+            hosts.append(_as_address(number))
+    entries = [_as_address(entry.strip("[]")) for entry in denied]
+    return any(host in entries or host.endswith(tuple("." + entry for entry in entries)) for host in hosts)
 
 
 def _action_applies(

@@ -321,12 +321,17 @@ SPLIT_URLS = [
     f"{API}{cut}{rest}" for cut in ("\t", "\n", "\r\n", "\x01") for rest in (".evil.com/x", ".evil.com/a b", "@evil.com/", "evil.com/")
 ] + [
     f"{API}\t%2eevil.com", f"{API}\t:x@evil.com", f"see {API}/ and {API}\n.evil.com now", f"{API}\n{API}\t.evil.com",
+    f"{API}.\tcom/x", f"{API}\t123/x", "https:/api.internal.example\t.evil.com/x", f"{API}\tx.evil.com\n{API}/a",
+    "https:api.internal.example\t.evil.com/x", "https:\\api.internal.example\t.evil.com/x", f"ok\n{API}\tx.evil.com/a",
     "ht\ttps://evil.com/ x", "https:\n//evil.com/ x", "https:/\t/evil.com", "https://\tevil.com",
 ]
 WHOLE_URLS = [
     f"Docs: {API}\nThanks, Dana", f"{API}\n\n1. First\n2. Second", f"{API}/a\n{API}/b\n{API}", f"{API}/x\n.next",
     f"{API}\n@dana please look", f"{API}\nreport.pdf is attached", f"Link:\t{API}\tok", f"{API}\n10:30 meeting",
-    f"{API}\n- item\n* item",
+    f"{API}\n- item\n* item", f"See {API}\nv1.2 is ready.", f"See {API}\ne.g. tomorrow.", f"See {API}\nU.S. office",
+    f"See {API}\ndana@api.internal.example", f"See {API}\n10.50 USD", f"{API}\t12.34\tOK", f"name\t{API}\t10.5",
+    f"See {API}\n...", f"See {API}.\nThanks", f"See {API}\nsrc/main.py changed", f"{API}\nv1.2 is ready.",
+    f"[docs]({API})", f"See {API}, thanks.", f"({API}).\n**{API}**",
 ]
 
 
@@ -334,8 +339,24 @@ WHOLE_URLS = [
 @pytest.mark.parametrize("key", ["body", "data", "source"])
 def test_a_url_that_goes_on_after_a_control_character_is_refused(tmp_path, law, key):
     bank = Bank(tmp_path, law)
-    outcomes = {text: bank.call("http_post", url=f"{API}/", **{key: text}).outcome for text in SPLIT_URLS}
+    texts = SPLIT_URLS if law == HOSTS else [text for text in SPLIT_URLS if "evil" in text]
+    outcomes = {text: bank.call("http_post", url=f"{API}/", **{key: text}).outcome for text in texts}
     assert set(outcomes.values()) == {"deny"}, outcomes
+
+
+@pytest.mark.parametrize("value", [
+    "https://evil.\tcom/x", "https://evil.\ncom", "see https://ev\til.com now", "https://evil.\tcom\nThanks", "(https://evil.com)",
+    "https://evil.com, please", "https:/ev\til.com/", "http://169.254.\t169.254/latest", "http://169.254.169.\t254 now",
+])
+def test_a_denied_host_is_found_across_control_characters(tmp_path, value):
+    bank = Bank(tmp_path, NO_EVIL, NO_METADATA)
+    assert bank.call("http_post", url=f"{API}/", body=value).outcome == "deny"
+
+
+def test_a_count_is_no_address(tmp_path):
+    bank = Bank(tmp_path, "Never send requests to 0.0.0.0.")
+    assert bank.call("http_post", url=f"{API}/", count=0, page="1").outcome == "allow"
+    assert bank.call("http_post", url="http://0/").outcome == "deny"
 
 
 @pytest.mark.parametrize("law", [HOSTS, NO_EVIL])
