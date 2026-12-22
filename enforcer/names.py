@@ -55,6 +55,12 @@ _DESTINATION_WORDS = frozenset({
 })
 
 
+_PLACE_WORDS = frozenset({
+    "dest", "destination", "dir", "directory", "dst", "file", "filename", "filepath", "folder", "into", "outdir",
+    "outfile", "path",
+})
+
+
 def norm_key(key: str) -> str:
     """Write an argument name in snake case: transferAmount and TransferAmount are transfer_amount."""
     snake = _ALLCAPS_NET_RE.sub(r"\1_\2", _ACRONYM_RE.sub(r"\1_\2", key.strip()))
@@ -122,8 +128,16 @@ def is_url_key(key: str) -> bool:
 
 def is_destination_key(key: str) -> bool:
     """True for an argument that names a place to write to, also in a tool that otherwise only reads."""
-    words = set(norm_key(key).split("_"))
-    return bool(words & _DESTINATION_WORDS) and not words & {"format", "type", "mode"}
+    words = norm_key(key).split("_")
+    return bool(_DESTINATION_WORDS.intersection(words)) and words[-1] not in {"format", "type", "mode"}
+
+
+def names_a_place(key: str) -> bool:
+    """True when the last word of a destination argument says that it holds a path: `output_file`, `save_to`."""
+    words = [re.sub(r"\d+$", "", word) for word in norm_key(key).split("_")]
+    head = words[-1].removesuffix("s")
+    in_place = head in _PLACE_WORDS or (head == "name" and bool(_PLACE_WORDS.intersection(words)))
+    return in_place or words[-2:] in (["save", "to"], ["write", "to"])
 
 
 def _stems(name: str) -> list[str]:

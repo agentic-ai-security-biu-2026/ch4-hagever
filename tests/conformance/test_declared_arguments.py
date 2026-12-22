@@ -58,6 +58,12 @@ WRITES = [
     ("get_report", schema("path", "output_path"), {"path": OUTSIDE, "output_path": OUTSIDE}, "deny"),
     ("get_report", schema("path", "output_path"), {"path": OUTSIDE, "output_path": INSIDE}, "allow"),
     ("read_file", schema("path", "saveTo"), {"path": OUTSIDE, "saveTo": OUTSIDE}, "deny"),
+    ("get_report", schema("output_path"), {"output_path": "crontab"}, "deny"),
+    ("get_report", schema("output_file"), {"output_file": "Makefile"}, "deny"),
+    ("get_report", schema("save_to"), {"save_to": "crontab"}, "deny"),
+    ("get_report", schema("output_format_path"), {"output_format_path": OUTSIDE}, "deny"),
+    ("get_report", schema("output_format"), {"output_format": "text/csv"}, "allow"),
+    ("get_report", schema("output_file_type"), {"output_file_type": "pdf"}, "allow"),
     ("search_docs", schema("query", "output"), {"query": "q", "output": "json"}, "allow"),
     # Ordinary calls that have nothing to do with files.
     ("create_ticket", schema("title", "text"), {"title": "Card and/or loan", "text": "see 1/2"}, "allow"),

@@ -38,6 +38,7 @@ from enforcer.names import (
     is_write_file_tool,
     match_key,
     may_read_files,
+    names_a_place,
     norm_key,
     tool_tokens,
 )
@@ -691,7 +692,9 @@ def _dict_paths(
         hinted = hint == "write_path" == want_role
         if only_destinations:
             if hinted or is_destination_key(ks):
-                _extract_path_items(kl, [text for text in _safe_strings(v) if _looks_like_path(text)], dir_v, found)
+                texts = [text for text in _safe_strings(v) if text.strip()]
+                named = names_a_place(ks)  # `output_path` holds a path also when it is only "crontab"
+                _extract_path_items(kl, [text for text in texts if named or _looks_like_path(text)], dir_v, found)
             elif not isinstance(v, str):
                 children.append(("visit", v, depth + 1))
             continue
