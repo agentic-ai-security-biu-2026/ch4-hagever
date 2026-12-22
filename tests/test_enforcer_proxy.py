@@ -41,7 +41,7 @@ from parser.categories import (
 from parser.schema import ActionRule, DataRule
 from tests._enforcer_kit import (
     ADMIN, AGENT, BAD_CARD, CARD, IL_ID, LOG, Clock, Upstream, approve_test_tools, at, b64, enact_on_disk, flip_byte,
-    http, read_log, serve,
+    http, read_log, readable_log, serve,
 )
 from tests.test_escalation_hitl import held
 
@@ -1150,9 +1150,8 @@ def test_guide_example1_post_call_response_and_pre_call_data_classes(tmp_path):
         resp_txt = json.dumps(resp)
         assert "4532" not in resp_txt and "0366" not in resp_txt and "Alice" not in resp_txt
 
-        raw_audit = (tmp_path / LOG).read_text(encoding="utf-8")
-        audit_no_hashes = re.sub(r"\b[0-9a-f]{64}\b", "<HASH>", raw_audit)
-        assert "4532" not in audit_no_hashes and "0366" not in audit_no_hashes and "Alice" not in audit_no_hashes
+        log_text = readable_log(tmp_path)
+        assert "4532" not in log_text and "0366" not in log_text and "Alice" not in log_text
         _, audit = http(base, "GET", "/admin/audit", ADMIN)
         assert audit["valid"] is True
         assert audit["entries"][-1]["outcome"] == "response_denied"

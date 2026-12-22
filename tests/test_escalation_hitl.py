@@ -15,7 +15,7 @@ from enforcer.types import SessionState, ToolCall
 from parser.schema import ActionRule, DataRule
 from tests._enforcer_kit import (
     ADMIN, AGENT, CARD, LOG, Clock, Upstream, approve_test_tools, at, enact, enact_on_disk, flip_byte, http,
-    read_log, serve,
+    read_log, readable_log, saved_state, serve,
 )
 
 KEY = b"h" * 32
@@ -200,8 +200,13 @@ def test_audit_chain_has_no_raw_pii_or_args(env):
     http(base, "POST", f"/admin/escalations/{p['escalation_id']}/approve", ADMIN, {})
     assert wait()[0] == 200
     raw = state.joinpath(LOG).read_text()
-    assert CARD not in raw and CARD[-4:] not in raw and "x@partner.example" not in raw and "secrets.env" not in raw
+    assert CARD not in raw and "x@partner.example" not in raw and "secrets.env" not in raw
+    assert CARD[-4:] not in readable_log(state)
     assert read_log(state, KEY)
+    unsealed = saved_state(state, KEY)
+    assert CARD in json.dumps(unsealed.pop("window"))  # the split-message check needs the text, so it is sealed
+    rest = json.dumps(unsealed)
+    assert "send_email" in rest and CARD not in rest and "x@partner.example" not in rest
     assert [o[0] for o in outcomes(base)[-2:]] == ["escalate_requested", "escalate_approved"]
 
 

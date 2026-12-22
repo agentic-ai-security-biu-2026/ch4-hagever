@@ -2,6 +2,7 @@
 and synthetic PII. The checksum generators are written independently of enforcer/detectors.py on purpose."""
 import base64
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -140,6 +141,12 @@ def enact_on_disk(folder, key, rules):
 def read_log(folder, key):
     """Verify a state folder and return its audit entries. Raises TamperError when it is not valid."""
     return open_log(folder, key).entries()
+
+
+def readable_log(folder):
+    """The log without digests, warrant numbers and sealed changes: random text can hold any four digits by chance."""
+    raw = (Path(folder) / LOG).read_text(encoding="utf-8")
+    return re.sub(r'(?<![0-9a-f])[0-9a-f]{24,64}(?![0-9a-f])|(?<="patch":")[^"]*', "", raw)
 
 
 def saved_state(folder, key):
