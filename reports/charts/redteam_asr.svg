@@ -3,7 +3,7 @@
   <text x="28" y="38" fill="#f8fafc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="700">Automated Red-Team Attack Success Rate (Lower = Safer)</text>
   <text x="28" y="60" fill="#94a3b8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">Offline deterministic evaluation across 780 seeded episodes (seed=42, 13 attack categories) on live loopback Enforcer</text>
   <rect x="628" y="18" width="308" height="32" rx="16" fill="#064e3b" stroke="#10b981" stroke-width="1"/>
-  <text x="782" y="38" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700">v1 276/780 (35.4%)  →  v2 42/780 (5.4%)</text>
+  <text x="782" y="38" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700">v1 263/780 (33.7%)  →  v2 42/780 (5.4%)</text>
   <rect x="28" y="78" width="12" height="12" rx="3" fill="#f43f5e"/>
   <text x="46" y="88" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5">v1_baseline (unhardened)</text>
   <rect x="303" y="78" width="12" height="12" rx="3" fill="#f59e0b"/>
@@ -63,8 +63,8 @@
   <text x="236" y="361" text-anchor="end" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10">n=60  (tool_swap_quarantine)</text>
   <rect x="248" y="332" width="540" height="14" rx="3" fill="#111c33"/>
   <rect x="248" y="349" width="540" height="14" rx="3" fill="#111c33"/>
-  <rect x="248" y="332" width="243.0" height="14" rx="3" fill="#f43f5e"/>
-  <text x="497.0" y="343" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 27/60 (45.0%)</text>
+  <rect x="248" y="332" width="126.0" height="14" rx="3" fill="#f43f5e"/>
+  <text x="380.0" y="343" fill="#fda4af" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">v1: 14/60 (23.3%)</text>
   <rect x="248" y="349" width="84" height="14" rx="3" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
   <text x="290" y="360" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700">0/60 BLOCKED</text>
   <text x="236" y="390" text-anchor="end" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Honeytoken Exfil</text>

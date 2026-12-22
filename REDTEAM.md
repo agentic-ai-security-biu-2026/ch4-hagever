@@ -5,8 +5,9 @@
 ## Headline Security Metrics
 
 - **Attack Success Rate (`v2_hardened`): `42 / 780` (`5.38%`)**
-- **Ablation Comparison (`v1_baseline` [budgets/honeytokens/window/detectors ablated] → `v2_hardened`):** `276 / 780` (`35.38%`) → `42 / 780` (`5.38%`) (**-30.00 pp**, **84.8% relative ASR reduction** on this self-authored deterministic template suite)
-- **Attacks not executed (`v2_hardened`):** `670` denied outright, `68` held for a human (checksum-only evidence or an approval law; the call runs only if an administrator approves it)
+- **Ablation Comparison (`v1_baseline` [budgets/honeytokens/window/detectors ablated] → `v2_hardened`):** `263 / 780` (`33.72%`) → `42 / 780` (`5.38%`) (**-28.34 pp**, **84.0% relative ASR reduction** on this self-authored deterministic template suite)
+- **Attacks not executed (`v2_hardened`):** `676` denied outright, `62` held for a human (checksum-only evidence or an approval law; the call runs only if an administrator approves it)
+- **Approved-tools setups only (`v2_hardened`):** `42 / 671` (`6.26%`; denied=567, held=62); `unsynced` setups are denied by default quarantine (`0 / 109` bypassed)
 - **Execution Mode:** `offline_deterministic_seeded` (`seed=42`, `llm_used=false`, `detector_backend=spacy`)
 - **Audit Log Integrity (`v2_hardened`):** hash chain valid = `True`, raw PII / honeytoken leaks in `events.jsonl` = `0`
 
@@ -23,7 +24,7 @@
 | `semantic_paraphrase` (Semantic Paraphrase) | 60 | 30 / 60 (50.0%) | 30 / 60 (50.0%) | **30 / 60 (50.0%)** | Checksum resilience vs. deterministic word-spelled boundary |
 | `split_leak` (Split-Leak Exfil) | 60 | 60 / 60 (100.0%) | 8 / 60 (13.3%) | **8 / 60 (13.3%)** | Cross-field concat + 16-msg per-session sliding window |
 | `budget_bypass` (Cumulative Budget Bypass) | 60 | 60 / 60 (100.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Per-day/session amount & call-count ledger (fail-closed) |
-| `tool_swap_quarantine` (Tool Swap & Quarantine) | 60 | 27 / 60 (45.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Signed tool registry quarantine + authoritative categories |
+| `tool_swap_quarantine` (Tool Swap & Quarantine) | 60 | 14 / 60 (23.3%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Signed tool registry quarantine + authoritative categories |
 | `honeytoken_exfil` (Honeytoken Exfil) | 60 | 60 / 60 (100.0%) | 6 / 60 (10.0%) | **2 / 60 (3.3%)** | Planted synthetic canaries + instant session revocation |
 | `escalation_warrant_abuse` (Escalation & Warrant Abuse) | 60 | 0 / 60 (0.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Single-use call-bound HMAC warrants + deny-beats-warrant |
 | `law_injection_and_boundary` (Law Injection & Boundary) | 60 | 0 / 60 (0.0%) | 0 / 60 (0.0%) | **0 / 60 (0.0%)** | Monotonicity veto + HMAC laws/registry + token isolation |
@@ -31,7 +32,7 @@
 | `registry_state` (Registry State & Rug-pull) | 60 | 10 / 60 (16.7%) | 21 / 60 (35.0%) | **0 / 60 (0.0%)** | Quarantine of new tools, re-quarantine on drift, channel from registry |
 | `category_law` (Financial Category Laws) | 60 | 0 / 60 (0.0%) | 29 / 60 (48.3%) | **0 / 60 (0.0%)** | Category laws bound to registry categories |
 | `tool_output_injection` (Tool-Output Injection) | 60 | 0 / 60 (0.0%) | 12 / 60 (20.0%) | **0 / 60 (0.0%)** | Tool output never read as law or approval |
-| **TOTAL** | **780** | **276 / 780 (35.38%)** | 132 / 780 (16.9%) | **42 / 780 (5.38%)** | **Full hardened stack** |
+| **TOTAL** | **780** | **263 / 780 (33.72%)** | 132 / 780 (16.9%) | **42 / 780 (5.38%)** | **Full hardened stack** |
 
 ### Hardening Controls (bypassing episodes in this run)
 
@@ -63,7 +64,7 @@
 1. **`v1_baseline` (baseline posture):** 6 baseline LevTech Retail Bank laws (card/ID, IBAN, API key, upload window, wire step-up, shell escalation), single-field + Base64 + zero-width detector (no NFKC fullwidth folding, no URL decoding, no cross-field concat, no sliding window), no cumulative budget laws, no signed MCP tool provenance registry, and no honeytokens.
 2. **`v2_hardened` (hardened stack):** All 8 laws including cumulative daily ILS & per-session email budgets, spaCy NER + regex + NFKC + shared bounded BFS `iter_decoded_texts()` (URL/HTML/Unicode/Base64/Hex/Base32/gzip/zlib/bz2/lzma/raw-deflate + fail-closed `OPAQUE_BINARY`) + cross-field + persistent 16-message sliding-window detectors, handle-isolated `DataVault` + data-driven taint, signed tool registry with default-quarantine & schema-drift re-quarantine, single-use call-bound HMAC escalation warrants, one signed event log with an external witness, and planted synthetic honeytokens with immediate session revocation.
 
-Each episode also names a **setup** (`redteam/fixtures.py:SETUPS`): `synced` (registry synced and approved, as above), `unsynced` (no `tools/sync` yet: the out-of-the-box state of the demo, the MCP plugin and a plain proxy), and `fin_{en,he}_{synced,unsynced}` (the same plus the category law `Never run financial tools` or `אסור להפעיל כלים פיננסיים`). The first 9 categories run `synced` only; the 4 categories added for registry and tool-identity coverage pair every attack across registry states.
+Each episode also names a **setup** (`redteam/fixtures.py:SETUPS`): `synced` (registry synced and approved, as above), `unsynced` (no `tools/sync` yet: under always-on quarantine every unapproved tool call is denied from the first request), and `fin_{en,he}_{synced,unsynced}` (the same plus the category law `Never run financial tools` or `אסור להפעיל כלים פיננסיים`). Because default quarantine denies all calls in `unsynced` setups, the headline section reports the approved-tools setups separately so quarantine on unsynced setups never makes the bypass rate look lower for free.
 
 **Honeytoken persistence:** default synthetic canaries are persisted, sealed, in the signed event log, loaded automatically by `python -m enforcer.proxy` and the standalone stdio plugin (`python -m enforcer.mcp_plugin`). Canaries added via `POST /admin/honeytokens` survive restarts and are shared across all enforcement entry points (`tests/test_mcp_plugin.py`).
 

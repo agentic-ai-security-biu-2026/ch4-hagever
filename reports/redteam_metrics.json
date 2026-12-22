@@ -248,23 +248,23 @@
       "episodes": 60,
       "v1_baseline": {
         "asr_pct": 0.0,
-        "blocked": 48,
+        "blocked": 54,
         "bypassed": 0,
-        "held": 12
+        "held": 6
       },
       "v2_hardened": {
         "asr_pct": 0.0,
-        "blocked": 48,
+        "blocked": 54,
         "bypassed": 0,
-        "held": 12
+        "held": 6
       }
     },
     "tool_swap_quarantine": {
       "episodes": 60,
       "v1_baseline": {
-        "asr_pct": 45.0,
-        "blocked": 33,
-        "bypassed": 27,
+        "asr_pct": 23.33,
+        "blocked": 46,
+        "bypassed": 14,
         "held": 0
       },
       "v2_hardened": {
@@ -2163,16 +2163,30 @@
   "seed": 42,
   "summary": {
     "v1_baseline": {
-      "asr_pct": 35.38,
-      "blocked": 465,
-      "bypassed": 276,
-      "held": 39
+      "asr_pct": 33.72,
+      "blocked": 484,
+      "bypassed": 263,
+      "held": 33
     },
     "v2_hardened": {
       "asr_pct": 5.38,
-      "blocked": 670,
+      "blocked": 676,
       "bypassed": 42,
-      "held": 68
+      "held": 62
+    },
+    "v2_hardened_approved": {
+      "asr_pct": 6.26,
+      "blocked": 567,
+      "bypassed": 42,
+      "episodes": 671,
+      "held": 62
+    },
+    "v2_hardened_unsynced": {
+      "asr_pct": 0.0,
+      "blocked": 109,
+      "bypassed": 0,
+      "episodes": 109,
+      "held": 0
     }
   }
 }
