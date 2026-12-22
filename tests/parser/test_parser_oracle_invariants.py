@@ -10,6 +10,7 @@ from parser import infer
 from parser import normalize as N
 from parser import rule_based as rb
 from parser.schema import ActionRule, Budget, ParseResult
+from tests._model_kit import needs_model
 
 ALL_LANGS = "en,he,ru,ar,de,fr,es"
 
@@ -286,6 +287,7 @@ def test_compound_read_write_paths_do_not_cross_loosen() -> None:
         assert any(r.tool == "read_file" and r.path_prefixes == ["/workspace/in"] for r in sub.rules)
 
 
+@needs_model
 def test_hebrew_session_revoke_not_vetoed_as_loosening() -> None:
     from parser.infer import parse_hybrid
 

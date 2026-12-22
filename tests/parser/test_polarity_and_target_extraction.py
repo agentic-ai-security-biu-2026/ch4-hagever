@@ -6,6 +6,7 @@ from parser import infer
 from parser import normalize as N
 from parser import rule_based
 from parser.schema import Budget
+from tests._model_kit import needs_model
 
 
 @pytest.fixture(autouse=True)
@@ -16,6 +17,7 @@ def _enable_all_packs(monkeypatch):
     infer.reload()
 
 
+@needs_model
 def test_onnx_model_active():
     assert infer._model() is not None, "Expected active ONNX model for Audit #5 probe verification"
 

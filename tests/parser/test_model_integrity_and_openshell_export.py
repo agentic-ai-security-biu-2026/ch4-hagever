@@ -23,6 +23,7 @@ from parser import infer
 from parser import lang_packs
 from parser import model_pins
 from parser.schema import ActionRule, Budget, ParseResult, Reject
+from tests._model_kit import needs_model
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE_SRC = ROOT / "checkpoints" / "core"
@@ -52,6 +53,7 @@ def _copy_checkpoints(tmp_path: Path) -> tuple[Path, Path]:
 
 # --- Finding #12: Independent Model & Adapter Pinning + Safe Unpacking ---
 
+@needs_model
 def test_model_pins_match_shipped_checkpoints():
     assert _sha256(CORE_SRC / "core.int8.onnx") == model_pins.PINNED_CORE_SHA256
     assert _sha256(CORE_SRC / "tokenizer.json") == model_pins.PINNED_TOKENIZER_SHA256
@@ -215,6 +217,7 @@ def test_corrupt_zip_crc_and_missing_keys_and_non_finite_rejected(tmp_path: Path
         pm_ovf.get_adapter("ar")
 
 
+@needs_model
 def test_direct_pack_manager_and_monkeypatched_model_dir_enforce_pins(tmp_path: Path, monkeypatch):
     core_dst, packs_dst = _copy_checkpoints(tmp_path)
     ru_npz = packs_dst / "ru" / "adapter.npz"
@@ -404,6 +407,7 @@ def test_openshell_filesystem_read_export_and_conditional_separation():
 
 # --- Finding #9: Accurate parse_hybrid reconciled rejection route label ---
 
+@needs_model
 def test_parse_hybrid_rejection_route_names_the_reason():
     res, route = infer.parse_hybrid("Allow egress only to api.example.com:99999.")
     assert res.rejected is not None and res.rejected.reason == "out_of_scope"
@@ -412,6 +416,7 @@ def test_parse_hybrid_rejection_route_names_the_reason():
     assert res.rejected is not None and route == "hybrid → rule_based (out_of_scope)"
 
 
+@needs_model
 def test_tampered_meta_json_rejected_by_independent_pin(tmp_path, monkeypatch):
     cp = tmp_path / "checkpoints"
     shutil.copytree(Path("checkpoints"), cp)

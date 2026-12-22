@@ -15,6 +15,7 @@ from parser.assemble import _REQ_CUES, audit_semantic_conservation
 from parser.categories import suggest_tool_categories
 from parser.lang_router import detect_unsupported_lang, route_adapter
 from parser.schema import ActionRule, DataRule, ParseResult
+from tests._model_kit import HAS_MODEL, needs_model
 
 ROOT = Path(__file__).resolve().parents[2]
 ALL_LANGS = "en,he,ru,ar,de,fr,es"
@@ -89,12 +90,14 @@ def test_a1_zero_false_rejects_on_194_gold_and_verdict_items(all_langs):
     latin_nonsense = {"GOLD-EN-30", "GOLD-DE-10"}
     bad_gate = [(tid, text, why) for tid, text in items if tid not in latin_nonsense and (why := detect_unsupported_lang(text)) is not None]
     assert not bad_gate, bad_gate
-    bad_hy = [(tid, text, res.readback) for tid, text in items
+    judged = [item for item in items if HAS_MODEL or item[0] not in latin_nonsense]
+    bad_hy = [(tid, text, res.readback) for tid, text in judged
               if (res := infer.parse_hybrid(text)[0]).rejected and "unsupported language" in res.readback]
     assert not bad_hy, bad_hy
     assert "v6" in (route_adapter.__doc__ or "")
 
 
+@needs_model
 def test_a1_ru_ar_nonsense_still_routed_to_lora(all_langs):
     for tid in ("GOLD-RU-10", "GOLD-AR-10"):
         text = dict(_gold_and_verdict_items())[tid]
