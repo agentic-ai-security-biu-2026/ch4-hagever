@@ -690,69 +690,131 @@ def _resolve_within_s(nl: str, first: dict, require: str, quorum_m, questions: l
     return within
 
 
-def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: list[dict], found: dict,
-                        first: dict, hrs, tz_kw: dict, explicit_cats: list[str], questions: list[str]):
+def _resolve_require(nl: str, labels: dict, hrs, quorum_m) -> str:
+    """The control of the rule: a reviewer count means that a person approves, and clock hours mean a time window."""
     require = labels.get("require") or "none"
-    quorum_m = _RX["QUORUM"].search(nl)
     if (quorum_m and require in ("step_up_auth", "none") and not _RX["STEPUP_TTL_CUE"].search(nl)
             and not re.search(REQ_PATTERNS["step_up_auth"], nl, I)):
         require = "human_approval"
-    if require == "none" and hrs:
-        require = "time_window"
+    return "time_window" if require == "none" and hrs else require
+
+
+def _fit_hours(base: dict, require: str, hrs, tz_kw: dict) -> dict:
+    """Only a time window keeps hours. Without clock times in the law it gets business hours, marked as assumed."""
     if require == "time_window" and not hrs:
         base |= {"allowed_hours": N.BUSINESS_HOURS, "assumed": True, **tz_kw}
     elif require != "time_window":
         base = {k: v for k, v in base.items() if k not in ("allowed_hours", "assumed", "tz")}
-    within = _resolve_within_s(nl, first, require, quorum_m, questions)
-    ent_tools, secret_tools, tool_spans = _classify_tool_spans(text, nl, spans)
-    raw_pp = labels.get("_path_prefixes") or ([labels["_path_prefix"]] if labels.get("_path_prefix") else ())
-    path_prefixes, raw_hl = list(raw_pp), list(labels.get("_host_allowlist") or ())
+    return base
+
+
+class _Limits(NamedTuple):
+    """The paths, hosts and budgets of an action law. `raw_hosts` also has the hosts that no rule can hold."""
+    paths: list[str]
+    hosts: list[str]
+    raw_hosts: list[str]
+    budgets: list[Budget]
+
+    def is_empty(self) -> bool:
+        return not (self.paths or self.hosts or self.budgets)
+
+
+def _read_limits(nl: str, labels: dict, questions: list[str]) -> _Limits:
+    one_path = labels.get("_path_prefix")
+    raw_hosts = list(labels.get("_host_allowlist") or ())
     budgets = [Budget(**b) for b in N.parse_budgets(nl)]
-    host_allowlist = _filter_hosts(raw_hl, questions)
-    if (ent_tools or secret_tools) and not tool_spans and require == "none" and not (
-        path_prefixes or host_allowlist or budgets or explicit_cats
-    ):
-        dsc = [{"scope": "all_outbound", "target": None} if (secret_tools and sc["scope"] == "n/a") else sc
-               for sc in _scopes(labels, found, "all_outbound", nl)]
-        promoted = sorted(set(detect_entities(nl)) | {rt.strip("`'\" ").upper() for _, _, rt in ent_tools},
-                          key=HEADS["entity"].index)
-        return ([DataRule(**base, **sc, entities=promoted) for sc in dsc if promoted]
-                + _other_rules(base, dsc, dict.fromkeys(secret_tools))), None
-    raw_tools = [rt for _, _, rt in tool_spans]
-    tools = ([t for t in dict.fromkeys(N.tool_name(x) for x in raw_tools)] or [None] if raw_tools
-             else [labels.get("_tool_override")])
+    return _Limits(paths=list(labels.get("_path_prefixes") or ([one_path] if one_path else ())),
+                   hosts=_filter_hosts(raw_hosts, questions), raw_hosts=raw_hosts, budgets=budgets)
+
+
+def _rules_for_named_data(nl: str, base: dict, labels: dict, found: dict, ent_tools: list,
+                          secret_tools: list[str]) -> list:
+    """Data rules for a law that names a data type or a secret where a tool name usually stands."""
+    scopes = [{"scope": "all_outbound", "target": None} if (secret_tools and sc["scope"] == "n/a") else sc
+              for sc in _scopes(labels, found, "all_outbound", nl)]
+    entities = sorted(set(detect_entities(nl)) | {raw.strip("`'\" ").upper() for _, _, raw in ent_tools},
+                      key=HEADS["entity"].index)
+    return ([DataRule(**base, **sc, entities=entities) for sc in scopes if entities]
+            + _other_rules(base, scopes, dict.fromkeys(secret_tools)))
+
+
+def _tool_names(labels: dict, tool_spans: list) -> list:
+    """The tools of the law by their normal names, else the one tool that the labels give, which can be None."""
+    return list(dict.fromkeys(N.tool_name(raw) for _, _, raw in tool_spans)) or [labels.get("_tool_override")]
+
+
+def _rules_for_named_exceptions(base: dict, labels: dict, tools: list, require: str, within: int | None) -> list:
+    """Rules for "every tool except A" or for forbidden hosts, else []."""
     if labels.get("_except_tools"):
-        return [ActionRule(**base, except_tools=labels["_except_tools"], require=require, within_s=within)], None
+        return [ActionRule(**base, except_tools=labels["_except_tools"], require=require, within_s=within)]
     if labels.get("_denied_hosts"):
         return [ActionRule(**base, tool=tool, denied_hosts=labels["_denied_hosts"], require=require, within_s=within)
-                for tool in tools], None
-    questions += [_MSG["which_tool"].format(t=t) for t in dict.fromkeys(raw_tools) if not N.tool_name(t).isascii()]
-    scs, extra_cats = _scopes(labels, found, "n/a"), []
-    if tools != [None] and tool_spans and explicit_cats:
-        masked = list(text)
-        for st, en, _ in tool_spans:
-            lo, hi = max(0, st), min(len(masked), en)
-            masked[lo:hi] = [" "] * (hi - lo)
-        extra_cats = extract_explicit_categories(without_receivers("".join(masked)))
-    cats = list(labels.get("_categories") or explicit_cats) if (tools == [None] or path_prefixes) else []
-    code_ctx = bool(_CODE_EXEC_BEFORE_RUN.search(nl) and not _REVIEW_CTX.search(nl))
-    if code_ctx and require == "review_before_enable":
+                for tool in tools]
+    return []
+
+
+def _categories_beside_tools(text: str, tool_spans: list, explicit_cats: list[str]) -> list[str]:
+    """The risk categories that a law names outside its tool names."""
+    if not tool_spans or not explicit_cats:
+        return []
+    masked = list(text)
+    for st, en, _ in tool_spans:
+        lo, hi = max(0, st), min(len(masked), en)
+        masked[lo:hi] = [" "] * (hi - lo)
+    return extract_explicit_categories(without_receivers("".join(masked)))
+
+
+def _fit_code_control(nl: str, require: str, cats: list[str], names_tool: bool) -> tuple[str, list[str]]:
+    """A review before code runs is an approval or a scan. Without a tool the rule covers code execution."""
+    runs_code = bool(_CODE_EXEC_BEFORE_RUN.search(nl) and not _REVIEW_CTX.search(nl))
+    if runs_code and require == "review_before_enable":
         require = "human_approval" if re.search(REQ_PATTERNS["human_approval"], nl, I) else "code_scan"
-    if tools == [None] and not cats and (require == "code_scan" or (code_ctx and require == "human_approval")):
+    if not names_tool and not cats and (require == "code_scan" or (runs_code and require == "human_approval")):
         cats = ["code_execution"]
-    if (raw_hl and not host_allowlist and not (path_prefixes or budgets or require != "none" or cats)
-            and tools in ([None], ["external_apis"])):
-        return None, _oos_reject(nl, _MSG["bad_host_rej"].format(hosts=", ".join(raw_hl)),
+    return require, cats
+
+
+def _predicted_categories(nl: str, require: str, scopes: list[dict]) -> list[str]:
+    """Risk categories from the words of a law that names no tool, category, place, path or host."""
+    if (any(sc["scope"] != "n/a" for sc in scopes) or require in _SCOPED_REQUIRES
+            or N.EXTERNAL_API.search(nl) or _RX["GENERIC_CATCHALL"].search(nl)):
+        return []
+    try:
+        cats, _ = predict_categories(without_receivers(nl), threshold=0.80)
+    except Exception:
+        return []
+    return cats
+
+
+def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: list[dict], found: dict,
+                        first: dict, hrs, tz_kw: dict, explicit_cats: list[str], questions: list[str]):
+    """The rules of an action law and None, or None and the reject for a law with only unusable hosts."""
+    quorum_m = _RX["QUORUM"].search(nl)
+    require = _resolve_require(nl, labels, hrs, quorum_m)
+    base = _fit_hours(base, require, hrs, tz_kw)
+    within = _resolve_within_s(nl, first, require, quorum_m, questions)
+    ent_tools, secret_tools, tool_spans = _classify_tool_spans(text, nl, spans)
+    limits = _read_limits(nl, labels, questions)
+    if (ent_tools or secret_tools) and require == "none" and limits.is_empty() and not (tool_spans or explicit_cats):
+        return _rules_for_named_data(nl, base, labels, found, ent_tools, secret_tools), None
+    tools = _tool_names(labels, tool_spans)
+    rules = _rules_for_named_exceptions(base, labels, tools, require, within)
+    if rules:
+        return rules, None
+    raw_tools = dict.fromkeys(raw for _, _, raw in tool_spans)
+    questions += [_MSG["which_tool"].format(t=raw) for raw in raw_tools if not N.tool_name(raw).isascii()]
+    scopes, names_tool = _scopes(labels, found, "n/a"), tools != [None]
+    extra_cats = _categories_beside_tools(text, tool_spans, explicit_cats) if names_tool else []
+    cats = [] if names_tool and not limits.paths else list(labels.get("_categories") or explicit_cats)
+    require, cats = _fit_code_control(nl, require, cats, names_tool)
+    is_host_law = bool(limits.raw_hosts) and tools in ([None], ["external_apis"])
+    if is_host_law and limits.is_empty() and require == "none" and not cats:
+        return None, _oos_reject(nl, _MSG["bad_host_rej"].format(hosts=", ".join(limits.raw_hosts)),
                                  clars=list(dict.fromkeys(questions)))
-    if (not cats and tools == [None] and all(sc["scope"] == "n/a" for sc in scs)
-            and require not in _SCOPED_REQUIRES and not (path_prefixes or host_allowlist)
-            and not N.EXTERNAL_API.search(nl) and not _RX["GENERIC_CATCHALL"].search(nl)):
-        try:
-            cats, _ = predict_categories(without_receivers(nl), threshold=0.80)
-        except Exception:
-            cats = []
-    rules = _emit_action_rules(nl, base, labels, tools, scs, tool_spans, require, within, cats, extra_cats,
-                               budgets, path_prefixes, host_allowlist)
+    if not (names_tool or cats or limits.paths or limits.hosts):
+        cats = _predicted_categories(nl, require, scopes)
+    rules = _emit_action_rules(nl, base, labels, tools, scopes, tool_spans, require, within, cats, extra_cats,
+                               limits.budgets, limits.paths, limits.hosts)
     if is_vague_catchall(rules):
         questions.append(QUESTION["catch_all"])
     return rules, None
