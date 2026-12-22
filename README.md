@@ -55,7 +55,7 @@ The runtime policy core is compact and separated from the verification suite (`t
 
 | Layer | Paths | SLOC (non-blank, non-comment) |
 |---|---|---:|
-| Runtime enforcement & compiler core (loaded by proxy) | `parser/` + runtime `enforcer/` (34 modules) | **10,831** |
+| Runtime enforcement & compiler core (loaded by proxy) | `parser/` + runtime `enforcer/` (34 modules) | **10,795** |
 | Offline tooling, trace CLI, Admin CLI, and demo (outside runtime TCB) | `tools/{testgen,regressions,sandbox}.py`, `enforcer/trace.py`, `chat_ui.py`, `demo.py` | 2,485 |
 | Verification & red-team suites (outside runtime TCB) | `redteam/`, `tests/` | 24,778 |
 
