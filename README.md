@@ -142,7 +142,7 @@ Everything runs without the model: the compiler then uses its built-in rules (`p
 make download-models
 ```
 
-This fetches `policy-compiler-models-int8.tar.gz` (`252.9 MiB`) from the release [`v1.0-models`](https://github.com/OrenChakon/ch4-hagever/releases/tag/v1.0-models), checks its SHA-256, and extracts it into `checkpoints/`. The weights are not in git because the main file (`283.04 MiB`) is above GitHub's 100 MB limit.
+This fetches `policy-compiler-models-int8.tar.gz` (`252.9 MiB`) from the release [`v1.0-models`](https://github.com/agentic-ai-security-biu-2026/ch4-hagever/releases/tag/v1.0-models), checks its SHA-256, and extracts it into `checkpoints/`. The weights are not in git because the main file (`283.04 MiB`) is above GitHub's 100 MB limit.
 
 To use the model in containers, add the second Compose file:
 
@@ -268,7 +268,7 @@ All runtime inference runs offline on CPU, with no LLM in the enforcement path a
 
 | Component | Model / Artifact | Purpose | Distribution |
 |---|---|---|---|
-| Neural Law Parser (optional) | `xlm-roberta-base` v6 fine-tuned 7-language pruned ONNX core (`283.04 MiB`: int8 embeddings and fp16 matmul weight storage; 8-class `require` head: `+code_scan`, `+session_revoke`) and `643.0 KB` per-language Dynamic Runtime LoRA packs (`ru`, `ar`, `de`, `fr`, `es`; `3.14 MiB` total) | Multilingual natural-language-to-IR intent, BIO span, and monotonicity classification (`23–28 ms` p50 per rule on CPU; 100% head and `99.96–99.98%` BIO token PyTorch agreement) | GitHub release tag [`v1.0-models`](https://github.com/OrenChakon/ch4-hagever/releases/tag/v1.0-models) (release title `v1.0.02`, `252.9 MiB` `.tar.gz`, all 7 languages enabled by default); auto-installed by `./launch.sh` / `.\launch.bat` or `make download-models`, mounted optionally via `compose.checkpoints.yaml` |
+| Neural Law Parser (optional) | `xlm-roberta-base` v6 fine-tuned 7-language pruned ONNX core (`283.04 MiB`: int8 embeddings and fp16 matmul weight storage; 8-class `require` head: `+code_scan`, `+session_revoke`) and `643.0 KB` per-language Dynamic Runtime LoRA packs (`ru`, `ar`, `de`, `fr`, `es`; `3.14 MiB` total) | Multilingual natural-language-to-IR intent, BIO span, and monotonicity classification (`23–28 ms` p50 per rule on CPU; 100% head and `99.96–99.98%` BIO token PyTorch agreement) | GitHub release tag [`v1.0-models`](https://github.com/agentic-ai-security-biu-2026/ch4-hagever/releases/tag/v1.0-models) (release title `v1.0.02`, `252.9 MiB` `.tar.gz`, all 7 languages enabled by default); auto-installed by `./launch.sh` / `.\launch.bat` or `make download-models`, mounted optionally via `compose.checkpoints.yaml` |
 | Deterministic fallback parser (default) | `parser/rule_based.py` (no ONNX weights; uses Pydantic + `category_head.npz`) | Offline policy compilation on a clean clone with no `checkpoints/` directory required | Tracked in repository |
 | PII NER detector | `en_core_web_sm` (shared offline spaCy English NER: `tok2vec` + `ner` only) | Offline `PERSON`, `LOCATION`, and residential-address detection alongside deterministic Luhn, Teudat Zehut, IBAN, and secret detectors | Installed during setup or `Containerfile` build |
 | Tool risk-category classifier | `parser/data/category_head.npz` (182 KB 2-layer `tanh` MLP, `2048 -> 48 -> 10`) | Open-vocabulary 10-category risk tagging for MCP tool descriptions and schemas | Tracked in repository |

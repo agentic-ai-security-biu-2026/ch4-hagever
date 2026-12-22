@@ -47,7 +47,7 @@ _OPENER = urllib.request.build_opener(_SafeRedirectHandler)
 
 def _read_makefile_vars() -> dict[str, str]:
     out = {
-        "MODEL_REPO": "OrenChakon/ch4-hagever",
+        "MODEL_REPO": "agentic-ai-security-biu-2026/ch4-hagever",
         "MODEL_TAG": "v1.0-models",
         "MODEL_ASSET": "policy-compiler-models-int8.tar.gz",
         "MODEL_SHA256": "",

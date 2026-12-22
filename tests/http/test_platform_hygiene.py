@@ -122,7 +122,7 @@ def test_download_models_sha256_config_and_style():
     mod = _load_download_models_module()
     cfg = mod._read_makefile_vars()
     assert cfg["MODEL_SHA256"] == EXPECTED_MODEL_SHA256
-    assert cfg["MODEL_REPO"] == "OrenChakon/ch4-hagever"
+    assert cfg["MODEL_REPO"] == "agentic-ai-security-biu-2026/ch4-hagever"
     assert cfg["MODEL_TAG"] == "v1.0-models"
 
     args = mod._parse_args(["--repo", "org/repo", "--tag", "v2-test"])

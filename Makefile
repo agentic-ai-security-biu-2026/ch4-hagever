@@ -4,7 +4,7 @@ else
 PYTHON ?= .venv/bin/python
 endif
 COMPOSE ?= docker compose
-MODEL_REPO ?= OrenChakon/ch4-hagever
+MODEL_REPO ?= agentic-ai-security-biu-2026/ch4-hagever
 MODEL_TAG ?= v1.0-models
 MODEL_ASSET := policy-compiler-models-int8.tar.gz
 MODEL_SHA256 := 335ed1421b14289b3de76d5d810ebbdb8de5887afcfb1d9eedd01acebee2b854
