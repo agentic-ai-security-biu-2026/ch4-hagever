@@ -1,5 +1,6 @@
 """Every law change leaves a receipt, and `enforcer.trace` follows a law from its text to its audit entries."""
 import json
+import sys
 
 import pytest
 
@@ -107,6 +108,16 @@ def test_trace_shows_clause_rule_proofs_and_audit_entries(proxy, monkeypatch, ca
     assert f"clause:    {LAW}" in out and '"tool":"wire_transfer"' in out
     assert "failed: 0" in out and "passed     test_L001_wire_transfer_forbidden" in out
     assert "Audit entries: 1" in out and " deny " in out and "read_file" not in out
+
+
+@pytest.mark.parametrize("missing", ["pytest", "tools.testgen"])
+def test_trace_without_the_offline_tools_says_that_proofs_did_not_run(proxy, monkeypatch, capsys, missing):
+    """The runtime image holds neither tools/ nor pytest."""
+    _enact_text(proxy[1], LAW)
+    monkeypatch.setitem(sys.modules, missing, None)
+    out = _trace(proxy[2], monkeypatch, capsys)
+    assert "Proof tests: not run" in out
+    assert "Audit entries:" in out and "read back:" in out
 
 
 def test_trace_of_a_law_without_text(proxy, monkeypatch, capsys):

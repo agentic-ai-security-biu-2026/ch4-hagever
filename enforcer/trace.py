@@ -4,10 +4,12 @@ Usage: python -m enforcer.trace LAW_ID [--state-dir PATH] [--witness PATH]
 
 Prints the source clause, the signed rule, the proof tests generated from the rule with their results, and every
 audit entry that names the law. The state folder is verified first; ENFORCER_HMAC_KEY holds its key.
+The proofs need tools/ and pytest. The runtime image has neither, so there the report says that they did not run.
 """
 from __future__ import annotations
 
 import argparse
+import importlib
 import os
 import runpy
 import tempfile
@@ -19,9 +21,15 @@ from enforcer.types import AuditEntry
 from parser.readback import readback
 
 
-def run_proofs(rule: Any) -> list[tuple[str, str]]:
-    """Generate the tests of one rule and run them here. Return (test name, result) pairs."""
-    from tools.testgen import generate_pytest
+def run_proofs(rule: Any) -> list[tuple[str, str]] | None:
+    """Generate the tests of one rule and run them here. Return (test name, result) pairs, or None without the tools."""
+    try:
+        importlib.import_module("pytest")
+        from tools.testgen import generate_pytest
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("pytest", "tools", "tools.testgen"):
+            raise
+        return None
 
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "proofs.py"
@@ -66,12 +74,15 @@ def trace(log: EventLog, law_id: str) -> tuple[str, bool]:
         raise ValueError(f"no law {law_id}; the state holds: {', '.join(rules) or 'none'}")
     rule, entries = rules[law_id], log.entries()
     proofs = run_proofs(rule)
-    failed = [name for name, result in proofs if result.startswith("FAILED")]
+    failed = [name for name, result in proofs or () if result.startswith("FAILED")]
+    summary = "Proof tests: not run (tools/ or pytest is not installed here)" if proofs is None else (
+        f"Proof tests: {len(proofs)}, failed: {len(failed)}"
+    )
     matching = [entry for entry in entries if law_id in entry.matched_law_ids]
     lines = [
         f"Law {law_id}", *_origin(entries, law_id), f"rule:      {rule.model_dump_json(exclude_defaults=True)}",
-        f"means:     {readback(rule)}", "", f"Proof tests: {len(proofs)}, failed: {len(failed)}",
-        *(f"  {result:<10} {name}" for name, result in proofs), "", f"Audit entries: {len(matching)}",
+        f"means:     {readback(rule)}", "", summary,
+        *(f"  {result:<10} {name}" for name, result in proofs or ()), "", f"Audit entries: {len(matching)}",
         *(f"  {entry.seq:>5} {entry.ts} {entry.outcome:<18} {entry.tool}: {entry.reason}" for entry in matching),
     ]
     return "\n".join(lines), not failed
