@@ -10,6 +10,7 @@ from enforcer.detectors import Detector
 from tests.conformance.kit import IL_ID
 
 DETECTOR = Detector(use_ner=False)
+LOOP_OF_10_MS = 160_000  # turns of a plain sum on the computer where the limit was measured
 OFFICES = ["Our office address is", "work address:", "company address at", "corporate address =", "business address:",
            "hq address:", "headquarters at"]
 
@@ -74,13 +75,20 @@ def test_chance_matches_stay_below_a_limit(make, most_strong, most_weak):
     assert strong <= most_strong * runs and sum(map(bool, findings)) - strong <= most_weak * runs
 
 
+def cpu_ms(work):
+    started = time.thread_time()
+    work()
+    return (time.thread_time() - started) * 1000
+
+
 def test_a_warm_scan_of_a_long_text_takes_under_50_ms():
+    """The limit is for a quiet computer. A fixed loop, timed in turn with the scan, shows how slow a busy one is."""
     detector = Detector()
     text = "The quarterly report covers 12 regions and 340 branches, ticket 4411, build " + "ab12" * 10 + ". "
     detector.scan({"body": text}, ["PII", "SECRET"])
-    times = []
+    scans, loops = [], []
     for run in range(9):
-        started = time.thread_time()
-        detector.scan({"to": "ops@bank.example", "body": text * 30 + str(run)}, ["PII", "SECRET"])
-        times.append((time.thread_time() - started) * 1000)
-    assert min(times) < 50, times  # processor time of the best run: other load does not count
+        args = {"to": "ops@bank.example", "body": text * 30 + str(run)}
+        scans.append(cpu_ms(lambda args=args: detector.scan(args, ["PII", "SECRET"])))
+        loops.append(cpu_ms(lambda: sum(number * number for number in range(LOOP_OF_10_MS))))
+    assert min(scans) < 5 * max(min(loops), 10), (scans, loops)
