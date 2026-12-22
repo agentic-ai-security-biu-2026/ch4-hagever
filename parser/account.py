@@ -238,31 +238,35 @@ def _holds_exclusivity(rule) -> bool:
         rule.except_tools or rule.host_allowlist or rule.path_prefixes or rule.budget or rule.require != "none")
 
 
-def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[str]],
-            entities_in) -> list[str]:
-    """Questions for everything the clause names and no rule holds. `covered` finds words other checks handle."""
-    held, plain = _held_words(rules), text
-    for pattern in covered:
-        plain = pattern.sub(N._blank_match, plain)
-    questions = _unheld_quantities(text, plain, rules, held) + _unheld_content(text, rules, entities_in)
-    exception, record = excepted_tools(text), record_order(text)
+def _unheld_context(text: str, plain: str, rules: list, held: str) -> list[str]:
+    """What stands around the order: a spared tool or receiver, a condition, an address, a contrast, a record."""
+    questions, exception = [], excepted_tools(text)
     if exception and not _holds_exception(*exception, rules):
         questions.append(question("exception", text.strip()))
     questions += _unheld_receivers(text, rules)
     if any(rule.type == "data" or rule.require == "none" for rule in rules):  # a review names the place it guards
         questions += [question("condition", match[0].strip()) for match in _SITUATION.finditer(plain)]
     questions += [question("address", match[0]) for match in _ADDRESS.finditer(text) if match[0].lower() not in held]
-    if contrast(text) and any(rule.type == "action" for rule in rules):
-        questions.append(question("contrast", contrast(text)))
-    if record and any(rule.type == "action" for rule in rules):
-        questions.append(question("record", record))
-    only = _EXCLUSIVE.search(plain)
-    if only and not exception and not any(_holds_exclusivity(rule) for rule in rules):
+    if any(rule.type == "action" for rule in rules):
+        named = (("contrast", contrast(text)), ("record", record_order(text)))
+        questions += [question(kind, found) for kind, found in named if found]
+    return questions
+
+
+def _unheld_only(text: str, plain: str, rules: list) -> list[str]:
+    """The word "only", when no rule limits anything or when it can turn the hours of a rule around."""
+    questions, only = [], _EXCLUSIVE.search(plain)
+    if only and not excepted_tools(text) and not any(_holds_exclusivity(rule) for rule in rules):
         questions.append(question("exclusive", only[0].strip()))
     only, prohibited = _ONLY.search(plain), _PROHIBITED.search(plain)
     if only and prohibited and any(rule.allowed_hours for rule in rules):
         questions.append(question("window", f"{prohibited[0].strip()} ... {only[0].strip()}"))
-    questions += _unheld_places(text, rules) + _unheld_data(text, plain, rules, held, entities_in)
+    return questions
+
+
+def _unheld_names(text: str, plain: str, rules: list, hosts: list[str], held: str) -> list[str]:
+    """Each tool and host that no rule holds."""
+    questions = []
     blocks_all_receivers = any(r.type == "data" and r.scope == "all_outbound" and r.verdict == "deny" for r in rules)
     if blocks_all_receivers:
         hosts = [host for host in hosts if host in text and _has_own_order(text, text.index(host))]
@@ -272,10 +276,12 @@ def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[s
             continue  # "send no card numbers with send_mail": the rule for every receiver covers this way too
         if name and N.tool_name(name) not in held and name.lower() not in held:
             questions.append(question("tool", name))
-    questions += [question("host", host) for host in hosts if host.split(":", 1)[0] not in held]
-    actions = [rule for rule in rules if rule.type == "action"]
-    if _shared_limits(rules):
-        questions.append(question("which_limit", text.strip()))
+    return questions + [question("host", host) for host in hosts if host.split(":", 1)[0] not in held]
+
+
+def _unmatched_controls(text: str, plain: str, actions: list) -> list[str]:
+    """A limit or a control that the clause and the action rules do not agree on."""
+    questions = [question("which_limit", text.strip())] if _shared_limits(actions) else []
     if any(rule.verdict == "deny" and rule.require == "none" and not rule.budget for rule in actions):
         asks_approval = _APPROVAL.search(plain)
         questions += [question("approval", asks_approval[0].strip())] if asks_approval else []
@@ -284,11 +290,38 @@ def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[s
         questions.append(question("requirement", approvals[0].replace("_", " ")))  # the model saw one that is not there
     if any(rule.require == "step_up_auth" for rule in actions) and not _STEP_UP.search(text):
         questions.append(question("requirement", "step-up authentication"))  # "if the session is older than 5 minutes"
-    agent = _FOR_AGENT.search(plain) if actions else None
+    return questions
+
+
+def _unheld_asides(plain: str, actions: list) -> list[str]:
+    """A group of agents, a sequence, a condition or a call order beside the action rules."""
+    if not actions:
+        return []
+    questions, agent = [], _FOR_AGENT.search(plain)
     if agent and not any(rule.target and rule.target.lower() in agent[0].lower() for rule in actions):
         questions.append(question("group", agent[0].strip()))
-    asides = [(key, pattern.search(plain)) for key, pattern in _ASIDES if actions]
+    asides = [(key, pattern.search(plain)) for key, pattern in _ASIDES]
     if any(rule.verdict == "deny" and rule.require == "none" for rule in actions):
         asides.append(("order", _ORDER.search(plain)))  # with a control, "before calling X" names the guarded tool
-    questions += [question(key, match[0].strip()) for key, match in asides if match]
+    return questions + [question(key, match[0].strip()) for key, match in asides if match]
+
+
+def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[str]],
+            entities_in) -> list[str]:
+    """Questions for everything the clause names and no rule holds. `covered` finds words other checks handle."""
+    held, plain = _held_words(rules), text
+    for pattern in covered:
+        plain = pattern.sub(N._blank_match, plain)
+    actions = [rule for rule in rules if rule.type == "action"]
+    questions = [
+        *_unheld_quantities(text, plain, rules, held),
+        *_unheld_content(text, rules, entities_in),
+        *_unheld_context(text, plain, rules, held),
+        *_unheld_only(text, plain, rules),
+        *_unheld_places(text, rules),
+        *_unheld_data(text, plain, rules, held, entities_in),
+        *_unheld_names(text, plain, rules, hosts, held),
+        *_unmatched_controls(text, plain, actions),
+        *_unheld_asides(plain, actions),
+    ]
     return list(dict.fromkeys(questions or _unexplained(_without_quantities(plain), rules, held)))
