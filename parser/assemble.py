@@ -6,6 +6,7 @@ backticked identifier, PII mention, and coordinated OTHER object has an explicit
 """
 import posixpath
 import re
+from typing import NamedTuple
 
 from parser import normalize as N
 from parser.account import account, question
@@ -488,58 +489,95 @@ def _check_action_ttls(nl: str, rules: list, clars: list[str]) -> bool:
     return changed
 
 
+class _Held(NamedTuple):
+    """What the rules hold before the checks change them. `_audit_outside` adds each host that it gives to a rule."""
+    paths: set[str]
+    hosts: set[str]
+    entities: set[str]
+    has_hours: bool
+    has_control: bool
+
+
+def _held_fields(rules: list) -> _Held:
+    actions = [r for r in rules if r.type == "action"]
+    return _Held(
+        paths={p for r in actions for p in r.path_prefixes},
+        hosts={h for r in actions for h in r.host_allowlist},
+        entities={e for r in rules if r.type == "data" for e in r.entities},
+        has_hours=any(r.allowed_hours is not None for r in rules),
+        has_control=any(r.require != "none" for r in actions))
+
+
+def _guard_text(nl: str, res: ParseResult) -> ParseResult | None:
+    """The reject for a text that no rule may come from. A loosening keeps its own reject."""
+    if res.rejected and res.rejected.reason == "loosening":
+        return None
+    if len(nl) > MAX_TEXT:
+        return _oos_reject(nl, f"Input exceeds maximum policy length ({MAX_TEXT} characters).")
+    return _guard_reject(nl)
+
+
+def _audit_controls(nl: str, rules: list, held: _Held, clars: list[str]) -> tuple[list, bool]:
+    """Check exceptions, controls, their durations and the direction of "only". Returns the rules to go on with."""
+    triggers, exc_changed = _audit_exceptions(nl, rules, held.hosts, held.paths, clars)
+    req_changed = _check_requirements(nl, rules, held.has_hours, clars)
+    ttl_changed = _check_action_ttls(nl, rules, clars)
+    clars += [_MSG["wildcard_host"].format(h=h) for h in sorted(held.hosts) if h.startswith("*.")]
+    is_scoped = bool(held.hosts or held.paths or held.has_hours or held.has_control
+                     or any(r.type == "action" and (r.budget or r.except_tools) for r in rules))
+    rules, pol_changed = _audit_target_polarity(nl, rules, is_scoped, triggers, clars)
+    return rules, exc_changed or req_changed or ttl_changed or pol_changed
+
+
+def _unheld_calendar(nl: str) -> list[str]:
+    """Days and reviewer counts, which no rule field can hold."""
+    found = {"calendar": _RX["CALENDAR"].search(nl), "quorum": _RX["QUORUM"].search(nl)}
+    return [_MSG[message].format(val=match.group(0)) for message, match in found.items() if match]
+
+
+def _unclear_hours(nl: str, rules: list) -> list[str]:
+    """Hours that start when they end, and a single clock time where a window needs two."""
+    questions = [_MSG["empty_hours"].format(a=r.allowed_hours[0], b=r.allowed_hours[1])
+                 for r in rules if r.allowed_hours and r.allowed_hours[0] == r.allowed_hours[1]]
+    has_window = bool(N.RANGE.search(nl)) or len(N.TIMES.findall(nl.translate(N.DIGITS))) >= 2
+    return questions + ([_MSG["single_time"]] if _RX["SINGLE_BOUND_TIME"].search(nl) and not has_window else [])
+
+
+def _with_findings(res: ParseResult, rules: list, clars: list[str], changed: bool) -> ParseResult:
+    """The result with the checked rules and questions, or the same object when the checks found nothing."""
+    questions = list(dict.fromkeys(clars))
+    low = res.low_confidence or bool(questions)
+    if not changed and questions == res.clarifications and res.low_confidence == low:
+        return res
+    update = {"clarifications": questions, "low_confidence": low}
+    update |= {"rules": rules, "readback": " ".join(readback(r) for r in rules)} if changed else {}
+    return res.model_copy(update=update)
+
+
 def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     """Verify exception spans, requirements, calendar, quorum, thresholds, paths, ports, PII, and OTHER."""
     nl = (text or "").strip()
-    is_loosening = bool(res.rejected and res.rejected.reason == "loosening")
-    if not is_loosening and len(nl) > MAX_TEXT:
-        return _oos_reject(nl, f"Input exceeds maximum policy length ({MAX_TEXT} characters).")
-    if not is_loosening:
-        rej = _guard_reject(nl)
-        if rej:
-            return rej
+    rej = _guard_text(nl, res)
+    if rej:
+        return rej
     if not res.rules:
         return res
     rules, clars = list(res.rules), list(res.clarifications)
-    changed = False
-    cidrs = extract_cidr_mentions(nl)
     clars += [f"CIDR range '{c}' is not representable as a single host_allowlist entry; "
-              f"specify explicit hostnames or IP addresses." for c in cidrs]
+              f"specify explicit hostnames or IP addresses." for c in extract_cidr_mentions(nl)]
     _, denied, invalid, _ = _analyze_hosts(nl)
-    cpaths = {p for r in rules if r.type == "action" for p in r.path_prefixes}
-    chosts = {h for r in rules if r.type == "action" for h in r.host_allowlist}
-    cents = {e for r in rules if r.type == "data" for e in r.entities}
-    has_hours = any(r.allowed_hours is not None for r in rules)
-    has_req = any(r.type == "action" and r.require != "none" for r in rules)
-    triggers, exc_changed = _audit_exceptions(nl, rules, chosts, cpaths, clars)
-    changed = _check_requirements(nl, rules, has_hours, clars) or changed or exc_changed
-    changed = _check_action_ttls(nl, rules, clars) or changed
-    clars += [_MSG["wildcard_host"].format(h=h) for h in sorted(chosts) if h.startswith("*.")]
-    scoped = bool(chosts or cpaths or has_hours or has_req or any(getattr(r, "budget", None) for r in rules)
-                  or any(r.type == "action" and r.except_tools for r in rules))
-    rules, pol_changed = _audit_target_polarity(nl, rules, scoped, triggers, clars)
-    no_url = _RX["URL_STRIP"].sub(" ", nl)
-    changed = changed or pol_changed or _audit_outside(nl, no_url, rules, chosts, denied, invalid, clars)
-    for rk, mk in (("CALENDAR", "calendar"), ("QUORUM", "quorum")):
-        m = _RX[rk].search(nl)
-        if m:
-            clars.append(_MSG[mk].format(val=m.group(0)))
-    _audit_paths(no_url, cpaths, _IoVerbIndex(no_url).is_read_governed, clars)
-    _audit_pii_coord(nl, rules, cents, detect_entities, clars)
-    clars += [_MSG["empty_hours"].format(a=r.allowed_hours[0], b=r.allowed_hours[1])
-              for r in rules if r.allowed_hours and r.allowed_hours[0] == r.allowed_hours[1]]
-    has_rng = bool(N.RANGE.search(nl)) or len(N.TIMES.findall(nl.translate(N.DIGITS))) >= 2
-    clars += [_MSG["single_time"]] if _RX["SINGLE_BOUND_TIME"].search(nl) and not has_rng else []
+    held, no_url = _held_fields(rules), _RX["URL_STRIP"].sub(" ", nl)
+    rules, changed = _audit_controls(nl, rules, held, clars)
+    changed = changed or _audit_outside(nl, no_url, rules, held.hosts, denied, invalid, clars)
+    clars += _unheld_calendar(nl)
+    _audit_paths(no_url, held.paths, _IoVerbIndex(no_url).is_read_governed, clars)
+    _audit_pii_coord(nl, rules, held.entities, detect_entities, clars)
+    clars += _unclear_hours(nl, rules)
     hosts = [h for h in denied if not any(h in c for c in clars)]
     changed = _add_places(rules, nl, clars) or changed
     changed = _drop_targets(rules, nl, clars) or changed
     clars += account(nl, rules, hosts, _COVERED, detect_entities)
-    dedup = list(dict.fromkeys(clars))
-    if not changed and dedup == res.clarifications and res.low_confidence == (res.low_confidence or bool(dedup)):
-        return res
-    upd = {"clarifications": dedup, "low_confidence": res.low_confidence or bool(dedup)}
-    upd |= {"rules": rules, "readback": " ".join(readback(r) for r in rules)} if changed else {}
-    return res.model_copy(update=upd)
+    return _with_findings(res, rules, clars, changed)
 
 
 def _split_custom(raw: str) -> list[str]:
