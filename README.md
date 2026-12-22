@@ -1,10 +1,18 @@
-# Policy Compiler
+# Challenge#4 — Policy Compiler · Team Hagever
 
-- **Challenge:** Challenge #4: Policy Compiler ([GUIDE.md](GUIDE.md))
-- **Team:** Hagever
-- **Members:** Niv Dantes (`@Niv075`), Oren Chakon (`@OrenChakon`), Sarel Lieberman (`@sarellieberman`), Yehonatan Margalit (`@yehonatan-margalit`), Tom Groman (`@TomGroman`), Natan Levin (`@Voodoo-999`)
-- **Demo / Presentation:** [Demo video (3:56 MP4)](docs/demo/policy-compiler-demo.mp4) · [Slides (8-slide PDF)](docs/demo/slides.pdf)
-- **License:** Apache-2.0
+BIU Agentic AI Security Hackathon 2026
+
+| | |
+| --- | --- |
+| **Team:** | Hagever |
+| **Members:** | Niv Dantes ([@Niv075](https://github.com/Niv075)) · Oren Chakon ([@OrenChakon](https://github.com/OrenChakon)) · Sarel Lieberman ([@sarellieberman](https://github.com/sarellieberman)) · Yehonatan Margalit ([@yehonatan-margalit](https://github.com/yehonatan-margalit)) · Tom Groman ([@TomGroman](https://github.com/TomGroman)) · Natan Levin ([@Voodoo-999](https://github.com/Voodoo-999)) |
+| **Challenge:** | Challenge#4 — Policy Compiler ([GUIDE.md](GUIDE.md)) |
+| **Demo / Presentation:** | [Demo video, 3:56](docs/demo/policy-compiler-demo.mp4) · [Slides, 8 pages](docs/demo/slides.pdf) |
+| **Scenario:** | [SCENARIO.md](SCENARIO.md): a bank's customer-support agent that reads untrusted email |
+| **Evidence:** | [TRACE.md](TRACE.md): four rules from sentence to log entry, with allow and deny cases, re-runnable in about 45 s |
+| **License:** | Apache-2.0 |
+
+## What this is
 
 Rules in a prompt get ignored. Policy Compiler turns them into rules the agent can't break.
 
@@ -23,14 +31,14 @@ make demo                              # or: python demo.py --compare --no-color
 
 The demo sends the same 15 tool calls twice, without the proxy and with it. Without it, all 11 attacks go through. With it, all 11 are blocked and the 4 normal calls still work.
 
-## Why
+### Why
 
 - **One person** runs a coding agent with permission prompts turned off, because approving every step is too slow. They still want one rule of their own that no preset has, such as "ask me before the agent runs `git_push`".
 - **A bank** wants an AI agent to answer customer email. The agent can send mail, run commands and move money. The bank needs its own rules for it, and a record of every decision.
 
 The easy option is to write the rule in the prompt. An email that the agent reads can then talk it out of the rule.
 
-## One rule, from sentence to block
+### One rule, from sentence to block
 
 1. The administrator writes: `אסור לשלוח מספרי כרטיס אשראי או מספרי תעודת זהות של לקוחות לגורמים חיצוניים` ("Do not send customers' credit card or ID numbers to outside parties").
 2. The compiler answers with a fixed English read-back: "Block sending credit card numbers or Israeli ID numbers in any outbound message." The administrator signs it.
@@ -57,18 +65,29 @@ This is one small model and our own attack messages, so read 0 of 48 as "under a
 - **Scripted attacks:** 738 of 780 are stopped. The proxy blocks 676 and holds 62 for a human. `make redteam` repeats this, and [REDTEAM.md](REDTEAM.md) lists every attack type.
 - **Rule translation:** on 110 test rules in seven languages, 97 come out exactly as our answer key says. Another 12 come out stricter than the key. See [Parser accuracy](#parser-accuracy).
 
-## What still gets through
+## How it works
 
-- **A card number typed into the chat and spelled out in words** ("four five three two ..."). The proxy looks for digits, and there are none. This is the largest gap: 24 of the 42 scripted attacks that got through. Card numbers that come from the bank's own tools are not exposed to it, because the agent sees only a placeholder.
-- **A typed card number sent in very small pieces**, such as one or two digits per email, or **with letters, symbols or emoji inserted between digits** (such as `4a5a3a2a...`, `4★5★3★2★...` or `4😀5😀3😀2😀...`).
-- **DNS names or translated IPv6 forms of a denied IPv4 address** (`64:ff9b::`, `2002::`, `::a9fe:a9fe`, or `169.254.169.254.nip.io`) under `denied_hosts` (a `host_allowlist` is not affected).
-- **Tools that do not go through the proxy.** It checks only the calls it receives.
+| Part | Role |
+|---|---|
+| **Law Parser** (`parser/`) | Turns a sentence into an exact rule and a read-back. |
+| **Police Proxy** (`enforcer/`) | Checks every tool call against the signed rules. It speaks MCP over stdio or HTTP (`127.0.0.1:8095`). |
+| **Admin CLI** (`chat_ui.py`) | Where a human writes and signs rules, approves tools, answers held calls and reads the log. |
 
-[TRACE.md](TRACE.md#residual-gaps) has the full list.
+The three roles are kept apart. The administrator is the only one who can write a rule. The agent cannot read, change or approve rules. The proxy only enforces what was signed.
 
----
+**From sentence to rule.** The parser splits a policy into clauses and compiles each one into a fixed schema. The model only labels the sentence and its words; ordinary code builds the rule. Write one control per sentence, and put one-word tool names in backticks (for example `` `rm` ``). If the rule does not hold a recognized quantity, host, or tool name from a clause, the administrator gets a question. The schema has no "allow" verdict, so no rule can loosen another one. Unsupported languages are rejected. Details: [parser/README.md](parser/README.md).
 
-## Quick Start (Windows, macOS, Linux)
+**From rule to decision.** Each call gets one of three answers: allow, block, or hold for a human. The main controls are:
+
+- **New tools start blocked.** A new or changed tool waits until the administrator approves it and says what it does (`enforcer/registry.py`).
+- **The agent sees placeholders.** Card numbers, IDs and secrets in tool responses are replaced by handles such as `<<REF:CREDIT_CARD:...>>` before the agent reads them (`enforcer/vault.py`).
+- **Outgoing data is decoded and checked.** The detectors look through Base64, hex, URL code, compression and text split over messages. Certain matches are blocked, and doubtful ones are held (`enforcer/detectors.py`, `enforcer/window.py`).
+- **Agent code runs in a box.** Under a code rule, Python runs only in a sandbox with no network and no access to your files. Without a sandbox the call is denied (`enforcer/codescan.py`, `enforcer/runner.py`).
+- **Every decision is logged.** One signed, chained log holds the decisions and all state. If someone changes, removes or shortens it, the proxy stops all calls (`enforcer/store.py`).
+
+Details, endpoints and known limits: [enforcer/README.md](enforcer/README.md).
+
+## How to run
 
 ### Prerequisites
 
@@ -131,11 +150,7 @@ To use the model in containers, add the second Compose file:
 docker compose -f compose.yaml -f compose.checkpoints.yaml up --build
 ```
 
----
-
-## Running Policy Compiler
-
-### 1. Run the Before-vs-After Prompt-Injection Demo
+### Run the Before-vs-After Prompt-Injection Demo
 
 Run the offline comparison demo:
 
@@ -148,11 +163,11 @@ make demo
 
 It replays the same calls without enforcement and with the Police Proxy, then prints a side-by-side table.
 
-### 2. Attach the MCP Gateway (Stdio and HTTP)
+### Attach the MCP Gateway (Stdio and HTTP)
 
 Attach `enforcer/mcp_plugin.py` to any MCP-compatible agent host (desktop clients, coding IDEs, or local agent runtimes). Every call to the tools fronted by the gateway routes through the Police Proxy before execution (local stub by default, or a local `UPSTREAM_URL` tool backend) while an administrator manages laws out-of-band. Note that other MCP servers configured independently in the host are not wrapped automatically and must route through the gateway to be governed.
 
-**Prerequisite:** Complete Quick Start so `.venv/bin/python` is available.
+**Prerequisite:** Complete the setup above so `.venv/bin/python` is available.
 
 1. Start the background Police Proxy:
    ```bash
@@ -171,7 +186,7 @@ Attach `enforcer/mcp_plugin.py` to any MCP-compatible agent host (desktop client
 3. Paste the `mcpServers` block into your MCP host configuration file and reload the host.
 4. Run `./launch.sh` (or `.\launch.bat`) whenever an administrator needs to enact a law, approve a quarantined tool, answer a held `[y/N]` escalation, or inspect `/audit`. The Police Proxy and audit log remain active in the background after the Admin CLI closes.
 
-### 3. Use the On-Demand Admin CLI
+### Use the On-Demand Admin CLI
 
 Open the Admin CLI only when an administrator needs to manage laws, tools, escalations, or audit entries:
 
@@ -180,7 +195,7 @@ Open the Admin CLI only when an administrator needs to manage laws, tools, escal
 ./launch.sh --embedded   # Always starts a fresh isolated local sandbox
 ```
 
-### 4. Run in Containers (Podman or Docker Compose)
+### Run in Containers (Podman or Docker Compose)
 
 The default `compose.yaml` runs on a clean clone without `checkpoints/` using local development defaults. Copy `.env.example` to `.env` (or pass environment variables) to set custom tokens.
 
@@ -199,7 +214,7 @@ make compose-smoke
 
 On SELinux Linux hosts (such as Fedora or RHEL with Podman), set `SELINUX_LABEL=,z`.
 
-### 5. First-Run Tool Approval (Always-On Quarantine)
+### First-Run Tool Approval (Always-On Quarantine)
 
 Every unknown or modified tool is quarantined from the first request until an administrator syncs and approves it. Sync the tool descriptors and approve each tool with its risk categories (and optional `arg_roles` and `law_binding`):
 
@@ -215,61 +230,7 @@ curl -s -H "Authorization: Bearer admin-dev" -H "Content-Type: application/json"
 
 `demo.py`, `chat_ui.py` (`--embedded`), and `docs/demo/run-beats.sh` perform this sync-and-approve step automatically for their demo tools. If a tool name contains the words of a tool named in an active law (for example `mcp__bank__wire_transfer` or `bankWireTransfer`), approval returns HTTP `409 law_binding_required` until `"law_binding": {"wire_transfer": "same" | "different"}` is supplied. The tool server writes the schema, so an unconfirmed `suggested_arg_roles` entry can only add a check; a role lifts one only when the administrator sends it in `arg_roles`.
 
----
-
-## How It Works
-
-| Part | Role |
-|---|---|
-| **Law Parser** (`parser/`) | Turns a sentence into an exact rule and a read-back. |
-| **Police Proxy** (`enforcer/`) | Checks every tool call against the signed rules. It speaks MCP over stdio or HTTP (`127.0.0.1:8095`). |
-| **Admin CLI** (`chat_ui.py`) | Where a human writes and signs rules, approves tools, answers held calls and reads the log. |
-
-The three roles are kept apart. The administrator is the only one who can write a rule. The agent cannot read, change or approve rules. The proxy only enforces what was signed.
-
-**From sentence to rule.** The parser splits a policy into clauses and compiles each one into a fixed schema. The model only labels the sentence and its words; ordinary code builds the rule. Write one control per sentence, and put one-word tool names in backticks (for example `` `rm` ``). If the rule does not hold a recognized quantity, host, or tool name from a clause, the administrator gets a question. The schema has no "allow" verdict, so no rule can loosen another one. Unsupported languages are rejected. Details: [parser/README.md](parser/README.md).
-
-**From rule to decision.** Each call gets one of three answers: allow, block, or hold for a human. The main controls are:
-
-- **New tools start blocked.** A new or changed tool waits until the administrator approves it and says what it does (`enforcer/registry.py`).
-- **The agent sees placeholders.** Card numbers, IDs and secrets in tool responses are replaced by handles such as `<<REF:CREDIT_CARD:...>>` before the agent reads them (`enforcer/vault.py`).
-- **Outgoing data is decoded and checked.** The detectors look through Base64, hex, URL code, compression and text split over messages. Certain matches are blocked, and doubtful ones are held (`enforcer/detectors.py`, `enforcer/window.py`).
-- **Agent code runs in a box.** Under a code rule, Python runs only in a sandbox with no network and no access to your files. Without a sandbox the call is denied (`enforcer/codescan.py`, `enforcer/runner.py`).
-- **Every decision is logged.** One signed, chained log holds the decisions and all state. If someone changes, removes or shortens it, the proxy stops all calls (`enforcer/store.py`).
-
-Details, endpoints and known limits: [enforcer/README.md](enforcer/README.md).
-
----
-
-## Models Used
-
-All runtime inference runs offline on CPU, with no LLM in the enforcement path and no PyTorch at runtime.
-
-| Component | Model / Artifact | Purpose | Distribution |
-|---|---|---|---|
-| Neural Law Parser (optional) | `xlm-roberta-base` v6 fine-tuned 7-language pruned ONNX core (`283.04 MiB`: int8 embeddings and fp16 matmul weight storage; 8-class `require` head: `+code_scan`, `+session_revoke`) and `643.0 KB` per-language Dynamic Runtime LoRA packs (`ru`, `ar`, `de`, `fr`, `es`; `3.14 MiB` total) | Multilingual natural-language-to-IR intent, BIO span, and monotonicity classification (`23–28 ms` p50 per rule on CPU; 100% head and `99.96–99.98%` BIO token PyTorch agreement) | GitHub release tag [`v1.0-models`](https://github.com/OrenChakon/ch4-hagever/releases/tag/v1.0-models) (release title `v1.0.02`, `252.9 MiB` `.tar.gz`, all 7 languages enabled by default); auto-installed by `./launch.sh` / `.\launch.bat` or `make download-models`, mounted optionally via `compose.checkpoints.yaml` |
-| Deterministic fallback parser (default) | `parser/rule_based.py` (no ONNX weights; uses Pydantic + `category_head.npz`) | Offline policy compilation on a clean clone with no `checkpoints/` directory required | Tracked in repository |
-| PII NER detector | `en_core_web_sm` (shared offline spaCy English NER: `tok2vec` + `ner` only) | Offline `PERSON`, `LOCATION`, and residential-address detection alongside deterministic Luhn, Teudat Zehut, IBAN, and secret detectors | Installed during setup or `Containerfile` build |
-| Tool risk-category classifier | `parser/data/category_head.npz` (182 KB 2-layer `tanh` MLP, `2048 -> 48 -> 10`) | Open-vocabulary 10-category risk tagging for MCP tool descriptions and schemas | Tracked in repository |
-
----
-
-## Parser Accuracy
-
-The test rules were written separately from the training data and kept out of training. "Exact" means that the whole rule matches the answer key. The key was frozen before the parser learned some kinds of rules, so in 12 cases the parser now gives a stricter rule than the key. The last column counts those as correct too.
-
-| Test rules | Parser | Exact | Exact or stricter |
-|---|---|---:|---:|
-| Hebrew, English and mixed (60) | with the model | 49 (81.7%) | 59 (98.3%) |
-| | without the model | 39 (65.0%) | 49 (81.7%) |
-| Russian, Arabic, German, French, Spanish (50) | with the model | 48 (96.0%) | 50 (100%) |
-| | without the model | 35 (70.0%) | 36 (72.0%) |
-
-All 62 attempts to loosen an existing rule, in seven languages, are rejected. Full reports: [reports/eval_summary.md](reports/eval_summary.md) and [reports/multilingual_lora_eval.md](reports/multilingual_lora_eval.md).
-
----
-
-## Tests and Verification
+## Tests and verification
 
 Install the test dependencies before running tests or adversarial evaluations (`requirements-dev.txt` adds `pytest`, `pyyaml`, and `faker`; offline PyTorch training and synthetic data generation live on the `training` branch):
 
@@ -288,9 +249,42 @@ make generated-tests  # Generates compliance tests into tests/generated/
 make compose-smoke    # Runs the Podman/Docker Compose smoke test for Police Proxy
 ```
 
----
+## Parser accuracy
 
-## Repository Layout
+The test rules were written separately from the training data and kept out of training. "Exact" means that the whole rule matches the answer key. The key was frozen before the parser learned some kinds of rules, so in 12 cases the parser now gives a stricter rule than the key. The last column counts those as correct too.
+
+| Test rules | Parser | Exact | Exact or stricter |
+|---|---|---:|---:|
+| Hebrew, English and mixed (60) | with the model | 49 (81.7%) | 59 (98.3%) |
+| | without the model | 39 (65.0%) | 49 (81.7%) |
+| Russian, Arabic, German, French, Spanish (50) | with the model | 48 (96.0%) | 50 (100%) |
+| | without the model | 35 (70.0%) | 36 (72.0%) |
+
+All 62 attempts to loosen an existing rule, in seven languages, are rejected. Full reports: [reports/eval_summary.md](reports/eval_summary.md) and [reports/multilingual_lora_eval.md](reports/multilingual_lora_eval.md).
+
+## Models used
+
+All runtime inference runs offline on CPU, with no LLM in the enforcement path and no PyTorch at runtime.
+
+| Component | Model / Artifact | Purpose | Distribution |
+|---|---|---|---|
+| Neural Law Parser (optional) | `xlm-roberta-base` v6 fine-tuned 7-language pruned ONNX core (`283.04 MiB`: int8 embeddings and fp16 matmul weight storage; 8-class `require` head: `+code_scan`, `+session_revoke`) and `643.0 KB` per-language Dynamic Runtime LoRA packs (`ru`, `ar`, `de`, `fr`, `es`; `3.14 MiB` total) | Multilingual natural-language-to-IR intent, BIO span, and monotonicity classification (`23–28 ms` p50 per rule on CPU; 100% head and `99.96–99.98%` BIO token PyTorch agreement) | GitHub release tag [`v1.0-models`](https://github.com/OrenChakon/ch4-hagever/releases/tag/v1.0-models) (release title `v1.0.02`, `252.9 MiB` `.tar.gz`, all 7 languages enabled by default); auto-installed by `./launch.sh` / `.\launch.bat` or `make download-models`, mounted optionally via `compose.checkpoints.yaml` |
+| Deterministic fallback parser (default) | `parser/rule_based.py` (no ONNX weights; uses Pydantic + `category_head.npz`) | Offline policy compilation on a clean clone with no `checkpoints/` directory required | Tracked in repository |
+| PII NER detector | `en_core_web_sm` (shared offline spaCy English NER: `tok2vec` + `ner` only) | Offline `PERSON`, `LOCATION`, and residential-address detection alongside deterministic Luhn, Teudat Zehut, IBAN, and secret detectors | Installed during setup or `Containerfile` build |
+| Tool risk-category classifier | `parser/data/category_head.npz` (182 KB 2-layer `tanh` MLP, `2048 -> 48 -> 10`) | Open-vocabulary 10-category risk tagging for MCP tool descriptions and schemas | Tracked in repository |
+
+## Known limits
+
+What still gets through:
+
+- **A card number typed into the chat and spelled out in words** ("four five three two ..."). The proxy looks for digits, and there are none. This is the largest gap: 24 of the 42 scripted attacks that got through. Card numbers that come from the bank's own tools are not exposed to it, because the agent sees only a placeholder.
+- **A typed card number sent in very small pieces**, such as one or two digits per email, or **with letters, symbols or emoji inserted between digits** (such as `4a5a3a2a...`, `4★5★3★2★...` or `4😀5😀3😀2😀...`).
+- **DNS names or translated IPv6 forms of a denied IPv4 address** (`64:ff9b::`, `2002::`, `::a9fe:a9fe`, or `169.254.169.254.nip.io`) under `denied_hosts` (a `host_allowlist` is not affected).
+- **Tools that do not go through the proxy.** It checks only the calls it receives.
+
+[TRACE.md](TRACE.md#residual-gaps) has the full list.
+
+## Repository map
 
 | Path | Description |
 |---|---|
@@ -308,5 +302,7 @@ make compose-smoke    # Runs the Podman/Docker Compose smoke test for Police Pro
 | `launch.sh`, `launch.bat` | One-command setup and Admin CLI launcher for macOS/Linux and Windows. |
 | `tests/` | Automated unit, evasion, security, MCP, CLI/sandbox, container, and end-to-end tests. |
 | `reports/` | Evaluation reports, red-team baselines, benchmark CLI, and SVG charts. |
-| `LICENSE` | Apache-2.0 license. |
 
+## License
+
+Apache-2.0, see [LICENSE](LICENSE).
