@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import graphlib
 import hashlib
 import io
 from pathlib import Path
@@ -387,3 +388,19 @@ def test_loosening_groups_name_their_language_and_hold_valid_patterns():
         assert patterns, name
         for pattern in patterns:
             re.compile(pattern)
+
+
+def test_parser_modules_import_each_other_without_a_cycle():
+    graph = {}
+    for path in PARSER_DIR.glob("*.py"):
+        names = set()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):  # also finds imports inside functions
+            if isinstance(node, ast.ImportFrom) and node.module == "parser":
+                names |= {alias.name for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("parser."):
+                names.add(node.module.split(".")[1])
+            elif isinstance(node, ast.Import):
+                names |= {alias.name.split(".")[1] for alias in node.names if alias.name.startswith("parser.")}
+        graph[path.stem] = names
+    assert "mentions" in graph["rule_based"] & graph["assemble"]
+    tuple(graphlib.TopologicalSorter(graph).static_order())  # raises CycleError on a cycle

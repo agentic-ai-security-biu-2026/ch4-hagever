@@ -20,11 +20,12 @@ A clause that gives no rule becomes a question to the administrator (`No rule fo
 | `quantity.py` | One grammar for money, counts, durations and periods in seven languages. It returns a typed value or "not understood", and never guesses a missing period. |
 | `account.py` | Accounting gate: what a clause names must be held by a rule field, or the administrator gets a question. Also reads tool lists ("agents may only call A and B"). |
 | `normalize.py` | Multilingual normalizers (EN, HE, RU, AR, DE, FR, ES) for tool IDs, 12h/24h clocks, business hours, and blocked/allowed windows. |
+| `mentions.py` | What a law text names: data types, secrets, paths, hosts and address ranges, and whether each mention is allowed or denied. `rule_based.py` proposes rules from it and `assemble.py` checks the rules against it. |
 | `lang_router.py` | `<0.02 ms` stdlib Closed-World Allowlist Language Gate and router selecting the EN/HE core (`zero_adapter`) or an enabled `ru`/`ar`/`de`/`fr`/`es` LoRA pack while rejecting unsupported scripts and unsupported Latin-script languages. |
 | `lang_packs.py` | Selective pack loader (`lang_config.json`), SHA-256 and `core_sha256` verification (`allow_pickle=False`), and `list_installed()` verification metadata. |
 | `assemble.py` | Deterministic assembly into `ParseResult`, multi-scope splitting (for example `logs` + `target_agent`), and fail-closed clarifications (ambiguous hours, unknown units, catch-all actions, non-ASCII tool IDs). |
 | `readback.py` | Fixed English read-back sentences rendered from deterministic templates (never from the model). |
-| `rule_based.py` | Clause splitting and joining, deterministic cue rules, plus a 7-language defense-in-depth loosening veto (catches double negations, agent-discretion clauses, compound tighten+loosen statements, and zero-width evasion). |
+| `rule_based.py` | Clause splitting and joining, deterministic cue rules, plus a 7-language defense-in-depth loosening veto, whose patterns are grouped by language and meaning in `data/lang_lexicon.json` (catches double negations, agent-discretion clauses, compound tighten+loosen statements, and zero-width evasion). |
 | `categories.py` | 10-category risk taxonomy, keyword/annotation hints, and 182 KB 2-layer `tanh` MLP (`parser/data/category_head.npz`) for open-vocabulary MCP tool risk tagging. |
 | `export_openshell.py` | Zero-dependency declarative OpenShell-shaped YAML exporter (`sandbox:`). |
 | `infer.py` | Runtime `parse()`, `parse_hybrid()`, `reload()`, and `parse_file()` using `onnxruntime`, `tokenizers`, and `numpy` only. |

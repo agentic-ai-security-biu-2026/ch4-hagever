@@ -17,6 +17,18 @@ from parser.categories import (
 )
 from parser.labels import APPLIES, HEADS
 from parser.lang_router import _LEX, compile_rx
+from parser.mentions import (
+    _SECRET_ASSET_RE,
+    DOMAIN_RE,
+    IPV4_RE,
+    POSIX_PATH_RE,
+    UNSAFE_PATH_RE,
+    _analyze_hosts,
+    _IoVerbIndex,
+    detect_entities,
+    extract_cidr_mentions,
+    extract_secret_assets,
+)
 from parser.predicate import (
     excepted_tools,
     is_informed,
@@ -45,13 +57,6 @@ _MSG: dict[str, str] = _LEX["ASM_MSGS"]
 LITERAL_ENTITY_SET = frozenset(e for e in HEADS["entity"] if e != "OTHER")
 QUESTION: dict[str, str] = dict(_LEX["ASM_QUESTIONS"])
 LOGS = re.compile("|".join(_LEX["LOGS_ALTS"]), I)
-
-# Shared path/host patterns (reused by rule_based.py to avoid regex drift)
-POSIX_PATH_RE = re.compile(_AP["POSIX_PATH"])
-UNSAFE_PATH_RE = re.compile(_AP["UNSAFE_PATH"])
-URL_HOST_RE = re.compile(_AP["URL_HOST"], I)
-DOMAIN_RE = re.compile(_AP["DOMAIN"], I)
-IPV4_RE = re.compile(_AP["IPV4"])
 
 # Semantic Conservation Gate patterns (exported/tested symbols explicit; internal compiled in _RX)
 _QUOTED_CMD = re.compile(_AP["QUOTED_CMD"], I)
@@ -495,12 +500,6 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
             return rej
     if not res.rules:
         return res
-    from parser.rule_based import (
-        _analyze_hosts,
-        _IoVerbIndex,
-        detect_entities,
-        extract_cidr_mentions,
-    )
     rules, clars = list(res.rules), list(res.clarifications)
     changed = False
     cidrs = extract_cidr_mentions(nl)
@@ -548,7 +547,6 @@ def _split_custom(raw: str) -> list[str]:
     s = _LITERAL_NOUN.sub("", s).strip(QUOTES + ",;: ") or s  # "the word invoice" is the value "invoice"
     c = _RX["CUSTOM_TRAIL"].sub("", re.sub(r"^(?:The\s+|ה-)", "", s)).strip(",;: ") or s
     parts = [p.strip(QUOTES + ",;: ") for p in _RX["CUSTOM_SPLIT"].split(c) if p.strip(QUOTES + ",;: ")]
-    from parser.rule_based import _SECRET_ASSET_RE
     return parts if len(parts) > 1 and any(_SECRET_ASSET_RE.search(p) for p in parts) else ([c] if c else [])
 
 
@@ -564,7 +562,6 @@ def _build_data_rules(nl: str, base: dict, labels: dict, found: dict, explicit_c
     scopes = _scopes(labels, found, "all_outbound", nl)
     rules = [DataRule(**base, **sc, entities=entities, custom_value=custom if "OTHER" in entities else None,
                       categories=explicit_cats) for sc in scopes]
-    from parser.rule_based import extract_secret_assets
     extra = customs[1:] if "OTHER" in entities else extract_secret_assets(nl)
     rules += _other_rules(base, scopes, extra, explicit_cats) if extra else []
     eb = {"nl": nl, "lang": base["lang"], "verdict": base["verdict"]}
@@ -677,7 +674,6 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
     if (ent_tools or secret_tools) and not tool_spans and require == "none" and not (
         path_prefixes or host_allowlist or budgets or explicit_cats
     ):
-        from parser.rule_based import detect_entities
         dsc = [{"scope": "all_outbound", "target": None} if (secret_tools and sc["scope"] == "n/a") else sc
                for sc in _scopes(labels, found, "all_outbound", nl)]
         promoted = sorted(set(detect_entities(nl)) | {rt.strip("`'\" ").upper() for _, _, rt in ent_tools},

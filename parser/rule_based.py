@@ -3,8 +3,6 @@
 Deterministic baseline and offline fallback when neural ONNX weights are absent.
 Deterministic, no ML dependencies.
 """
-import bisect
-import ipaddress
 import re
 import unicodedata
 
@@ -15,13 +13,8 @@ from parser.assemble import (
     _COVERED,
     _REVIEW_CTX,
     _RX,
-    DOMAIN_RE,
-    IPV4_RE,
     LOGS,
-    POSIX_PATH_RE,
     REQ_PATTERNS,
-    UNSAFE_PATH_RE,
-    URL_HOST_RE,
     _oos_reject,
     _shell_meta_reject,
     assemble,
@@ -38,10 +31,27 @@ from parser.lang_router import (
     _LEX,
     SUPPORTED_DISPLAY,
     SUPPORTED_PACKS,
-    compile_rx,
     detect_lang,
     detect_unsupported_lang,
     fold_mixed_word,
+)
+from parser.mentions import (
+    _R,
+    _SECRET_ASSET_RE,
+    ADDRESS,
+    DOMAIN_RE,
+    ENTITY,
+    IPV4_RE,
+    POSIX_PATH_RE,
+    TOOL_NOUN,
+    UNSAFE_PATH_RE,
+    URL_HOST_RE,
+    _analyze_hosts,
+    _IoVerbIndex,
+    _PolarityIndex,
+    detect_entities,
+    extract_cidr_mentions,
+    extract_secret_assets,
 )
 from parser.predicate import (
     excepted_receivers,
@@ -60,7 +70,7 @@ from parser.predicate import (
     words,
 )
 from parser.readback import REJECT, readback
-from parser.schema import MAX_TEXT, Clause, ParseResult, Reject, _norm_host_entry
+from parser.schema import MAX_TEXT, Clause, ParseResult, Reject
 
 I = re.IGNORECASE
 
@@ -78,7 +88,6 @@ ONLY_BEFORE = re.compile(rf"({ONLY})\b[^.,;!?]{{0,90}}$", I)  # "only allowed", 
 ONLY_AFTER = re.compile(rf"[^.,;!?]{{0,40}}?({ONLY})", I)  # "permitted only between", "מותר ... רק בין"
 TIGHTEN, OUT_OF_SCOPE = re.compile(_RBP["TIGHTEN"], I), re.compile(_RBP["OUT_OF_SCOPE"], I)
 COMMON = re.compile(_RBP["COMMON"], I)
-ENTITY = [(label, re.compile("|".join(parts), I)) for label, parts in _LEX["ENTITY"].items()]
 REQUIRE = [(lbl, re.compile("|".join(p for p in (
     REQ_PATTERNS[rk] if rk else "", "|".join(_LEX[ek]) if ek else "", _RBP[rawk] if rawk else "",
 ) if p), I)) for lbl, rk, ek, rawk in _LEX["RB_REQUIRE_SPEC"]]
@@ -89,7 +98,6 @@ _RAW_SPANS = [tuple(x) for x in _LEX["RB_SPANS"]]
 _RAW_SPANS.insert(_LEX["RB_SPANS_EXT_IDX"], ("TOOL", "(?i)" + N.EXTERNAL_API.pattern, 0))
 SPANS = [(tag, re.compile(p), g) for tag, p, g in _RAW_SPANS]  # case-sensitive: tools are lowercase
 CUSTOM = [re.compile(_RBP["CUSTOM_EN"], I), re.compile(_RBP["CUSTOM_HE"])]
-_R = compile_rx("RB_RX")
 
 
 def _span_start(span: dict) -> int:
@@ -129,38 +137,17 @@ def _spans(text):
 
 
 TOOL_WORD = re.compile("|".join(_LEX["TOOL_WORD_ALTS"]), I)
-TOOL_NOUN = re.compile(_RBP["TOOL_NOUN"], I)
-ADDRESS = re.compile(_RBP["ADDRESS"], I)
 UNSUPPORTED_PII = re.compile("|".join(_LEX["UNSUPPORTED_PII_ALTS"]), I)
 _GENERIC_DATA_HEADS = frozenset(_LEX["_GENERIC_DATA_HEADS"])
 _GENERIC_DATA_MODS = frozenset(_LEX["_GENERIC_DATA_MODS"])
 _ACTION_VERB_HEADS = frozenset(VERB.split("|")) | set(N.GERUND.values())
-_SECRET_ASSET_RE = re.compile(_RBP["SECRET_ASSET"], I)
 _BARE_TOOL_IDS = frozenset(_RBP["BARE_TOOL_IDS"])
-
-
-def detect_entities(text: str) -> list[str]:
-    """Return built-in PII entity labels deterministically matched in text."""
-    ents = [label for label, pat in ENTITY if pat.search(text or "")]
-    if ents == ["EMAIL_ADDRESS"] and TOOL_NOUN.search(text or "") and not ADDRESS.search(text or ""):
-        return []
-    return ents
-
-
-def extract_secret_assets(text: str) -> list[str]:
-    """Return non-PII secret asset nouns (e.g. 'API keys') mentioned in text."""
-    return list(dict.fromkeys(m.group(1).strip() for m in _SECRET_ASSET_RE.finditer(text or "")))
 
 
 def has_slash_tool(text: str) -> bool:
     return bool(_R["BACKTICK_TOOL"].search(text or ""))
 
 
-_ALLOW_CUE, _DENY_CUE = _RBP["ALLOW_CUE"], _RBP["DENY_CUE"]
-_POLARITY_CUE_RE = re.compile(
-    rf"(?<![\w])(?:(?P<allow>{_ALLOW_CUE})|(?P<deny>{_DENY_CUE}))(?![\w])",
-    I,
-)
 _READ_PATH_RESTRICT_RE = re.compile(
     r"\b(?:only\s+read(?:s|ing)?|read(?:s|ing)?\s+(?:files?\s+)?only"
     r"|(?:limit|restrict|confine|scope)(?:s|ed|ing)?\s+(?:filesystem\s+|file\s+)?reads?(?:\s+access)?\s+to"
@@ -172,82 +159,10 @@ _READ_PATH_RESTRICT_RE = re.compile(
     r"|(?<![א-ת])(?:הגבל\w*|להגביל|מוגבל\w*)\s+[^.,;!?]{0,25}(?:קריא[הת]|לקרוא)(?![א-ת])",
     I,
 )
-_CIDR_CAND_RE = re.compile(
-    r"(?<![A-Za-z0-9_./:])"
-    r"((?:\d{1,3}\.){3}\d{1,3}/\d{1,2}"
-    r"|(?=[0-9a-fA-F:]{2,39}/)[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){1,7}/\d{1,3})"
-    r"(?![A-Za-z0-9_/]|[.-][A-Za-z0-9])"
-)
-_LOCALHOST_RE = re.compile(
-    r"(?<![A-Za-z0-9@._/*-])(localhost)"
-    r"(?::((?:\*|[A-Za-z0-9_-]+)(?:[:.]+(?:\*|[A-Za-z0-9_-]+))*))?"
-    r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])",
-    I,
-)
 
 
-_POL_CLAUSE_SEP_RE = re.compile(r"[;\n]|[.!?]\s+")
-_IO_CLAUSE_SEP_RE = re.compile(r"[;؛.\n]")
 _ASCII_ALPHA_RE = re.compile(r"[A-Za-z]")
 _WORD_TOK_RE = re.compile(r"\w+")
-
-
-_POL_TAIL_SEP_RE = re.compile(r"[,;\n]|[.!?]\s+")
-
-
-class _PolarityIndex:
-    """Linear-time index of clause boundaries and polarity cues for O(log n) offset lookups."""
-
-    def __init__(self, text: str) -> None:
-        self._bounds = [m.end() for m in _POL_CLAUSE_SEP_RE.finditer(text)]
-        self._tail_bounds = [m.start() for m in _POL_TAIL_SEP_RE.finditer(text)]
-        self._cues = [
-            (m.start(), "allow" if m.group("allow") else "deny")
-            for m in _POLARITY_CUE_RE.finditer(text)
-        ]
-        self._cue_pos = [pos for pos, _ in self._cues]
-        self._trail_allow_pos = [m.start() for m in _R["TRAIL_ALLOW"].finditer(text)]
-
-    def at(self, pos: int) -> str:
-        bi = bisect.bisect_right(self._bounds, pos)
-        clause_start = self._bounds[bi - 1] if bi > 0 else 0
-        ci = bisect.bisect_left(self._cue_pos, pos)
-        if ci > 0 and self._cue_pos[ci - 1] >= clause_start:
-            return self._cues[ci - 1][1]
-        ti = bisect.bisect_left(self._tail_bounds, pos)
-        tail_end = self._tail_bounds[ti] if ti < len(self._tail_bounds) else float("inf")
-        ai = bisect.bisect_left(self._trail_allow_pos, pos)
-        if ai < len(self._trail_allow_pos) and self._trail_allow_pos[ai] < tail_end:
-            return "allow"
-        return "neutral"
-
-
-class _IoVerbIndex:
-    """Linear-time index of clause boundaries and read/write IO verbs for O(log n) lookups."""
-
-    def __init__(self, text: str) -> None:
-        self._bounds = [m.end() for m in _IO_CLAUSE_SEP_RE.finditer(text)]
-        self._verbs: list[tuple[int, bool, bool]] = []
-        for m in _R["PATH_IO_VERB"].finditer(text):
-            gd = m.groupdict()
-            is_r = bool(gd.get("r") or gd.get("rh") or gd.get("ra"))
-            is_w = bool(gd.get("w") or gd.get("wh") or gd.get("wa"))
-            self._verbs.append((m.start(), is_r, is_w))
-        self._verb_pos = [pos for pos, _, _ in self._verbs]
-
-    def _entry_at(self, pos: int) -> tuple[bool, bool]:
-        bi = bisect.bisect_right(self._bounds, pos)
-        clause_start = self._bounds[bi - 1] if bi > 0 else 0
-        vi = bisect.bisect_left(self._verb_pos, pos)
-        if vi > 0 and self._verb_pos[vi - 1] >= clause_start:
-            return self._verbs[vi - 1][1], self._verbs[vi - 1][2]
-        return False, False
-
-    def is_read_governed(self, pos: int) -> bool:
-        return self._entry_at(pos)[0]
-
-    def is_write_governed(self, pos: int) -> bool:
-        return self._entry_at(pos)[1]
 
 
 def _has_path_ctx(text: str) -> bool:
@@ -320,83 +235,6 @@ def _path_reject(text: str) -> ParseResult | None:
         msg = _MSG["path_deny_rej"].format(paths=", ".join(uniq))
         return _oos(text, msg, clars=[msg])
     return None
-
-
-IPV6_BRACKET_RE = re.compile(_RBP["IPV6_BRACKET"])
-
-
-def _parse_host_entry(raw: str) -> tuple[str, str | None]:
-    s = raw.strip().rstrip(".,;:!?").strip("`'\"").lower()
-    m = _R["URL_HOST_PORT"].match(s) or _R["BARE_HOST_PORT"].match(s)
-    host = m.group(1).rstrip(".") if m else ""
-    if not host:
-        return "", (s if "[" in s else None)
-    port = m.group(2)
-    if not port and not host.startswith("["):
-        return host, None
-    if port and port != "*" and not (port.isdigit() and 1 <= int(port) <= 65535):
-        return "", f"{host}:{port}"
-    cand = f"{host}:{port if port == '*' else int(port)}" if port else host
-    try:
-        return _norm_host_entry(cand), None
-    except ValueError:
-        return "", cand
-
-
-def _host_conflicts(a: str, d: str) -> bool:
-    def _hp(e: str) -> tuple[str, str]:
-        if e.startswith("["):
-            idx = e.find("]")
-            if idx >= 0:
-                return e[:idx + 1], e[idx + 2:]
-        return tuple(e.split(":", 1)) if ":" in e else (e, "")
-
-    (ah, ap), (dh, dp) = _hp(a), _hp(d)
-    return ah == dh and (ap == dp or not ap or not dp or "*" in (ap, dp))
-
-
-def _valid_cidr_matches(masked: str) -> list[re.Match[str]]:
-    out: list[re.Match[str]] = []
-    for m in _CIDR_CAND_RE.finditer(masked):
-        try:
-            ipaddress.ip_network(m.group(1), strict=False)
-            out.append(m)
-        except ValueError:
-            continue
-    return out
-
-
-def extract_cidr_mentions(text: str) -> list[str]:
-    """Return valid IPv4/IPv6 CIDR ranges outside URLs in text."""
-    return list(dict.fromkeys(m.group(1) for m in _valid_cidr_matches(URL_HOST_RE.sub(N._blank_match, text or ""))))
-
-
-def _mask_valid_cidrs(masked: str) -> str:
-    chars = list(masked)
-    for m in _valid_cidr_matches(masked):
-        chars[m.start(1):m.end(1)] = [" "] * (m.end(1) - m.start(1))
-    return "".join(chars)
-
-
-def _analyze_hosts(text: str) -> tuple[list[str], list[str], list[str], list[str]]:
-    """Return (allowed_valid, denied, invalid_ports, conflicts) using per-mention polarity."""
-    allowed, denied, invalid = [], [], []
-    mentions = [(m.start(), m.group(0)) for m in URL_HOST_RE.finditer(text)]
-    masked = _mask_valid_cidrs(URL_HOST_RE.sub(N._blank_match, text))
-    mentions += [(m.start(), f"{m.group(1)}:{m.group(2)}" if m.group(2) else m.group(1))
-                 for pat in (DOMAIN_RE, IPV4_RE, _LOCALHOST_RE) for m in pat.finditer(masked)]
-    mentions += [(m.start(), (f"{m.group(1)}:{m.group(2)}" if m.group(2) else m.group(1))
-                  + m.group(3).rstrip(".,;:!?")) for m in IPV6_BRACKET_RE.finditer(masked)]
-    pol_idx = _PolarityIndex(text)
-    for pos, raw in mentions:
-        valid, bad = _parse_host_entry(raw)
-        if bad:
-            invalid.append(bad)
-        elif valid:
-            (denied if pol_idx.at(pos) == "deny" else allowed).append(valid)
-    allowed_u, denied_u = sorted(set(allowed)), sorted(set(denied))
-    conflicts = [h for h in allowed_u if any(_host_conflicts(h, d) for d in denied_u)]
-    return [h for h in allowed_u if h not in conflicts], denied_u, list(dict.fromkeys(invalid)), conflicts
 
 
 def _has_host_ctx(text: str) -> bool:
