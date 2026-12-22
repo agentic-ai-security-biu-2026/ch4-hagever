@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import io
 from pathlib import Path
+import re
 import tokenize
 
 import pytest
@@ -365,3 +367,23 @@ def test_openshell_mixed_mode_disjoint_conditionals_under_unconditional_records_
         "hosts": ["a.com", "b.com"],
         "reason": "unsatisfiable: empty joint intersection across conditional host_allowlist rules",
     }]
+
+
+# --- Loosening patterns: named groups by language and meaning ---
+
+LOOSENING_SHA256 = "79c1098c703b2b297d3d8f1657aab7f429c3328d4443a11b4e1c2200a45d76a2"
+
+
+def test_loosening_groups_join_to_the_pinned_pattern():
+    # The first alternative that fits wins, so the order of groups matters. A deliberate change must update this hash.
+    assert hashlib.sha256(rb.LOOSEN.pattern.encode("utf-8")).hexdigest() == LOOSENING_SHA256
+
+
+def test_loosening_groups_name_their_language_and_hold_valid_patterns():
+    groups = {**rb._LEX["LOOSEN_EN_WORDS"], **rb._LEX["LOOSEN_PHRASES"]}
+    assert len(groups) == len(rb._LEX["LOOSEN_EN_WORDS"]) + len(rb._LEX["LOOSEN_PHRASES"])
+    assert {name.split("_")[0] for name in groups} == set(ALL_LANGS.split(","))
+    for name, patterns in groups.items():
+        assert patterns, name
+        for pattern in patterns:
+            re.compile(pattern)

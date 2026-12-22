@@ -64,8 +64,14 @@ from parser.schema import MAX_TEXT, Clause, ParseResult, Reject, _norm_host_entr
 
 I = re.IGNORECASE
 
+
+def _any_of(key: str) -> str:
+    """Join the named pattern groups of one lexicon entry, in file order: the first alternative that fits wins."""
+    return "|".join(pattern for group in _LEX[key].values() for pattern in group)
+
+
 _RBP, _MSG = _LEX["RB_PATTERNS"], _LEX["RB_MSGS"]
-LOOSEN = re.compile(_RBP["LOOSEN_FULL"], I)
+LOOSEN = re.compile(rf"\b({_any_of('LOOSEN_EN_WORDS')})\b|{_any_of('LOOSEN_PHRASES')}", I)
 NEGATED = re.compile(_RBP["NEGATED"], I)
 ONLY = _RBP["ONLY"]
 ONLY_BEFORE = re.compile(rf"({ONLY})\b[^.,;!?]{{0,90}}$", I)  # "only allowed", "רק מותר"
