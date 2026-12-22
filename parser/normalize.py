@@ -5,7 +5,7 @@ import unicodedata
 from functools import cache
 from zoneinfo import available_timezones
 
-from parser.lang_router import _LEX, compile_rx, detect_lang
+from parser.lang_router import _INVISIBLE, _LEX, compile_rx, detect_lang, fold_mixed_word
 from parser.quantity import DIGITS, bad_duration, duration, duration_s, limits, parse_budget, parse_budgets, quantities
 
 HE = "א-ת"
@@ -86,6 +86,21 @@ def verdict(text: str, label: str | None) -> str:
     if label == "deny" and any(not NOT_BEFORE.search(masked[:m.start()]) for m in ESCALATE.finditer(masked)):
         return "escalate"
     return label
+
+
+_ASCII_ALPHA_RE = re.compile(r"[A-Za-z]")
+_WORD_TOK_RE = re.compile(r"\w+")
+
+
+def _fold_mixed_match(m: re.Match[str]) -> str:
+    word = m[0]
+    return fold_mixed_word(word) if _ASCII_ALPHA_RE.search(word) else word
+
+
+def sanitize(text: str) -> str:
+    """NFKC-normalize, drop zero-width / BiDi controls, and fold mixed-script look-alikes toward majority script."""
+    text = _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
+    return _WORD_TOK_RE.sub(_fold_mixed_match, text) if _ASCII_ALPHA_RE.search(text) else text
 
 
 def canon(text: str) -> str:

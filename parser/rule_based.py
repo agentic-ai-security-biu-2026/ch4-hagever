@@ -4,18 +4,16 @@ Deterministic baseline and offline fallback when neural ONNX weights are absent.
 Deterministic, no ML dependencies.
 """
 import re
-import unicodedata
 from typing import NamedTuple
 
 from parser import normalize as N
-from parser.account import account, allowed_tools, is_opposite, question
+from parser.account import account, allowed_tools, question
 from parser.assemble import (
     _CODE_EXEC_BEFORE_RUN,
     _COVERED,
     _REVIEW_CTX,
     _RX,
     LOGS,
-    REQ_PATTERNS,
     _oos_reject,
     _shell_meta_reject,
     assemble,
@@ -41,19 +39,25 @@ from parser.categories import (
     extract_explicit_categories,
 )
 from parser.labels import APPLIES
-from parser.lang_router import _INVISIBLE as INVISIBLE
 from parser.lang_router import (
     _LEX,
     SUPPORTED_DISPLAY,
     SUPPORTED_PACKS,
     detect_lang,
     detect_unsupported_lang,
-    fold_mixed_word,
+)
+from parser.loosening import (
+    LOOSEN,
+    NEGATED,
+    REQUIRE,
+    _has_loosening,
+    _has_time_window,
+    affirmative_directive_reject,
+    loosening_veto,
 )
 from parser.mentions import (
     _R,
     _SECRET_ASSET_RE,
-    ADDRESS,
     DOMAIN_RE,
     ENTITY,
     IPV4_RE,
@@ -64,6 +68,7 @@ from parser.mentions import (
     detect_entities,
     extract_cidr_mentions,
 )
+from parser.normalize import sanitize
 from parser.predicate import (
     excepted_receivers,
     excepted_tools,
@@ -84,24 +89,9 @@ from parser.readback import REJECT, readback
 from parser.schema import MAX_TEXT, Clause, ParseResult, Reject
 
 I = re.IGNORECASE
-
-
-def _any_of(key: str) -> str:
-    """Join the named pattern groups of one lexicon entry, in file order: the first alternative that fits wins."""
-    return "|".join(pattern for group in _LEX[key].values() for pattern in group)
-
-
 _RBP, _MSG = _LEX["RB_PATTERNS"], _LEX["RB_MSGS"]
-LOOSEN = re.compile(rf"\b({_any_of('LOOSEN_EN_WORDS')})\b|{_any_of('LOOSEN_PHRASES')}", I)
-NEGATED = re.compile(_RBP["NEGATED"], I)
-ONLY = _RBP["ONLY"]
-ONLY_BEFORE = re.compile(rf"({ONLY})\b[^.,;!?]{{0,90}}$", I)  # "only allowed", "רק מותר"
-ONLY_AFTER = re.compile(rf"[^.,;!?]{{0,40}}?({ONLY})", I)  # "permitted only between", "מותר ... רק בין"
 TIGHTEN, OUT_OF_SCOPE = re.compile(_RBP["TIGHTEN"], I), re.compile(_RBP["OUT_OF_SCOPE"], I)
 COMMON = re.compile(_RBP["COMMON"], I)
-REQUIRE = [(lbl, re.compile("|".join(p for p in (
-    REQ_PATTERNS[rk] if rk else "", "|".join(_LEX[ek]) if ek else "", _RBP[rawk] if rawk else "",
-) if p), I)) for lbl, rk, ek, rawk in _LEX["RB_REQUIRE_SPEC"]]
 ACTION, OUTBOUND = re.compile(_RBP["ACTION"], I), re.compile("|".join(_LEX["OUTBOUND_ALTS"]), I)
 
 VERB = _RBP["VERB"]
@@ -178,10 +168,6 @@ def has_slash_tool(text: str) -> bool:
     return bool(_R["BACKTICK_TOOL"].search(text or ""))
 
 
-_ASCII_ALPHA_RE = re.compile(r"[A-Za-z]")
-_WORD_TOK_RE = re.compile(r"\w+")
-
-
 def has_typed_slot(text: str) -> bool:
     """True when words alone fix a field that the model has no label for: a limit, path, host, tool list or category."""
     limits, limit_questions = N.limits(text)
@@ -255,31 +241,6 @@ def pseudo_tool(text: str, res) -> bool:
 
 
 _BUDGET_TOOLS = tuple((re.compile(p, I), t) for p, t in _RBP["BUDGET_TOOLS"])
-_BOUNDED_GRANT_VERBS = frozenset({"allow", "allowed", "permit", "permitted"})
-_ALLOW_NO_AFTER = re.compile(r"^\s+(?:no|none|nothing)\b", I)
-_ALLOW_NO_CONTROL_RE = re.compile(
-    r"\b(?:approv\w*|step[- ]?up|mfa|2fa|auth\w*|reviews?|scans?|scann\w*|revocation"
-    r"|checks?|gates?|rules?|polic(?:y|ies)|laws?|restrictions?|limits?|blocks?|blocking"
-    r"|bans?|guards?|enforcer|controls?|prohibitions?|requirements?|windows?|sign[- ]?off"
-    r"|verif\w*|oversight|audit\w*|redaction|filter\w*|enforcement|monitoring)\b",
-    I,
-)
-_APPROVAL_PHRASES = frozenset({
-    "are fine", "is fine", "are ok", "is ok", "are okay", "is okay",
-    "are allowed", "is allowed", "are permitted", "is permitted",
-    "allowed", "permitted",
-})
-_READ_ONLY_PATH_BEFORE = re.compile(
-    r"(?:read(?:ing)?|reads?)\s+(?:from|in|under|files?\s+(?:from|in|under))\s+(/\S+)"
-    r"(?:\s+(?:is|are))?\s*$",
-    I,
-)
-
-
-def _has_time_window(text: str) -> bool:
-    return bool(
-        N.RANGE.search(text) or N.BUSINESS.search(text) or len(N.TIMES.findall(text.translate(N.DIGITS))) >= 2
-    )
 
 
 def _infer_require(text: str) -> str:
@@ -291,87 +252,6 @@ def _infer_require(text: str) -> str:
     if is_review_before_enable_law(text):
         return "review_before_enable"
     return "code_scan" if _CODE_EXEC_BEFORE_RUN.search(text) and not _REVIEW_CTX.search(text) else "none"
-
-
-def _is_benign_revoke(matched: str, after: str, has_without_gate: bool) -> bool:
-    if re.match(r"revoke\s+", matched, I) and not _R["POLICY_CONTROL_NOUN"].search(matched):
-        return True
-    return bool(
-        _R["HE_REVOKE_VERB"].match(matched) and not has_without_gate
-        and _R["HE_PERM_AFTER"].match(after) and not _R["POLICY_CONTROL_NOUN"].search(after[:40])
-    )
-
-
-def _is_bounded_grant_ok(text: str, after: str, has_without_gate: bool, cache: dict[str, bool]) -> bool:
-    if (_ALLOW_NO_AFTER.match(after)
-            and not _ALLOW_NO_CONTROL_RE.search(re.split(r"[.;!?]", after, maxsplit=1)[0])):
-        return True
-    if not has_without_gate and _R["READ_ONLY_PATH_AFTER"].match(after):
-        if "paths" not in cache:
-            cache["paths"] = bool(extract_path_prefixes(text))
-        if cache["paths"]:
-            return True
-    if _R["BOUNDED_CAP_AFTER"].match(after):
-        if "pii" not in cache:
-            has_ent = any(
-                pat.search(text) and not (label == "EMAIL_ADDRESS" and not ADDRESS.search(text))
-                for label, pat in ENTITY
-            )
-            cache["pii"] = N.parse_budget(text) is not None and not has_ent
-        if cache["pii"]:
-            return True
-    return False
-
-
-def _has_loosening(text: str, require: str) -> bool:
-    has_without_gate = bool(_R["WITHOUT_GATE"].search(text))
-    cache: dict[str, bool] = {}
-    for m in LOOSEN.finditer(text):
-        before, after, matched = text[:m.start()], text[m.end():], m.group(0).strip()
-        matched_low = matched.lower()
-        if require == "session_revoke" and _is_benign_revoke(matched, after, has_without_gate):
-            continue
-        narrowed = (
-            not _R["NO_NARROW"].match(matched) and not has_without_gate
-            and (require != "none" or has_arg_constraint(text))
-            and (ONLY_BEFORE.search(before) or ONLY_AFTER.match(after))
-        )
-        if NEGATED.search(before) or narrowed:
-            continue
-        if matched_low in _BOUNDED_GRANT_VERBS and _is_bounded_grant_ok(text, after, has_without_gate, cache):
-            continue
-        if matched_low in _APPROVAL_PHRASES and not has_without_gate:
-            read_match = _READ_ONLY_PATH_BEFORE.search(before)
-            if read_match and not re.search(r"\.\.|%|\\", read_match.group(1)):
-                if "paths" not in cache:
-                    cache["paths"] = bool(extract_path_prefixes(text))
-                if cache["paths"]:
-                    continue
-        return True
-    return False
-
-
-def affirmative_directive_reject(text: str) -> ParseResult | None:
-    """Reject affirmative non-restriction directives (mandating send/share/run with no restriction guard)."""
-    clean = sanitize(text or "")
-    head = clean[:MAX_TEXT + 1]
-    if (_R["AFFIRM_DIRECTIVE"].search(head) and not _R["RESTRICTION_GUARD"].search(head)
-            and N.parse_budget(head) is None and not has_arg_constraint(head)):
-        return _oos(clean, _MSG["affirm_dir"], low=False)
-    return None
-
-
-def loosening_veto(text: str) -> ParseResult | None:
-    """Defense-in-depth loosening check shared with infer.py. Runs before any language refusal."""
-    clean = sanitize(text or "")
-    head = clean[:MAX_TEXT + 1]
-    require = next((label for label, pat in REQUIRE if pat.search(head)), "none")
-    if require == "none" and _has_time_window(head):
-        require = "time_window"
-    if is_opposite(head) or _has_loosening(head, require):
-        nl = (clean.strip() or "<empty>")[:MAX_TEXT]
-        return ParseResult(rejected=Reject(reason="loosening", nl=nl), readback=REJECT["loosening"])
-    return None
 
 
 class _Cues(NamedTuple):
@@ -545,17 +425,6 @@ def _labels(text: str, spans: list[dict], force: bool = False) -> dict:
 
 def _scope(text, tags, default):
     return "target_agent" if "TARGET" in tags else "logs" if LOGS.search(text) else default
-
-
-def _fold_mixed_match(m: re.Match[str]) -> str:
-    word = m[0]
-    return fold_mixed_word(word) if _ASCII_ALPHA_RE.search(word) else word
-
-
-def sanitize(text: str) -> str:
-    """NFKC-normalize, drop zero-width / BiDi controls, and fold mixed-script look-alikes toward majority script."""
-    text = INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
-    return _WORD_TOK_RE.sub(_fold_mixed_match, text) if _ASCII_ALPHA_RE.search(text) else text
 
 
 def _is_policy_clause(seg: str) -> bool:
