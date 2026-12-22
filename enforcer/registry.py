@@ -27,6 +27,7 @@ FORBIDDEN_DETOKENIZE_CATS = frozenset({
 })
 ARG_ROLES: tuple[str, ...] = ("read_path", "write_path", "host", "recipient", "amount", "currency", "code", "text")
 ARG_ROLE_SET = frozenset(ARG_ROLES)
+_LIFTING_ROLES = frozenset({"read_path", "text"})  # these take a check away, so a changed tool loses them
 ArgRole = Literal["read_path", "write_path", "host", "recipient", "amount", "currency", "code", "text"]
 LawBindingChoice = Literal["same", "different"]
 _CODE_ROLE_KEYS = frozenset({"code", "python_code", "script", "program", "cmd", "command", "shell", "shell_cmd"})
@@ -241,12 +242,15 @@ class ToolRegistry:
     ) -> ToolRecord:
         """Start again from quarantine, but keep each marking that restricts: the server must not be able to drop it."""
         fs_w = bool(suggest_fs_write(raw_t)) or (prev is not None and prev.fs_write)
+        roles = {key: role for key, role in prev.arg_roles.items() if role not in _LIFTING_ROLES} if prev else {}
+        same = {law: choice for law, choice in prev.law_bindings.items() if choice == "same"} if prev else {}
         return ToolRecord(
             name=name, description=str(raw_t.get("description") or ""), input_schema=schema, annotations=ann,
             schema_hash=s_hash, status="quarantined", categories=list(RISK_CATEGORIES),
             suggested_categories=suggest_tool_categories(raw_t), data_classes=data_classes,
             fs_write=fs_w, unscrubbable_secret=prev is not None and prev.unscrubbable_secret,
-            suggested_arg_roles=suggest_arg_roles(raw_t, fs_write=fs_w), updated_at=now_iso,
+            suggested_arg_roles=suggest_arg_roles(raw_t, fs_write=fs_w), arg_roles=roles, law_bindings=same,
+            updated_at=now_iso,
         )
 
     def sync_from_mcp(self, tools: list[dict[str, Any]], now_iso: str) -> dict[str, Any]:

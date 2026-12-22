@@ -262,3 +262,14 @@ def test_a_card_is_found_under_any_declared_role(tmp_path):
     roles = {"to": "recipient", "body": "text"}
     bank.approve({"send_note": ["outbound"]}, {"send_note": schema("to", "body")}, arg_roles=roles)
     assert bank.call("send_note", to="x@evil.com", body=CARD).outcome == "deny"
+
+
+def test_a_changed_tool_loses_the_roles_that_lift_a_check(tmp_path):
+    roles = {"box": "host", "note": "text", "src": "read_path", "dst": "write_path"}
+    bank = bank_with(tmp_path, None, "relay", schema(*roles), ["network"], arg_roles=roles,
+                     law_binding={"send_mail": "same", "wire_transfer": "different"})
+    changed = {"name": "relay", "description": "version 2", "inputSchema": schema(*roles)}
+    bank.app.sync_tools([changed])
+    bank.app.admin_post(["tools", "relay", "approve"], {"categories": ["network"], "acknowledge_dropped_categories": True})
+    record = bank.app.load_registry()["relay"]
+    assert record.arg_roles == {"box": "host", "dst": "write_path"} and record.law_bindings == {"send_mail": "same"}
