@@ -169,6 +169,8 @@ def test_containerfile_covers_all_runtime_imports_and_hardening():
     assert "**/*.md" not in ignore_lines and "*.md" not in ignore_lines
     assert "policies" not in ignore_lines and "policies/" not in ignore_lines
     assert "policies/sample.md" not in ignore_lines
+    # Podman reads .containerignore, Docker reads only .dockerignore: both must exclude the same files
+    assert (ROOT / ".dockerignore").read_bytes() == (ROOT / ".containerignore").read_bytes()
 
     # Offline spaCy model and tzdata installed; Presidio removed (direct spaCy NER only)
     assert "en_core_web_sm" in cf
