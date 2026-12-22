@@ -48,6 +48,7 @@ _FIELD, _CONTENT_PART, _APPROVAL, _FOR_AGENT = (
     re.compile(words(key), _I) for key in ("CONTENT_FIELD", "CONTENT_PART", "APPROVAL", "FOR_AGENT"))
 _OUTWARD, _SITUATION, _CONTROL, _WITHOUT = (
     re.compile(words(key), _I) for key in ("OUTWARD", "SITUATION", "CONTROL", "WITHOUT"))
+_STEP_UP = re.compile("|".join(_LEX["REQ_PATTERNS"]["step_up_auth"]), _I)
 _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _FILLER = rf"(?:\s*{_any(_A['ALLOWLIST_FILLER'])})*\s*(?:\u0628|\u05d1-?)?\s*"  # Arabic and Hebrew "with" join the name
 _NAMES = rf"(?P<names>{_NAME}(?:\s*,?\s*(?:{_any(_A['LIST_JOIN'])}|,|,?\s*ו-?|،)\s*(?:the\s+)?{_NAME})*)"
@@ -281,6 +282,8 @@ def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[s
     approvals = [rule.require for rule in actions if rule.require in ("human_approval", "approval_flag")]
     if approvals and not any(cue.search(text) for cue in (N.HANDOFF, _CONTROL, _WITHOUT)):
         questions.append(question("requirement", approvals[0].replace("_", " ")))  # the model saw one that is not there
+    if any(rule.require == "step_up_auth" for rule in actions) and not _STEP_UP.search(text):
+        questions.append(question("requirement", "step-up authentication"))  # "if the session is older than 5 minutes"
     agent = _FOR_AGENT.search(plain) if actions else None
     if agent and not any(rule.target and rule.target.lower() in agent[0].lower() for rule in actions):
         questions.append(question("group", agent[0].strip()))

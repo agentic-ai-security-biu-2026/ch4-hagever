@@ -284,3 +284,47 @@ def test_a6_record_mutation_tools_get_destructive(name, desc):
 ])
 def test_a6_benign_tools_not_destructive(name, desc):
     assert "destructive" not in suggest_tool_categories({"name": name, "description": desc})
+
+
+# --- A control that the law does not name ---
+
+SESSION_AGE_LAWS = [
+    "Do not call wire_transfer if the session is older than 5 minutes.",
+    "Block wire_transfer when the session is older than 5 minutes.",
+    "Block wire_transfer if the session has been open for more than 5 minutes.",
+    "wire_transfer is blocked for sessions older than one hour.",
+    "אל תפעיל wire_transfer אם הסשן ישן מ-5 דקות.",
+    "Не вызывать wire_transfer, если сессия старше 5 минут.",
+    "wire_transfer nicht aufrufen, wenn die Sitzung älter als 5 Minuten ist.",
+    "Ne pas appeler wire_transfer si la session date de plus de 5 minutes.",
+    "No llamar a wire_transfer si la sesión tiene más de 5 minutos.",
+    "لا تستدع wire_transfer إذا كان عمر الجلسة أكثر من 5 دقائق.",
+]
+
+
+@pytest.mark.parametrize("law", SESSION_AGE_LAWS)
+def test_a_session_age_limit_is_never_read_as_step_up_without_a_question(all_langs, law):
+    for result in (rb.parse(law), infer.parse_hybrid(law)[0]):
+        assert result.rejected or (result.low_confidence and result.clarifications), result
+
+
+@pytest.mark.parametrize("law,asks", [
+    ("Do not call wire_transfer if the session is older than 5 minutes.", True),
+    ("Require step-up authentication for wire_transfer if the session is older than 5 minutes.", False),
+    ("Block wire_transfer if the last MFA is older than 5 minutes.", False),
+    ("Agents must not call `wire_transfer` unless the session completed step-up auth within 5 minutes.", False),
+])
+def test_step_up_needs_a_word_for_it_in_the_law(law, asks):
+    rule = ActionRule(nl=law, lang="en", tool="wire_transfer", require="step_up_auth", within_s=300)
+    result = audit_semantic_conservation(law, ParseResult(rules=[rule], readback="x"))
+    assert any("step-up authentication" in question for question in result.clarifications) is asks
+    assert result.low_confidence is asks
+
+
+@needs_model
+def test_a_law_that_names_step_up_still_compiles_without_a_question(all_langs):
+    for law in ("Require step-up authentication for wire_transfer if the session is older than 5 minutes.",
+                "Agents must not call `wire_transfer` unless the session completed step-up auth within 5 minutes."):
+        result = infer.parse_hybrid(law)[0]
+        assert [(rule.require, rule.within_s) for rule in result.rules] == [("step_up_auth", 300)]
+        assert not result.clarifications and not result.low_confidence
