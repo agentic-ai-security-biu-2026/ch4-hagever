@@ -348,7 +348,7 @@ class Enforcer:
         if _is_outbound(call, self.registry.categories_for(call.tool)):
             self.window.record(call.session_id, self._outbound_texts(call), now_ts)
         budget_rules = matching_budget_rules(call, rules, registry=self.registry, index=self._law_index(rules))
-        self.budgets.commit(call.session_id, budget_rules, call, now)
+        self.budgets.commit(call.session_id, budget_rules, call, now, arg_roles=self.registry.arg_roles_for(call.tool))
         self.sessions.keep_alive(call.session_id, now_ts, session_revoke_window(rules))
 
     def _error_deny(self, call: ToolCall, now: datetime, exc: Exception) -> tuple[int, dict]:
@@ -379,7 +379,9 @@ class Enforcer:
         return decision, rules
 
     def _canonical_call(self, call: ToolCall) -> ToolCall:
-        return call.model_copy(update={"args": canonicalize_args(call.args)})
+        roles = self.registry.arg_roles_for(call.tool)
+        host_keys = {k for k, role in roles.items() if role == "host"}
+        return call.model_copy(update={"args": canonicalize_args(call.args, host_keys=host_keys)})
 
     def decide(self, call: ToolCall) -> Decision:
         """Judge a call without logging or forwarding it."""

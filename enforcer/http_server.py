@@ -22,10 +22,10 @@ from pydantic import ValidationError
 
 from enforcer.budgets import _SAFE_KEY_RE
 from enforcer.detectors import Detector, _clean_text, decode_layers, has_secret_value
-from enforcer.engine import InvalidArgumentError, canonicalize_args
+from enforcer.engine import InvalidArgumentError, build_preview, canonicalize_args
 from enforcer.honeytokens import HoneytokenRegistry, _build_token
 from enforcer.mcp_plugin import _OPENER, handle_jsonrpc
-from enforcer.registry import DroppedSuggestedCategoriesError, resolve_tool
+from enforcer.registry import DroppedSuggestedCategoriesError, LawBindingRequiredError, resolve_tool
 from enforcer.session_ops import SESSION_FIELDS, session_revoke_window
 from enforcer.store import LegacyStateError, TamperError
 from enforcer.types import Decision, Receipt, ReceiptClause, RuleMatch, ToolCall
@@ -48,6 +48,10 @@ _SAFE_VALUE_ERRORS = frozenset({
     "fs_write must be a boolean",
     "unscrubbable_secret must be a boolean",
     "detokenize_sinks forbidden on dangerous or fs_write tool",
+    "arg_roles must be an object mapping argument names to roles",
+    "arg_roles keys must be non-empty strings",
+    "law_binding must be an object mapping law tool names to 'same' or 'different'",
+    "law_binding keys must be non-empty strings",
     "each tool descriptor must have a non-empty string 'name'",
     "invalid honeytoken token_id",
     "invalid honeytoken category",
@@ -154,11 +158,15 @@ class Draft(NamedTuple):
     result: ParseResult
     source: str
     route: str
+    preview: list[dict[str, str]] = []
 
 
-def build_receipt(draft: Draft, law_ids: list[str], overridden: bool, mask: Callable[[str], str]) -> Receipt:
-    """Record what the administrator signed: the text, the laws it became, and how it was compiled."""
-    result, source, route = draft
+def build_receipt(
+    draft: Draft, law_ids: list[str], overridden: bool, mask: Callable[[str], str],
+    law_bindings: list[dict[str, str]] | None = None,
+) -> Receipt:
+    """Record what the administrator signed: the text, the laws it became, preview, bindings, and how it was compiled."""
+    result, source, route, preview = draft
     parts = [(clause.text, clause.rules) for clause in getattr(result, "clauses", None) or ()]
     meta = {} if route.startswith("rule_based") else infer._model_meta()
     return Receipt(
@@ -169,6 +177,8 @@ def build_receipt(draft: Draft, law_ids: list[str], overridden: bool, mask: Call
         ],
         model=meta.get("core_sha256") or meta.get("model_sha256"),
         questions=[mask(question) for question in result.clarifications],
+        preview=list(preview),
+        law_bindings=list(law_bindings or ()),
     )
 
 
@@ -290,6 +300,12 @@ def _validate_approve_tool_body(body: dict[str, Any]) -> None:
     sinks = body.get("detokenize_sinks")
     if sinks is not None and not isinstance(sinks, dict):
         raise _err(400, "invalid_detokenize_sinks", detail="detokenize_sinks must be an object")
+    roles = body.get("arg_roles")
+    if roles is not None and not isinstance(roles, dict):
+        raise _err(400, "invalid_arg_roles", detail="arg_roles must be an object")
+    binding = body.get("law_binding")
+    if binding is not None and not isinstance(binding, dict):
+        raise _err(400, "invalid_law_binding", detail="law_binding must be an object")
 
 
 def _post_compile_law(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -320,12 +336,19 @@ def _post_compile_law(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, An
             res = res.model_copy(update={"clarifications": list(res.clarifications) + extra_clars})
     except TamperError:
         pass
+    preview: list[dict[str, str]] = []
+    try:
+        if res.rules:
+            with app.state.transaction():
+                preview = build_preview(list(res.rules), app.registry, app.detector, app.now())
+    except TamperError:
+        preview = []
     with app.lock:
         while len(app.drafts) >= MAX_DRAFTS:
             app.drafts.pop(next(iter(app.drafts)))
         draft_id = secrets.token_hex(8)
-        app.drafts[draft_id] = Draft(res, source, route)
-    out: dict[str, Any] = {"draft_id": draft_id, "route": route, "result": _dump(res)}
+        app.drafts[draft_id] = Draft(res, source, route, preview)
+    out: dict[str, Any] = {"draft_id": draft_id, "route": route, "result": _dump(res), "preview": preview}
     if resolutions:
         out["tool_resolutions"] = resolutions
     return 200, out
@@ -359,9 +382,11 @@ def _post_confirm_law(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, An
         added, bound = app.laws.append(res.rules), None
         if raw_secret is not None and added:
             bound = app.honeytokens.register(f"HT-SECRET-{added[0].id}", "bound_secret", raw_secret)
+        law_tools = [getattr(rule, "tool", None) for rule in added if getattr(rule, "tool", None)]
+        law_bindings = app.registry.bind_law_tools(law_tools, app._ts())
         extra_r = f" override_low_confidence=true skipped_clarifications={skipped}" if needs_confirm else ""
         law_ids = [rule.id for rule in added]
-        receipt = build_receipt(draft, law_ids, needs_confirm, app.mask)
+        receipt = build_receipt(draft, law_ids, needs_confirm, app.mask, law_bindings=law_bindings)
         app.log_admin("law_change", f"enacted {','.join(law_ids)}{extra_r}", receipt=receipt)
         total = len(app.laws.load())
         with app.lock:
@@ -381,15 +406,24 @@ def _post_approve_tool(app: Any, name: str, body: dict[str, Any]) -> tuple[int, 
     ts = app.now().isoformat()
     with app.admin_change():
         try:
-            prot = {c for rule in app.laws.load() for c in getattr(rule, "categories", ())} | HIGH_RISK_CATEGORIES
+            active_laws = app.laws.load()
+            prot = {c for rule in active_laws for c in getattr(rule, "categories", ())} | HIGH_RISK_CATEGORIES
+            law_tools = [getattr(rule, "tool", None) for rule in active_laws if getattr(rule, "tool", None)]
             rec = app.registry.approve(
                 name, [str(cat) for cat in body["categories"]], ts,
                 data_classes=body.get("data_classes"), fs_write=body.get("fs_write"),
                 unscrubbable_secret=body.get("unscrubbable_secret"), detokenize_sinks=body.get("detokenize_sinks"),
-                protected_categories=prot, acknowledge_dropped_categories=ack,
+                arg_roles=body.get("arg_roles"), law_binding=body.get("law_binding"),
+                enacted_law_tools=law_tools, protected_categories=prot, acknowledge_dropped_categories=ack,
             )
         except KeyError:
             raise _err(404, "unknown_tool") from None
+        except LawBindingRequiredError as exc:
+            hint = 'Pass "law_binding": {<law_tool>: "same" | "different"} to declare whether this tool is governed.'
+            raise _err(
+                409, "law_binding_required", ok=False, tool=app.sanitize_tool_label(exc.tool),
+                candidates=exc.candidates, hint=hint,
+            ) from None
         except DroppedSuggestedCategoriesError as exc:
             hint = "Pass acknowledge_dropped_categories=true to confirm omitting suggested risk categories."
             raise _err(

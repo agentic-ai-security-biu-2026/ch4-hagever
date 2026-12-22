@@ -317,6 +317,10 @@ def _compile_and_confirm(client: SandboxClient, policy_text: str) -> None:
         )
     if _use_color() and res.get("rules"):
         print(_dim(json.dumps(res["rules"], indent=2, ensure_ascii=False)))
+    preview = comp.get("preview") or []
+    if preview:
+        rendered = ", ".join(f"{item['tool']}->{item['verdict']}" for item in preview)
+        print(_dim(f"  Preview: {rendered}"))
     for tool_span, tres in (comp.get("tool_resolutions") or {}).items():
         if tres.get("matched") != "exact":
             cands = [c.get("tool") if isinstance(c, dict) else str(c) for c in tres.get("candidates", [])]

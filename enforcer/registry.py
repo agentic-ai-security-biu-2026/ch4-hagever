@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import re
+from collections.abc import Iterable
 from difflib import SequenceMatcher
 from typing import Any, Literal
 
@@ -21,14 +23,124 @@ from parser.normalize import tool_name
 from parser.schema import RiskCategory
 
 FORBIDDEN_DETOKENIZE_CATS = frozenset({
-    "code_execution",
-    "outbound",
-    "network",
-    "destructive",
-    "persistence",
-    "agent_delegation",
-    "bulk_export",
+    "code_execution", "outbound", "network", "destructive", "persistence", "agent_delegation", "bulk_export",
 })
+ARG_ROLES: tuple[str, ...] = ("read_path", "write_path", "host", "recipient", "amount", "currency", "code", "text")
+ARG_ROLE_SET = frozenset(ARG_ROLES)
+ArgRole = Literal["read_path", "write_path", "host", "recipient", "amount", "currency", "code", "text"]
+LawBindingChoice = Literal["same", "different"]
+_READER_PREFIXES = ("read_", "list_", "get_", "search_")
+_READER_TOOLS = frozenset({"read_file", "list_files", "search_docs", "cat", "head", "tail", "ls", "dir", "stat"})
+_CODE_ROLE_KEYS = frozenset({"code", "python_code", "script", "program", "cmd", "command", "shell", "shell_cmd"})
+_HOST_ROLE_KEYS = frozenset({
+    "url", "uri", "href", "endpoint", "host", "hostname", "domain", "webhook", "server", "base_url", "target_url",
+    "remote_url", "api_url",
+})
+_HOST_ROLE_SUFFIXES = ("_url", "_uri", "_host", "_hostname", "_endpoint", "_domain", "_webhook")
+_RECIPIENT_ROLE_KEYS = frozenset({"to", "cc", "bcc", "recipient", "recipients", "to_email", "recipient_email"})
+_WRITE_PATH_KEYS = frozenset({
+    "dest", "destination", "into", "output", "output_path", "out", "out_path", "save_to", "write_to",
+})
+_PATH_ROLE_KEYS = _WRITE_PATH_KEYS | {
+    "path", "filepath", "file_path", "filename", "file", "files", "dir", "directory", "target_path", "src",
+    "source", "src_path", "local_path",
+}
+_CURR_ROLE_KEYS = frozenset({"currency", "ccy", "curr", "denom", "iso_currency"})
+_AMT_ROLE_KEYS = frozenset({"amount", "amt", "total", "sum"})
+_CAMEL_KEY = re.compile(r"([a-z0-9])([A-Z])")
+
+
+def _snake(key: str) -> str:
+    return _CAMEL_KEY.sub(r"\1_\2", key.strip()).lower()
+
+
+def is_reader_tool_name(name: str) -> bool:
+    """True for tools clearly named as readers (read_*, list_*, get_*, search_*)."""
+    low = name.strip().lower()
+    return low.startswith(_READER_PREFIXES) or tool_name(low) in _READER_TOOLS
+
+
+def canonicalize_arg_roles(values: dict[str, Any] | None) -> dict[str, ArgRole]:
+    if values is None:
+        return {}
+    if not isinstance(values, dict):
+        raise ValueError("arg_roles must be an object mapping argument names to roles")
+    out: dict[str, ArgRole] = {}
+    for k, role in values.items():
+        if not isinstance(k, str) or not k.strip():
+            raise ValueError("arg_roles keys must be non-empty strings")
+        if not isinstance(role, str) or role not in ARG_ROLE_SET:
+            raise ValueError(f"arg_roles['{k}'] must be one of {list(ARG_ROLES)}")
+        out[k.strip()] = role  # type: ignore[assignment]
+    return {k: out[k] for k in sorted(out)}
+
+
+def canonicalize_law_binding(values: dict[str, Any] | None) -> dict[str, LawBindingChoice]:
+    if values is None:
+        return {}
+    if not isinstance(values, dict):
+        raise ValueError("law_binding must be an object mapping law tool names to 'same' or 'different'")
+    out: dict[str, LawBindingChoice] = {}
+    for k, choice in values.items():
+        if not isinstance(k, str) or not k.strip():
+            raise ValueError("law_binding keys must be non-empty strings")
+        if choice not in ("same", "different"):
+            raise ValueError(f"law_binding['{k}'] must be 'same' or 'different'")
+        out[k.strip()] = choice
+    return {k: out[k] for k in sorted(out)}
+
+
+def suggest_arg_roles(tool_desc: dict[str, Any], *, fs_write: bool = False) -> dict[str, ArgRole]:
+    """Suggest argument roles from an MCP tool's inputSchema properties and name."""
+    schema = _input_schema(tool_desc)
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict):
+        return {}
+    reader = is_reader_tool_name(str(tool_desc.get("name") or "")) and not fs_write
+    out: dict[str, ArgRole] = {}
+    for raw_k, spec in sorted(props.items()):
+        if not isinstance(raw_k, str) or not raw_k.strip():
+            continue
+        k = raw_k.strip()
+        nk = _snake(k)
+        fmt = str(spec.get("format") or "").lower() if isinstance(spec, dict) else ""
+        ptype = spec.get("type") if isinstance(spec, dict) else None
+        if nk in _CODE_ROLE_KEYS:
+            role: ArgRole = "code"
+        elif fmt in ("uri", "hostname") or nk in _HOST_ROLE_KEYS or nk.endswith(_HOST_ROLE_SUFFIXES):
+            role = "host"
+        elif fmt == "email" or nk in _RECIPIENT_ROLE_KEYS or nk.endswith(("_recipient", "_recipients")):
+            role = "recipient"
+        elif nk in _PATH_ROLE_KEYS or nk.endswith(("_path", "_file", "_dir")):
+            is_write = nk in _WRITE_PATH_KEYS or (fs_write and nk not in ("src", "source", "src_path"))
+            role = "write_path" if is_write else "read_path"
+        elif nk in _CURR_ROLE_KEYS or nk.endswith(("_currency", "_ccy")):
+            role = "currency"
+        elif (
+            nk in _AMT_ROLE_KEYS or nk.endswith(("_amount", "_total", "_amt"))
+            or (ptype in ("number", "integer") and nk.startswith(("amount_", "amt_", "total_")))
+        ):
+            role = "amount"
+        else:
+            role = "text"
+        out[k] = role
+    return out
+
+
+def namespaced_law_matches(name: str, law_tools: Iterable[str]) -> list[str]:
+    """Law tool names that `name` ends with after a separator (e.g. mcp__bank__wire_transfer -> wire_transfer)."""
+    raw = name.strip().casefold()
+    norm = tool_name(raw)
+    hits: list[str] = []
+    for lt in sorted({t.strip() for t in law_tools if t and t.strip()}):
+        lt_low, lt_norm = lt.casefold(), tool_name(lt)
+        if raw == lt_low or norm == lt_norm or lt_norm in ("external_api", "external_apis"):
+            continue
+        if any(raw.endswith(sep + lt_low) and len(raw) > len(sep) + len(lt_low) for sep in ("__", "_", ".", ":", "/", "-")):
+            hits.append(lt)
+        elif norm.endswith("_" + lt_norm) and len(norm) > 1 + len(lt_norm):
+            hits.append(lt)
+    return hits
 
 
 class _Model(BaseModel):
@@ -71,6 +183,9 @@ class ToolRecord(_Model):
     fs_write: bool = False
     unscrubbable_secret: bool = False
     detokenize_sinks: dict[str, list[str]] = Field(default_factory=dict)
+    arg_roles: dict[str, ArgRole] = Field(default_factory=dict)
+    suggested_arg_roles: dict[str, ArgRole] = Field(default_factory=dict)
+    law_bindings: dict[str, LawBindingChoice] = Field(default_factory=dict)
     updated_at: str
 
     @field_validator("data_classes", mode="before")
@@ -82,6 +197,16 @@ class ToolRecord(_Model):
     @classmethod
     def _canon_detokenize_sinks(cls, v: Any) -> dict[str, list[str]]:
         return canonicalize_detokenize_sinks(v)
+
+    @field_validator("arg_roles", "suggested_arg_roles", mode="before")
+    @classmethod
+    def _canon_arg_roles(cls, v: Any) -> dict[str, ArgRole]:
+        return canonicalize_arg_roles(v)
+
+    @field_validator("law_bindings", mode="before")
+    @classmethod
+    def _canon_law_bindings(cls, v: Any) -> dict[str, LawBindingChoice]:
+        return canonicalize_law_binding(v)
 
 
 def _input_schema(tool_desc: dict[str, Any]) -> Any:
@@ -112,6 +237,15 @@ class DroppedSuggestedCategoriesError(Exception):
         super().__init__(f"tool '{tool}' approval omits suggested categories {dropped} without acknowledgement")
 
 
+class LawBindingRequiredError(Exception):
+    """Raised when approving a namespaced tool that matches enacted law tool name(s) without an explicit binding."""
+
+    def __init__(self, tool: str, candidates: list[str]):
+        self.tool = tool
+        self.candidates = list(candidates)
+        super().__init__(f"tool '{tool}' requires law_binding for {candidates}")
+
+
 def _parse_tools(raw_tools: dict[str, Any]) -> dict[str, ToolRecord]:
     return {k: ToolRecord.model_validate(v) for k, v in raw_tools.items()}
 
@@ -137,11 +271,12 @@ class ToolRegistry:
         self, raw_t: dict[str, Any], name: str, schema: dict[str, Any], ann: dict[str, Any],
         s_hash: str, data_classes: list[str], now_iso: str,
     ) -> ToolRecord:
+        fs_w = bool(suggest_fs_write(raw_t))
         return ToolRecord(
             name=name, description=str(raw_t.get("description") or ""), input_schema=schema, annotations=ann,
             schema_hash=s_hash, status="quarantined", categories=list(RISK_CATEGORIES),
             suggested_categories=suggest_tool_categories(raw_t), data_classes=data_classes,
-            fs_write=bool(suggest_fs_write(raw_t)), updated_at=now_iso,
+            fs_write=fs_w, suggested_arg_roles=suggest_arg_roles(raw_t, fs_write=fs_w), updated_at=now_iso,
         )
 
     def sync_from_mcp(self, tools: list[dict[str, Any]], now_iso: str) -> dict[str, Any]:
@@ -187,13 +322,18 @@ class ToolRegistry:
         fs_write: bool | None = None,
         unscrubbable_secret: bool | None = None,
         detokenize_sinks: dict[str, list[str]] | None = None,
+        arg_roles: dict[str, Any] | None = None,
+        law_binding: dict[str, Any] | None = None,
+        enacted_law_tools: Iterable[str] | None = None,
         protected_categories: set[str] | None = None,
         acknowledge_dropped_categories: bool = False,
     ) -> ToolRecord:
-        """Admin approval with hard detokenize_sinks invariant and enacted-category drop guard."""
+        """Admin approval with detokenize_sinks invariant, law binding check, and enacted-category drop guard."""
         cats = canonicalize_categories(categories)
         dc = canonicalize_data_classes(data_classes) if data_classes is not None else None
         sinks = canonicalize_detokenize_sinks(detokenize_sinks) if detokenize_sinks is not None else None
+        roles = canonicalize_arg_roles(arg_roles) if arg_roles is not None else None
+        bindings = canonicalize_law_binding(law_binding) if law_binding is not None else None
         for flag_name, flag_val in (("fs_write", fs_write), ("unscrubbable_secret", unscrubbable_secret)):
             if flag_val is not None and not isinstance(flag_val, bool):
                 raise ValueError(f"{flag_name} must be a boolean")
@@ -205,6 +345,10 @@ class ToolRegistry:
             eff_sinks = rec.detokenize_sinks if sinks is None else sinks
             if eff_sinks and ((set(cats) & FORBIDDEN_DETOKENIZE_CATS) or eff_fs_write):
                 raise ValueError("detokenize_sinks forbidden on dangerous or fs_write tool")
+            eff_bindings = {**rec.law_bindings, **(bindings or {})}
+            missing = [c for c in namespaced_law_matches(name, enacted_law_tools or ()) if c not in eff_bindings]
+            if missing:
+                raise LawBindingRequiredError(name, missing)
             dropped = [c for c in rec.suggested_categories if c not in cats]
             if (
                 protected_categories
@@ -212,9 +356,11 @@ class ToolRegistry:
                 and not acknowledge_dropped_categories
             ):
                 raise DroppedSuggestedCategoriesError(name, list(rec.suggested_categories), dropped)
+            eff_roles = dict(rec.suggested_arg_roles) if roles is None else roles
             upd: dict[str, Any] = {
                 "status": "approved", "categories": cats, "updated_at": now_iso,
                 "fs_write": eff_fs_write, "detokenize_sinks": eff_sinks,
+                "arg_roles": eff_roles, "law_bindings": eff_bindings,
             }
             if dc is not None:
                 upd["data_classes"] = dc
@@ -223,6 +369,27 @@ class ToolRegistry:
             updated = rec.model_copy(update=upd)
             self._put(updated)
             return updated
+
+    def bind_law_tools(self, law_tools: Iterable[str], now_iso: str) -> list[dict[str, str]]:
+        """Bind already-approved namespaced tools as 'same' when a law naming their suffix tool is enacted."""
+        names = [t for t in law_tools if t]
+        if not names:
+            return []
+        bound: list[dict[str, str]] = []
+        with self._state.lock:
+            for rec in sorted(self.load().values(), key=lambda r: r.name):
+                if rec.status != "approved":
+                    continue
+                new_bindings = dict(rec.law_bindings)
+                changed = False
+                for lt in namespaced_law_matches(rec.name, names):
+                    if lt not in new_bindings:
+                        new_bindings[lt] = "same"
+                        changed = True
+                        bound.append({"tool": rec.name, "law_tool": lt, "binding": "same"})
+                if changed:
+                    self._put(rec.model_copy(update={"law_bindings": new_bindings, "updated_at": now_iso}))
+        return bound
 
     def visible_tools(self) -> list[dict[str, Any]]:
         visible: list[dict[str, Any]] = []
@@ -240,6 +407,17 @@ class ToolRegistry:
         if rec is not None and rec.status == "approved":
             return rec
         return None
+
+    def record_for(self, name: str) -> ToolRecord | None:
+        return self._approved(name)
+
+    def arg_roles_for(self, name: str) -> dict[str, ArgRole]:
+        rec = self._approved(name)
+        return dict(rec.arg_roles) if rec else {}
+
+    def law_bindings_for(self, name: str) -> dict[str, LawBindingChoice]:
+        rec = self._approved(name)
+        return dict(rec.law_bindings) if rec else {}
 
     def is_approved(self, name: str) -> bool:
         return self._approved(name) is not None

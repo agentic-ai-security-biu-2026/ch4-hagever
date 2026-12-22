@@ -103,6 +103,8 @@ class Receipt(_Model):
     model: str | None = None  # SHA-256 of the parser model, or None when no model was used
     questions: list[str] = Field(default_factory=list)
     overridden: bool = False
+    preview: list[dict[str, str]] = Field(default_factory=list)
+    law_bindings: list[dict[str, str]] = Field(default_factory=list)
 
 
 class AuditEntry(_Model):

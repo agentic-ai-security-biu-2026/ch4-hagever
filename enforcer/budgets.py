@@ -98,12 +98,16 @@ def _norm_key(k: str) -> str:
     return _CAMEL_KEY_RE.sub(r"\1_\2", snake).lower()
 
 
-def _check_currency(args: dict[str, Any], want_currency: str | None) -> str | None:
+def _check_currency(
+    args: dict[str, Any], want_currency: str | None, currency_keys: frozenset[str] = frozenset(),
+) -> str | None:
     if not want_currency:
         return None
     want = want_currency.strip().upper()
 
     def _is_currency_key(k: str) -> bool:
+        if k in currency_keys:
+            return True
         nk = _norm_key(k)
         return bool(_CURRENCY_KEY_RE.search(nk) or _UNIT_KEY_RE.search(nk))
 
@@ -111,7 +115,8 @@ def _check_currency(args: dict[str, Any], want_currency: str | None) -> str | No
     for key, val in hits:
         raw = "" if val is None else str(val).strip()
         is_c = bool(raw) and (
-            bool(_CURRENCY_KEY_RE.search(_norm_key(key)))
+            key in currency_keys
+            or bool(_CURRENCY_KEY_RE.search(_norm_key(key)))
             or raw.lower() in _CURR_MAP
             or bool(_ISO_CODE_RE.match(raw))
             or bool(_CURR_SYM_RE.search(raw))
@@ -149,11 +154,15 @@ def _parse_num(raw: Any, label: str = "amount", *, allow_zero: bool = False) -> 
     return val, None
 
 
-def extract_amount(args: dict[str, Any], amount_field: str = "amount") -> tuple[float | None, str | None]:
+def extract_amount(
+    args: dict[str, Any], amount_field: str = "amount", amount_keys: frozenset[str] = frozenset(),
+) -> tuple[float | None, str | None]:
     """Fail-closed recursive numeric extraction (rejects missing, bool, NaN/Inf, <=0, and multi-key smuggling)."""
     low_primary = amount_field.lower()
 
     def _is_amount_key(k: str) -> bool:
+        if k in amount_keys:
+            return True
         kl = k.strip().lower()
         if kl == low_primary:
             return True
@@ -214,7 +223,10 @@ class BudgetLedger:
     def __init__(self, state: State | None = None) -> None:
         self._state = state or State()
 
-    def check(self, session_id: str, rule: ActionRule, call: ToolCall, now: datetime) -> str | None:
+    def check(
+        self, session_id: str, rule: ActionRule, call: ToolCall, now: datetime,
+        *, arg_roles: dict[str, str] | None = None,
+    ) -> str | None:
         """Return why `call` would exceed `rule.budget`, or None. Changes nothing."""
         budget = rule.budget
         if budget is None:
@@ -227,10 +239,13 @@ class BudgetLedger:
         if budget.max_calls is not None and used_calls + 1 > budget.max_calls:
             return f"budget exceeded: calls {used_calls + 1} > max {budget.max_calls} per {budget.window}"
         if budget.max_amount is not None:
-            curr_err = _check_currency(call.args, budget.currency)
+            roles = arg_roles or {}
+            curr_keys = frozenset(k for k, r in roles.items() if r == "currency")
+            amt_keys = frozenset(k for k, r in roles.items() if r == "amount")
+            curr_err = _check_currency(call.args, budget.currency, curr_keys)
             if curr_err:
                 return f"budget check failed: {curr_err}"
-            amt, err = extract_amount(call.args, budget.amount_field)
+            amt, err = extract_amount(call.args, budget.amount_field, amt_keys)
             if err is not None:
                 return f"budget check failed: {err}"
             if used_amount + amt > budget.max_amount + 1e-9:
@@ -239,15 +254,19 @@ class BudgetLedger:
                 return f"budget exceeded: amount {curr}{total_s} > max {curr}{budget.max_amount:g} per {budget.window}"
         return None
 
-    def commit(self, session_id: str, rules: list[ActionRule], call: ToolCall, now: datetime) -> None:
+    def commit(
+        self, session_id: str, rules: list[ActionRule], call: ToolCall, now: datetime,
+        *, arg_roles: dict[str, str] | None = None,
+    ) -> None:
         """Record the use of every budget that applies. Called only when a call is allowed."""
+        amt_keys = frozenset(k for k, r in (arg_roles or {}).items() if r == "amount")
         for rule in rules:
             budget = rule.budget
             if budget is None:
                 continue
             path = ("budgets", session_id, rule.id, bucket_key(budget.window, rule.tz, now))
             used_calls, used_amount = self._state.get(*path) or (0, 0.0)
-            amount = extract_amount(call.args, budget.amount_field)[0] if budget.max_amount is not None else None
+            amount = extract_amount(call.args, budget.amount_field, amt_keys)[0] if budget.max_amount is not None else None
             self._state.put(path, [used_calls + 1, used_amount + (amount or 0.0)])
 
     def snapshot(self, sid: str, lid: str, window: str, tz_name: str | None, now: datetime) -> tuple[int, float]:
