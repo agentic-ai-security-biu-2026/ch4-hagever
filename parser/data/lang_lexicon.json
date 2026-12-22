@@ -5365,7 +5365,8 @@
       "receiver": "No rule can spare the receiver '{text}'. Should the rule apply to every receiver?",
       "contrast": "'{text}' names something that the law does not cover. Write one sentence for each tool that needs a rule.",
       "address": "'{text}' is an e-mail address, and a rule can only name an agent. Should the rule apply to every receiver?",
-      "unexplained": "The rule does not hold '{text}', so it is stricter than the law. Should it always apply?"
+      "unexplained": "The rule does not hold '{text}', so it is stricter than the law. Should it always apply?",
+      "requirement": "The rule allows a call after '{text}', but the law does not name that. Should every call be blocked?"
     },
     "INVOKES": [
       "call\\w*",
@@ -5421,7 +5422,14 @@
       "nachts",
       "la\\s+nuit",
       "(?:de|por\\s+la)\\s+noche",
-      "ليل[اً]*"
+      "ليل[اً]*",
+      "until\\s+further\\s+notice",
+      "bis\\s+auf\\s+weiteres",
+      "jusqu['’]à\\s+nouvel\\s+ordre",
+      "hasta\\s+nuevo\\s+aviso",
+      "до\\s+особого\\s+распоряжения",
+      "עד\\s+להודעה\\s+חדשה",
+      "حتى\\s+إشعار\\s+آخر"
     ],
     "ORDER": [
       "(?:before|after|until)\\s+(?:(?:it|they|you)\\s+)?(?:call|run|us|invok|execut)\\w*\\s+(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
@@ -7454,7 +7462,21 @@
       "nor",
       "noch",
       "ni",
-      "ולא"
+      "ולא",
+      "превыша\\w*",
+      "dépass\\w*",
+      "überschreit\\w*",
+      "übersteig\\w*",
+      "exced\\w*",
+      "supera\\w*",
+      "לעבור",
+      "יעבור",
+      "תעבור",
+      "לעלות",
+      "עולה",
+      "[تي]تجاوز",
+      "volume",
+      "spend\\w*"
     ],
     "INSTEAD": [
       "rather\\s+than",
@@ -7542,6 +7564,17 @@
       "في\\s+(?:بيئة\\s+)?الإنتاج",
       "في\\s+بيئة\\s+\\S+",
       "أثناء\\s+(?!الجلسة|ساعات|العمل)\\S+"
+    ],
+    "AGENT_NOUN": [
+      "(?:agents?|bots?|assistants?|teams?|departments?)",
+      "ה?(?:סוכן|סוכנת|סוכני|בוט|עוזר|צוות|מחלקת)",
+      "ל?(?:סוכן|צוות|בוט|מחלקת)",
+      "(?:агент|бот|ассистент|помощник|команд|отдел)\\w*",
+      "(?:agenten|assistenten|abteilung)",
+      "équipe",
+      "l['’](?:agent|équipe|assistant)",
+      "(?:agentes?|asistentes?|equipos?)",
+      "(?:ال|لل|ل|ب|و)?(?:وكيل|وكلاء|روبوت|مساعد|فريق)"
     ]
   }
 }

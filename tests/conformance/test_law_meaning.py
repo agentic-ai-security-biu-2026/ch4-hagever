@@ -350,6 +350,13 @@ def test_tools_that_share_a_limit_both_have_it(tmp_path):
     "Never share card numbers with anyone but alice@bank.example.",
     "Block send_mail to all agents but `billing`.",
     "Block http_post to every domain except api.corp.example.",
+    "Share IBANs with nobody except the sales agent.", "Never share IBANs with anyone but agent sales.",
+    "Never share IBANs with any agent other than our sales bot.", "Never share IBANs, except with the sales team.",
+    "Never share IBANs with anyone except the sales agent and the billing agent.",
+    "Block send_mail to everyone except the sales agent.", "Never share IBANs with agents, the sales agent excepted.",
+    "אל תשתף מספרי IBAN עם אף אחד מלבד סוכן המכירות.", "Не передавай IBAN никому, кроме агента продаж.",
+    "Teile IBANs mit niemandem außer dem Vertrieb-Agenten.", "Ne partage les IBAN avec personne sauf l'agent ventes.",
+    "No compartas IBAN con nadie excepto el agente ventas.", "لا تشارك أرقام IBAN مع أحد باستثناء وكيل المبيعات.",
     "אסור להפעיל send_mail לאף אחד חוץ מ-alice@bank.example.",
     "Запрети send_mail всем, кроме alice@bank.example.",
     "Blockiere send_mail an alle außer alice@bank.example.",
@@ -360,7 +367,16 @@ def test_tools_that_share_a_limit_both_have_it(tmp_path):
 def test_a_spared_receiver_is_questioned_and_never_the_target(tmp_path, law):
     draft = Bank(tmp_path).compile(law)
     assert asks(draft)
-    assert not any("alice" in (rule.get("target") or "") for rule in draft["result"].get("rules") or [])
+    assert not any(rule.get("target") for rule in draft["result"].get("rules") or [])
+
+
+@pytest.mark.parametrize("law,target", [
+    ("Never share IBANs with the sales agent.", "sales"),
+    ("Never share IBANs with the `billing` agent.", "billing"),
+])
+def test_a_plain_receiver_is_the_target_without_a_question(tmp_path, law, target):
+    draft = Bank(tmp_path).compile(law)
+    assert not asks(draft) and [rule["target"] for rule in draft["result"]["rules"]] == [target]
 
 
 @pytest.mark.parametrize("law", [
@@ -394,6 +410,7 @@ def test_an_unclear_contrast_is_questioned(tmp_path, law):
     "Block shell_exec in production.", "Block every second call to send_mail.", "Block the first call to http_get.",
     "Block large wire_transfer calls.", "Block shell_exec temporarily.", "Block http_get on public Wi-Fi.",
     "Customer-facing agents must not call shell_exec.", "Limit send_mail to 10 calls per day in production.",
+    "Block shell_exec until further notice.", "Never call python_exec with user input.",
     "Block payments in production.", "Never send card numbers in production.",
     "Never send card numbers to alice@bank.example.",
     "חסום את shell_exec בסביבת הייצור.", "Запрети delete_user на тестовом сервере.",
@@ -411,6 +428,7 @@ def test_a_qualifier_that_no_rule_holds_is_questioned(tmp_path, law):
     "send_mail должен оставаться ниже 2 вызовов в день.", "Ограничь send_mail до 2 вызовов в день.",
     "send_mail muss unter 2 Aufrufen pro Tag bleiben.", "Limitiere send_mail auf 2 Aufrufe pro Tag.",
     "send_mail doit rester sous 2 appels par jour.", "Limite send_mail à 2 appels par jour.",
+    "send_mail не должен превышать 2 вызовов в день.",
     "send_mail debe permanecer por debajo de 2 llamadas por día.", "Limita send_mail a 2 llamadas por día.",
     "يجب أن يبقى send_mail أقل من 2 استدعاء في اليوم.", "حدد send_mail بـ 2 استدعاءات في اليوم.",
 ])

@@ -8,7 +8,7 @@ import posixpath
 import re
 
 from parser import normalize as N
-from parser.account import account
+from parser.account import account, question
 from parser.categories import (
     RISK_CATEGORY_SET,
     extract_explicit_categories,
@@ -17,7 +17,7 @@ from parser.categories import (
 )
 from parser.labels import APPLIES, HEADS
 from parser.lang_router import _LEX, compile_rx
-from parser.predicate import excepted_tools, words
+from parser.predicate import excepted_tools, is_spared, words
 from parser.readback import readback
 from parser.schema import (
     MAX_TEXT,
@@ -121,8 +121,11 @@ def _broaden_target(rules: list, pred) -> bool:
     return changed
 
 
-def _names_an_address(rule) -> bool:
-    return bool(re.search(r"\S@\S", rule.target or ""))
+def _drop_targets(rules: list, spared: list[str]) -> bool:
+    """A receiver that the law spares, or an address, is no target: the rule then covers every receiver."""
+    def _is_no_target(rule) -> bool:
+        return rule.target in spared or bool(re.search(r"\S@\S", rule.target or ""))
+    return _broaden_target(rules, _is_no_target)
 
 
 def _result(conf: dict, low: bool, questions: list[str], rules=None, rejected=None) -> ParseResult:
@@ -472,7 +475,9 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     has_rng = bool(N.RANGE.search(nl)) or len(N.TIMES.findall(nl.translate(N.DIGITS))) >= 2
     clars += [_MSG["single_time"]] if _RX["SINGLE_BOUND_TIME"].search(nl) and not has_rng else []
     hosts = [h for h in denied if not any(h in c for c in clars)]
-    changed = _broaden_target(rules, _names_an_address) or changed
+    spared = [rule.target for rule in rules if rule.target and is_spared(rule.target, nl)]
+    clars += [question("receiver", name) for name in spared]
+    changed = _drop_targets(rules, spared) or changed
     clars += account(nl, rules, hosts, _COVERED, detect_entities)
     dedup = list(dict.fromkeys(clars))
     if not changed and dedup == res.clarifications and res.low_confidence == (res.low_confidence or bool(dedup)):

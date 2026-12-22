@@ -49,6 +49,11 @@ _EXCEPTED_RECEIVER = re.compile(
     r"(?P<name>[\w.+-]+@[\w-]+(?:\.[\w-]+)+|`[^`]+`|(?<![\w.])(?:[a-z0-9-]+\.)+[a-z]{2,}(?!\w))", _I)
 _BLOCK_FIRST = re.compile(rf"{_FIRST}{words('BLOCK_ORDER')}(?=.*\u25a1)", _I)
 _AGENTS_NEXT = re.compile(r"\s+(?:agents?|bots?|assistants?)(?!\w)", _I)
+_EXCEPTION = re.compile(rf"{words('EXCEPT')}|{words('EXCEPT_RECEIVER')}", _I)
+_EXCEPTED_LAST = re.compile(rf"`?(?:\s+\w+)?,?\s+{words('EXCEPTED')}", _I)
+_EXCEPTED_AGENT = re.compile(
+    rf"(?:{words('EXCEPT')}|{words('EXCEPT_RECEIVER')})[^,;!?`@.]{{0,30}}?"
+    rf"(?P<name>\w+\s+{words('AGENT_NOUN')}|{words('AGENT_NOUN')}\s+\w+|{words('AGENT_NOUN')})", _I)
 _REASON = re.compile(words("REASON"), _I)
 _KNOWN = re.compile("|".join(words(key) for key in _KNOWN_WORDS), _I)
 _NUMBER = re.compile(r"[\w.,]*\d[\w.,]*")
@@ -149,7 +154,16 @@ def contrast(text: str) -> str:
 
 def excepted_receivers(text: str) -> list[str]:
     """Addresses, hosts and named agents that an exception spares: "to anyone but alice@bank.example"."""
-    return [match["name"].strip("`.") for match in _EXCEPTED_RECEIVER.finditer(text)]
+    found = [*_EXCEPTED_RECEIVER.finditer(text), *_EXCEPTED_AGENT.finditer(text)]
+    return [match["name"].strip("`.") for match in found]
+
+
+def is_spared(name: str, text: str) -> bool:
+    """True when an exception stands before `name` ("nobody except the sales agent") or right after its noun."""
+    at = text.lower().find(name.lower())
+    if at < 0:
+        return False
+    return bool(_EXCEPTION.search(text[:at]) or _EXCEPTED_LAST.match(text, at + len(name)))
 
 
 def unexplained(text: str, held: str) -> str:
