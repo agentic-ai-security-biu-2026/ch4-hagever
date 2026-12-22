@@ -54,9 +54,9 @@
   <rect x="637.8" y="114.0" width="36" height="276.0" rx="4" fill="#34d399"/>
   <text x="655.8" y="108.0" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">100%</text>
   <text x="612.8" y="412" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Mixed (n=10)</text>
-  <!-- Group 5: 5-Lang LoRA (n=50): 66.0%, 98.0%, 96.0% (v3 100.0%) -->
-  <rect x="708.6" y="207.8" width="36" height="182.2" rx="4" fill="#64748b"/>
-  <text x="726.6" y="201.8" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">66.0%</text>
+  <!-- Group 5: 5-Lang LoRA (n=50): 70.0%, 98.0%, 96.0% (v3 100.0%) -->
+  <rect x="708.6" y="196.8" width="36" height="193.2" rx="4" fill="#64748b"/>
+  <text x="726.6" y="190.8" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">70.0%</text>
   <rect x="751.6" y="119.5" width="36" height="270.5" rx="4" fill="#38bdf8"/>
   <text x="769.6" y="113.5" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">98.0%</text>
   <rect x="794.6" y="125.0" width="36" height="265.0" rx="4" fill="#34d399"/>
