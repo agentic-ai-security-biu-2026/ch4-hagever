@@ -1,0 +1,328 @@
+{
+  "_about": "How a sentence is built: negation, exceptions, \"only\", contrast, conditions, links between clauses and words that carry no meaning of their own.",
+  "clause_patterns": {
+    "COMMON": "\\b(the|a|an|my|our|to|not|never|of|and|or|in|on|agent|agents|make|be|is|are|any|all)\\b|[֐-׿]{2,}",
+    "ONLY": "\\bonly\\b|רק|אך ורק|\\b(?:только|nur|uniquement|seulement|solo|sólo|únicamente)\\b|\\bqu['’](?=avec|après|à|au|aux|entre|en|si|lorsque|pendant|une?|la|le|les)\\b|فقط",
+    "NEGATED": "(\\b(?:not|never|no|dont|cant|wont|shouldnt|mustnt)\\b|n't|\\b(?:не|нельзя|запрещ\\w*|nicht|nie|niemals|kein\\w*|pas|jamais|aucun\\w*|nunca|jamás|ningun\\w*)\\b|\\bn'est\\s+plus|\\bne\\s+sont\\s+plus|(?<!\\w)(?:لا|لن|ليس|غير|ممنوع|يمنع)(?!\\w)|\\b(?:without|sans|sin|ohne|без)\\b|(?<!\\w)(?:بدون|دون)(?!\\w)|לא|אסור|אל|(?<![א-ת])(?:לעולם\\s+)?אינ(?:ו|ם|ן|ה)(?![א-ת]))[^\\w,;.:!?—–\\n]*(?:\\w+[^\\w,;.:!?—–\\n]+)?$",
+    "OUT_OF_SCOPE": "\\b(faster|slower|speed|performance|cpu|memory|cheaper)\\b|מהר|ביצועים"
+  },
+  "clause_patterns_any_case": {
+    "OBJ_STOP": "\\b(?:to|with|toward|towards|into|in|on|via|through|outside|externally|out\\s+of|abroad|publicly|over)\\b|[.,;!?]",
+    "CONTRAST_SEMI": "^(?:however|nevertheless|though|although|instead|rather|yet)\\b",
+    "AND_SEP": "(?:,\\s*|\\s+)(?:and|but)\\s+|,\\s*(?:aber|sondern|mais|pero|но|אבל|אך|لكن)\\s+",
+    "ANAPHOR_IT": "\\bit\\b",
+    "CONTAINS_WORD": "\\b(?:contains?|containing|with|carrying|including)\\b",
+    "LIST_SEMI": "^(?:(?:e\\.g\\.|i\\.e\\.)(?![\\w])|(?:for\\s+(?:example|instance)|such\\s+as|including|specifically|namely)\\b)"
+  },
+  "text_patterns": {
+    "COND": "\\b(?:if|whenever|when|si|если|когда|wenn|sobald|cuando|siempre\\s+que|cada\\s+vez\\s+que|lorsque|quand)\\b|(?<![א-ת])(?:אם|כאשר|כש)|(?<![؀-ۿ])(?:إذا|اذا|عندما|كلما)",
+    "ALWAYS": "\\b(?:always|siempre|immer|toujours|всегда)\\b|תמיד|دائمً?ا|دايمً?ا",
+    "NARROW": "\\b(?:only|before|prior\\s+to|vor|bevor|avant|antes|перед|до\\s+того|erst|nur|solo|sólo|únicamente|que\\s+si|только|seulement|uniquement)\\b|ne\\s+peut\\s+\\S+\\s+\\S+\\s+que|(?<![א-ת])(?:רק|לפני)|(?<![؀-ۿ])(?:فقط|قبل)|إلا"
+  },
+  "text_patterns_any_case": {"END_PUNCT": "([ap]\\.m\\.)[.,;:!?]*$|[.,;:!?]+$"},
+  "result_patterns": {
+    "COORD_LIST_SEP": "(?:\\s*,\\s*(?:(?:or|and|nor)\\s+)?|\\s+(?:or|and|nor|או|или|и|oder|und|ou|et|o|y|أو|و)\\s+|\\s+ו-?)",
+    "QUOTED_CMD": "\\b(?:run(?:ning)?|call(?:ing)?|execut(?:e|ing)|invok(?:e|ing))\\s+[\\\"']([^\\\"']+)[\\\"']"
+  },
+  "result_patterns_any_case": {
+    "GENERIC_CATCHALL": "\\b(?:any\\s+tools?|all\\s+tools?|anything|every\\s+tool)\\b",
+    "CONJ_SEP": "\\s*(?:,\\s*(?:or|and|nor|או|или|и|oder|und|ou|et|o|y|أو|و)?\\s*|(?:or|and|nor|או|или|и|oder|und|ou|et|o|y|أو|و)\\s+|ו-?)\\s*",
+    "EXCLUSIVITY_CUE": "\\b(?:only|exclusiv\\w*|solely|strictly|except|unless|solo|sólo|única\\w*|exclusivamente|seul\\w*|unique\\w*|exclusivement|nur|ausschlie(?:ß|ss)\\w*|lediglich|только|исключит\\w*)\\b|\\bà\\s+l['’]exclusion\\s+(?:de|du|des|d['’])|\\b(?:restricted|limited|confined)\\s+(?:strictly\\s+)?to\\b|(?<![א-ת])(?:רק|בלבד|בלעדית|אך\\s+ורק|פרט|למעט)(?![א-ת])|(?<![\\u0600-\\u06ff])فقط(?![\\u0600-\\u06ff])|حصري"
+  },
+  "result_patterns_exact_case": {"BT_SPAN": "`([^`]+)`", "SHELL_META": "[;&|`$\\n\\r]|\\$\\("},
+  "exception_words": [
+    "\\b(?:except(?:\\s+(?:for|when|if|on|in|to|with|by))?|unless|other\\s+than|excluding|apart\\s+from|aside\\s+from|save\\s+for|barring)\\b",
+    "למעט", "חוץ\\s+מ-?", "מלבד", "פרט\\s+ל-?", "להוציא", "אלא\\s+אם(?:\\s+כן)?", "\\baußer\\b", "\\bausser\\b",
+    "\\bausgenommen\\b", "\\babgesehen\\s+von\\b", "\\bmit\\s+ausnahme\\s+von\\b", "\\bes\\s+sei\\s+denn\\b",
+    "\\bsauf\\b", "\\bhormis\\b", "\\bexcepté\\b", "\\bmis\\s+à\\s+part\\b", "\\bà\\s+moins\\s+qu[e'’]",
+    "\\bà\\s+l['’]exception\\s+(?:de|du|des|d['’])", "\\bsalvo\\b", "\\bexcepto\\b", "\\bexcluyendo\\b",
+    "\\ba\\s+menos\\s+que\\b", "\\ba\\s+excepci[oó]n\\s+de\\b", "\\bcon\\s+excepci[oó]n\\s+de\\b", "\\bкроме\\b",
+    "\\bпомимо\\b", "\\bисключая\\b", "\\bза\\s+исключением\\b", "إلا(?:\\s+(?:إذا|بعد))?", "باستثناء",
+    "(?<![\\u0621-\\u064a])(?:ما\\s+)?عدا(?![\\u0621-\\u064a])", "(?<![\\u0621-\\u064a])سوى(?![\\u0621-\\u064a])",
+    "(?<![\\u0621-\\u064a])بخلاف(?![\\u0621-\\u064a])"
+  ],
+  "only_to_receiver": [
+    "\\bonly\\s+(?:to|for|with|by)\\s+(?:the\\s+)?`?[\\w-]+`?",
+    "\\b(?:to|for|with|by)\\s+(?:the\\s+)?[\\w-]+(?:\\s+[\\w-]+){0,3}\\s+only\\b",
+    "\\bonly\\s+(?:send|share|forward|disclose|transmit|give|pass|allow|permit|provide|deliver|route|email|mail|export|post|call|invoke)\\b[^.,;!?]{0,80}?\\b(?:to|for|with)\\b",
+    "\\b(?:may|can|must|should|shall)\\s+only\\s+be\\s+(?:sent|shared|forwarded|disclosed|transmitted|given|passed|provided|delivered|routed|emailed|mailed|exported|posted)\\s+(?:to|with|for)\\b",
+    "\\bonly\\s+(?:the\\s+)?(?!(?:allow|permit|let|run|call|use|send|share|access|enable|during|between|from|within|after|before|if|when|to|for|with|by)\\b)[\\w-]+(?:\\s+[\\w-]+){0,3}\\s+(?:may|can|should|shall|are\\s+(?:allowed|permitted))\\b",
+    "\\b(?:uniquement|seulement|exclusivement)\\s+(?:à|au|aux|pour|avec|vers)\\b",
+    "\\b(?:ne\\b|n['’])[^.,;!?]{0,60}\\bqu['’]?(?:à|au|aux)\\b",
+    "\\bseuls?\\s+(?:les\\s+)?[\\w-]+\\s+(?:agents?|utilisateurs?|équipes?|peuvent)\\b",
+    "\\b(?:solo|sólo|únicamente|exclusivamente)\\s+(?:(?:enviar|compartir|mandar|transmitir|pasar|entregar|permitir|se\\s+pueden?\\s+\\w+)\\b[^.,;!?]{0,60}?\\s+)?(?:a|al|para|con)\\b",
+    "\\b(?:a|al|para|con)\\s+[\\w-]+\\s+(?:solo|sólo|únicamente|exclusivamente)\\b",
+    "\\bsolo\\s+(?:los\\s+)?[\\w-]+\\s+(?:agentes?|usuarios?|equipos?|pueden)\\b",
+    "\\b(?:nur|ausschlie(?:ß|ss)lich|lediglich)\\s+(?:an|für|mit|zu)\\b",
+    "\\b(?:nur|lediglich)\\s+[\\w-]+\\s+(?:agenten|benutzer|teams?|dürfen)\\b",
+    "\\b(?:только|исключительно)\\s+(?:в|для|с|к|на|агенту|команде|отделу|`?[\\w-]+`?)",
+    "\\bтолько\\s+[\\w-]+\\s+(?:агенты|пользователи|могут)\\b", "רק\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)",
+    "אך\\s+ורק\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)", "(?:ל-?|אל\\s+)[\\w\\u0590-\\u05ff-]+\\s+בלבד",
+    "רק\\s+(?:סוכני|צוות|משתמשי)", "(?:فقط|حصريً?ا)\\s+(?:إلى|الى|ل|مع|لصالح)",
+    "(?:إلى|الى|مع)\\s+[\\w\\u0600-\\u06ff-]+\\s+فقط",
+    "\\b(?:peut|peuvent|doit|doivent|pourra|pourront|devra|devront)\\s+(?:uniquement|seulement|exclusivement)\\s+(?:être\\s+(?:envoy|partag|transmis|transfér|communiqu|divulgu|fourni|remis)\\w*|s[\\x27’](?:envoyer|partager|transmettre)|envoyer|partager|transmettre)\\b[^.,;!?]{0,40}\\b(?:à|au|aux|pour|avec|vers)\\b",
+    "\\b(?:solo|sólo|únicamente|exclusivamente)\\s+(?:se\\s+)?(?:pueden?|deben?|podr[aá]n?|deber[aá]n?)\\s+(?:(?:enviar|compartir|mandar|transmitir|entregar|pasar|comunicar)(?:se)?|ser\\s+(?:enviad|compartid|mandad|transmitid|entregad|pasad|comunicad)[oa]s?)\\s+(?:a|al|para|con)\\b",
+    "\\b(?:dürfen|darf|können|kann|sollen|soll|müssen|muss)\\s+(?:nur|ausschlie(?:ß|ss)lich|lediglich)\\s+(?:(?:an|für|mit|zu)\\b|(?:dem|der|den)\\s+)[^.,;!?]{0,60}\\b(?:gesendet|geschickt|geteilt|übermittelt|weitergegeben|versendet|versandt|bereitgestellt)\\s+(?:werden|sein)\\b",
+    "\\b(?:могут|может|должны|должен|разрешено|можно)\\s+(?:отправлять(?:ся)?|передавать(?:ся)?|делиться|направлять(?:ся)?|сообщать(?:ся)?)\\s+(?:только|исключительно)\\b",
+    "لا\\s+(?:يمكن|يجوز|يجب|يُ?سمح)\\s+ب?(?:إرسال|مشاركة|نقل|تحويل|تمرير|تزويد|إفشاء)\\w*[^.,;!?]{0,60}\\s+إلا\\s+(?:إلى|الى|ل|مع|لصالح)",
+    "(?:يمكن|يجوز|يجب)\\s+(?:إرسال|مشاركة|نقل|تحويل|تمرير|تزويد|إفشاء)\\w*[^.,;!?]{0,60}\\s+(?:فقط|حصريً?ا)\\s+(?:إلى|الى|ل|مع|لصالح)",
+    "(?:מותר|ניתן)\\s+(?:לשלוח|להעביר|לשתף|למסור)[^.,;!?]{0,60}(?:רק|אך\\s+ורק)\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)",
+    "(?:ל-?|אל\\s+)(?:סוכן\\s+)?`?[\\w\\u0590-\\u05ff-]+`?\\s+בלבד",
+    "\\b(?:exclusively|solely)\\s+(?:to|for|with|by)\\s+(?:the\\s+)?`?[\\w-]+`?",
+    "\\b(?:restricted|limited|confined)\\s+strictly\\s+to\\s+(?:the\\s+)?`?[\\w-]+`?",
+    "\\b(?:sent|shared|forwarded|disclosed|transmitted|given|passed|provided|delivered|routed|emailed|mailed|exported|posted)\\s+(?:exclusively|solely|strictly)\\s+(?:to|with|for)\\b",
+    "בלעדית\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)", "(?:ל-?|אל\\s+)(?:סוכן\\s+)?`?[\\w\\u0590-\\u05ff-]+`?\\s+בלעדית",
+    "\\bà\\s+l['’]exclusion\\s+(?:de|du|des|d['’])"
+  ],
+  "target_list_stop": [
+    "to", "with", "toward", "towards", "in", "on", "via", "through", "outside", "externally", "publicly", "from",
+    "into", "over", "under", "unless", "except", "if", "when", "before", "after", "during", "without", "for", "by",
+    "of", "is", "are", "must", "may", "can", "should", "will", "shall", "never", "not", "anyone", "anybody",
+    "someone", "everyone", "agents?", "bots?", "users?", "customers?", "clients?", "hosts?", "servers?", "services?",
+    "parties", "teams?", "logs?", "tools?", "החוצה", "לסוכן", "לגורמים", "ללוגים", "למשתמשים", "בלבד", "ללא", "בלי",
+    "מחוץ", "אלא", "наружу", "агенту", "внешним", "в\\s+логи", "nach\\s+außen", "an\\s+den", "à\\s+l'extérieur",
+    "aux", "al\\s+exterior", "a\\s+terceros", "إلى\\s+الخارج", "only", "just", "solely", "exclusively", "but",
+    "however", "yet", "instead", "rather", "merely", "purely", "strictly", "except\\s+for", "רק", "אך", "только",
+    "исключительно", "лишь", "nur", "ausschließlich", "ausschliesslich", "jedoch", "aber", "seulement", "uniquement",
+    "exclusivement", "mais", "sauf", "solo", "sólo", "únicamente", "exclusivamente", "pero", "excepto", "فقط",
+    "حصريا", "حصريًا", "لكن", "إلا"
+  ],
+  "determiners": ["a", "all", "an", "any", "my", "our", "the"],
+  "predicate_words": {
+    "START": [
+      "please", "always", "also", "only", "just", "then", "and", "must", "should", "shall", "will", "immediately",
+      "automatically", "strictly", "or", "so", "needs?\\s+to", "have\\s+to", "has\\s+to", "sure\\s+to",
+      "remember\\s+to", "rule", "policy", "law", "proxy", "enforcer", "agents", "בבקשה", "תמיד", "יש", "צריך", "נא",
+      "חובה", "חייבים", "מיד", "ו", "всегда", "пожалуйста", "нужно", "необходимо", "следует", "надо", "немедленно",
+      "и", "immer", "bitte", "sofort", "und", "toujours", "veuillez", "il\\s+faut", "immédiatement", "et", "siempre",
+      "por\\s+favor", "hay\\s+que", "inmediatamente", "y", "دائم\\S*", "يجب", "يرجى", "فور\\S*", "debe", "deben",
+      "doit", "doivent", "muss", "müssen", "we\\s+want\\s+to", "i\\s+want\\s+to"
+    ],
+    "NEGATED": [
+      "never", "not", "no", "none", "nobody", "nothing", "neither", "nor", "cannot", "dont", "can['’]?t",
+      "\\w+n['’]t", "לא", "אל", "אין", "לעולם", "שום", "אסור", "בלי", "ללא", "не", "нельзя", "никогда", "ни", "никто",
+      "никак\\w+", "ничего", "без", "nicht", "nie", "niemals", "kein\\w*", "niemand", "nichts", "weder", "ohne", "ne",
+      "n['’]\\w*", "jamais", "aucun\\w*", "pas", "rien", "personne", "sans", "no", "nunca", "jamás", "ning[uú]n\\w*",
+      "nadie", "nada", "ni", "sin", "tampoco", "لا", "لن", "ليس", "أبد\\S*", "دون", "بدون", "wont", "mustnt",
+      "shouldnt", "doesnt", "isnt", "arent", "couldnt", "אי\\s+אפשר"
+    ],
+    "NONE_AFTER": [
+      "neither", "no", "none", "nothing", "nobody", "weder", "kein\\w*", "nichts", "ni", "aucun\\w*", "rien",
+      "ning[uú]n\\w*", "nada"
+    ],
+    "SUBORDINATE": [
+      "if", "whether", "unless", "once", "until", "because", "doubt", "think", "thought", "believe", "assume",
+      "says?", "said", "suggest\\w*", "asked", "considered", "proposed", "since", "while", "although"
+    ],
+    "EXCEPT": [
+      "except(?:ing)?(?:\\s+for)?", "but(?:\\s+(?:not|for))?", "other\\s+than", "apart\\s+from", "aside\\s+from",
+      "besides", "excluding", "save(?:\\s+for)?", "barring", "minus", "not\\s+including",
+      "with\\s+(?:the|one|a)\\s+(?:sole\\s+|single\\s+|only\\s+)?exception(?:\\s+of|:)", "מלבד",
+      "(?:ב)?חוץ\\s+(?:מן\\s+|מאשר\\s+)?מ?-?", "פרט\\s+ל?-?", "למעט", "להוציא", "זולת", "кроме", "за\\s+исключением",
+      "исключая", "помимо", "не\\s+считая", "außer", "ausser", "bis\\s+auf", "mit\\s+ausnahme\\s+(?:von|des|der)",
+      "ausgenommen", "abgesehen\\s+von", "sauf", "hormis", "excepté", "à\\s+l['’]exception\\s+(?:de|du|d['’])",
+      "(?:mis\\s+)?à\\s+part", "excepto", "salvo", "menos", "(?:a|con)\\s+(?:la\\s+)?excepci[oó]n\\s+de(?:l)?",
+      "aparte\\s+de", "باستثناء", "(?:ما\\s+)?عدا", "إلا", "سوى", "بخلاف", "غير",
+      "(?:that|which)\\s+(?:is|are)(?:\\s+not|n['’]t)", "ש(?:אינו|אינה|אינם|הוא\\s+לא)", "(?:der|die|das)\\s+nicht",
+      "qui\\s+n['’]est\\s+pas", "que\\s+no\\s+sean?", "котор\\w+\\s+не", "(?:التي|الذي)\\s+ليست?"
+    ],
+    "EXCEPTED": ["excepted", "excluded", "aside", "ausgenommen", "excepté", "exclu", "exceptuad[oa]", "excluid[oa]"],
+    "PLAIN_NOT": [
+      "not", "\\w+n['’]t", "(?:do|does|did|ca|wo|is|are|must|should|would|could)nt", "לא", "אל", "не", "nicht", "ne",
+      "n['’]\\w*", "pas", "لا"
+    ],
+    "WITHOUT": ["בלי", "ללא", "без", "ohne", "sans", "sin", "دون", "بدون"],
+    "FINITE_BE": ["is", "are", "ist", "sind", "est", "sont", "está", "están", "queda", "quedan"],
+    "NEED": [
+      "needs?", "requires?", "required", "brauch\\w*", "benötig\\w*", "erforder\\w*", "nécessit\\w*",
+      "requi(?:ert|èrent)", "besoin", "necesit\\w*", "requier\\w*", "צריכ?\\w*", "דורש\\w*", "требу\\w*", "нужн\\w*",
+      "[تي]حتاج", "[تي]تطلب"
+    ],
+    "CONTRAST": [
+      "(?:but|and)\\s+not", "not", "(?:אבל|אך)\\s+לא", "לא", "ולא", "(?:а|но|и)\\s+не", "не",
+      "(?:aber|und|jedoch)\\s+nicht", "nicht", "(?:mais|et)\\s+(?:pas|non)(?:\\s+pas)?", "pas", "non(?:\\s+pas)?",
+      "(?:pero|y)\\s+no", "no", "(?:ولكن\\s+|لكن\\s+)?(?:ليس|لا)"
+    ],
+    "REASON": [
+      "because", "since", "as\\s+it", "due\\s+to", "for\\s+(?:security|safety|compliance)(?:\\s+reasons)?", "weil",
+      "denn", "da\\s+es", "aus\\s+sicherheitsgründen", "car", "parce\\s+qu\\S*", "pour\\s+des\\s+raisons", "porque",
+      "por\\s+(?:razones|motivos)", "ya\\s+que", "потому", "так\\s+как", "из\\s+соображений", "כי", "מפני\\s+ש\\S*",
+      "משום\\s+ש\\S*", "מטעמי", "لأن\\S*", "بسبب"
+    ],
+    "PLAIN": [
+      "the", "a", "an", "any", "all", "every", "each", "this", "that", "these", "those", "our", "your", "my", "their",
+      "its", "his", "her", "it", "is", "are", "be", "been", "being", "to", "of", "from", "for", "by", "with", "via",
+      "using", "through", "at", "in", "on", "and", "or", "as", "also", "please", "must", "should", "shall", "will",
+      "may", "can", "could", "would", "do", "does", "ever", "always", "completely", "entirely", "totally", "fully",
+      "strictly", "absolutely", "immediately", "altogether", "outright", "period", "simply", "just", "whatsoever",
+      "here", "now", "henceforth", "effective", "circumstances?", "under", "conditions?", "cases?", "no", "matter",
+      "what", "how", "who", "anyone", "anybody", "everyone", "everybody", "anywhere", "agents?", "ai", "assistants?",
+      "bots?", "models?", "llm", "system", "systems", "tools?", "functions?", "commands?", "actions?", "operations?",
+      "calls?", "calling", "called", "invok\\w*", "invocations?", "invoking", "use", "used", "uses", "using", "usage",
+      "run", "runs", "running", "execut\\w*", "access", "accessing", "trigger\\w*", "launch\\w*", "perform\\w*",
+      "start\\w*", "make", "makes", "making", "attempts?", "attempting", "try", "tries", "trying", "rule", "policy",
+      "law", "company", "organization", "organisation", "we", "you", "they", "i", "us", "user\\W?facing",
+      "under\\s+any\\s+circumstances", "at\\s+all", "ability", "able", "strict\\w*", "times?", "limit\\w*", "cap",
+      "capped", "maximum", "max", "most", "more", "than", "up", "total", "amount", "amounts", "number", "rate",
+      "budget", "calls", "per", "stay", "stays", "keep", "remain", "remains", "below", "within", "less", "fewer",
+      "over", "above", "exceed\\w*", "not", "both", "same", "whole", "entire", "את", "של", "על", "עם", "או", "גם",
+      "כל", "כלי", "הכלי", "כלים", "הכלים", "סוכן", "סוכנים", "הסוכן", "הסוכנים", "להפעיל", "להריץ", "לקרוא",
+      "להשתמש", "שימוש", "השימוש", "הפעלה", "הפעלת", "הרצה", "הרצת", "קריאה", "קריאות", "לקריאה", "בכלי", "לכלי",
+      "לסוכן", "לסוכנים", "שום", "בשום", "מצב", "מקרה", "אופן", "לחלוטין", "מיד", "תמיד", "יש", "אין", "זה", "זו",
+      "הוא", "היא", "אף", "פעם", "לעולם", "בכלל", "חובה", "מוחלט", "ולא", "תפעיל", "תריץ", "תקרא", "תשתמש", "להישאר",
+      "חייב", "חייבת", "צריך", "и", "или", "в", "во", "на", "к", "ко", "с", "со", "из", "от", "до", "для", "по", "за",
+      "при", "агент\\w*", "инструмент\\w*", "вызов\\w*", "вызыва\\w*", "вызвать", "запуск\\w*", "запускать",
+      "запустить", "использова\\w*", "использу\\w*", "выполн\\w*", "этот", "это", "эту", "все", "всё", "всем",
+      "любой", "любые", "любых", "любого", "каких", "условиях", "обстоятельств\\w*", "полностью", "строго", "сразу",
+      "немедленно", "всегда", "наш\\w*", "никогда", "ни", "должен", "должна", "должно", "должны", "оставаться",
+      "быть", "случае", "случаях", "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer",
+      "und", "oder", "von", "vom", "zum", "zur", "zu", "mit", "für", "durch", "auf", "an", "am", "im", "in",
+      "agent\\w*", "ki", "tools?", "werkzeug\\w*", "aufruf\\w*", "aufgerufen", "aufrufen", "auszuführen",
+      "ausführ\\w*", "ausgeführt", "verwend\\w*", "nutz\\w*", "genutzt", "benutz\\w*", "starten", "gestartet",
+      "start", "laufen", "immer", "stets", "sofort", "ganz", "völlig", "vollständig", "strikt", "streng",
+      "grundsätzlich", "generell", "unter", "keinen", "umständen", "jede\\w*", "alle\\w*", "unser\\w*", "wird",
+      "werden", "ist", "sind", "muss", "müssen", "darf", "dürfen", "soll", "sollen", "kann", "können", "sein",
+      "bleiben", "bleibt", "es", "sie", "er", "wir", "le", "la", "les", "l", "un", "une", "des", "du", "de", "d",
+      "au", "aux", "et", "ou", "par", "pour", "avec", "sur", "dans", "en", "à", "agents?", "ia", "outils?",
+      "appel\\w*", "utilis\\w*", "exécut\\w*", "lanc\\w*", "invoqu\\w*", "emploi", "employ\\w*", "toujours",
+      "immédiatement", "totalement", "complètement", "entièrement", "strictement", "tout", "toute", "tous", "toutes",
+      "chaque", "aucun\\w*", "cas", "nos", "notre", "votre", "doit", "doivent", "peut", "peuvent", "ne", "pas", "n",
+      "est", "sont", "être", "rester", "reste", "il", "elle", "on", "qu", "que", "qui", "s", "se", "c", "ce", "cette",
+      "ces", "formellement", "circonstance\\w*", "el", "los", "las", "un", "una", "unos", "unas", "del", "de", "al",
+      "a", "y", "o", "u", "por", "para", "con", "en", "sobre", "agentes?", "ia", "herramientas?", "llam\\w*",
+      "us\\w*", "utiliz\\w*", "ejecut\\w*", "invoc\\w*", "siempre", "inmediatamente", "totalmente", "completamente",
+      "estrictamente", "todo", "toda", "todos", "todas", "cada", "ning\\w*", "caso", "circunstancia\\w*",
+      "nuestr\\w*", "debe", "deben", "puede", "pueden", "es", "son", "está", "están", "ser", "estar", "se", "lo",
+      "su", "sus", "queda", "quedar", "mantenerse", "permanecer", "bajo", "terminantemente", "في", "من", "إلى", "على",
+      "عن", "مع", "أو", "و", "هذا", "هذه", "ذلك", "التي", "الذي", "أي", "كل", "جميع", "الوكيل", "الوكلاء", "للوكيل",
+      "للوكلاء", "وكيل", "الأداة", "أداة", "الأدوات", "أدوات", "استدعاء", "استدعاءات", "استخدام", "تشغيل", "تنفيذ",
+      "تماما", "تمامًا", "فورا", "فوراً", "دائما", "دائمًا", "نهائيا", "نهائيًا", "بشكل", "كامل", "حال", "ظرف", "يجب",
+      "أن", "يبقى", "يستدعي", "يستخدم", "يشغل", "ينفذ", "تستدعي", "تستخدم", "تشغل", "تنفذ", "قم", "الذكاء",
+      "الاصطناعي", "sous", "dessous", "deçà", "limite", "unter", "innerhalb", "debajo", "dentro", "límite", "ниже",
+      "меньше", "менее", "больше", "более", "пределах", "מתחת", "פחות", "יותר", "בתוך", "בגבולות", "أقل", "تحت",
+      "ضمن", "حدود", "أكثر", "أقصى", "höchstens", "maximal", "plus", "más", "máximo", "menos", "максимум",
+      "максимальн\\w*", "mehr", "als", "que", "ولا", "כאשר", "let", "lets", "letting", "have", "has", "had", "send",
+      "sends", "sending", "transfer", "transferring", "attempt\\w*", "capping", "via", "especially", "come", "goes",
+      "go", "put", "set", "down", "ניסיון", "ניסיונות", "ניתן", "אפשר", "תבוטל", "לעד", "עד", "ומקסימום", "מקסימום",
+      "להעביר", "דרך", "באמצעות", "העברה", "לבצע", "ביצוע", "ניתנת", "לשום", "לאף", "סוכנים", "כלשהו", "כלשהי",
+      "כרגע", "נא", "בבקשה", "הזה", "הזאת", "בשימוש", "שלנו", "עוד", "محاولة", "محاولات", "لتشغيل", "لاستدعاء",
+      "لاستخدام", "تستدع\\w*", "يستدع\\w*", "للأداة", "بحد", "وبحد", "حد", "وحد", "تحديد", "لـ", "بـ", "ل", "ب",
+      "عبر", "كلي\\S*", "مطلق\\S*", "قطع\\S*", "أبد\\S*", "لأي", "بأي", "بواسطة", "قبل\\s+أي", "cualquier\\w*",
+      "ejecuci[oó]n\\w*", "intent\\w*", "como", "absoluto", "forma", "alguna", "manera", "ning[uú]n\\w*", "mediante",
+      "través", "enviar", "transferir", "acceso", "jamás", "nunca", "hacer", "deben", "кажд\\w+", "попыт\\w*",
+      "через", "нельзя", "отправ\\w*", "перевод\\w*", "образом", "каким-либо", "каком-либо", "обращ\\w*", "доступ",
+      "пожалуйста", "вообще", "категорически", "наши\\w*", "могут", "может", "dass", "über", "überweis\\w*",
+      "versuch\\w*", "senden", "irgendein\\w*", "jeglich\\w*", "jederzeit", "niemals", "zugriff", "mittels",
+      "unverzüglich", "absolut", "hier", "bitte", "lass\\w*", "keinesfalls", "einsetz\\w*", "eingesetzt",
+      "tentative\\w*", "essa\\w*", "envoyer", "transférer", "accès", "jamais", "toute", "n'importe", "quelque",
+      "manière", "moyen", "quel\\w*", "via", "absolument", "laiss\\w*", "faire", "recours", "recourir", "effectuer",
+      "servir", "veuillez", "exécution", "good", "לגמרי", "touch", "dangerous", "risky", "unsafe", "harmful", "بـ",
+      "вызов\\w*", "nor", "noch", "ni", "ולא", "превыша\\w*", "dépass\\w*", "überschreit\\w*", "übersteig\\w*",
+      "exced\\w*", "supera\\w*", "לעבור", "יעבור", "תעבור", "לעלות", "עולה", "[تي]تجاوز", "volume", "spend\\w*"
+    ],
+    "INSTEAD": [
+      "rather\\s+than", "instead\\s+of", "as\\s+opposed\\s+to", "במקום", "вместо", "(?:an)?statt", "anstelle\\s+von",
+      "plutôt\\s+que(?:\\s+d['’e])?", "au\\s+lieu\\s+de", "en\\s+(?:lugar|vez)\\s+de", "بدل[اً]*\\s+من"
+    ],
+    "ARTICLE": [
+      "the", "tool", "הכלי", "את", "инструмент\\w*", "de[nmr]", "das", "tool", "l['’]outil", "le", "la", "el",
+      "herramienta", "الأداة", "أداة"
+    ],
+    "IS_NOT": ["isn['’]t", "aren['’]t", "no", "нет", "אינו", "אינה", "ليس"],
+    "SITUATION": [
+      "(?:in|on)\\s+(?:the\\s+|our\\s+|a\\s+)?(?:production|prod|staging|test(?:ing)?|dev(?:elopment)?|sandbox|demo|pre-?prod(?:uction)?)(?:\\s+(?:environments?|servers?|systems?|mode|cluster))?",
+      "during\\s+(?:the\\s+|an?\\s+)?(?!business|working|office|off|night|session|daytime)[a-z]+",
+      "in\\s+der\\s+(?:produktion|testumgebung|entwicklung)",
+      "im\\s+(?:testsystem|testbetrieb|produktivsystem|produktivbetrieb)",
+      "während\\s+(?:der\\s+|des\\s+|einer\\s+|eines\\s+)?(?!geschäftszeiten|arbeitszeit|bürozeiten|sitzung|session)\\w+",
+      "en\\s+(?:pré-?)?production", "pendant\\s+(?:les\\s+|la\\s+|le\\s+|l['’]|un\\w*\\s+)?(?!heures|session)\\w+",
+      "en\\s+(?:pre)?producción", "en\\s+(?:el\\s+entorno\\s+de\\s+)?pruebas",
+      "durante\\s+(?:el\\s+|la\\s+|los\\s+|las\\s+|un\\w*\\s+)?(?!horario|horas|sesión)\\w+",
+      "в\\s+(?:продакшен\\w*|проде?|тестов\\w+\\s+сред\\w+|производственн\\w+\\s+сред\\w+)",
+      "во\\s+время\\s+(?!сесси|рабоч)\\w+", "ב(?:סביבת\\s+)?ה?ייצור", "בסביבת\\s+\\S+",
+      "בזמן\\s+(?!ה?סשן|ה?עבודה)\\S+", "في\\s+(?:بيئة\\s+)?الإنتاج", "في\\s+بيئة\\s+\\S+",
+      "أثناء\\s+(?!الجلسة|ساعات|العمل)\\S+"
+    ],
+    "INFINITIVE": [
+      "ל(?!קוח|וגיסט)\\w{3,}", "\\w+(?:ать|ять|ить|еть|уть|ти|чь)(?:ся)?", "كتابة", "إرسال", "قراءة", "حذف", "مشاركة",
+      "نقل", "الوصول"
+    ],
+    "SAME": [
+      "(?:the\\s+)?same\\s+(?:rule\\s+|ban\\s+)?(?:for|applies|goes|holds|with)",
+      "(?:that|this)\\s+also\\s+(?:applies|goes|holds)\\s+(?:to|for)", "so\\s+(?:does|is)",
+      "likewise\\s+(?:for|to|with)", "ditto", "אותו\\s+(?:דבר|הדין|כלל|איסור)", "כנ[\"״]?ל", "הוא\\s+הדין",
+      "то\\s+же(?:\\s+самое)?", "аналогично", "dasselbe\\s+(?:gilt|für)", "(?:das\\s+)?gleiche[sn]?\\s+(?:gilt|für)",
+      "de\\s+même", "idem", "(?:la\\s+)?même\\s+(?:chose|règle)", "lo\\s+mismo", "igualmente",
+      "(?:نفس|ذات)\\s+(?:الشيء|الأمر|القاعدة|الحكم)", "الأمر\\s+نفسه", "كذلك"
+    ],
+    "PRONOUN": [
+      "them", "it", "those", "these", "this", "(?:the\\s+)?same(?:\\s+(?:data|information|numbers?|codes?|details))?",
+      "that(?=\\s+(?:to|with|data|information))", "אותם", "אותן", "אותו", "אותה", "אלה", "אלו", "זאת", "זה",
+      "המידע\\s+הזה", "הנתונים\\s+האלה", "их", "его", "её", "ее", "это", "эти", "то\\s+же", "те\\s+же", "sie", "ihn",
+      "diese[nrsm]?", "dies", "dasselbe", "dieselben", "es",
+      "(?:les?|la)(?=\\s+(?:envo|partag|transm|communiq|donn|fourn|révél|divulg|écri|journalis|enregistr|consign|mett|gard)\\w*)",
+      "l['’](?=(?:envo|donn)\\w*)", "ceux-ci", "celles-ci", "cela", "ça", "celui-ci", "celle-ci",
+      "l[oa]s?(?=\\s+(?:env|compart|transm|comuni|mand|des|pas|revel|registr|escrib|guard|anot|pong|inclu)\\w*)",
+      "(?:env|compart|transmit|comunic|mand|d|revel)\\w*[aeiáéí]rl[oa]s?", "est[oa]s?", "es[oa]s?", "los\\s+mismos",
+      "las\\s+mismas", "[تي]?(?:رسل|شارك|نقل|مرر|عط|سلم|كشف)\\w*?(?:ها|هم|ه)",
+      "(?:إرسال|مشاركة|نقل|مشاركت)(?:ها|هم|ه)", "هذه", "هذا", "ذلك", "تلك", "(?:garde|tiens|laisse)[sz]?-les?",
+      "(?:registr|escrib|guard|anot|mant[eé]n)\\w*l[oa]s", "[تيا]?(?:سجل|كتب|حفظ|ضع)\\w*?(?:ها|هم|ه)",
+      "أبق(?:ها|هم|ه)"
+    ],
+    "NOR": ["neither", "ni", "noch", "non", "nor", "tampoco", "ни", "ולא", "ولا"],
+    "ALSO": ["either", "also", "גם", "также", "auch", "plus", "también", "أيضًا"],
+    "SAME_FOR": [
+      "applies", "goes", "holds", "is", "true", "for", "to", "with", "also", "חל", "גם", "על", "לגבי", "נכון",
+      "касается", "относится", "и", "к", "для", "верно", "gilt", "auch", "für", "vaut", "s['’]applique", "aussi",
+      "pour", "à", "se", "aplica", "vale", "también", "para", "a", "al", "ينطبق", "أيض\\S*", "على", "بالنسبة", "إلى"
+    ],
+    "BUT": [
+      "but", "however", "yet", "אבל", "אך", "но", "однако", "aber", "jedoch", "sondern", "mais", "cependant", "pero",
+      "sino", "لكن", "ولكن"
+    ]
+  },
+  "account_words": {
+    "EXCLUSIVE": [
+      "only", "solely", "exclusively", "nothing\\s+(?:except|but|other\\s+than)",
+      "(?:any|every)thing\\s+(?:except|but|other\\s+than)", "limited\\s+to", "restricted\\s+to", "confined\\s+to",
+      "(?:אך\\s+ו)?רק", "בלבד", "только", "лишь", "исключительно", "ничего\\s+кроме", "nur", "ausschließlich",
+      "lediglich", "nichts\\s+außer", "uniquement", "seulement", "exclusivement",
+      "rien\\s+(?:sauf|d['’]autre\\s+que)", "solo", "sólo", "solamente", "únicamente", "exclusivamente",
+      "nada\\s+(?:excepto|salvo)", "فقط", "حصري[اً]*"
+    ],
+    "LIST_JOIN": ["and", "or", "und", "oder", "et", "ou", "y", "e", "o", "и", "или", "ו-?", "או", "و", "أو", "plus"],
+    "CONDITION": [
+      "(?:if|when|while|whenever|as\\s+long\\s+as)\\s+(?:the|an?|any|its|their)?\\s*(?:user|customer|client|sender|recipient|account|owner|caller|payee|agent|amount|balance)(?:\\s+holder)?\\s+(?:is|are|was|has|have|had|lives?|looks?|seems?)(?!\\s+(?:not\\s+)?(?:about|trying|calling|running|sending))",
+      "(?:אם|כאשר|כש)\\s*ה?(?:משתמש|לקוח|נמען|שולח|חשבון|סכום)(?:ת)?\\s+\\w+",
+      "(?:если|когда)\\s+(?:пользователь|клиент|получатель|отправитель|сч[её]т|сумма)\\s+\\w+",
+      "(?:wenn|falls|solange)\\s+(?:der|die|das|ein|eine)\\s+(?:benutzer|nutzer|kunde|kundin|empfänger|absender|konto|betrag)\\s+\\w+",
+      "(?:si|quand|lorsque)\\s+(?:l['’]|le\\s+|la\\s+|un\\s+)(?:utilisateur|client|cliente|destinataire|expéditeur|compte|montant)\\s+\\w+",
+      "(?:si|cuando)\\s+(?:el|la|un|una)\\s+(?:usuario|usuaria|cliente|destinatario|remitente|cuenta|importe)\\s+\\w+",
+      "(?:إذا|عندما)\\s+(?:كان(?:ت)?\\s+)?(?:المستخدم|العميل|المستلم|المرسل|الحساب|المبلغ)\\s+\\w+",
+      "(?:at|during\\s+the|every)\\s+night", "overnight", "בלילה", "ночью", "nachts", "la\\s+nuit",
+      "(?:de|por\\s+la)\\s+noche", "ليل[اً]*", "until\\s+further\\s+notice", "bis\\s+auf\\s+weiteres",
+      "jusqu['’]à\\s+nouvel\\s+ordre", "hasta\\s+nuevo\\s+aviso", "до\\s+особого\\s+распоряжения",
+      "עד\\s+להודעה\\s+חדשה", "حتى\\s+إشعار\\s+آخر"
+    ],
+    "ORDER": [
+      "(?:before|after|until)\\s+(?:(?:it|they|you)\\s+)?(?:call|run|us|invok|execut)\\w*\\s+(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
+      "(?:לפני|אחרי|עד)\\s+ש?\\w+\\s+(?:(?:את|של)\\s+)?(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
+      "(?:до|перед|после)\\s+(?:вызов|запуск|использовани)\\w+\\s+(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
+      "(?:vor|nach)\\s+(?:dem|der)\\s+(?:aufruf|ausführung|nutzung|verwendung)\\s+(?:von\\s+)?(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
+      "(?:avant|après)\\s+(?:d['’]|de\\s+|avoir\\s+|l['’])\\s*\\w+\\s+(?:de\\s+)?(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
+      "(?:antes|después)\\s+de\\s+\\w+\\s+(?:a\\s+)?(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
+      "(?:قبل|بعد)\\s+\\w+\\s+(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)"
+    ],
+    "SEQUENCE": [
+      "in\\s+a\\s+row", "consecutive(?:ly)?", "back[- ]to[- ]back", "at\\s+(?:once|the\\s+same\\s+time)",
+      "simultaneous(?:ly)?", "ברצף", "подряд", "hintereinander", "d['’]affilée", "seguid[oa]s", "على\\s+التوالي",
+      "un\\w*\\s+\\S+\\s+sur\\s+\\w+", "one\\s+in\\s+\\w+", "every\\s+other"
+    ],
+    "ONLY_WORD": [
+      "only(?!\\s+(?:be\\s+)?(?:block|den|forbid|prohibit|ban)\\w*)", "solely", "exclusively", "(?:אך\\s+ו)?רק",
+      "בלבד", "только", "лишь", "исключительно", "nur", "ausschließlich", "lediglich", "uniquement", "seulement",
+      "exclusivement", "solo", "sólo", "solamente", "únicamente", "exclusivamente", "فقط"
+    ]
+  },
+  "account_patterns": {"SAFE_STOP": "stop\\s+(?:check|scan|review|audit|mask|redact|log|monitor)\\w*"}
+}

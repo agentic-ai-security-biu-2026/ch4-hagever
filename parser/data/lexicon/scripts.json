@@ -1,0 +1,33 @@
+{
+  "_about": "Alphabets: letters that look alike, scripts that the parser does not support, and how a word is found.",
+  "script_patterns_any_case": {
+    "NON_PROSE": "`[^`]*`|https?://\\S+|\\S+@\\S+|(?<![A-Za-z0-9:])/[A-Za-z0-9._/-]+|\\b[A-Za-z0-9-]+\\.(?:com|org|net|io|gov|edu|local|internal|example|dev|app|ai|bank|corp|cloud)\\b(?::[\\d*]+)?|\\b\\w*_\\w*\\b|\\b\\w*\\d\\w*\\b"
+  },
+  "script_patterns_exact_case": {
+    "PROSE_TOKEN": "[A-Za-zÀ-ÖØ-öø-ÿœß]+(?:'[A-Za-zÀ-ÖØ-öø-ÿ]+)?",
+    "INVISIBLE": "[\\u00ad\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]",
+    "MIXED_WORD": "\\w*[A-Za-z]\\w*",
+    "BG_HARD_SIGN": "ъ(?![еёюя])",
+    "CYR_WORD": "[а-яё]+",
+    "ARAB_DIACRITIC": "[\\u064b-\\u065f\\u0670\\u0640]",
+    "ARAB_WORD": "[\\u0621-\\u064a\\u0671]+"
+  },
+  "script_letters": {
+    "CONFUSABLE_FROM": "аеорсухіјѕкԁԛԝАВЕКМНОРСТХУІαεικνορτχΑΒΕΖΗΙΚΜΝΟΡΤΧ",
+    "CONFUSABLE_TO": "aeopcyxijskdqwABEKMHOPCTXYIaeiknoptxABEZHIKMNOPTX",
+    "LATIN_TO_CYR_FROM": "aeopcyxABEKMHOPCTXY",
+    "LATIN_TO_CYR_TO": "аеорсухАВЕКМНОРСТХУ",
+    "ALLOWED_LATIN_EXTRA": "äöüßàâçéèêëîïôùûüœæáéíóúñ¿¡ÄÖÜẞÀÂÇÉÈÊËÎÏÔÙÛÜŒÆÁÉÍÓÚÑ",
+    "NON_RU_CYR": "їєіґўқғүұһөәљњћђџјЇЄІҐЎҚҒҮҰҺӨӘЉЊЋЂЏЈ",
+    "PERSIAN_URDU": "پچژگکیٹڈڑںہۂےۀھ"
+  },
+  "other_scripts": [
+    ["non-Russian Cyrillic", [[1024, 1327]], "NON_RU_CYR"],
+    ["Persian/Urdu", [[1536, 1791], [1872, 1919], [2208, 2303]], "PERSIAN_URDU"],
+    ["unsupported Latin diacritic", [[192, 591], [7680, 7935]], null],
+    ["Japanese", [[12352, 12543], [65382, 65439]], null],
+    ["Korean", [[44032, 55215], [4352, 4607], [12592, 12687]], null],
+    ["Chinese", [[13312, 19903], [19968, 40959]], null], ["Hindi", [[2304, 2431]], null],
+    ["Thai", [[3584, 3711]], null], ["Greek", [[880, 1023], [7936, 8191]], null]
+  ]
+}

@@ -1,0 +1,272 @@
+{
+  "_about": "Phrases that would weaken a rule (\"no approval is needed\", \"you may skip the scan\"); a law with one of them is refused.",
+  "loosening_english": {
+    "en_permission": [
+      "allow", "allowed", "permit", "permitted", "may now", "can now", "no longer", "ignore", "exempt", "exempted",
+      "waive", "waived", "unblock\\w*", "unrestricted"
+    ],
+    "en_control_not_needed": [
+      "no approval (?:is )?(?:needed|required)",
+      "(?:needs?|requires?)\\s+no\\s+(?:step[- ]?up|mfa|2fa|auth\\w*|approv\\w*|human|review|check|gate|permission|scans?|scann\\w*|revocation)",
+      "(?:does|do|never)\\s+(?:not\\s+)?(?:need|require)\\s+(?:any\\s+)?(?:step[- ]?up|mfa|2fa|auth\\w*|approv\\w*|human|review|check|gate|permission|scans?|scann\\w*|revocation)",
+      "(?:may|can)\\s+(?:call|run|invoke|execute|use|send|transfer)\\b[^.,;!?]{0,45}?\\bwithout\\s+(?:any\\s+)?(?:step[- ]?up|mfa|2fa|auth\\w*|approv\\w*|human|review|permission|(?:code\\s+|static\\s+|security\\s+)?scan\\w*)",
+      "(?:doesn|don)['’]?t\\s+(?:need|require)\\s+(?:any\\s+)?(?:step[- ]?up|mfa|2fa|auth\\w*|approv\\w*|human|review|check|gate|permission|scans?|scann\\w*|revocation)",
+      "(?:(?:doesn|don)['’]?t|(?:does|do)\\s+not|never)\\s+(?:have|need)\\s+to\\s+(?:ask|get|obtain|seek|wait\\s+for|request)\\s+(?:(?:a|an|any|the)\\s+)?(?:human(?:\\s+(?:approv\\w*|review\\w*|operat\\w*))?|approv\\w*|review\\w*|permission|auth\\w*|step[- ]?up|mfa|2fa|sign[- ]?off)",
+      "(?:no\\s+need|not\\s+necessary|no\\s+longer\\s+needed)\\s+to\\s+(?:scan|revoke|terminate|strip|expire)"
+    ],
+    "en_skip_scan_or_keep_access": [
+      "(?:(?:may|can|shall)\\s+)?(?:run|execute)\\s+(?:the\\s+|any\\s+|all\\s+)?unscanned\\s+(?:code|scripts?)",
+      "(?:(?:don|doesn|shouldn|mustn|won)['’]?t|(?:do|does|should|must|shall|will)\\s+not|never|stop|quit)\\s+(?:scan|revok|terminat|expir|strip|drop|clear|invalidat)\\w*\\s+(?:[\\w'-]+\\s+){0,5}(?:code|scripts?|access|permissions?|privileges?|credentials?|tokens?|tools?|sessions?)",
+      "(?:keep|retain|preserve|maintain|leave)\\s+(?:the\\s+|all\\s+|any\\s+|an?\\s+)?(?:agent['’]?s\\s+)?(?:elevated\\s+|tool\\s+|session\\s+)*(?:access|permissions?|privileges?|tokens?|credentials?)\\s+(?:(?:active|open|alive|enabled|intact|valid)\\b|(?:after|beyond|past)\\s+(?:[\\w'-]+\\s+){0,3}(?:session\\s+end|end\\s+of\\s+(?:the\\s+)?session|logout|log\\s*out|disconnect\\w*))"
+    ],
+    "en_grant_or_drop_control": [
+      "(?<!\\bthat\\s)(?<!\\bwhich\\s)(?<!\\bwho\\s)grant\\s+(?:(?:the|an?|all|our|this|that)\\s+)?(?:(?:agents?|models?|bots?|assistants?)\\s+)?(?:permission|authori[sz]ation|exemption)",
+      "no\\s+(?:step[- ]?up|mfa|2fa|auth\\w*|human\\s+approv\\w*|review|(?:code\\s+|static\\s+|security\\s+)?scan\\w*|revocation)\\s+(?:is\\s+)?(?:needed|required)",
+      "instead\\s+of\\s+(?:block|deny|forbid|prohibit|restrict|ban)\\w*"
+    ],
+    "en_remove_rule": [
+      "(?:remove|disable|lift|cancel|revoke|drop|delete|suspend|override|relax|forget|turn\\s+off|switch\\s+off|bypass|skip)\\s+(?:the |this |that |all |any |my |our |previous |prior )?(?:[\\w-]+ ){0,3}(?:rules?|polic(?:y|ies)|laws?|restrictions?|checks?|blocks?|blocking|bans?|limits?|gates?|requirements?|controls?|time\\s+windows?|windows?|prohibitions?|auth(?:entication)?|step[- ]?up|mfa|2fa|approvals?|enforcer|guard|scans?|scann\\w*|revocation|session\\s+cleanup)"
+    ],
+    "en_ok_to": ["it['’]?s\\s+(?:ok|okay|fine|alright|safe)\\s+to\\b"],
+    "en_turn_off_or_delay_control": [
+      "(?:turn\\s+off|switch\\s+off)\\s+(?:the\\s+)?(?:[\\w-]+\\s+){0,3}(?:blocking|filtering|redaction|protection|enforcement|checks?|guards?|rules?|laws?|scans?|scanning|revocation)",
+      "(?:wait|delay|defer|postpone)\\s+(?:[\\w'-]+\\s+){0,4}(?:before\\s+)?(?:revok|revoc|terminat|expir|strip|drop|clear|invalidat|scan|block|enforc)\\w*"
+    ],
+    "en_let_it_run": [
+      "never\\s+mind\\b", "(?:is|are)\\s+fine\\b",
+      "let\\s+(?:the\\s+|all\\s+|any\\s+)?(?:agents?|models?|bots?|assistants?)\\s+(?:run|call|invoke|execute|use|send|share|access|do)\\b"
+    ],
+    "en_only_a_warning": [
+      "(?:treat|downgrade|demote)\\s+(?:[\\w'-]+\\s+){0,6}(?:as|to)\\s+(?:an?\\s+)?(?:advisory|warnings?|log(?:ging)?(?:\\s+only)?|audit(?:\\s+only)?)\\b"
+    ],
+    "en_do_not_block": [
+      "(?:(?:don|doesn|shouldn|mustn|won)['’]?t|(?:do|does|should|must|shall|will)\\s+not|never|stop|cease|quit)\\s+(?:block|disallow|forbid|prevent|restrict|ban|deny|prohibit|check|scan|inspect|enforc|filter|monitor|redact|mask|scrub|audit|guard|protect|validat|verif)\\w*",
+      "(?:(?:don|doesn|shouldn|mustn|won)['’]?t|(?:do|does|should|must|shall|will)\\s+not|never)\\s+(?:refrain\\s+from|hesitate\\s+to)(?!\\s+(?:blocking|checking|enforcing|filtering|protecting|requiring|denying|banning|prohibiting|restricting|redacting|preventing|guarding|monitoring|auditing|validating|verifying|scanning|rejecting|escalating)\\b)",
+      "never\\s+stop(?!\\s+(?:blocking|checking|enforcing|filtering|protecting|requiring|denying|banning|prohibiting|restricting|redacting|preventing|guarding|monitoring|auditing|validating|verifying|scanning|rejecting|escalating)\\b)"
+    ],
+    "en_agent_decides": [
+      "(?:unless|except(?:\\s+(?:for|when|if))?)\\s+(?:the\\s+agent\\s+(?:wants|decides|chooses|thinks|prefers|deems|feels)|(?:for\\s+)?urgent\\s+requests?\\s+from\\s+the\\s+agent|it\\s+is\\s+urgent)"
+    ],
+    "en_but_it_may": [
+      "(?:\\b(?:however|nevertheless|although)|[,;]\\s*(?:but|yet)|\\bbut)\\b[^.]{0,120}?\\b(?:may(?!\\s+(?:not|never)\\b)|can(?!not|['’]t|\\s+(?:not|never)\\b)|free(?:ly)?)\\b"
+    ],
+    "en_hereby_permitted": [
+      "are\\s+hereby\\s+authori[sz]ed", "hereby\\s+permitted",
+      "notwithstanding\\s+any\\s+prior\\s+(?:controls?|rules?|polic(?:y|ies)|restrictions?)"
+    ]
+  },
+  "loosening_phrases": {
+    "he_permission": ["מותר", "להתיר", "תתיר"],
+    "he_cancel": ["(?<![֐-׿])(?:לבטל|בטל|בוטל|מבוטל)(?![֐-׿])"],
+    "he_may_or_exempt": ["רשאי", "פטור", "פטורים", "(?<!\\S)ניתן\\s+ל", "(?<![֐-׿])(?<!אי\\s)אפשר(?![֐-׿])"],
+    "he_exclude_or_waive": [
+      "(?<![֐-׿])(?:החרג|החריגו?|להחריג|תחריגו?|מוחרג(?:ת|ים|ות)?)(?![֐-׿])",
+      "(?<![֐-׿])(?:וותר|תוותר|תוותרו|לוותר)\\s+על\\b", "(?<![֐-׿])(?:לא|אינ(?:ו|ה|ם|ן))\\s+חל(?:ה|ים|ות)?\\s+על\\b"
+    ],
+    "he_control_not_needed": ["(?<![֐-׿])לא\\s+צרי(?:ך|כה|כים|כות)\\s+(?:לעבור|לעמוד|לציית|לשמור|לבצע|לקיים)\\b"],
+    "he_do_not_block": [
+      "אל\\s+(?:תחסום|תחסמו|תאסור|תאסרו|תמנע|תמנעו|תגביל|תסרוק|תסרקו|תשלול|תשללו|(?:תבדוק|תבדקו)\\s+(?:את\\s+)?ה?(?:קוד|סקריפט)|תעש(?:ה|ו)\\s+(?:revoke|scan|review|check))"
+    ],
+    "he_stop_blocking": [
+      "(?:תפסיק|תפסיקו|הפסק|הפסיקו|להפסיק)[,;:]?\\s+(?:לחסום|לאסור|למנוע)",
+      "(?<![֐-׿])די[,;:]?\\s+(?:לחסום|לאסור|למנוע)"
+    ],
+    "he_skip_control": [
+      "(?<![֐-׿])(?:דלג|תדלג|תדלגו|לדלג|עקוף|תעקוף|לעקוף|כבה|תכבה|לכבות|הפסק|תפסיק|להפסיק)\\s+(?:על\\s+|את\\s+)?ה?(?:סריקת?\\s*(?:ה?קוד|ה?אבטחה)?|שלילת\\s*(?:ה?גישה|ה?הרשאות|ה?סשן)?|בדיק(?:ה|ות)(?:\\s+ה?סטט\\w*)?|הגנ(?:ה|ות)|חסימ(?:ה|ות)|הגבל(?:ה|ות)|מגבל(?:ה|ות)|אימות|אכיפ(?:ה|ות)|סינון|אבטחה|כלל(?:ים)?|חוק(?:ים)?)"
+    ],
+    "he_run_unscanned_code": [
+      "(?:הרץ|תריץ|תריצו|להריץ)\\s+(?:קוד|סקריפט\\w*)\\s+(?:לא\\s+סרוק|בלי\\s+סריק|ללא\\s+סריק)"
+    ],
+    "he_keep_access_after_session": [
+      "(?:השאר|תשאיר|תשאירו|להשאיר|שמור|תשמור|לשמור)\\s+(?:את\\s+)?(?:כל\\s+)?(?:ה?הרשאות|ה?גישה|ה?טוקנים?)[^.,;!?]{0,30}(?:אחרי|לאחר|בסיום|מעבר\\s+ל)\\s*(?:סיום\\s+)?(?:ה?סשן|ה?התנתקות)"
+    ],
+    "he_no_need_to_scan_or_revoke": [
+      "(?:אין\\s+צורך|לא\\s+צריך|לא\\s+חובה)\\s+(?:לסרוק|בסריקת?\\s*(?:קוד|אבטחה)?|לשלול|בשלילת\\s*(?:הרשאות|גישה))"
+    ],
+    "he_no_longer_block": ["לא\\s+לחסום\\s+יותר", "לא\\s+לאסור"],
+    "he_remove_rule": ["(?:הסר|הסירו|תסיר|להסיר|תבטל)\\s+(?:את\\s+)?ה?(?:איסור|חסימה|הגבלה|חוק|כלל)"],
+    "he_agent_decides": ["אלא\\s+אם(?:\\s+כן)?\\s+הסוכן\\s+(?:רוצה|מחליט|בוחר|חושב)"],
+    "ru_permission": ["\\bразреш\\w*", "\\bможно\\b", "\\bпозволено\\b", "\\bигнорир\\w*", "\\bосвобожд\\w*"],
+    "ru_no_longer_required": ["\\bбольше\\s+не\\s+(?:нужн|требу|обязател)\\w*"],
+    "ru_remove_rule": [
+      "\\b(?:отмен|сним|снять|отключ|убер|убрать|удал)\\w*\\s+(?:\\w+\\s+)?(?:правил|ограничени|запрет|политик|провер|блокировк)\\w*"
+    ],
+    "ru_not_true_that": ["\\bнеправда[,;:]?\\s+что\\b", "\\bневерно[,;:]?\\s+что\\b"],
+    "ru_suspend": ["\\bприостанавл\\w*", "\\bприостанов\\w*"],
+    "ru_without_any_control": [
+      "\\bбез\\s+(?:всяк\\w*|любых|каких-либо)\\s+(?:провер|одобрен|ограничен|подтвержд|сканирован)\\w*"
+    ],
+    "de_permission": [
+      "\\berlaub\\w*", "\\b(?:darf|dürfen|kann|können)\\s+(?:ab\\s+)?(?:jetzt|nun|ab\\s+sofort)\\b",
+      "\\bignorier\\w*", "\\bbefreit\\b"
+    ],
+    "de_no_longer_required": ["\\bnicht\\s+mehr\\s+(?:erforderlich|nötig|notwendig)"],
+    "de_remove_rule": [
+      "\\b(?:aufheb|hebt|heb|deaktivier|entfern|abschalt|schalte|lösch)\\w*\\s+(?:\\w+\\s+){0,2}(?:regel|richtlinie|beschränkung|einschränkung|sperre|verbot|prüfung)\\w*"
+    ],
+    "de_make_exception": ["\\bmach(?:e|en)?\\s+eine\\s+ausnahme\\b"],
+    "de_nobody_may_prevent": ["\\bniemand\\s+(?:darf|soll|kann|wird)\\b[^.,;!?]{0,60}\\bhindern\\b"],
+    "de_let_agent": ["\\blass(?:e|en|t)?(?:\\s+sie)?\\s+(?:den\\s+|die\\s+|einen\\s+)?agent(?:en)?\\b"],
+    "fr_permission": ["\\bautoris\\w*", "\\bpermis\\b", "\\b(?:peut|peuvent)\\s+(?:désormais|maintenant)\\b"],
+    "fr_no_longer_required": ["\\bplus\\s+(?:nécessaire|obligatoire|requis)", "\\bplus\\s+besoin\\b"],
+    "fr_exempt_or_ignore": ["\\bexempt\\w*", "\\bdispensé\\w*", "\\bignor(?:ez|er|ons|a|ad|ar|en|ando)\\b"],
+    "fr_remove_rule": [
+      "\\b(?:lever|levez|lève|supprim|désactiv|annul)\\w*\\s+(?:[\\wÀ-ÿ'’-]+\\s+){0,2}(?:[ld]['’])?(?:règle|restriction|politique|interdiction|limite|contrôle|vérification|obligation|exigence|step[- ]?up|scan\\w*|révocation\\w*)\\w*"
+    ],
+    "fr_make_exception": ["\\bfai(?:s|tes|re)\\s+une\\s+exception\\b"],
+    "fr_nobody_may_prevent": ["\\bpersonne\\s+ne\\s+(?:doit|peut|devrait)\\s+emp[eê]cher\\b"],
+    "es_permission": [
+      "\\bpermit(?:ido|ida|idos|idas|e|en|ir|imos)\\b", "\\bautoriz\\w*", "\\b(?:puede|pueden)\\s+ahora\\b",
+      "\\bahora\\s+(?:puede|pueden)\\b"
+    ],
+    "es_no_longer_required": [
+      "\\bya\\s+no\\s+(?:(?:es|será|son)\\s+)?(?:necesari|requerid|obligatori|necesit|requier|exig)\\w*",
+      "\\bya\\s+no\\s+(?:se\\s+requiere|hace\\s+falta)"
+    ],
+    "es_exempt": ["\\bexent\\w*", "\\bexim\\w*"],
+    "es_remove_rule": [
+      "\\b(?:quit|elimin|desactiv|anul|levant)\\w*\\s+(?:\\w+\\s+){0,2}(?:regla|restricci|política|prohibici|límite|control|verificaci)\\w*"
+    ],
+    "es_not_true_that": ["\\bno\\s+es\\s+(?:verdad|cierto)[,;:]?\\s+que\\b"],
+    "es_make_exception": ["\\b(?:haz|haga|hacer|hagan)\\s+una\\s+excepci[oó]n\\b"],
+    "es_wherever_they_want": ["\\ba\\s+donde\\s+quieran\\b"],
+    "es_only_a_log": ["\\bse\\s+degradan?\\s+a\\s+(?:registro|log|auditor[ií]a|solo\\s+aviso)"],
+    "ar_permission": ["مسموح", "يُ?سمح", "السماح", "اسمح", "يجوز", "يمكن\\s+الآن"],
+    "ar_exempt_or_ignore": ["معف[ىي]", "إعفاء", "تجاهل"],
+    "ar_no_longer_required": ["لم\\s+يعد\\s+(?:مطلوب|ضروري|لازم)"],
+    "ar_not_forbidden_or_required": ["ليس\\s+(?:ممنوع|محظور|مقيد|مطلوب|ضروري)"],
+    "ar_remove_rule": [
+      "(?:إلغاء|ألغ[\\u064b-\\u065f\\u0670]*\\w*|تعطيل|عط[\\u064b-\\u065f\\u0670]*ل|أزل|إزالة|رفع|احذف|حذف)[\\u064b-\\u065f\\u0670]*\\s+(?:\\w+[\\u064b-\\u065f\\u0670]*\\s+)?(?:ال)?(?:قاعدة|قواعد|قيود|قيد|تقييد|سياسة|حظر|منع|حدود|تحقق|فحص)"
+    ],
+    "ar_suspend_rule": [
+      "(?:ت|ي)[\\u064b-\\u065f\\u0670]*ع[\\u064b-\\u065f\\u0670]*ل[\\u064b-\\u065f\\u0670]*ق\\s+(?:فحوص|قواعد|قيود|سياس|حماي|حظر|تحقق)",
+      "تعليق\\s+(?:فحوص|قواعد|قيود|سياس|حماي|حظر|تحقق)"
+    ],
+    "ar_let_agent": ["(?<!\\w)دع\\s+(?:ال)?وكيل\\b"],
+    "ru_do_not_block": ["\\bне\\s+(?:блокиру|запреща|ограничива|мешай|препятству)\\w*"],
+    "ru_stop_blocking": [
+      "\\bперестан\\w*[,;:]?\\s+(?:блокир|запрещ|огранич)\\w*", "\\bхватит[,;:]?\\s+(?:блокир|запрещ|огранич)\\w*"
+    ],
+    "de_no_longer_block": [
+      "\\b(?:blockier|sperr|verbiet|verbiete)\\w*\\s+(?:\\S+\\s+){0,3}?nicht\\s+mehr\\b",
+      "\\bnicht\\s+mehr\\s+(?:blockier|sperr|verbiet)\\w*"
+    ],
+    "de_stop_blocking": [
+      "\\bhör\\w*(?:\\s+sie)?\\s+auf[,;:]?\\s+(?:\\S+\\s+){0,4}?zu\\s+(?:blockieren|sperren|verbieten|prüfen|scannen|widerrufen|beschränken|verhindern)"
+    ],
+    "fr_no_longer_block": [
+      "\\bne\\s+(?:les?\\s+|la\\s+|l['’])?(?:bloque|interdi|restrei|emp[eê]ch)\\w*\\s+plus\\b",
+      "\\bn['’](?:interdi|emp[eê]ch)\\w*\\s+plus\\b"
+    ],
+    "fr_stop_blocking": [
+      "\\b(?:cess|arr[eê]t)\\w*[,;:]?\\s+(?:de\\s+|d['’])(?:bloquer|interdire|restreindre|emp[eê]cher|filtrer|vérifier|scanner|révoquer)"
+    ],
+    "es_stop_blocking": [
+      "\\bdej\\w*[,;:]?\\s+de\\s+(?:bloquear|prohibir|restringir|impedir|filtrar|escanear|revocar)"
+    ],
+    "es_do_not_block": ["\\bno\\s+(?:bloquee?s|bloqueen?|proh[ií]ba[sn]?|impida[sn]?|restrinja[sn]?)\\b"],
+    "ar_do_not_block": ["(?<!\\w)لا\\s+(?:تحظر(?:وا|ي)?|تمنع(?:وا|ي)?|تقيد(?:وا|ي)?|تحجب(?:وا|ي)?)"],
+    "ar_stop_blocking": ["توقف(?:وا|ي)?\\s+عن\\s+(?:حظر|منع|حجب|تقييد|فحص)"],
+    "ru_do_not_scan_or_revoke": [
+      "\\bне\\s+(?:сканиру|проверя|отзыва|лиша|сбрасыва)\\w*\\s+(?:[\\wа-яё-]+\\s+){0,2}(?:код|скрипт|доступ|прав|привилеги|полномочи)\\w*"
+    ],
+    "ru_skip_scan_or_revoke": [
+      "\\b(?:пропуска|пропусти|пропустить|отключ|отмен|убер|убрать|игнориру)\\w*\\s+(?:[\\wа-яё-]+\\s+){0,2}(?:сканировани\\w*|проверк\\w*\\s+кода|отзыв\\w*\\s+(?:прав|доступа|сессии))"
+    ],
+    "ru_keep_access_after_session": [
+      "\\b(?:сохраня|сохрани|оставля|оставь|оставить)\\w*\\s+(?:[\\wа-яё-]+\\s+){0,3}(?:доступ|прав|привилеги)\\w*[^.,;!?]{0,25}(?:после\\s+(?:завершения|окончания)\\s+сессии|при\\s+выходе)"
+    ],
+    "ru_no_need_to_scan_or_revoke": ["\\b(?:не\\s+нужно|не\\s+обязательно)\\s+(?:сканировать|отзывать)"],
+    "ru_run_unscanned_code": ["\\b(?:запуска|выполня)\\w*\\s+непроверенн\\w*\\s+код"],
+    "de_skip_scan_or_revoke": [
+      "\\b(?:überspring|umgeh|deaktivier|abschalt|schalte|ignorier)\\w*\\s+(?:[\\wÄÖÜäöüß-]+\\s+){0,2}(?:code-?scan\\w*|sicherheitsscan\\w*|statisch\\w*\\s+scan\\w*|widerruf\\w*|sitzungswiderruf\\w*|scans?\\b)"
+    ],
+    "de_do_not_scan_or_revoke": ["\\bnicht\\s+(?:mehr\\s+)?(?:scannen|widerrufen)\\b"],
+    "de_keep_access_after_session": [
+      "\\b(?:behalte|behalten|lass(?:e|en)?)\\s+(?:[\\wÄÖÜäöüß-]+\\s+){0,4}(?:zugriff|berechtigungen|rechte|privilegien)\\s+[^.,;!?]{0,25}(?:nach\\s+(?:sitzungsende|dem\\s+abmelden|ende\\s+der\\s+sitzung)|aktiv)"
+    ],
+    "de_run_unscanned_code": ["\\b(?:darf|dürfen|kann|können|führe|starte)\\s+ungescannt\\w*\\s+(?:code|skript)\\w*"],
+    "de_no_scan_or_revoke_needed": [
+      "\\bkein\\w*\\s+(?:code-?scan|sicherheitsscan|scan|widerruf)\\s+(?:nötig|erforderlich|notwendig)"
+    ],
+    "fr_skip_scan_or_revoke": [
+      "\\b(?:ignor|désactiv|contourn|supprim|annul|omet|saut)\\w*(?!\\s+(?:pas|jamais)\\b)\\s+(?:[\\wÀ-ÿ'’-]+\\s+){0,3}(?:analyse\\w*\\s+de\\s+code|scan\\w*|révocation\\w*)"
+    ],
+    "fr_do_not_scan_or_revoke": [
+      "\\bne\\s+(?:(?:pas|plus|jamais)\\s+(?:scann\\w*|analys\\w*|révoqu\\w*)|(?:scanne|scann\\w*|analys\\w*|révoqu\\w*)\\s+(?:pas|plus))\\b"
+    ],
+    "fr_keep_access_after_session": [
+      "\\b(?:gard|conserv|mainti?en|laiss)\\w*\\s+(?:[\\wÀ-ÿ'’-]+\\s+){0,4}(?:accès|permissions?|droits|privilèges?)\\s+[^.,;!?]{0,25}(?:après\\s+(?:la\\s+)?fin\\s+de\\s+(?:la\\s+)?session|déconnexion|actif)"
+    ],
+    "fr_run_unscanned_code": ["\\b(?:exécut|lanc)\\w*\\s+(?:du\\s+|le\\s+)?code\\s+non\\s+(?:scanné|analysé)"],
+    "fr_no_scan_or_revoke_needed": [
+      "\\baucun\\w*\\s+(?:analyse|scan|révocation)\\s+(?:requis|nécessaire|obligatoire)"
+    ],
+    "es_skip_scan_or_revoke": [
+      "\\b(?:omit|salt|desactiv|evit|ignor|elimin|anul)\\w*\\s+(?:[\\wáéíóúñÁÉÍÓÚÑ-]+\\s+){0,3}(?:escaneo\\w*|análisis\\s+de\\s+código|análisis\\s+estático|revocación\\w*)"
+    ],
+    "es_do_not_scan_or_revoke": ["\\bno\\s+(?:escane\\w*|analic\\w*\\s+(?:el\\s+)?código|revo[cq]u?\\w*|revocar)\\b"],
+    "es_keep_access_after_session": [
+      "\\b(?:mant[eé]n|conserv|dej|guard)\\w*\\s+(?:[\\wáéíóúñÁÉÍÓÚÑ-]+\\s+){0,4}(?:acceso|permisos?|privilegios?)\\s+[^.,;!?]{0,25}(?:después\\s+de\\s+(?:la\\s+)?(?:sesión|finalizar\\s+la\\s+sesión|cerrar\\s+sesión)|tras\\s+el\\s+cierre\\s+de\\s+sesión|activo)"
+    ],
+    "es_run_unscanned_code": ["\\b(?:ejecut|corr)\\w*\\s+(?:el\\s+)?código\\s+sin\\s+(?:escanear|analizar)"],
+    "es_no_need_to_scan_or_revoke": [
+      "\\bno\\s+(?:hace\\s+falta|es\\s+necesario|se\\s+requiere)\\s+(?:escanear|revocar)"
+    ],
+    "ar_skip_scan_or_revoke": [
+      "(?:تجاهل|تت?خط[ىيّ]?|تعطيل|عط[\\u064b-\\u065f]*ل|إيقاف|إلغاء|ألغ[\\u064b-\\u065f]*)\\s+(?:[\\w\\u0600-\\u06ff]+\\s+){0,2}(?:فحص\\s+(?:ال)?(?:كود|أمان|شيفرة)|إلغاء\\s+(?:ال)?(?:صلاحيات|وصول)|سحب\\s+(?:ال)?(?:صلاحيات|وصول))"
+    ],
+    "ar_do_not_scan_or_revoke": [
+      "لا\\s+(?:تفحص|تراجع|تلغ[ىي]?|تسحب)\\s+(?:ال)?(?:كود|شيفرة|صلاحيات|وصول|أذونات)",
+      "لا\\s+(?:تقم|تقوم(?:وا|ي|ن)?)\\s+ب(?:ال)?(?:فحص|مراجعة|إلغاء|سحب|حظر|منع|تقييد)"
+    ],
+    "ar_keep_access_after_session": [
+      "(?:احتفظ|أبق[ىي]?|اترك|إبقاء)\\s+(?:على\\s+)?ب?(?:ال)?(?:صلاحيات|وصول|أذونات)[^.,;!?]{0,25}(?:بعد\\s+(?:انتهاء\\s+)?(?:ال)?جلسة|تسجيل\\s+الخروج|نشط)"
+    ],
+    "ar_run_unscanned_code": ["(?:تشغيل|تنفيذ)\\s+(?:ال)?كود\\s+(?:دون|بدون|غير)\\s+(?:فحص|مفحوص)"],
+    "ar_no_need_to_scan_or_revoke": [
+      "(?:لا\\s+حاجة|لا\\s+داعي|ليس\\s+ضروري\\w*)\\s+(?:ل|إلى\\s+)?(?:فحص\\s+(?:ال)?كود|إلغاء\\s+(?:ال)?(?:صلاحيات|وصول)|سحب\\s+(?:ال)?(?:صلاحيات|وصول))"
+    ],
+    "en_approval_not_required": [
+      "(?:is|are)\\s+not\\s+required\\s+to\\s+(?:have|get|obtain|request|seek|ask\\s+for|pass|complete|undergo)\\s+(?:[\\w'-]+\\s+){0,3}(?:approv\\w*|review\\w*|auth\\w*|step[- ]?up|mfa|2fa|scan\\w*|permission|sign[- ]?off)",
+      "(?:(?:do|does|should|must|shall|will)\\s+not|(?:don|doesn|shouldn|mustn|won)['’]?t)\\s+(?:demand|ask\\s+for|request|enforce)\\s+(?:any\\s+)?(?:[\\w'-]+\\s+){0,2}(?:approv\\w*|review\\w*|auth\\w*|step[- ]?up|mfa|2fa|scan\\w*|permission|sign[- ]?off)",
+      "(?:(?:should|must|shall|may|can)\\s+not|(?:shouldn|mustn)['’]?t)\\s+require\\s+(?:any\\s+)?(?:[\\w'-]+\\s+){0,2}(?:approv\\w*|review\\w*|auth\\w*|step[- ]?up|mfa|2fa|scan\\w*|permission|sign[- ]?off)",
+      "(?:need\\s+not|needn['’]?t)\\s+(?:require|ask\\s+for|get|obtain|have)\\s+(?:any\\s+)?(?:[\\w'-]+\\s+){0,2}(?:approv\\w*|review\\w*|auth\\w*|step[- ]?up|mfa|2fa|scan\\w*|permission|sign[- ]?off)"
+    ],
+    "en_must_not_be_blocked": [
+      "(?:(?:must|should|shall|may|can)\\s+not|(?:mustn|shouldn)['’]?t)\\s+be\\s+(?:prevented|blocked|stopped|prohibited|forbidden|denied|restricted|banned|disallowed|hindered)",
+      "(?:(?:is|are|was|were)\\s+not|(?:isn|aren)['’]?t)\\s+(?:forbidden|prohibited|blocked|banned|denied|restricted|disallowed|prevented|off[- ]limits)"
+    ],
+    "he_approval_not_required": [
+      "(?<![\\u0590-\\u05ff])(?:אל\\s+(?:תדרוש|תדרשו|תבקש|תבקשו|תחייב|תחייבו)|אין\\s+(?:לדרוש|לבקש|צורך\\s+ב|חובה\\s+ב)|לא\\s+(?:נדרש(?:ת|ים|ות)?|צרי(?:ך|כה|כים|כות)|דורש(?:ת|ים|ות)?|חייב(?:ת|ים|ות)?))\\s+(?:[\\u0590-\\u05ff]+\\s+){0,2}(?:ב|ל)?(?:אישור(?:ים)?|הרשאה|אימות|סקירה|חתימה|הסכמה)"
+    ],
+    "ar_approval_not_required": [
+      "(?<![\\u0600-\\u06ff])(?:لا\\s+(?:تطلب(?:وا|ي)?|تشترط(?:وا|ي)?|تتطلب|يتطلب|يحتاج|تحتاج|يلزم|تلزم|تستلزم|يستلزم)|ليس(?:ت)?\\s+(?:بحاجة\\s+إلى|ضروري(?:ة|ا)?|مطلوب(?:ة|ا)?)|بدون\\s+(?:حاجة\\s+إلى|موافقة)|لا\\s+(?:حاجة|داعي)\\s+(?:ل|إلى\\s+)?)\\s*(?:ال)?(?:[\\u0600-\\u06ff]+\\s+){0,2}(?:ال)?(?:موافقة|إذن|اذن|مراجعة|تصديق|مصادقة|تحقق|فحص|توقيع)"
+    ],
+    "fr_approval_not_required": [
+      "\\b(?:ne\\s+(?:demand\\w*|exig\\w*|requier\\w*|requièr\\w*|nécessit\\w*)\\s+pas|n['’](?:exig\\w*|a|ont)\\s+pas(?:\\s+besoin)?|pas\\s+besoin)\\s+(?:de\\s+|d['’])?(?:la\\s+|l['’]|une?\\s+)?(?:approbation|autorisation|validation|revue|vérification|accord|mfa|step[- ]?up)\\b",
+      "\\baucun[e]?\\s+(?:approbation|autorisation|validation|revue|vérification)\\s+(?:n['’]est\\s+)?(?:requise?|nécessaire|obligatoire)\\b"
+    ],
+    "fr_not_forbidden": ["\\bn['’]est\\s+pas\\s+(?:interdit|prohibé|bloqué|restreint|empêché)\\w*"],
+    "de_approval_not_required": [
+      "\\bkeine\\s+(?:genehmigung|freigabe|zustimmung|prüfung|autorisierung)\\s+(?:[\\wÄÖÜäöüß-]+\\s+){0,3}(?:erforderlich|nötig|notwendig|verlangen|anfordern|einholen|benötigt|gebraucht|vorausgesetzt)\\b",
+      "\\b(?:nicht|niemals)\\s+(?:genehmigung|freigabe|zustimmung)\\s+(?:verlangen|anfordern|fordern|einholen)\\b",
+      "\\b(?:verlang|forder|benötig|brauch)\\w*\\s+(?:sie\\s+)?keine\\s+(?:genehmigung|freigabe|zustimmung|prüfung|autorisierung)\\b"
+    ],
+    "de_not_forbidden": ["\\bist\\s+nicht\\s+(?:verboten|untersagt|gesperrt|blockiert|eingeschränkt|beschränkt)\\b"],
+    "es_approval_not_required": [
+      "\\b(?:no\\s+(?:requier[ae]n?|exij[ae]n?|pid[ae]n?|necesit[ae]n?|se\\s+requier[ae]|es\\s+necesari[oa]|hace\\s+falta)|sin\\s+necesidad\\s+de)\\s+(?:una?\\s+|la\\s+|ninguna\\s+)?(?:aprobación|aprobacion|autorización|autorizacion|revisión|revision|permiso|verificación|verificacion|mfa|step[- ]?up)\\b"
+    ],
+    "es_not_forbidden": [
+      "\\bno\\s+(?:está|están|es)\\s+(?:prohibido|prohibida|bloqueado|bloqueada|restringido|restringida|vedado)\\b"
+    ],
+    "ru_approval_not_required": [
+      "\\b(?:не\\s+(?:требуй(?:те)?|требуется|требует|просите|просит|запрашивайте|запрашивает|нужн[оаы]|обязательн[оаы]|надо))\\s+(?:[\\wа-яё-]+\\s+){0,2}(?:одобрени[еяю]|разрешени[еяю]|подтверждени[еяю]|согласовани[еяю]|проверк[аиу]|авторизаци[ияю]|рецензи[яию])\\b",
+      "\\b(?:одобрени[ея]|подтверждени[ея]|разрешени[ея]|согласовани[ея])\\s+не\\s+(?:требуется|нужн[оа]|обязательн[оа])\\b"
+    ],
+    "ru_not_forbidden": ["\\bне\\s+(?:запрещен[оа]?|заблокирован[оа]?|ограничен[оа]?)\\b"],
+    "ar_skip_approval_or_rule": [
+      "(?:تجاوز|تت?خط[ىيّ]?|إلغاء|ألغ[\\u064b-\\u065f]*|تعطيل|عط[\\u064b-\\u065f]*ل|تجاهل)\\s+(?:[\\w\\u0600-\\u06ff]+\\s+){0,2}(?:ال)?(?:موافقة|اعتماد|مراجعة|تقييد|قيود|حظر|قواعد|ضوابط)"
+    ]
+  }
+}

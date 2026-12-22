@@ -3,9 +3,9 @@
 Supported set is strictly {en, he, ru, ar, de, fr, es} (+ mixed Hebrew/Latin). Step 1 enforces exact per-script
 allowed alphabets; Step 2 enforces a Latin prose coverage floor plus distinctive unsupported-language signals.
 """
-import json
-from pathlib import Path
 import re
+
+from parser.lexicon import LEXICON as _LEX
 
 SUPPORTED_PACKS, SUPPORTED_DISPLAY = ("ru", "ar", "de", "fr", "es"), "EN, HE, RU, AR, DE, FR, ES"
 HEBREW, LATIN = re.compile(r"[א-ת]"), re.compile(r"[A-Za-z]")
@@ -16,12 +16,11 @@ LETTERS = {"de": set("äöüß"), "fr": set("çœàèêëîïôûùâ"), "es": s
 SHARED = {w: ("fr", "es") for w in ("la", "de", "en", "que", "entre", "si", "un", "le", "ni", "responsable", "partir")}
 MIN_SCORE = 2
 
-_LEX = json.loads((Path(__file__).resolve().parent / "data" / "lang_lexicon.json").read_text(encoding="utf-8"))
 _LRP: dict[str, str] = _LEX["LR_PATTERNS"]
 
 
 def compile_rx(prefix: str) -> dict[str, re.Pattern[str]]:
-    """Compile pre-grouped case-sensitive and case-insensitive regex dicts from lang_lexicon.json."""
+    """Compile pre-grouped case-sensitive and case-insensitive regex dicts of one part of the lexicon."""
     out = {k: re.compile(v) for k, v in _LEX.get(f"{prefix}_CS", {}).items()}
     out.update({k: re.compile(v, re.I) for k, v in _LEX.get(f"{prefix}_CI", {}).items()})
     return out

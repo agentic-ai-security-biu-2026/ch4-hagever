@@ -1,0 +1,5 @@
+{
+  "_about": "Parts that several patterns use: the edges of a word in each script, and patterns that others refer to as <<NAME>>.",
+  "word_edges": {},
+  "shared_patterns": {}
+}

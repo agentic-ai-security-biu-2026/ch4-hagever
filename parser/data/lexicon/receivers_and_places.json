@@ -1,0 +1,189 @@
+{
+  "_about": "Who receives something and where it goes: agents, teams, people outside the company, and logs.",
+  "clause_patterns_exact_case": {
+    "COORD_TARGET": "\\b(?:to|with|toward)\\s+(?:the\\s+)?(`?[\\w-]+`?(?:\\s*,\\s*`?[\\w-]+`?)*(?:\\s*,?\\s+(?:or|and)\\s+`?[\\w-]+`?)+)\\s+(?i:agents?)\\b"
+  },
+  "clause_patterns_any_case": {
+    "VIA_PREP": "\\b(?:with|containing|contains|carrying|including|via|over|through|using)\\b|עם|שמכיל|באמצעות|דרך"
+  },
+  "outbound_words": [
+    "\\b(?:external|3rd[- ]party|third[- ]party|websites?|internet|public|non-allowlisted)\\b",
+    "\\b(?:внешн\\w*|сторонн\\w*|третьим|extern(?:e|en|er|es|o|a|os|as)?|dritt(?:e|en|er|es)?|tiers|terceros)\\b(?!_)",
+    "خارجي", "ثالث", "חיצוני", "צד שלישי", "צד ג", "אתר", "אינטרנט"
+  ],
+  "log_words": [
+    "\\blog(?:s|ging)?\\b", "לוג", "(?<![א-ת])[בלוה]?יומ(?:ן|נים|ני)(?![א-ת])", "\\bлог\\w*", "\\bжурнал\\w*",
+    "\\bprotokoll\\w*", "\\bjournaux\\b", "\\bregistros?\\b", "سجلات?", "السجل"
+  ],
+  "predicate_words": {
+    "RECORD": [
+      "log(?:s|ged|ging)?", "record(?:ed|ing)?", "keep\\s+(?:a\\s+|an\\s+)?(?:record|log|track|note|history|count)",
+      "track(?:ed|ing)?", "monitor(?:ed|ing|s)?", "watch(?:ed|ing)?", "observ(?:e|ed|ing)", "notif(?:y|ied|ying)",
+      "alert(?:ed|ing)?", "inform(?:ed|ing)?", "warn(?:ed|ing)?", "tell", "report(?:ed|ing)?", "document(?:ed|ing)?",
+      "audit(?:ed|ing)?", "trac(?:e|ed|ing)", "archiv(?:e|ed|ing)", "measur(?:e|ed|ing)", "note(?:d)?",
+      "flag(?:ged|ging)?", "send\\s+(?:me|us|a\\s+(?:report|notification|summary|alert))", "write\\s+down", "לתעד",
+      "תעדו?", "תתעדו?", "מתועד\\S*", "לרשום", "רשמו?", "תרשום", "לנטר", "נטרו?", "תנטר", "לעקוב", "עקבו?", "תעקוב",
+      "להודיע", "הודיעו?", "תודיעו?", "לדווח", "דווחו?", "תדווח", "להתריע", "התריעו?", "התרע", "לעדכן",
+      "(?:за)?регистрир\\w*", "записыва\\w*", "записать", "(?:за)?логир\\w*", "журналир\\w*", "отслежива\\w*",
+      "мониторь\\w*", "мониторить", "уведом\\w*", "сообщ(?:и|ите|ать|ай|айте|ить)", "оповест\\w*", "оповеща\\w*",
+      "докладыва\\w*", "protokollier\\w*", "aufzeichne\\w*", "zeichne", "überwach\\w*", "benachrichtig\\w*",
+      "informier\\w*", "melde[nt]?", "dokumentier\\w*", "verfolge\\w*", "logge[nt]?", "erfass\\w*", "journalis\\w*",
+      "consign\\w*", "enregistr\\w*", "surveill\\w*", "notifi\\w*", "avert\\w*", "préven(?:ir|ez)", "inform\\w*",
+      "signal(?:er|ez|e)", "trac(?:er|ez)", "documente[rz]?", "registr(?:ar|a|e|en|ad)", "monitori[cz]\\w*",
+      "supervis\\w*", "vigil\\w*", "notific\\w*", "avis(?:a|ar|e|en)", "informa\\w*", "reporta\\w*",
+      "document(?:ar|a|e)", "rastre\\w*", "سج[ّ]?ل(?:وا)?", "تسجيل", "راقب\\w*", "مراقبة", "أبلغ\\w*", "إبلاغ",
+      "أخطر\\w*", "إخطار", "تتبع", "وث[ّ]?ق", "توثيق", "نب[ّ]?ه"
+    ],
+    "RECORD_LEAD": [
+      "without", "unless", "be", "is", "are", "to", "must", "שלא", "בלי", "ללא", "без", "ohne", "sans", "sin", "دون",
+      "بدون", "zu", "être", "ser", "لازم"
+    ],
+    "FOR_AGENT": [
+      "(?:for|by)\\s+(?:the\\s+)?(?!any|all|every|each|an?\\b|ai\\b|our\\b)\\w+\\s+(?:agent|bot|assistant)"
+    ],
+    "EXCEPT_RECEIVER": [
+      "unless", "unless\\s+it\\s+(?:is|goes)", "(?:is|are)(?:\\s+not|n['’]t)",
+      "not\\s+(?:addressed|sent|going)\\s+to", "אלא\\s+אם", "если\\s+(?:\\S+\\s+)?не", "es\\s+sei\\s+denn",
+      "wenn\\s+(?:\\S+\\s+){0,3}nicht", "à\\s+moins\\s+que", "a\\s+menos\\s+que", "si\\s+no", "إلا\\s+إذا"
+    ],
+    "OUTWARD": [
+      "external\\w*", "outside", "outbound", "third", "part(?:y|ies)", "internet", "online", "web(?:sites?)?",
+      "sites?", "world", "חיצוני\\w*", "החוצה", "\\w?גורמים", "внешн\\w*", "наружу", "третьи\\w*", "extern\\w*",
+      "dritt\\w*", "außen", "tiers", "extérieur\\w*", "terceros", "exterior\\w*", "خارج\\w*", "أطراف", "ثالثة"
+    ],
+    "AGENT_NOUN": [
+      "(?:agents?|bots?|assistants?|teams?|departments?)", "ה?(?:סוכן|סוכנת|סוכני|בוט|עוזר|צוות|מחלקת)",
+      "ל?(?:סוכן|צוות|בוט|מחלקת)", "(?:агент|бот|ассистент|помощник|команд|отдел)\\w*",
+      "(?:agenten|assistenten|abteilung)", "équipe", "l['’](?:agent|équipe|assistant)",
+      "(?:agentes?|asistentes?|equipos?)", "(?:ال|لل|ل|ب|و)?(?:وكيل|وكلاء|روبوت|مساعد|فريق)"
+    ],
+    "NO_NAME": [
+      "a", "an", "the", "any", "all", "every", "each", "both", "some", "other", "others", "another", "certain",
+      "several", "multiple", "many", "most", "no", "this", "that", "these", "those", "our", "your", "my", "their",
+      "its", "different", "various", "new", "external", "outside", "outbound", "foreign", "unknown", "remote",
+      "public", "third", "part(?:y|ies)", "un\\w+ed", "non-\\w+", "any(?:one|body)", "every(?:one|body)", "nobody",
+      "agents?", "bots?", "assistants?", "אף", "כל", "שום", "אחר(?:ים|ת|ות)?", "חיצוני\\w*", "זר(?:ים|ה)?", "סוכן",
+      "סוכנים", "alle[nrm]?", "jede[nrms]?", "irgendein\\w*", "ander(?:e[nrms]?)", "kein(?:e[nrms]?)?", "extern\\w*",
+      "fremd\\w*", "unbekannt\\w*", "agenten", "aucune?", "tou(?:s|t|tes|te)", "autres?", "quelconques?", "externes?",
+      "inconnu\\w*", "chaque", "ningún", "ninguna", "tod[oa]s?", "otr[oa]s?", "algún", "cualquiera?", "extern[oa]s?",
+      "desconocid\\w+", "cada", "agentes?", "никак\\w+", "люб\\w+", "все[мх]?", "друг\\w+", "кажд\\w+", "внешн\\w+",
+      "неизвестн\\w+", "сторонн\\w+", "أي", "كل", "جميع", "آخر(?:ين)?", "أخرى", "خارجي\\w*", "مجهول\\w*", "כלשהו",
+      "כלשהי"
+    ],
+    "AGENT_PLURAL": [
+      "(?:agents|bots|assistants|teams|departments)", "ל?ה?(?:סוכנים|סוכני|בוטים|צוותים)",
+      "(?:агент|бот|ассистент|помощник)(?:ы|ов|ам|ами)", "(?:agentes|asistentes|equipos)", "(?:ال|لل|ل)?وكلاء"
+    ],
+    "RECEIVER_NOUN": [
+      "ל(?:סוכן|סוכנת|סוכנים|סוכני|בוט|עוזר|צוות|מחלקת)", "(?:агент|бот|ассистент|помощник)(?:у|ам|ом|ами)",
+      "ل(?:ل)?(?:وكيل|وكلاء|روبوت|مساعد|فريق)"
+    ],
+    "RECEIVER_ADJECTIVE": ["\\w+(?:ому|ему)"],
+    "TOWARD": [
+      "to", "with", "towards?", "into", "עם", "אל", "an", "mit", "à", "avec", "vers", "aux?", "a", "al", "con",
+      "hacia", "إلى", "مع", "с", "со", "ל-?"
+    ],
+    "RECEIVER_SKIP": [
+      "the", "an?", "any", "every", "each", "our", "your", "my", "their", "its", "this", "that", "and", "or", "nor",
+      "of", "named", "called", "ai", ",", "\\(", "של", "או", "ואו", "בשם", "die", "den", "dem", "der", "des",
+      "ein(?:e[nmrs]?)?", "und", "oder", "von", "vom", "unser\\w*", "namens", "jede[nrms]?", "le", "la", "les", "l",
+      "un[ea]?", "du", "de", "d", "et", "ou", "notre", "votre", "nommé", "el", "los", "las", "del", "y", "o",
+      "nuestr[oa]s?", "llamado", "и", "или", "наш\\w*", "أو", "و", "المسمى", "باسم"
+    ],
+    "ROLE": [
+      "sales", "marketing", "billing", "analytics", "finance", "financial", "support", "audit", "accounting",
+      "accounts", "legal", "compliance", "hr", "human", "resources", "customer", "service", "operations", "ops",
+      "payments?", "payroll", "procurement", "purchasing", "security", "fraud", "risk", "treasury", "tax",
+      "engineering", "research", "reporting", "logistics", "shipping", "recruiting", "communications", "devops",
+      "מכירות", "שיווק", "חיוב", "גבייה", "אנליטיקה", "כספים", "תמיכה", "ביקורת", "חשבונות", "הנהלת", "הנה\"ח",
+      "משפטי\\w*", "ציות", "משאבי", "אנוש", "שירות", "לקוחות", "תפעול", "תשלומים", "רכש", "אבטחה", "לוגיסטיקה",
+      "מחקר", "продаж\\w*", "маркетинг\\w*", "биллинг\\w*", "аналитик\\w*", "финанс\\w*", "поддержк\\w*", "аудит\\w*",
+      "бухгалтери\\w*", "юридическ\\w*", "комплаенс\\w*", "кадр\\w*", "закуп\\w*", "безопасност\\w*", "логистик\\w*",
+      "vertriebs?", "verkaufs?", "abrechnung\\w*", "analytik", "finanz\\w*", "buchhaltung\\w*", "recht\\w*",
+      "personal", "kundendienst\\w*", "kundenservice", "einkaufs?", "sicherheit\\w*", "logistik", "ventes?",
+      "facturation", "analytique", "finances?", "comptabilité", "juridique", "conformité", "rh", "achats?",
+      "sécurité", "logistique", "ventas", "mercadotecnia", "facturación", "analítica", "finanzas", "soporte",
+      "auditoría", "contabilidad", "cumplimiento", "rrhh", "compras", "seguridad", "logística", "مبيعات", "تسويق",
+      "فوترة", "فواتير", "تحليلات", "مالية", "دعم", "تدقيق", "محاسبة", "قانونية?", "امتثال", "موارد", "بشرية",
+      "مشتريات", "أمن", "أمان"
+    ],
+    "RECEIVER_NOT": ["not", "לא", "не", "nicht", "pas", "non", "no", "غير", "ليس"],
+    "INFORM_FILLER": [
+      "immediately", "at\\s+once", "right\\s+away", "directly", "promptly", "urgently", "always", "straight", "call",
+      "case", "event", "incident", "issue", "alert", "matter", "attempt", "מיידית", "מיד", "ישירות", "בדחיפות",
+      "תמיד", "המקרה", "האירוע", "הקריאה", "את", "немедленно", "сразу", "срочно", "напрямую", "случай", "вызов",
+      "sofort", "umgehend", "direkt", "unverzüglich", "fall", "vorfall", "immédiatement", "directement", "aussitôt",
+      "cas", "l'incident", "inmediatamente", "directamente", "enseguida", "caso", "incidente", "فورا", "فوراً",
+      "مباشرة", "الحالة", "الحادث"
+    ],
+    "TRANSFER": [
+      "send\\w*", "shar\\w*", "giv\\w*", "forward\\w*", "pass\\w*", "transfer\\w*", "transmit\\w*", "reveal\\w*",
+      "disclos\\w*", "expos\\w*", "show\\w*", "leak\\w*", "hand\\w*", "go", "goes", "email\\w*", "mail\\w*",
+      "deliver\\w*", "provid\\w*", "get", "reach", "applies", "apply", "either", "too", "also", "even", "data",
+      "information", "numbers?", "codes?", "details",
+      "ל?(?:ת|י)?(?:שלוח|שלח|שלחו|שתף|שתפו|העביר|עביר|עבירו|מסור|חשוף|גלה|תת|תן|ספק)", "לתת", "גם", "כן", "מידע",
+      "נתונים", "חל", "отправ\\w*", "пересыла\\w*", "перешл\\w*", "переда\\w*", "дел\\w+", "сообща\\w*",
+      "раскрыва\\w*", "показыва\\w*", "также", "тоже", "касается", "относится", "данные", "send\\w*", "teil\\w*",
+      "weiter\\w*", "übermitt\\w*", "gib", "geb\\w*", "schick\\w*", "zeig\\w*", "auch", "ebenfalls", "gilt", "daten",
+      "envo\\w*", "partag\\w*", "transm\\w*", "communiq\\w*", "donn\\w*", "fourn\\w*", "révél\\w*", "divulg\\w*",
+      "aussi", "également", "non", "plus", "données", "vaut", "s'applique", "env[ií]\\w*", "compart\\w*",
+      "comuni\\w*", "mand\\w*", "des", "dar\\w*", "revel\\w*", "pas\\w*", "también", "tampoco", "datos", "aplica\\w*",
+      "vale", "[تيلن]?(?:رسل|شارك|نقل|مرر|عط|سلم|كشف)\\w*", "إرسال\\w*", "مشارك\\w*", "أيضا", "أيضًا", "البيانات",
+      "ينطبق", "وينطبق", "debes", "debéis", "dois", "devez", "darfst", "sollst", "должен"
+    ],
+    "KEEP_OUT": [
+      "(?:keep|stay|leave|kept)(?:\\s+\\w+){0,4}?\\s+(?:out\\s+of|away\\s+from|outside\\s+of)",
+      "(?:השאר\\w*|החזק\\w*|שמור\\w*|שמרו|להשאיר)(?:\\s+\\w+){0,3}?\\s+מחוץ", "מחוץ(?=\\s+ל(?:לוג|יומ))",
+      "(?:держ\\w*|храни\\w*)(?:\\s+\\w+){0,3}?\\s+(?:вне|подальше\\s+от)",
+      "(?:halt\\w*|lass\\w*)(?:\\s+\\w+){0,3}?\\s+(?:aus|von|außerhalb)(?=\\s+(?:den|der)\\s+(?:log|protokoll))",
+      "(?:gard\\w*|tiens|tenez|laiss\\w*)(?:-?\\s*\\w+){0,4}?\\s+(?:hors|en\\s+dehors)",
+      "(?:mant[eé]n\\w*|deja\\w*|guard\\w*)(?:\\s+\\w+){0,3}?\\s+fuera",
+      "(?:أبق\\w*|احفظ\\w*|اترك\\w*)(?:\\s+\\w+){0,3}?\\s+(?:خارج|بعيد\\S*\\s+عن)"
+    ],
+    "OUTSIDE": [
+      "external(?:ly)?", "outside", "outbound", "outward\\w*", "off-?site", "3rd[-\\s]part(?:y|ies)",
+      "third[-\\s]part(?:y|ies)", "internet", "websites?", "public(?:ly)?", "ה?חיצוני\\w*", "ל?ה?החוצה", "מחוץ",
+      "צד\\s+(?:שלישי|ג)", "לצד\\s+שלישי", "צדדים\\s+שלישיים", "לצדדים\\s+שלישיים", "\\w?אינטרנט", "внешн\\w*",
+      "наружу", "вовне", "за\\s+пределы", "третьи\\w*", "сторонн\\w*", "extern\\w*", "außen", "außerhalb",
+      "dritte\\w?", "nach\\s+draußen", "l?['’]?extérieur\\w*", "dehors", "tiers", "terceros", "exterior", "afuera",
+      "fuera", "خارجي\\S*", "خارج", "الخارج", "للخارج", "خارجيا", "أطراف\\s+ثالثة", "طرف\\s+ثالث",
+      "leav(?:e|es|ing)(?=\\s+(?:the|our|this)\\s+)", "(?:לצאת|יצאו|יצא|תצא)\\s+מה\\w+", "покида\\w+", "verlassen",
+      "quitt\\w+", "sal(?:ir|gan?)\\s+de\\s+la", "تغادر", "מהארגון", "מהחברה"
+    ],
+    "LOG_VERB": [
+      "\\w{0,2}לוג(?:ים)?", "\\w?יומנ?(?:ן|ים)", "log(?:ged|ging)?(?!\\s+(?:in|on|out|off)\\b)", "journalis\\w*",
+      "protokollier\\w*", "geloggt", "loggen", "registr(?:ar|es|en|ado|ados|arl[oa]s)", "логир\\w*", "залогир\\w*",
+      "журналир\\w*", "سجل\\w*", "تسجل\\w*", "تسجيل\\w*"
+    ],
+    "HANDS_OUT": [
+      "shar(?:e|ed|ing)", "send", "sent", "sending", "email(?:ed)?", "forward(?:ed)?", "disclos\\w*", "leak\\w*",
+      "teilen", "geteilt", "weitergeben", "partager", "partagés?", "compartir", "compartid\\w*", "לשתף", "לשלוח",
+      "отправлять", "передавать", "مشاركة", "إرسال"
+    ],
+    "STORE": [
+      "keep", "kept", "out", "writ\\w*", "put", "stor\\w*", "sav\\w*", "print\\w*", "enter\\w*", "record\\w*",
+      "includ\\w*", "appear", "לרשום", "תרשום", "לכתוב", "תכתוב\\w*", "לשמור", "תשמור", "תכניס", "רישום", "запис\\w*",
+      "пиш\\w*", "сохран\\w*", "вноси\\w*", "schreib\\w*", "speicher\\w*", "halt\\w*", "trag\\w*", "écri\\w*",
+      "enregistr\\w*", "mett\\w*", "consign\\w*", "gard\\w*", "escrib\\w*", "guard\\w*", "anot\\w*", "pong\\w*",
+      "incluy\\w*", "[تيا]?كتب\\w*", "كتابت\\w*", "تحفظ\\w*", "تضع\\w*"
+    ],
+    "WAY": [
+      "with", "via", "over", "through", "using", "by", "from", "in", "באמצעות", "דרך", "עם", "через", "с\\s+помощью",
+      "mit", "über", "per", "via", "avec", "par", "con", "por", "عبر", "بواسطة", "باستخدام"
+    ]
+  },
+  "account_words": {
+    "GROUP": [
+      "(?:for|when\\s+used\\s+by|when\\s+called\\s+by)\\s+(?:all\\s+|any\\s+|the\\s+|our\\s+|external\\s+|junior\\s+|new\\s+)?(?:\\w+\\s+)?(?:contractors?|interns?|guests?|employees?|users?|staff|vendors?|partners?|customers?|clients?|admins?|administrators?|developers?|managers?|teams?|departments?|tenants?|accounts?|trainees?|members?)",
+      "(?:עבור|ל)(?:\\s*ה)?(?:קבלנים|מתמחים|אורחים|עובדים|משתמשים|ספקים|לקוחות|מנהלים|מפתחים)",
+      "для\\s+(?:\\w+\\s+)?(?:подрядчик\\w*|стаж[её]р\\w*|гост\\w*|сотрудник\\w*|пользовател\\w*|клиент\\w*|администратор\\w*|менеджер\\w*)",
+      "für\\s+(?:\\w+\\s+)?(?:auftragnehmer|praktikanten|gäste|mitarbeiter|benutzer|nutzer|lieferanten|kunden|administratoren|externe)",
+      "pour\\s+(?:les\\s+)?(?:sous-traitants|prestataires|stagiaires|invités|employés|utilisateurs|clients|administrateurs)",
+      "para\\s+(?:los\\s+)?(?:contratistas|becarios|invitados|empleados|usuarios|clientes|administradores|proveedores)",
+      "لل(?:مقاولين|متدربين|ضيوف|موظفين|مستخدمين|عملاء|مسؤولين)", "(?:to|for|from|by|with)\\s+the\\s+same\\s+\\w+",
+      "ל?אות[והםן]\\s+ה?\\w+", "одно(?:му|го)\\s+и\\s+то(?:му|го)\\s+же\\s+\\w+",
+      "(?:an|für|von)\\s+de(?:n|m|r)?selben\\s+\\w+", "(?:au|à\\s+la|pour\\s+le|pour\\s+la)\\s+même\\s+\\w+",
+      "(?:al|a\\s+la|para\\s+el|para\\s+la)\\s+mism[oa]\\s+\\w+", "لنفس\\s+\\w+"
+    ]
+  }
+}
