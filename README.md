@@ -39,7 +39,7 @@ The runtime policy core is compact and separated from the verification suite (`t
 
 - **Policy IR and compiler:** `parser/schema.py`, `parser/lang_router.py`, `parser/assemble.py`, `parser/rule_based.py`, `parser/infer.py`, `parser/readback.py`
 - **Runtime enforcement core:** `enforcer/engine.py`, `enforcer/store.py`, `enforcer/vault.py`, `enforcer/proxy.py`, `enforcer/http_server.py`, `enforcer/detectors.py`, `enforcer/mcp_plugin.py`
-- **Defense controls:** `enforcer/registry.py`, `enforcer/honeytokens.py`, `enforcer/window.py`, `enforcer/budgets.py`, `enforcer/warrants.py`
+- **Defense controls:** `enforcer/registry.py`, `enforcer/names.py`, `enforcer/honeytokens.py`, `enforcer/window.py`, `enforcer/budgets.py`, `enforcer/warrants.py`
 
 #### 5-File Judge Audit Path
 
@@ -55,9 +55,9 @@ The runtime policy core is compact and separated from the verification suite (`t
 
 | Layer | Paths | SLOC (non-blank, non-comment) |
 |---|---|---:|
-| Runtime enforcement & compiler core (loaded by proxy) | `parser/` + runtime `enforcer/` (34 modules) | **10,795** |
+| Runtime enforcement & compiler core (loaded by proxy) | `parser/` + runtime `enforcer/` (35 modules) | **10,859** |
 | Offline tooling, trace CLI, Admin CLI, and demo (outside runtime TCB) | `tools/{testgen,regressions,sandbox}.py`, `enforcer/trace.py`, `chat_ui.py`, `demo.py` | 2,485 |
-| Verification & red-team suites (outside runtime TCB) | `redteam/`, `tests/` | 24,778 |
+| Verification & red-team suites (outside runtime TCB) | `redteam/`, `tests/` | 25,033 |
 
 Measure runtime trusted SLOC from the repository root:
 
