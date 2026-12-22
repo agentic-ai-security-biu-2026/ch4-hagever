@@ -19,7 +19,7 @@ human --ADMIN_TOKEN--> /admin/*  (compile and confirm laws, sessions, escalation
 | `proxy.py` | `Enforcer`: session checks, evaluation, forwarding, response scrubbing and escalations. CLI entrypoint (`python -m enforcer.proxy`). |
 | `http_server.py` | Stdlib HTTP transport, `Handler`, loopback/dev-token startup guard, JSON/error serialization, route validation and dispatch, `create_server`, `run`, and `main`. |
 | `mcp_plugin.py` | MCP JSON-RPC 2.0 server (`stdio` bridge to `POST /mcp`, or standalone in-process enforcer) and `--print-config` emitter. |
-| `registry.py` | Tool quarantine, 10-category suggestions, and re-quarantine when a tool's schema changes. |
+| `registry.py` | Tool quarantine, 10-category suggestions, and re-quarantine when a tool's schema changes. A changed tool keeps the markings and argument roles that restrict it. The roles `text` and `read_path` and the law binding `different` lift a check, so the administrator must give them again. |
 | `honeytokens.py` | Canary tripwires (default and planted) with immediate session revocation. |
 | `warrants.py` | Single-use escalation warrants bound to one call hash. Used IDs are remembered until they expire. |
 | `budgets.py` | Call and amount totals per session, hour and day. |
