@@ -274,8 +274,9 @@ def _missed_by_model(clause: str, reason: str) -> bool:
     """Forms the model was not trained on and answers with a refusal, while the words name the control exactly."""
     if reason == "loosening":  # the deterministic veto has already passed this clause
         names_a_tool = any("_" in match[0] for match in N.TOOL_ID.finditer(clause))
-        if names_a_tool and orders_block(without_names(clause)) and missing_control(clause) is None:
-            return True  # "Bloquea shell_exec."
+        has_order = orders_block(without_names(clause)) or rule_based.only_asks_control(clause)
+        if names_a_tool and has_order and missing_control(clause) is None:
+            return True  # "Bloquea shell_exec.", "require approval for shell_exec"
         exact = detect_entities(clause) or DOMAIN_RE.search(clause) or (
             N.TOOL_ID.search(clause) and N.hours(clause))
         return bool(exact and _TIGHTENS.search(clause) and not _STOP_GERUND.search(clause))

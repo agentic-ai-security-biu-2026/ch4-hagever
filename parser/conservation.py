@@ -14,14 +14,14 @@ from parser.guards import _guard_reject, _oos_reject
 from parser.lexicon import LEXICON, alternatives
 from parser.mentions import (
     _REQ_CUES,
-    RESULT_RX,
     DOMAIN_RE,
     IPV4_RE,
     POSIX_PATH_RE,
+    RESULT_RX,
     UNSAFE_PATH_RE,
+    _IoVerbIndex,
     _analyze_hosts,
     _host_name,
-    _IoVerbIndex,
     detect_entities,
     extract_cidr_mentions,
 )

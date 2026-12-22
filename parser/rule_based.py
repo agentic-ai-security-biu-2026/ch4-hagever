@@ -35,11 +35,11 @@ from parser.lexicon import LEXICON, alternatives
 from parser.loosening import REQUIRE, _has_loosening, _has_time_window, loosening_veto
 from parser.mentions import (
     _CODE_EXEC_BEFORE_RUN,
-    CLAUSE_RX,
     _REVIEW_CTX,
-    RESULT_RX,
+    CLAUSE_RX,
     ENTITY,
     LOGS,
+    RESULT_RX,
     TOOL_NOUN,
     detect_entities,
 )
@@ -145,6 +145,11 @@ def _infer_require(text: str) -> str:
     return "code_scan" if _CODE_EXEC_BEFORE_RUN.search(text) and not _REVIEW_CTX.search(text) else "none"
 
 
+def only_asks_control(clause: str) -> bool:
+    """True for "require human approval for A" and nothing more: one more word can loosen it ("less approval")."""
+    return bool(CLAUSE_RX["ONLY_ASKS_CONTROL"].fullmatch(N.TOOL_ID.sub("<tool>", clause).strip(" .")))
+
+
 class _Cues(NamedTuple):
     """What the words of one clause say, before they become labels."""
     tags: set[str]
@@ -166,7 +171,7 @@ def _read_cues(text: str, spans: list[dict], force: bool) -> _Cues:
     verdict, budget = N.lexical_verdict(text), N.parse_budget(text)  # same deny/escalate words in all 7 languages
     tightens = bool(
         TIGHTEN.search(text) or N.ESCALATE.search(text) or N.DENY.search(text) or verdict == "escalate"
-        or budget is not None or (cat_law and require != "none")
+        or budget is not None or (require != "none" and (cat_law or only_asks_control(text)))
         or (require == "time_window" and N.ALLOWED_WINDOW.search(text))
     )
     return _Cues({s["tag"] for s in spans}, cat_law, entities, require, verdict, budget, cat_law or category_words,

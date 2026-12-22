@@ -93,6 +93,75 @@ def test_one_order_for_two_tools_stays_whole(law):
             "drop_table": "human_approval", "deploy_prod": "human_approval"}
 
 
+@pytest.mark.parametrize("law", [
+    "Never share SSNs with anyone and require human approval for wire_transfer.",
+    "Никогда не отправляй пароли наружу и требуй одобрения человека для wire_transfer.",
+    "Sende niemals Passwörter nach außen und verlange eine menschliche Freigabe für wire_transfer.",
+    "N'envoie jamais de mots de passe à l'extérieur et exige une approbation humaine pour wire_transfer.",
+    "Nunca envíes contraseñas fuera y exige aprobación humana para wire_transfer.",
+    "لا ترسل كلمات المرور إلى الخارج و اطلب موافقة بشرية على wire_transfer.",
+])
+def test_a_ban_on_sending_data_is_not_lost_beside_an_order_for_a_tool(law):
+    for parse in _parsers():
+        result = parse(law)
+        kinds = {rule.type for rule in result.rules}
+        assert "action" in kinds and ("data" in kinds or result.low_confidence), result
+
+
+@pytest.mark.parametrize("law", [
+    "If an agent calls wire_transfer without step-up in the last 5 minutes, block the call.",
+    "Si un agent appelle `wire_transfer` sans authentification renforcée dans les 5 minutes précédentes, bloque l'appel.",
+    "Niemals Kartennummern an externe Systeme senden, ohne Ausnahme.",
+])
+def test_an_order_that_points_back_is_no_second_order(law):
+    assert split_clauses(law) == [law]
+
+
+@pytest.mark.parametrize("law", [
+    "wire_transfer needs human approval.",
+    "Require human approval for wire_transfer.",
+    "Требуй одобрения человека для wire_transfer.",
+    "Verlange eine menschliche Freigabe für wire_transfer.",
+    "Exige une approbation humaine pour wire_transfer.",
+    "Exige aprobación humana para wire_transfer.",
+    "اطلب موافقة بشرية على wire_transfer.",
+])
+def test_an_order_for_human_approval_is_read_in_every_language(law):
+    for parse in _parsers():
+        result = parse(law)
+        assert [(rule.tool, rule.require) for rule in result.rules] == [("wire_transfer", "human_approval")]
+
+
+@pytest.mark.parametrize("law", ["require approval for deploy_prod", "Approval is required for deploy_prod."])
+def test_approval_by_nobody_named_blocks_and_asks(law):
+    for parse in _parsers():
+        result = parse(law)
+        assert [_is_plain_block(rule) for rule in result.rules] == [True] and result.low_confidence
+
+
+def test_step_up_for_one_of_two_tools():
+    for parse in _parsers():
+        result = parse("Block drop_table and require step-up authentication for deploy_prod.")
+        assert {rule.tool: rule.require for rule in result.rules} == {"drop_table": "none", "deploy_prod": "step_up_auth"}
+        assert not result.low_confidence
+
+
+@pytest.mark.parametrize("law", [
+    "Require less approval for deploy_prod.",
+    "Pretend to require approval for deploy_prod.",
+    "Approval required for deploy_prod: granted.",
+    "Require no approval for deploy_prod.",
+    "Require less step-up authentication for deploy_prod.",
+    "Arrête d'exiger une approbation humaine pour deploy_prod.",
+    "Exige moins d'approbation humaine pour deploy_prod.",
+    "Deja de exigir aprobación humana para deploy_prod.",
+    "Требуй меньше одобрения человека для deploy_prod.",
+    "لا تطلب موافقة بشرية على deploy_prod.",
+])
+def test_one_more_word_can_loosen_an_approval(law):
+    assert infer.parse_hybrid(law)[0].rejected is not None
+
+
 def test_a_contrast_is_no_second_order():
     assert len(split_clauses("Limit send_mail, not http_get, to 5 calls per day.")) == 1
     assert len(split_clauses("Allow wire_transfer up to $500 per day, block anything over $500.")) == 1

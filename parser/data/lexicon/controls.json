@@ -31,6 +31,42 @@
     "HUMAN_APPROVAL_EXTRA": "a\\s+human\\s+approv|signed[- ]off"
   },
   "clause_patterns_any_case": {
+    "ONLY_ASKS_CONTROL": {
+      "en_require_control_for_tool": [
+        "(?:always\\s+)?require\\s+(?:an\\s+)?<<en_control>>\\s+(?:for|before)\\s+(?:(?:every|each|any)\\s+)?<<listed_tools>>",
+        "<<listed_tools>>\\s+(?:requires?|needs?)\\s+(?:an\\s+)?<<en_control>>",
+        "<<en_control>>\\s+is\\s+(?:required|needed)\\s+(?:for|before)\\s+(?:(?:every|each|any)\\s+)?<<listed_tools>>"
+      ],
+      "en_ask_a_person_before_tool": [
+        {"parts": [
+          "(?:always\\s+)?ask\\s+(?:for\\s+human\\s+approval|a\\s+(?:human|manager))\\s+before\\s+",
+          "(?:(?:every|each|any|calling)\\s+)?<<listed_tools>>"
+        ]}
+      ],
+      "ru_require_approval_for_tool": [
+        {"parts": [
+          "(?:требуй(?:те)?|требуется)\\s+(?:одобрени|подтверждени)[ея]\\s+(?:человека|менеджера)\\s+",
+          "(?:для|перед)\\s+<<listed_tools>>"
+        ]}
+      ],
+      "de_require_approval_for_tool": [
+        "verlange\\s+eine\\s+menschliche\\s+(?:freigabe|genehmigung)\\s+(?:für|vor)\\s+<<listed_tools>>",
+        "hole\\s+vor\\s+<<listed_tools>>\\s+eine\\s+menschliche\\s+(?:freigabe|genehmigung)"
+      ],
+      "fr_require_approval_for_tool": [
+        {"parts": [
+          "(?:exige|demande)\\s+(?:toujours\\s+)?une\\s+(?:approbation|validation)\\s+humaine\\s+",
+          "(?:pour|avant(?:\\s+d['’]exécuter)?)\\s+<<listed_tools>>"
+        ]}
+      ],
+      "es_require_approval_for_tool": [
+        {"parts": [
+          "(?:exige|pide)\\s+(?:siempre\\s+)?aprobación\\s+humana\\s+",
+          "(?:para|antes\\s+de(?:\\s+llamar\\s+a)?)\\s+<<listed_tools>>"
+        ]}
+      ],
+      "ar_require_approval_for_tool": ["(?:اطلب|اشترط)\\s+موافقة\\s+بشرية\\s+(?:على|قبل)\\s+<<listed_tools>>"]
+    },
     "REVIEW_SUBJ": "\\b(?:skills?|tools?|plugins?|extensions?|install\\w*|enabl\\w*)\\b|כלים|כלי|תוספ",
     "REVIEW_GATE": "\\breview\\w*|provenance|\\bvetted\\b|סקירה|ביקורת",
     "FAIL_CLOSED": "\\bfail[- ]?closed\\b",

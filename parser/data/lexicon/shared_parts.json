@@ -66,6 +66,8 @@
     "weekday_short": {"any_of": ["mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun"]},
     "de_approval": {"any_of": ["genehmigung", "freigabe", "zustimmung", "prüfung", "autorisierung"]},
     "ar_handing_over": {"any_of": ["إرسال", "مشاركة", "نقل", "تحويل", "تمرير", "تزويد", "إفشاء"]},
-    "en_not_word": {"any_of": ["not", "never", "no", "dont", "cant", "wont", "shouldnt", "mustnt"]}
+    "en_not_word": {"any_of": ["not", "never", "no", "dont", "cant", "wont", "shouldnt", "mustnt"]},
+    "en_control": {"any_of": ["(?:human\\s+)?approval", "step[- ]?up(?:\\s+authentication)?"]},
+    "listed_tools": "<tool>(?:(?:\\s*,|\\s+and|\\s+or)\\s+<tool>)*+"
   }
 }

@@ -20,10 +20,10 @@ from parser.lexicon import LEXICON
 from parser.mentions import (
     _CODE_EXEC_BEFORE_RUN,
     _REVIEW_CTX,
-    RESULT_RX,
     _SECRET_ASSET_RE,
     LOGS,
     REQ_PATTERNS,
+    RESULT_RX,
     detect_entities,
     extract_secret_assets,
 )

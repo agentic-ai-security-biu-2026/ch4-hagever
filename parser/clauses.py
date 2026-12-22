@@ -17,8 +17,8 @@ from parser.guards import _oos_reject, _shell_meta_reject, has_shell_metachar_id
 from parser.lexicon import LEXICON, alternatives
 from parser.loosening import REQUIRE, affirmative_directive_reject, loosening_veto
 from parser.mentions import (
-    CLAUSE_RX,
     _SECRET_ASSET_RE,
+    CLAUSE_RX,
     DOMAIN_RE,
     ENTITY,
     IPV4_RE,
@@ -224,6 +224,11 @@ def _split_and_clauses(seg: str) -> list[str]:
     return [seg[a:b].strip() for a, b in groups if seg[a:b].strip()]
 
 
+def _is_about_something(part: str) -> bool:
+    """True when a part has an object of its own. "Never send our plans outside" has one that no word list knows."""
+    return _names_own_object(part) or bool(places(part) or receivers(part))
+
+
 def _split_orders(clause: str) -> list[str]:
     """Cut "forbid A and require approval for B" into two clauses, so that A does not get the approval of B.
 
@@ -234,7 +239,7 @@ def _split_orders(clause: str) -> list[str]:
         if not own_order(tail[:_ORDER_REACH], is_first=False):
             continue
         orders = {own_order(head, is_first=True), own_order(tail, is_first=False)}
-        if orders == {"block", "control"} and _names_own_object(head) and _names_own_object(tail):
+        if orders == {"block", "control"} and _is_about_something(head) and _is_about_something(tail):
             return [head.rstrip(" ,\u060c"), *_split_orders(tail)]
     return [clause]
 

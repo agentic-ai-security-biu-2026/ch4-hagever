@@ -12,12 +12,12 @@ from parser.guards import _oos_reject, has_shell_metachar_identifier
 from parser.lexicon import LEXICON
 from parser.mentions import (
     CLAUSE_RX,
-    RESULT_RX,
     POSIX_PATH_RE,
+    RESULT_RX,
     UNSAFE_PATH_RE,
-    _analyze_hosts,
     _IoVerbIndex,
     _PolarityIndex,
+    _analyze_hosts,
     detect_entities,
     extract_cidr_mentions,
     extract_secret_assets,
