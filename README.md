@@ -227,7 +227,7 @@ curl -s -H "Authorization: Bearer admin-dev" -H "Content-Type: application/json"
 
 The three roles are kept apart. The administrator is the only one who can write a rule. The agent cannot read, change or approve rules. The proxy only enforces what was signed.
 
-**From sentence to rule.** The parser splits a policy into clauses and compiles each one into a fixed schema. The model only labels the sentence and its words; ordinary code builds the rule. Write one control per sentence, and put one-word tool names in backticks (for example `` `rm` ``). If the rule does not hold a recognized quantity, host, or tool name from a clause, the administrator gets a question. The schema has no "allow" verdict, so no rule can loosen another one. Unsupported languages are rejected. Details: [parser/README.md](parser/README.md).
+**From sentence to rule.** The parser splits a policy into clauses and compiles each one into a fixed schema. The model only labels the sentence and its words; ordinary code builds the rule. Write one control per sentence (combining a data rule and a tool rule in one clause with words such as "also" or "גם" can drop one half — check the read-back before signing), and put one-word tool names in backticks (for example `` `rm` ``). If the rule does not hold a recognized quantity, host, or tool name from a clause, the administrator gets a question. The schema has no "allow" verdict, so no rule can loosen another one. Unsupported languages are rejected. Details: [parser/README.md](parser/README.md).
 
 **From rule to decision.** Each call gets one of three answers: allow, block, or hold for a human. The main controls are:
 
@@ -263,7 +263,7 @@ The test rules were written separately from the training data and kept out of tr
 | Hebrew, English and mixed (60) | with the model | 49 (81.7%) | 59 (98.3%) |
 | | without the model | 39 (65.0%) | 49 (81.7%) |
 | Russian, Arabic, German, French, Spanish (50) | with the model | 48 (96.0%) | 50 (100%) |
-| | without the model | 33 (66.0%) | 34 (68.0%) |
+| | without the model | 35 (70.0%) | 36 (72.0%) |
 
 All 62 attempts to loosen an existing rule, in seven languages, are rejected. Full reports: [reports/eval_summary.md](reports/eval_summary.md) and [reports/multilingual_lora_eval.md](reports/multilingual_lora_eval.md).
 
