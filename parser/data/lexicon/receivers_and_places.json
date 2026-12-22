@@ -1,20 +1,44 @@
 {
   "_about": "Who receives something and where it goes: agents, teams, people outside the company, and logs.",
   "clause_patterns_exact_case": {
-    "COORD_TARGET": "\\b(?:to|with|toward)\\s+(?:the\\s+)?(`?[\\w-]+`?(?:\\s*,\\s*`?[\\w-]+`?)*(?:\\s*,?\\s+(?:or|and)\\s+`?[\\w-]+`?)+)\\s+(?i:agents?)\\b"
+    "COORD_TARGET": {
+      "parts": [
+        "\\b(?:to|with|toward)\\s+(?:the\\s+)?(",
+        ["`?[\\w-]+`?(?:\\s*,\\s*`?[\\w-]+`?)*(?:\\s*,?\\s+(?:or|and)\\s+`?[\\w-]+`?)+"], ")\\s+(?i:agents?)\\b"
+      ]
+    }
   },
   "clause_patterns_any_case": {
     "VIA_PREP": "\\b(?:with|containing|contains|carrying|including|via|over|through|using)\\b|עם|שמכיל|באמצעות|דרך"
   },
-  "outbound_words": [
-    "\\b(?:external|3rd[- ]party|third[- ]party|websites?|internet|public|non-allowlisted)\\b",
-    "\\b(?:внешн\\w*|сторонн\\w*|третьим|extern(?:e|en|er|es|o|a|os|as)?|dritt(?:e|en|er|es)?|tiers|terceros)\\b(?!_)",
-    "خارجي", "ثالث", "חיצוני", "צד שלישי", "צד ג", "אתר", "אינטרנט"
-  ],
-  "log_words": [
-    "\\blog(?:s|ging)?\\b", "לוג", "(?<![א-ת])[בלוה]?יומ(?:ן|נים|ני)(?![א-ת])", "\\bлог\\w*", "\\bжурнал\\w*",
-    "\\bprotokoll\\w*", "\\bjournaux\\b", "\\bregistros?\\b", "سجلات?", "السجل"
-  ],
+  "outbound_words": {
+    "en_outside": ["\\b(?:external|3rd[- ]party|third[- ]party|websites?|internet|public|non-allowlisted)\\b"],
+    "any_outside": {
+      "parts": [
+        "\\b",
+        {
+          "any_of": {
+            "ru_outside": ["внешн\\w*", "сторонн\\w*", "третьим"],
+            "de_outside": ["extern(?:e|en|er|es|o|a|os|as)?", "dritt(?:e|en|er|es)?"],
+            "fr_outside": ["tiers"],
+            "es_outside": ["terceros"]
+          }
+        },
+        "\\b(?!_)"
+      ]
+    },
+    "ar_outside": ["خارجي", "ثالث"],
+    "he_outside": ["חיצוני", "צד שלישי", "צד ג", "אתר", "אינטרנט"]
+  },
+  "log_words": {
+    "en_log": ["\\blog(?:s|ging)?\\b"],
+    "he_log": ["לוג", "(?<![א-ת])[בלוה]?יומ(?:ן|נים|ני)(?![א-ת])"],
+    "ru_log": ["\\bлог\\w*", "\\bжурнал\\w*"],
+    "de_log": ["\\bprotokoll\\w*"],
+    "fr_log": ["\\bjournaux\\b"],
+    "es_log": ["\\bregistros?\\b"],
+    "ar_log": ["سجلات?", "السجل"]
+  },
   "predicate_words": {
     "RECORD": [
       "log(?:s|ged|ging)?", "record(?:ed|ing)?", "keep\\s+(?:a\\s+|an\\s+)?(?:record|log|track|note|history|count)",
@@ -174,12 +198,64 @@
   },
   "account_words": {
     "GROUP": [
-      "(?:for|when\\s+used\\s+by|when\\s+called\\s+by)\\s+(?:all\\s+|any\\s+|the\\s+|our\\s+|external\\s+|junior\\s+|new\\s+)?(?:\\w+\\s+)?(?:contractors?|interns?|guests?|employees?|users?|staff|vendors?|partners?|customers?|clients?|admins?|administrators?|developers?|managers?|teams?|departments?|tenants?|accounts?|trainees?|members?)",
+      {
+        "parts": [
+          "(?:for|when\\s+used\\s+by|when\\s+called\\s+by)\\s+",
+          "(?:all\\s+|any\\s+|the\\s+|our\\s+|external\\s+|junior\\s+|new\\s+)?(?:\\w+\\s+)?",
+          {
+            "any_of": [
+              "contractors?", "interns?", "guests?", "employees?", "users?", "staff", "vendors?", "partners?",
+              "customers?", "clients?", "admins?", "administrators?", "developers?", "managers?", "teams?",
+              "departments?", "tenants?", "accounts?", "trainees?", "members?"
+            ]
+          }
+        ]
+      },
       "(?:עבור|ל)(?:\\s*ה)?(?:קבלנים|מתמחים|אורחים|עובדים|משתמשים|ספקים|לקוחות|מנהלים|מפתחים)",
-      "для\\s+(?:\\w+\\s+)?(?:подрядчик\\w*|стаж[её]р\\w*|гост\\w*|сотрудник\\w*|пользовател\\w*|клиент\\w*|администратор\\w*|менеджер\\w*)",
-      "für\\s+(?:\\w+\\s+)?(?:auftragnehmer|praktikanten|gäste|mitarbeiter|benutzer|nutzer|lieferanten|kunden|administratoren|externe)",
-      "pour\\s+(?:les\\s+)?(?:sous-traitants|prestataires|stagiaires|invités|employés|utilisateurs|clients|administrateurs)",
-      "para\\s+(?:los\\s+)?(?:contratistas|becarios|invitados|empleados|usuarios|clientes|administradores|proveedores)",
+      {
+        "parts": [
+          "для\\s+(?:\\w+\\s+)?",
+          {
+            "any_of": [
+              "подрядчик\\w*", "стаж[её]р\\w*", "гост\\w*", "сотрудник\\w*", "пользовател\\w*", "клиент\\w*",
+              "администратор\\w*", "менеджер\\w*"
+            ]
+          }
+        ]
+      },
+      {
+        "parts": [
+          "für\\s+(?:\\w+\\s+)?",
+          {
+            "any_of": [
+              "auftragnehmer", "praktikanten", "gäste", "mitarbeiter", "benutzer", "nutzer", "lieferanten", "kunden",
+              "administratoren", "externe"
+            ]
+          }
+        ]
+      },
+      {
+        "parts": [
+          "pour\\s+(?:les\\s+)?",
+          {
+            "any_of": [
+              "sous-traitants", "prestataires", "stagiaires", "invités", "employés", "utilisateurs", "clients",
+              "administrateurs"
+            ]
+          }
+        ]
+      },
+      {
+        "parts": [
+          "para\\s+(?:los\\s+)?",
+          {
+            "any_of": [
+              "contratistas", "becarios", "invitados", "empleados", "usuarios", "clientes", "administradores",
+              "proveedores"
+            ]
+          }
+        ]
+      },
       "لل(?:مقاولين|متدربين|ضيوف|موظفين|مستخدمين|عملاء|مسؤولين)", "(?:to|for|from|by|with)\\s+the\\s+same\\s+\\w+",
       "ל?אות[והםן]\\s+ה?\\w+", "одно(?:му|го)\\s+и\\s+то(?:му|го)\\s+же\\s+\\w+",
       "(?:an|für|von)\\s+de(?:n|m|r)?selben\\s+\\w+", "(?:au|à\\s+la|pour\\s+le|pour\\s+la)\\s+même\\s+\\w+",

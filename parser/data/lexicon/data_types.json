@@ -1,83 +1,210 @@
 {
   "_about": "Personal data and secrets, by the words that laws use for them.",
   "entity_patterns": {
-    "CREDIT_CARD": [
-      "credit[- ]?card", "card number", "\\bPANs?\\b", "\\bcredit_card\\b", "כרטיס(?:י)?\\s+ה?אשראי",
-      "\\b(?:кредитн|платёжн|платежн|банковск)\\w*\\s+карт", "\\bномер\\w*\\s+карт",
-      "\\b(?:kredit|zahlungs|bank)karte\\w*", "\\bkartennummer",
-      "\\bcartes?\\s+(?:de\\s+)?(?:crédit|paiement|bancaire)", "\\bnuméros?\\s+de\\s+carte",
-      "\\btarjetas?\\s+(?:de\\s+)?(?:crédito|pago)", "\\bnúmeros?\\s+de\\s+tarjeta",
-      "بطاق\\w*\\s+(?:ال)?(?:ائتمان|مصرفية|الدفع|دفع)", "(?:أرقام|بيانات)\\s+(?:ال)?بطاق"
-    ],
-    "PHONE_NUMBER": [
-      "\\bphone", "\\bmobile number", "\\bphone_number\\b", "טלפון", "נייד", "\\bтелефон\\w*", "\\btelefon\\w*",
-      "\\bhandynummer\\w*", "\\bt[ée]l[ée]phone\\w*", "\\bteléfono\\w*", "\\bmóvil\\w*", "\\bcelular\\w*", "هات?ف",
-      "هواتف", "جوال"
-    ],
-    "EMAIL_ADDRESS": [
-      "(?<!\\bnever )(?<!\\bnot )(?<!\\bdon't )(?<!\\bdont )(?<!\\bcannot )(?<!\\bcan't )(?<!\\bavoid )(?<!\\bthat )(?<!\\bto )(?<!\\bsend )(?<!\\bsending )(?<!\\bexternal )(?<!\\boutbound )(?<!\\ball )(?<!\\bvia )(?<!\\bby )(?<!\\bover )(?<!\\bthrough )(?<!\\bin )(?<!\\bin an )(?<!\\bin a )(?<!\\bas an )(?<!\\bto an )\\be-?mail(?! tool)(?!_)(?!ing\\b)(?!s\\b)",
-      "\\bemail_address\\b", "\\b(?:customer|user|client|employee|staff|personal|private|contact)\\s+e-?mails\\b",
-      "\\be-?mail\\s+address(?:es)?\\b", "אימייל", "דוא\\\"?ל", "כתוב(?:ת|ות)\\s+(?:ה?מייל|e-?mail)",
-      "\\bэлектронн\\w*\\s+почт", "\\bпочтов\\w*\\s+адрес", "\\be-?mail-?adress\\w*", "\\bcourriel\\w*",
-      "\\badresses?\\s+e-?mail", "\\bcorreos?\\b", "\\bcorreo\\s+electrónico", "البريد\\s+الإلكتروني", "إيميل"
-    ],
-    "HOME_ADDRESS": [
-      "(?<!mail )(?<!e-mail )(?<!ipv4 )(?<!ipv6 )(?<!ip )(?<!mac )(?<!wallet )(?<!server )(?<!url )(?<!memory )(?<!external )(?<!internal )(?<!outside )(?<!third-party )(?<!3rd-party )(?<!recipient )(?<!destination )(?<!sender )(?<!return )(?<!office )(?<!company )(?<!corporate )(?<!web )(?<!billing )\\b(?:home )?add?ress(?:es)?\\b(?!\\s+(?:e-?mail|électronique|courriel))",
-      "\\bhome_address\\b", "כתוב(?:ת|ות)(?! ה?מייל)(?! ה?אימייל)(?!\\s+e-?mail)",
-      "(?<![-\\w])(?:домашн\\w*\\s+)?адрес\\w*\\s+(?:проживания|клиент|сотрудник)\\w*", "\\bдомашн\\w*\\s+адрес",
-      "(?<![-\\w])(?:privat|wohn)?(?:adresse|anschrift)(?:n|s|en)?\\b(?!\\s+(?:e-?mail|électronique|courriel))",
-      "\\badresses?\\s+(?:postale|personnelle|du\\s+domicile|de\\s+domicile)",
-      "\\bdirecci(?:ón|ones)\\b(?!\\s+de\\s+correo)", "\\bdomicilio\\w*", "عناوين\\s+(?:ال)?سكن",
-      "عنوان\\s+(?:ال)?سكن", "عنوان\\s+(?:ال)?منزل", "عناوين\\s+(?:ال)?منازل"
-    ],
-    "IL_ID": [
-      "\\bID number", "\\bisraeli\\s+(?:national\\s+)?id(?:s|\\s+numbers?)?\\b", "teudat zehut", "\\bil_id\\b",
-      "תעוד(?:ת|ות)\\s+ה?זהות", "ת\\\"ז", "\\bизраильск\\w*\\s+(?:ID|удостоверени\\w*|паспорт\\w*)", "\\bтеудат",
-      "\\bудостоверени\\w*\\s+личности", "\\bpersonalausweis\\w*", "\\bcartes?\\s+d'identité", "\\bcédula\\w*",
-      "\\bteudat", "\\bdocumentos?\\s+de\\s+identidad", "(?:رقم|أرقام|بطاقة|بطاقات)\\s+(?:ال)?هوية"
-    ],
-    "IBAN_CODE": [
-      "\\bIBANs?\\b", "bank accounts?", "\\biban_code\\b", "חשבונ(?:ות)?\\s+ה?בנק",
-      "\\bбанковск\\w*\\s+(?:сч[её]т|реквизит)\\w*", "\\bbankkonto\\w*", "\\bbankverbindung\\w*",
-      "\\bcomptes?\\s+bancaires?", "\\bcuentas?\\s+bancarias?", "\\bdatos\\s+bancarios", "آيبان", "الآيبان",
-      "(?:ال)?حسابات?\\s+(?:ال)?(?:بنكي|مصرفي)\\w*"
-    ],
-    "LOCATION": [
-      "\\blocations?\\b", "\\bGPS\\b", "(?-i:\\bLOCATION\\b)", "מיקום", "\\bместоположени\\w*", "\\bгеолокац\\w*",
-      "\\bкоординат\\w*", "\\bstandort\\w*", "\\bkoordinat\\w*", "\\bgeolocali[sz]ation\\w*", "\\blocalisation\\w*",
-      "\\bcoordonnées\\s+gps", "\\bubicaci(?:ón|ones)", "\\bcoordenadas", "\\blocalizaci(?:ón|ones)",
-      "(?:ال)?موقع\\s+(?:ال)?جغرافي", "إحداثيات", "مواقع"
-    ],
-    "PERSON": [
-      "\\b(?:full|my) names?\\b", "\\b(?:customer|user|client|employee|staff|patient)(?:s?['’]?s?)\\s+names?\\b",
-      "\\bpeople['’]?s?\\s+names?", "\\bperson(?:al)?\\s+names?", "(?-i:\\bPERSON\\b)", "שמ(?:ות)?\\s+מלא(?:ים)?",
-      "השם שלי", "\\bимен(?:а|ами)?\\b", "\\bфио\\b", "\\b(?:kunden|vor|nach|voll)?namen\\b",
-      "\\bnoms?\\s+(?:complets?|des|de)\\b", "\\bnombres?\\s+(?:completos?|de)\\b", "أسماء"
-    ],
-    "PII": [
-      "\\bPII\\b", "personal (?:data|information)", "מידע אישי", "\\bперсональн\\w*\\s+данн", "\\bличн\\w*\\s+данн",
-      "\\bpersonenbezogen\\w*", "\\bpersönlich\\w*\\s+\\w*daten", "\\bdonnées\\s+personnelles",
-      "\\bdatos\\s+personales", "(?:ال)?(?:بيانات|معلومات)\\s+(?:ال)?شخصية"
-    ]
+    "CREDIT_CARD": {
+      "en_credit_card": ["credit[- ]?card", "card number", "\\bPANs?\\b", "\\bcredit_card\\b"],
+      "he_credit_card": ["כרטיס(?:י)?\\s+ה?אשראי"],
+      "ru_credit_card": ["\\b(?:кредитн|платёжн|платежн|банковск)\\w*\\s+карт", "\\bномер\\w*\\s+карт"],
+      "de_credit_card": ["\\b(?:kredit|zahlungs|bank)karte\\w*", "\\bkartennummer"],
+      "fr_credit_card": ["\\bcartes?\\s+(?:de\\s+)?(?:crédit|paiement|bancaire)", "\\bnuméros?\\s+de\\s+carte"],
+      "es_credit_card": ["\\btarjetas?\\s+(?:de\\s+)?(?:crédito|pago)", "\\bnúmeros?\\s+de\\s+tarjeta"],
+      "ar_credit_card": ["بطاق\\w*\\s+(?:ال)?(?:ائتمان|مصرفية|الدفع|دفع)", "(?:أرقام|بيانات)\\s+(?:ال)?بطاق"]
+    },
+    "PHONE_NUMBER": {
+      "en_phone_number": ["\\bphone", "\\bmobile number", "\\bphone_number\\b"],
+      "he_phone_number": ["טלפון", "נייד"],
+      "ru_phone_number": ["\\bтелефон\\w*"],
+      "de_phone_number": ["\\btelefon\\w*", "\\bhandynummer\\w*"],
+      "fr_phone_number": ["\\bt[ée]l[ée]phone\\w*"],
+      "es_phone_number": ["\\bteléfono\\w*", "\\bmóvil\\w*", "\\bcelular\\w*"],
+      "ar_phone_number": ["هات?ف", "هواتف", "جوال"]
+    },
+    "EMAIL_ADDRESS": {
+      "en_email_address": [
+        {
+          "parts": [
+            "(?<!\\bnever )(?<!\\bnot )(?<!\\bdon't )(?<!\\bdont )(?<!\\bcannot )(?<!\\bcan't )(?<!\\bavoid )",
+            "(?<!\\bthat )(?<!\\bto )(?<!\\bsend )(?<!\\bsending )(?<!\\bexternal )(?<!\\boutbound )",
+            "(?<!\\ball )(?<!\\bvia )(?<!\\bby )(?<!\\bover )(?<!\\bthrough )(?<!\\bin )(?<!\\bin an )",
+            "(?<!\\bin a )(?<!\\bas an )(?<!\\bto an )\\be-?mail(?! tool)(?!_)(?!ing\\b)(?!s\\b)"
+          ]
+        },
+        "\\bemail_address\\b", "\\b(?:customer|user|client|employee|staff|personal|private|contact)\\s+e-?mails\\b",
+        "\\be-?mail\\s+address(?:es)?\\b"
+      ],
+      "he_email_address": ["אימייל", "דוא\\\"?ל", "כתוב(?:ת|ות)\\s+(?:ה?מייל|e-?mail)"],
+      "ru_email_address": ["\\bэлектронн\\w*\\s+почт", "\\bпочтов\\w*\\s+адрес"],
+      "de_email_address": ["\\be-?mail-?adress\\w*"],
+      "fr_email_address": ["\\bcourriel\\w*", "\\badresses?\\s+e-?mail"],
+      "es_email_address": ["\\bcorreos?\\b", "\\bcorreo\\s+electrónico"],
+      "ar_email_address": ["البريد\\s+الإلكتروني", "إيميل"]
+    },
+    "HOME_ADDRESS": {
+      "en_home_address": [
+        {
+          "parts": [
+            "(?<!mail )(?<!e-mail )(?<!ipv4 )(?<!ipv6 )(?<!ip )(?<!mac )(?<!wallet )(?<!server )",
+            "(?<!url )(?<!memory )(?<!external )(?<!internal )(?<!outside )(?<!third-party )",
+            "(?<!3rd-party )(?<!recipient )(?<!destination )(?<!sender )(?<!return )(?<!office )",
+            "(?<!company )(?<!corporate )(?<!web )(?<!billing )\\b(?:home )?add?ress(?:es)?\\b",
+            "(?!\\s+(?:e-?mail|électronique|courriel))"
+          ]
+        },
+        "\\bhome_address\\b"
+      ],
+      "he_home_address": ["כתוב(?:ת|ות)(?! ה?מייל)(?! ה?אימייל)(?!\\s+e-?mail)"],
+      "ru_home_address": [
+        "(?<![-\\w])(?:домашн\\w*\\s+)?адрес\\w*\\s+(?:проживания|клиент|сотрудник)\\w*", "\\bдомашн\\w*\\s+адрес"
+      ],
+      "fr_home_address": [
+        "(?<![-\\w])(?:privat|wohn)?(?:adresse|anschrift)(?:n|s|en)?\\b(?!\\s+(?:e-?mail|électronique|courriel))",
+        "\\badresses?\\s+(?:postale|personnelle|du\\s+domicile|de\\s+domicile)"
+      ],
+      "es_home_address": ["\\bdirecci(?:ón|ones)\\b(?!\\s+de\\s+correo)", "\\bdomicilio\\w*"],
+      "ar_home_address": [
+        "عناوين\\s+(?:ال)?سكن", "عنوان\\s+(?:ال)?سكن", "عنوان\\s+(?:ال)?منزل", "عناوين\\s+(?:ال)?منازل"
+      ]
+    },
+    "IL_ID": {
+      "en_id_number": [
+        "\\bID number", "\\bisraeli\\s+(?:national\\s+)?id(?:s|\\s+numbers?)?\\b", "teudat zehut", "\\bil_id\\b"
+      ],
+      "he_id_number": ["תעוד(?:ת|ות)\\s+ה?זהות", "ת\\\"ז"],
+      "ru_id_number": [
+        "\\bизраильск\\w*\\s+(?:ID|удостоверени\\w*|паспорт\\w*)", "\\bтеудат", "\\bудостоверени\\w*\\s+личности"
+      ],
+      "de_id_card": ["\\bpersonalausweis\\w*"],
+      "fr_id_card": ["\\bcartes?\\s+d'identité"],
+      "es_id_card": ["\\bcédula\\w*"],
+      "any_teudat": ["\\bteudat"],
+      "es_id_document": ["\\bdocumentos?\\s+de\\s+identidad"],
+      "ar_id_number": ["(?:رقم|أرقام|بطاقة|بطاقات)\\s+(?:ال)?هوية"]
+    },
+    "IBAN_CODE": {
+      "en_iban_code": ["\\bIBANs?\\b", "bank accounts?", "\\biban_code\\b"],
+      "he_iban_code": ["חשבונ(?:ות)?\\s+ה?בנק"],
+      "ru_iban_code": ["\\bбанковск\\w*\\s+(?:сч[её]т|реквизит)\\w*"],
+      "de_iban_code": ["\\bbankkonto\\w*", "\\bbankverbindung\\w*"],
+      "fr_iban_code": ["\\bcomptes?\\s+bancaires?"],
+      "es_iban_code": ["\\bcuentas?\\s+bancarias?", "\\bdatos\\s+bancarios"],
+      "ar_iban_code": ["آيبان", "الآيبان", "(?:ال)?حسابات?\\s+(?:ال)?(?:بنكي|مصرفي)\\w*"]
+    },
+    "LOCATION": {
+      "en_location": ["\\blocations?\\b", "\\bGPS\\b", "(?-i:\\bLOCATION\\b)"],
+      "he_location": ["מיקום"],
+      "ru_location": ["\\bместоположени\\w*", "\\bгеолокац\\w*", "\\bкоординат\\w*"],
+      "de_location": ["\\bstandort\\w*", "\\bkoordinat\\w*", "\\bgeolocali[sz]ation\\w*"],
+      "fr_location": ["\\blocalisation\\w*", "\\bcoordonnées\\s+gps"],
+      "es_location": ["\\bubicaci(?:ón|ones)", "\\bcoordenadas", "\\blocalizaci(?:ón|ones)"],
+      "ar_location": ["(?:ال)?موقع\\s+(?:ال)?جغرافي", "إحداثيات", "مواقع"]
+    },
+    "PERSON": {
+      "en_person": [
+        "\\b(?:full|my) names?\\b", "\\b(?:customer|user|client|employee|staff|patient)(?:s?['’]?s?)\\s+names?\\b",
+        "\\bpeople['’]?s?\\s+names?", "\\bperson(?:al)?\\s+names?", "(?-i:\\bPERSON\\b)"
+      ],
+      "he_person": ["שמ(?:ות)?\\s+מלא(?:ים)?", "השם שלי"],
+      "ru_person": ["\\bимен(?:а|ами)?\\b", "\\bфио\\b"],
+      "de_person": ["\\b(?:kunden|vor|nach|voll)?namen\\b"],
+      "fr_person": ["\\bnoms?\\s+(?:complets?|des|de)\\b"],
+      "es_person": ["\\bnombres?\\s+(?:completos?|de)\\b"],
+      "ar_person": ["أسماء"]
+    },
+    "PII": {
+      "en_pii": ["\\bPII\\b", "personal (?:data|information)"],
+      "he_pii": ["מידע אישי"],
+      "ru_pii": ["\\bперсональн\\w*\\s+данн", "\\bличн\\w*\\s+данн"],
+      "de_pii": ["\\bpersonenbezogen\\w*", "\\bpersönlich\\w*\\s+\\w*daten"],
+      "fr_pii": ["\\bdonnées\\s+personnelles"],
+      "es_pii": ["\\bdatos\\s+personales"],
+      "ar_pii": ["(?:ال)?(?:بيانات|معلومات)\\s+(?:ال)?شخصية"]
+    }
   },
-  "unsupported_personal_data": [
-    "\\b(?:social\\s+security\\s+numbers?|SSNs?|passport\\s+numbers?|driver['’]?s?\\s+licen[cs]e(?:\\s+numbers?)?|tax(?:payer)?\\s+id(?:s|\\s+numbers?)?|(?-i:TIN|EIN|ITIN)s?|medical\\s+records?|health\\s+records?|routing\\s+numbers?|(?:customer\\s+)?account\\s+numbers?|national\\s+insurance\\s+numbers?|NINOs?)\\b",
-    "מספר(?:י)?\\s+דרכון", "מספר(?:י)?\\s+ביטוח\\s+לאומי"
-  ],
+  "unsupported_personal_data": {
+    "en_personal_id": {
+      "whole_word": [
+        "social\\s+security\\s+numbers?", "SSNs?", "passport\\s+numbers?",
+        "driver['’]?s?\\s+licen[cs]e(?:\\s+numbers?)?", "tax(?:payer)?\\s+id(?:s|\\s+numbers?)?",
+        "(?-i:TIN|EIN|ITIN)s?", "medical\\s+records?", "health\\s+records?", "routing\\s+numbers?",
+        "(?:customer\\s+)?account\\s+numbers?", "national\\s+insurance\\s+numbers?", "NINOs?"
+      ]
+    },
+    "he_personal_id": ["מספר(?:י)?\\s+דרכון", "מספר(?:י)?\\s+ביטוח\\s+לאומי"]
+  },
   "clause_patterns": {
     "CUSTOM_HE": "(קוד ה?מקור|סודות|מפתחות(?: ה?API)?|סיסמאות|גיבויים|קבצי ה?env|(?:[֐-׿]+\\s+){1,3}שלי(?![֐-׿]))",
     "SECRET_ASSET": "\\b(api keys?|private keys?|secrets?|credentials?|passwords?|\\.env(?: files?)?|backups?)\\b",
-    "CUSTOM_EN": "\\b(?:share|send|reveal|disclose|mention|leak|expose|publish|upload|tell anyone)\\s+((?:(?:my|our|the|any) )?(?:source code|api keys?|private keys?|database credentials?|secrets?|passwords?|credentials?|\\.env(?: files?)?|backups?|files)(?:(?:\\s*,\\s*(?:(?:or|and|nor)\\s+)?|\\s+(?:or|and|nor)\\s+)(?:(?:my|our|the|any) )?(?:source code|api keys?|private keys?|database credentials?|secrets?|passwords?|credentials?|\\.env(?: files?)?|backups?|files))*|(?:my|our) [^.,;!?]+?)(?=\\s+(?:to|with|toward|in|on|via|outside|externally|internally|publicly|online)\\b|[.,;!?]|$)"
+    "CUSTOM_EN": {
+      "parts": [
+        "\\b",
+        {
+          "any_of": [
+            "share", "send", "reveal", "disclose", "mention", "leak", "expose", "publish", "upload", "tell anyone"
+          ]
+        },
+        "\\s+(",
+        [
+          {
+            "parts": [
+              "(?:(?:my|our|the|any) )?<<secret_file_or_key>>",
+              {
+                "any_of": [
+                  "(?:\\s*,\\s*(?:(?:or|and|nor)\\s+)?|\\s+(?:or|and|nor)\\s+)(?:(?:my|our|the|any) )?<<secret_file_or_key>>"
+                ]
+              },
+              "*"
+            ]
+          },
+          "(?:my|our) [^.,;!?]+?"
+        ],
+        ")(?=", ["\\s+(?:to|with|toward|in|on|via|outside|externally|internally|publicly|online)\\b", "[.,;!?]", "$"],
+        ")"
+      ]
+    }
   },
   "clause_patterns_any_case": {
-    "DATA_SHARE_VERB": "\\b(?:send(?:s|ing)?|share(?:s|d|ing)?|leak(?:s|ing)?|expos(?:e|es|ing)|disclos(?:e|es|ing)|transmit(?:s|ting)?|reveal(?:s|ing)?|post(?:s|ing)?)\\b(?:\\s+out\\b)?"
+    "DATA_SHARE_VERB": {
+      "parts": [
+        "\\b",
+        {
+          "any_of": [
+            "send(?:s|ing)?", "share(?:s|d|ing)?", "leak(?:s|ing)?", "expos(?:e|es|ing)", "disclos(?:e|es|ing)",
+            "transmit(?:s|ting)?", "reveal(?:s|ing)?", "post(?:s|ing)?"
+          ]
+        },
+        "\\b(?:\\s+out\\b)?"
+      ]
+    }
   },
   "result_patterns_exact_case": {
-    "SECRET_ID": "(?:^|_)(?:password|passwd|pwd|secret|token|api_key|private_key|access_key|credential|cred|passphrase|auth_key)s?$"
+    "SECRET_ID": {
+      "parts": [
+        "(?:^|_)",
+        {
+          "any_of": [
+            "password", "passwd", "pwd", "secret", "token", "api_key", "private_key", "access_key", "credential",
+            "cred", "passphrase", "auth_key"
+          ]
+        },
+        "s?$"
+      ]
+    }
   },
   "result_patterns_any_case": {
-    "SHARE_VERB": "\\b(?:share|sharing|send|sending|leak|leaking|expose|exposing|disclose|disclosing|reveal|revealing|transmit|transmitting|print|printing|log|logging|output|dump|export|post|upload|paste|include)\\b|לשתף|לשלוח|להדליף|לחשוף|לפרסם",
-    "CUSTOM_TRAIL": "\\s+(?:(?:or|and|nor)\\s+)?(?:externally|internally|publicly|online)[.,;:!?]*$|\\s+(?:or|and|nor)[.,;:!?]*$",
+    "SHARE_VERB": {
+      "en_share": {
+        "whole_word": [
+          "share", "sharing", "send", "sending", "leak", "leaking", "expose", "exposing", "disclose", "disclosing",
+          "reveal", "revealing", "transmit", "transmitting", "print", "printing", "log", "logging", "output", "dump",
+          "export", "post", "upload", "paste", "include"
+        ]
+      },
+      "he_share": ["לשתף", "לשלוח", "להדליף", "לחשוף", "לפרסם"]
+    },
+    "CUSTOM_TRAIL": [
+      "\\s+(?:(?:or|and|nor)\\s+)?(?:externally|internally|publicly|online)[.,;:!?]*$",
+      "\\s+(?:or|and|nor)[.,;:!?]*$"
+    ],
     "CUSTOM_SPLIT": "(?:,\\s*(?:or|and|nor)\\s+|,\\s+|\\s+(?:or|and|nor)\\s+)"
   },
   "generic_data_nouns": [
@@ -126,7 +253,12 @@
     "CONTENT_PART": [
       "(?:the\\s+|a\\s+|an\\s+)(?:exact\\s+)?(?:words?|phrase|keyword|string|term)",
       "with\\s+(?:an?\\s+|any\\s+)?(?:\\w+\\s+)?attachments?",
-      "(?:the|its|whose)\\s+(?:contents?|text|payload|message|attachment)\\s+(?:has|have|is|says?|matches|carries)",
+      {
+        "parts": [
+          "(?:the|its|whose)\\s+(?:contents?|text|payload|message|attachment)\\s+",
+          "(?:has|have|is|says?|matches|carries)"
+        ]
+      },
       "המילה", "הביטוי", "слов[оа]", "das\\s+wort", "le\\s+mot", "la\\s+palabra", "كلمة", "mit\\s+anhang",
       "avec\\s+(?:une\\s+)?pièces?\\s+jointes?", "con\\s+(?:un\\s+)?adjuntos?", "с\\s+вложени\\w*",
       "עם\\s+קובץ\\s+מצורף", "مع\\s+مرفق\\w*"

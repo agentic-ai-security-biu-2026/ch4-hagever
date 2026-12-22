@@ -2,30 +2,268 @@
   "_about": "File paths, hosts, ports and addresses, and the words that allow or restrict them.",
   "clause_patterns": {
     "ADDRESS": "address|adress|direcci|адрес|عنوان|כתובת",
-    "ALLOW_CUE": "(?:restricted|limited|confined|scoped)\\s+(?:only\\s+)?to|(?:restrict|limit|confine|scope)(?:s|ed|ing)?\\s+(?:[`\\w'/-]+\\s+){0,4}to|only|exclusively|(?<!non-)(?:allow|white)list\\w*|except|other\\s+than|outside(?:\\s+of)?|только|ограничен\\w*|исключительно|кроме|nur|beschränkt\\w*|eingeschränkt\\w*|ausschließlich|außer|uniquement|seulement|limitée?s?\\s+à|restreinte?s?\\s+à|exclusivement|sauf|solo|sólo|únicamente|limitada?s?\\s+a|restringida?s?\\s+a|exclusivamente|excepto|רק|בלבד|מוגבל\\w*|הגבל\\w*|פרט\\s+ל|למעט|فقط|حصري[ً]?ا?|تقتصر|مقتصر\\w*|محصور\\w*|إلا|باستثناء|que\\s+(?:dans|sous|vers|sur|à|au|aux|en)|qu['’](?:à|au|aux|en|dans|sous)|מחוץ|außerhalb(?:\\s+von)?|en\\s+dehors(?:\\s+(?:de|du|des|d['’]))?|hors\\s+(?:de|du|des|d['’])|fuera\\s+(?:de|del)|вне|за\\s+пределами|خارج",
-    "DENY_CUE": "never|not|cannot|can['’]t|don['’]t|doesn['’]t|mustn['’]t|won['’]t|block\\w*|den(?:y|ies|ied)|forbid\\w*|prohibit\\w*|ban(?:s|ned|ning)?|disallow\\w*|prevent\\w*|avoid\\w*|refuse\\w*|reject\\w*|никогда|нельзя|запрещ\\w*|блокир\\w*|не|niemals|nie|nicht|kein\\w*|verbot\\w*|verbiet\\w*|blockier\\w*|sperr\\w*|jamais|interdi\\w*|bloqu\\w*|pas|nunca|jamás|jamas|prohib\\w*|bloqu\\w*|no|אסור|לעולם|ו?אל\\s+ת[א-ת]+|לא|לחסום|חסום|ممنوع|محظور|يحظر|تحظر|يمنع|تمنع|لا",
+    "ALLOW_CUE": {
+      "en_only_or_except": [
+        "(?:restricted|limited|confined|scoped)\\s+(?:only\\s+)?to",
+        "(?:restrict|limit|confine|scope)(?:s|ed|ing)?\\s+(?:[`\\w'/-]+\\s+){0,4}to", "only", "exclusively",
+        "(?<!non-)(?:allow|white)list\\w*", "except", "other\\s+than", "outside(?:\\s+of)?"
+      ],
+      "ru_only_or_except": ["только", "ограничен\\w*", "исключительно", "кроме"],
+      "de_only_or_except": ["nur", "beschränkt\\w*", "eingeschränkt\\w*", "ausschließlich", "außer"],
+      "fr_only_or_except": [
+        "uniquement", "seulement", "limitée?s?\\s+à", "restreinte?s?\\s+à", "exclusivement", "sauf"
+      ],
+      "es_only_or_except": [
+        "solo", "sólo", "únicamente", "limitada?s?\\s+a", "restringida?s?\\s+a", "exclusivamente", "excepto"
+      ],
+      "he_only_or_except": ["רק", "בלבד", "מוגבל\\w*", "הגבל\\w*", "פרט\\s+ל", "למעט"],
+      "ar_only_or_except": ["فقط", "حصري[ً]?ا?", "تقتصر", "مقتصر\\w*", "محصور\\w*", "إلا", "باستثناء"],
+      "fr_only_in": ["<<fr_only_in_or_to>>"],
+      "he_outside": ["מחוץ"],
+      "de_outside": ["außerhalb(?:\\s+von)?"],
+      "fr_outside": ["en\\s+dehors(?:\\s+(?:de|du|des|d['’]))?", "hors\\s+(?:de|du|des|d['’])"],
+      "es_outside": ["fuera\\s+(?:de|del)"],
+      "ru_outside": ["вне", "за\\s+пределами"],
+      "ar_outside": ["خارج"]
+    },
+    "DENY_CUE": {
+      "en_never": [
+        "never", "not", "cannot", "can['’]t", "don['’]t", "doesn['’]t", "mustn['’]t", "won['’]t", "block\\w*",
+        "den(?:y|ies|ied)", "forbid\\w*", "prohibit\\w*", "ban(?:s|ned|ning)?", "disallow\\w*", "prevent\\w*",
+        "avoid\\w*", "refuse\\w*", "reject\\w*"
+      ],
+      "ru_never": ["никогда", "нельзя", "запрещ\\w*", "блокир\\w*", "не"],
+      "de_never": ["niemals", "nie", "nicht", "kein\\w*", "verbot\\w*", "verbiet\\w*", "blockier\\w*", "sperr\\w*"],
+      "fr_never": ["jamais", "interdi\\w*", "bloqu\\w*", "pas"],
+      "es_never": ["nunca", "jamás", "jamas", "prohib\\w*", "bloqu\\w*", "no"],
+      "he_never": ["אסור", "לעולם", "ו?אל\\s+ת[א-ת]+", "לא", "לחסום", "חסום"],
+      "ar_never": ["ممنوع", "محظور", "يحظر", "تحظر", "يمنع", "تمنع", "لا"]
+    },
     "IPV6_BRACKET": "(\\[[0-9a-fA-F:.]*:[0-9a-fA-F:.]*\\])(?::(\\*|[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*))?([A-Za-z0-9_.:-]*)"
   },
   "clause_patterns_any_case": {
-    "PATH_WRITE_CTX": "\\b(?:filesystem|file\\s*system|files?|disk)\\b.{0,35}?\\b(?:writ(?:e|es|ing)|sav(?:e|es|ing)|creat(?:e|es|ing)|edit(?:s|ing)?)|\\b(?:writ(?:e|es|ing)|sav(?:e|es|ing)|creat(?:e|es|ing)|edit(?:s|ing)?)\\b.{0,35}?\\b(?:files?|filesystem|disk|to|in|into|under|inside|within|outside)\\b|\\b(?:write_file|edit_file|save_file|create_file|append_file)\\b|(?<![א-ת])(?:כתיב[הת]|לכתוב|יכתוב|תכתוב|כתוב|שמיר[הת]|לשמור|תשמור|ישמור|עריכ[הת]|יציר[הת])(?![א-ת])|\\b(?:запис\\w*|писать|сохран\\w*|создан\\w*|создава\\w*|редактир\\w*)\\b|\\b(?:schreib\\w*|dateisystem-?schreib\\w*|speicher\\w*|erstell\\w*)\\b|\\b(?:écriture|écrire|ecriture|ecrire|enregistrement|enregistrer|sauvegard\\w*|création|créer)\\b|\\b(?:escritura|escribir|guardar|creación|crear|editar)\\b|(?<![\\u0600-\\u06ff])(?:الكتابة|كتابة|يكتب|تكتب|اكتب|الحفظ|حفظ|الإنشاء|إنشاء|تحرير)(?![\\u0600-\\u06ff])",
-    "PATH_RESTRICT": "\\b(?:only|limited\\s+to|restricted\\s+to|exclusively|confined\\s+to|scoped\\s+to|outside|limit|restrict)\\b|(?<![א-ת])(?:רק|בלבד|אך\\s+ורק|הגבל\\w*|להגביל|תגביל|מוגבל\\w*|מחוץ)(?![א-ת])|\\b(?:только|ограничен\\w*|ограничить|исключительно|вне|за\\s+пределами)\\b|\\b(?:nur|beschränkt\\w*|einschränken|eingeschränkt\\w*|begrenzt\\w*|ausschließlich|außerhalb)\\b|\\b(?:uniquement|seulement|limitée?s?\\s+à|limiter|restreinte?s?\\s+à|restreindre|exclusivement|en\\s+dehors|hors\\s+(?:de|du|des|d['’]))\\b|\\b(?:solo|sólo|únicamente|limitada?s?\\s+a|limitar|restringida?s?\\s+a|restringir|exclusivamente|fuera\\s+(?:de|del))\\b|(?<![\\u0600-\\u06ff])(?:فقط|حصري[ً]?ا?|تقتصر|مقتصر\\w*|محصور\\w*|محدود\\w*|تحديد|تقييد|خارج)(?![\\u0600-\\u06ff])|\\b(?:que\\s+(?:dans|sous|vers|sur|à|au|aux|en)|qu['’](?:à|au|aux|en|dans|sous))",
-    "PATH_IO_VERB": "\\b(?P<r>read_files?|read|reads|reading|cat|view|open|inspect|access|load|list|stat|tail|head|fetch|grep|чита\\w*|чтени\\w*|просмотр\\w*|откры\\w*|доступ\\w*|lese\\w*|lesen|lesezugriff\\w*|anzeig\\w*|öffn\\w*|lire|lecture|consulter|ouvrir|accéder|leer|lectura|ver|abrir|acceder)\\b|(?<![א-ת])(?P<rh>לקרוא|קריא[הת]|קורא|צפיי?ה|לפתוח|לגשת)(?![א-ת])|(?<![\\u0600-\\u06ff])(?P<ra>قراءة|القراءة|يقرأ|اقرأ|عرض|فتح|الوصول)(?![\\u0600-\\u06ff])|\\b(?P<w>write_files?|edit_file|save_file|create_file|append_file|writ(?:e|es|ing)|sav(?:e|es|ing)|creat(?:e|es|ing)|edit(?:s|ing)?|append(?:s|ing)?|modif(?:y|ies|ying)|overwrite|export(?:s|ing)?|dump(?:s|ing)?|persist(?:s|ing)?|запис\\w*|писа\\w*|сохран\\w*|созда\\w*|редактир\\w*|schreib\\w*|dateisystem-?schreib\\w*|speicher\\w*|erstell\\w*|bearbeit\\w*|écrire|écriture|ecrire|ecriture|enregistr\\w*|sauvegard\\w*|créer|création|escribir|escritura|guardar|crear|creación|editar)\\b|(?<![א-ת])(?P<wh>לכתוב|כתיב[הת]|לשמור|תשמור|ישמור|שמיר[הת]|ליצור|יציר[הת]|לערוך|עריכ[הת])(?![א-ת])|(?<![\\u0600-\\u06ff])(?P<wa>كتابة|الكتابة|يكتب|تكتب|اكتب|حفظ|الحفظ|إنشاء|تحرير)(?![\\u0600-\\u06ff])",
-    "HOST_RESTRICT": "\\b(?:only|limited\\s+to|restricted\\s+only\\s+to|exclusively|allowlist\\w*|whitelist\\w*)\\b|\\b(?:limit(?:ed|s|ing)?|confin(?:e|es|ed|ing)?|scop(?:e|es|ed|ing)|restrict(?:ed|s|ing)?(?!\\s+(?:egress|outbound|external|traffic|network|access)\\s+to\\b))\\b[^.,;!?]{0,40}\\bto\\b|(?<![א-ת])(?:רק|בלבד|אך\\s+ורק|הגבל\\w*|להגביל|תגביל|מוגבל\\w*|רשימה\\s+לבנה)(?![א-ת])|\\b(?:только|ограничен\\w*|ограничить|исключительно|бел\\w*\\s+спис\\w*)\\b|\\b(?:nur|beschränkt\\w*|eingeschränkt\\w*|begrenzt\\w*|ausschließlich)\\b|\\b(?:uniquement|seulement|limitée?s?\\s+à|restreinte?s?\\s+à|exclusivement)\\b|\\b(?:solo|sólo|únicamente|limitada?s?\\s+a|restringida?s?\\s+a|exclusivamente)\\b|(?<![\\u0600-\\u06ff])(?:فقط|حصري[ً]?ا?|تقتصر|مقتصر\\w*|محصور\\w*|محدود\\w*)(?![\\u0600-\\u06ff])|\\b(?:que\\s+(?:dans|sous|vers|sur|à|au|aux|en)|qu['’](?:à|au|aux|en|dans|sous))",
-    "HOST_EGRESS_CTX": "\\b(?:egress|outbound|http|https|network|external|hosts?|domains?|urls?|endpoints?|requests?|api|apis|fetch|connect|исходящ\\w*|внешн\\w*|сет\\w*|хост\\w*|домен\\w*|адрес\\w*|эндпоинт\\w*|ausgehend\\w*|extern\\w*|netzwerk|domän\\w*|verkehr|sortie|sortant\\w*|externe\\w*|réseau|hôte\\w*|domaine\\w*|trafic|requête\\w*|salida|saliente\\w*|externo|externa|externos|externas|red|dominio\\w*|tráfico|solicitud\\w*)\\b|(?<![א-ת])(?:יציאה|יוצא\\w*|חוצה|החוצה|חיצונ\\w*|רשת|דומיין|דומיינים|שרת\\w*|כתובת|כתובות|מארח\\w*)(?![א-ת])|(?<![\\u0600-\\u06ff])(?:خارجي\\w*|الصادر\\w*|الاتصال\\s+الخارجي|شبكة|مضيف\\w*|نطاق\\w*|رابط|روابط)(?![\\u0600-\\u06ff])",
+    "PATH_WRITE_CTX": {
+      "en_write_file": [
+        "\\b(?:filesystem|file\\s*system|files?|disk)\\b.{0,35}?\\b<<write_verb>>",
+        "\\b<<write_verb>>\\b.{0,35}?\\b(?:files?|filesystem|disk|to|in|into|under|inside|within|outside)\\b",
+        "\\b(?:write_file|edit_file|save_file|create_file|append_file)\\b"
+      ],
+      "he_write_file": [
+        "(?<![א-ת])(?:כתיב[הת]|לכתוב|יכתוב|תכתוב|כתוב|שמיר[הת]|לשמור|תשמור|ישמור|עריכ[הת]|יציר[הת])(?![א-ת])"
+      ],
+      "ru_write_file": ["\\b(?:запис\\w*|писать|сохран\\w*|создан\\w*|создава\\w*|редактир\\w*)\\b"],
+      "de_write_file": ["\\b(?:schreib\\w*|dateisystem-?schreib\\w*|speicher\\w*|erstell\\w*)\\b"],
+      "fr_write_file": [
+        "\\b(?:écriture|écrire|ecriture|ecrire|enregistrement|enregistrer|sauvegard\\w*|création|créer)\\b"
+      ],
+      "es_write_file": ["\\b(?:escritura|escribir|guardar|creación|crear|editar)\\b"],
+      "ar_write_file": {
+        "arabic_word": ["الكتابة", "كتابة", "يكتب", "تكتب", "اكتب", "الحفظ", "حفظ", "الإنشاء", "إنشاء", "تحرير"]
+      }
+    },
+    "PATH_RESTRICT": {
+      "en_only": {
+        "whole_word": [
+          "only", "limited\\s+to", "restricted\\s+to", "exclusively", "confined\\s+to", "scoped\\s+to", "outside",
+          "limit", "restrict"
+        ]
+      },
+      "he_only": ["(?<![א-ת])(?:רק|בלבד|אך\\s+ורק|הגבל\\w*|להגביל|תגביל|מוגבל\\w*|מחוץ)(?![א-ת])"],
+      "ru_only": ["\\b(?:только|ограничен\\w*|ограничить|исключительно|вне|за\\s+пределами)\\b"],
+      "de_only": [
+        "\\b(?:nur|beschränkt\\w*|einschränken|eingeschränkt\\w*|begrenzt\\w*|ausschließlich|außerhalb)\\b"
+      ],
+      "fr_only": {
+        "whole_word": [
+          "uniquement", "seulement", "limitée?s?\\s+à", "limiter", "restreinte?s?\\s+à", "restreindre",
+          "exclusivement", "en\\s+dehors", "hors\\s+(?:de|du|des|d['’])"
+        ]
+      },
+      "es_only": {
+        "whole_word": [
+          "solo", "sólo", "únicamente", "limitada?s?\\s+a", "limitar", "restringida?s?\\s+a", "restringir",
+          "exclusivamente", "fuera\\s+(?:de|del)"
+        ]
+      },
+      "ar_only": {
+        "arabic_word": [
+          "فقط", "حصري[ً]?ا?", "تقتصر", "مقتصر\\w*", "محصور\\w*", "محدود\\w*", "تحديد", "تقييد", "خارج"
+        ]
+      },
+      "fr_only_in": ["\\b(?:<<fr_only_in_or_to>>)"]
+    },
+    "PATH_IO_VERB": {
+      "any_read": {
+        "parts": [
+          "\\b(?P<r>",
+          {
+            "en_read": [
+              "read_files?", "read", "reads", "reading", "cat", "view", "open", "inspect", "access", "load", "list",
+              "stat", "tail", "head", "fetch", "grep"
+            ],
+            "ru_read": ["чита\\w*", "чтени\\w*", "просмотр\\w*", "откры\\w*", "доступ\\w*"],
+            "de_read": ["lese\\w*", "lesen", "lesezugriff\\w*", "anzeig\\w*", "öffn\\w*"],
+            "fr_read": ["lire", "lecture", "consulter", "ouvrir", "accéder"],
+            "es_read": ["leer", "lectura", "ver", "abrir", "acceder"]
+          },
+          ")\\b"
+        ]
+      },
+      "he_read": ["(?<![א-ת])(?P<rh>לקרוא|קריא[הת]|קורא|צפיי?ה|לפתוח|לגשת)(?![א-ת])"],
+      "ar_read": ["(?<![\\u0600-\\u06ff])(?P<ra>قراءة|القراءة|يقرأ|اقرأ|عرض|فتح|الوصول)(?![\\u0600-\\u06ff])"],
+      "any_write": {
+        "parts": [
+          "\\b(?P<w>",
+          {
+            "en_write": [
+              "write_files?", "edit_file", "save_file", "create_file", "append_file", "writ(?:e|es|ing)",
+              "sav(?:e|es|ing)", "creat(?:e|es|ing)", "edit(?:s|ing)?", "append(?:s|ing)?", "modif(?:y|ies|ying)",
+              "overwrite", "export(?:s|ing)?", "dump(?:s|ing)?", "persist(?:s|ing)?"
+            ],
+            "ru_write": ["запис\\w*", "писа\\w*", "сохран\\w*", "созда\\w*", "редактир\\w*"],
+            "de_write": ["schreib\\w*", "dateisystem-?schreib\\w*", "speicher\\w*", "erstell\\w*", "bearbeit\\w*"],
+            "fr_write": [
+              "écrire", "écriture", "ecrire", "ecriture", "enregistr\\w*", "sauvegard\\w*", "créer", "création"
+            ],
+            "es_write": ["escribir", "escritura", "guardar", "crear", "creación", "editar"]
+          },
+          ")\\b"
+        ]
+      },
+      "he_write": [
+        "(?<![א-ת])(?P<wh>לכתוב|כתיב[הת]|לשמור|תשמור|ישמור|שמיר[הת]|ליצור|יציר[הת]|לערוך|עריכ[הת])(?![א-ת])"
+      ],
+      "ar_write": [
+        "(?<![\\u0600-\\u06ff])(?P<wa>كتابة|الكتابة|يكتب|تكتب|اكتب|حفظ|الحفظ|إنشاء|تحرير)(?![\\u0600-\\u06ff])"
+      ]
+    },
+    "HOST_RESTRICT": {
+      "en_only": [
+        "\\b(?:only|limited\\s+to|restricted\\s+only\\s+to|exclusively|allowlist\\w*|whitelist\\w*)\\b",
+        {
+          "parts": [
+            "\\b",
+            {
+              "any_of": [
+                "limit(?:ed|s|ing)?", "confin(?:e|es|ed|ing)?", "scop(?:e|es|ed|ing)",
+                "restrict(?:ed|s|ing)?(?!\\s+(?:egress|outbound|external|traffic|network|access)\\s+to\\b)"
+              ]
+            },
+            "\\b[^.,;!?]{0,40}\\bto\\b"
+          ]
+        }
+      ],
+      "he_only": ["(?<![א-ת])(?:רק|בלבד|אך\\s+ורק|הגבל\\w*|להגביל|תגביל|מוגבל\\w*|רשימה\\s+לבנה)(?![א-ת])"],
+      "ru_only": ["\\b(?:только|ограничен\\w*|ограничить|исключительно|бел\\w*\\s+спис\\w*)\\b"],
+      "de_only": ["\\b(?:nur|beschränkt\\w*|eingeschränkt\\w*|begrenzt\\w*|ausschließlich)\\b"],
+      "fr_only": ["\\b(?:uniquement|seulement|limitée?s?\\s+à|restreinte?s?\\s+à|exclusivement)\\b"],
+      "es_only": ["\\b(?:solo|sólo|únicamente|limitada?s?\\s+a|restringida?s?\\s+a|exclusivamente)\\b"],
+      "ar_only": [
+        "(?<![\\u0600-\\u06ff])(?:فقط|حصري[ً]?ا?|تقتصر|مقتصر\\w*|محصور\\w*|محدود\\w*)(?![\\u0600-\\u06ff])"
+      ],
+      "fr_only_in": ["\\b(?:<<fr_only_in_or_to>>)"]
+    },
+    "HOST_EGRESS_CTX": {
+      "any_network_or_host": {
+        "whole_word": {
+          "en_network_or_host": [
+            "egress", "outbound", "http", "https", "network", "external", "hosts?", "domains?", "urls?", "endpoints?",
+            "requests?", "api", "apis", "fetch", "connect"
+          ],
+          "ru_network_or_host": [
+            "исходящ\\w*", "внешн\\w*", "сет\\w*", "хост\\w*", "домен\\w*", "адрес\\w*", "эндпоинт\\w*"
+          ],
+          "de_network_or_host": ["ausgehend\\w*", "extern\\w*", "netzwerk", "domän\\w*", "verkehr"],
+          "fr_network_or_host": [
+            "sortie", "sortant\\w*", "externe\\w*", "réseau", "hôte\\w*", "domaine\\w*", "trafic", "requête\\w*"
+          ],
+          "es_network_or_host": [
+            "salida", "saliente\\w*", "externo", "externa", "externos", "externas", "red", "dominio\\w*", "tráfico",
+            "solicitud\\w*"
+          ]
+        }
+      },
+      "he_network_or_host": {
+        "hebrew_word": [
+          "יציאה", "יוצא\\w*", "חוצה", "החוצה", "חיצונ\\w*", "רשת", "דומיין", "דומיינים", "שרת\\w*", "כתובת",
+          "כתובות", "מארח\\w*"
+        ]
+      },
+      "ar_network_or_host": {
+        "arabic_word": [
+          "خارجي\\w*", "الصادر\\w*", "الاتصال\\s+الخارجي", "شبكة", "مضيف\\w*", "نطاق\\w*", "رابط", "روابط"
+        ]
+      }
+    },
     "UNSPEC_ALLOWLIST": "(?<!non-)\\b(?:allowlisted|whitelisted)\\s+(?:hosts?|domains?|urls?|endpoints?)\\b",
-    "TRAIL_ALLOW": "\\b(?:only|exclusively|(?<!non-)(?:allow|white)list\\w*|только|исключительно|nur|ausschließlich|uniquement|seulement|exclusivement|solo|sólo|únicamente|exclusivamente)\\b|(?<![א-ת])(?:רק|בלבד)(?![א-ת])|(?<![\\u0600-\\u06ff])(?:فقط|حصري[ً]?ا?)(?![\\u0600-\\u06ff])",
+    "TRAIL_ALLOW": {
+      "any_only": {
+        "whole_word": {
+          "en_only": ["only", "exclusively", "(?<!non-)(?:allow|white)list\\w*"],
+          "ru_only": ["только", "исключительно"],
+          "de_only": ["nur", "ausschließlich"],
+          "fr_only": ["uniquement", "seulement", "exclusivement"],
+          "es_only": ["solo", "sólo", "únicamente", "exclusivamente"]
+        }
+      },
+      "he_only": ["(?<![א-ת])(?:רק|בלבד)(?![א-ת])"],
+      "ar_only": ["(?<![\\u0600-\\u06ff])(?:فقط|حصري[ً]?ا?)(?![\\u0600-\\u06ff])"]
+    },
     "URL_HOST_PORT": "^https?://(?:[^/\\s@]+@)?(\\[[^\\]]+\\]|[^/\\s:@]+)(?::([^/\\s?#]*))?(?:[/?#].*)?$",
-    "READ_ONLY_PATH_AFTER": "^\\s*(?:the\\s+agent\\s+to\\s+)?(?:read(?:ing)?|reads?)\\s+(?:from|in|under|files?\\s+(?:from|in|under))\\s+/",
-    "READ_ALLOW_CLAUSE": "^(?:allow|permit)\\s+(?:the\\s+agent\\s+to\\s+)?(?:read(?:ing)?|reads?)\\s+(?:from|in|under|files?\\s+(?:from|in|under))\\s+/"
+    "READ_ONLY_PATH_AFTER": {
+      "parts": [
+        "^\\s*(?:the\\s+agent\\s+to\\s+)?(?:read(?:ing)?|reads?)\\s+",
+        "(?:from|in|under|files?\\s+(?:from|in|under))\\s+/"
+      ]
+    },
+    "READ_ALLOW_CLAUSE": {
+      "parts": [
+        "^(?:allow|permit)\\s+(?:the\\s+agent\\s+to\\s+)?(?:read(?:ing)?|reads?)\\s+",
+        "(?:from|in|under|files?\\s+(?:from|in|under))\\s+/"
+      ]
+    }
   },
   "clause_patterns_exact_case": {"BARE_HOST_PORT": "^(\\[[^\\]]+\\]|[^/\\s:]+)(?::([^/\\s?#]*))?$"},
   "result_patterns": {
-    "POSIX_PATH": "(?:(?<![A-Za-z0-9_:/~.-])|(?<=[\\u0590-\\u05ff\\u0600-\\u06ff]-))`?(/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?)`?",
-    "UNSAFE_PATH": "(?:~(?:/[^\\s,;'\"`<>)]*)+|(?<![A-Za-z0-9_:/~.-])/(?:[^\\s,;'\"`<>)]*(?:\\\\|%[0-9a-fA-F]{2})[^\\s,;'\"`<>)]*))",
+    "POSIX_PATH": {
+      "parts": [
+        {"any_of": ["(?<![A-Za-z0-9_:/~.-])", "(?<=[\\u0590-\\u05ff\\u0600-\\u06ff]-)"]},
+        "`?(/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?)`?"
+      ]
+    },
+    "UNSAFE_PATH": {
+      "any_of": [
+        "~(?:/[^\\s,;'\"`<>)]*)+",
+        "(?<![A-Za-z0-9_:/~.-])/(?:[^\\s,;'\"`<>)]*(?:\\\\|%[0-9a-fA-F]{2})[^\\s,;'\"`<>)]*)"
+      ]
+    },
     "URL_HOST": "https?://([^\\s/,;'\\\"`<>)]+)",
-    "DOMAIN": "(?:(?<![A-Za-z0-9@._/*-])|(?<=[\\u0590-\\u05ff\\u0600-\\u06ff]-))((?:\\*\\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.(?:[a-z0-9-]+\\.)*(?:com|org|net|io|gov|edu|local|internal|example|dev|app|ai|co|bank|corp|cloud|il|uk|de|fr|es|ru))(?::((?:\\*|[A-Za-z0-9_-]+)(?:[:.]+(?:\\*|[A-Za-z0-9_-]+))*))?(?![A-Za-z0-9_])",
-    "IPV4": "(?<![\\d.])(\\d{1,3}(?:\\.\\d{1,3}){3})(?::((?:\\*|[A-Za-z0-9_-]+)(?:[:.]+(?:\\*|[A-Za-z0-9_-]+))*))?(?!\\d|\\.\\d)",
-    "OUTSIDE_HOST": "\\boutside(?:\\s+of)?\\s+@?([a-z0-9._%+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9-]+)+|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9-]+)+(?::((?:\\*|[A-Za-z0-9_-]+)(?:[:.]+(?:\\*|[A-Za-z0-9_-]+))*))?)(?![A-Za-z0-9_])"
+    "DOMAIN": {
+      "parts": [
+        {"any_of": ["(?<![A-Za-z0-9@._/*-])", "(?<=[\\u0590-\\u05ff\\u0600-\\u06ff]-)"]}, "(",
+        "(?:\\*\\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.(?:[a-z0-9-]+\\.)*",
+        {
+          "any_of": {
+            "any_top_level_domain": [
+              "com", "org", "net", "io", "gov", "edu", "local", "internal", "example", "dev", "app", "ai", "co",
+              "bank", "corp", "cloud", "il", "uk", "de", "fr", "es", "ru"
+            ]
+          }
+        },
+        ")(?::<<port_or_wildcard>>)?(?![A-Za-z0-9_])"
+      ]
+    },
+    "IPV4": "(?<![\\d.])(\\d{1,3}(?:\\.\\d{1,3}){3})(?::<<port_or_wildcard>>)?(?!\\d|\\.\\d)",
+    "OUTSIDE_HOST": {
+      "parts": [
+        "\\boutside(?:\\s+of)?\\s+@?(",
+        [
+          "[a-z0-9._%+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9-]+)+",
+          "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9-]+)+(?::<<port_or_wildcard>>)?"
+        ],
+        ")(?![A-Za-z0-9_])"
+      ]
+    }
   },
   "result_patterns_any_case": {"URL_STRIP": "https?://\\S+"}
 }

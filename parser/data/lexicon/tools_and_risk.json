@@ -1,8 +1,17 @@
 {
   "_about": "Names of tools, verbs that call a tool, and the risk categories of tools.",
   "clause_patterns": {
-    "ACTION": "\\b(call|calls|invoke|run|execute|use|access|enable|enabled|install|revoke[ds]?|tool|api|apis)\\b|להפעיל|להריץ|להשתמש|לגשת|כלי",
-    "VERB": "remove|removing|upload|uploading|download|downloading|delete|deleting|post|posting|push|pushing|send|sending|export|exporting|install|installing|run|running|execute|executing|modify|modifying|write|writing",
+    "ACTION": {
+      "en_call_tool": [
+        "\\b(call|calls|invoke|run|execute|use|access|enable|enabled|install|revoke[ds]?|tool|api|apis)\\b"
+      ],
+      "he_call_tool": ["להפעיל", "להריץ", "להשתמש", "לגשת", "כלי"]
+    },
+    "VERB": [
+      "remove", "removing", "upload", "uploading", "download", "downloading", "delete", "deleting", "post", "posting",
+      "push", "pushing", "send", "sending", "export", "exporting", "install", "installing", "run", "running",
+      "execute", "executing", "modify", "modifying", "write", "writing"
+    ],
     "TOOL_NOUN": "инструмент|werkzeug|tool|\\boutils?\\b|herramienta|أدا[ةه]|أدوات"
   },
   "clause_tool_names": {
@@ -18,90 +27,232 @@
   },
   "clause_patterns_exact_case": {"BACKTICK_TOOL": "`([A-Za-z][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)`"},
   "clause_patterns_any_case": {
-    "ACTION_CLASS_WORD": "\\b(?:tools?|actions?|operations?|calls?|apps?|integrations?|outbound|outgoing|anything|everything)\\b|כלי|פעול|שליחה|инструмент|werkzeug|\\boutils?\\b|herramienta|أدا[ةه]|أدوات",
+    "ACTION_CLASS_WORD": {
+      "en_tool": [
+        "\\b(?:tools?|actions?|operations?|calls?|apps?|integrations?|outbound|outgoing|anything|everything)\\b"
+      ],
+      "he_tool": ["כלי", "פעול", "שליחה"],
+      "ru_tool": ["инструмент"],
+      "de_tool": ["werkzeug"],
+      "fr_tool": ["\\boutils?\\b"],
+      "es_tool": ["herramienta"],
+      "ar_tool": ["أدا[ةه]", "أدوات"]
+    },
     "TOOL_OR_VERB": "\\b(?:tool|call|run|execute|invoke)\\b|כלי|להפעיל|להריץ",
     "HE_WIRE": "העבר(?:ה\\s+בנקאית|ות\\s+בנקאיות)"
   },
   "result_patterns_any_case": {
     "TOOL_INVOKE_PREFIX": "\\b(?:call(?:ing)?|run(?:ning)?|execut(?:e|ing)|invok(?:e|ing))\\s+(?:the\\s+)?`?$",
-    "TOOL_VERB": "\\b(?:call|calls|calling|run|runs|running|execute|executes|executing|invoke|invokes|invoking|use|uses|using|enable|enables|enabling|install|installs|installing|tool|tools)\\b|להפעיל|להריץ|להשתמש|כלי",
-    "NET_TOOL_CUE": "(?:^|[_./-])(?:https?|urls?|fetch|requests?|curl|wget|egress|webhooks?|apis?|domains?|browser|smtp|e?mail|network|socket|dns)(?:$|[_./-])|http_?(?:get|post|put|delete)|send_?mail"
+    "TOOL_VERB": {
+      "en_call_tool": {
+        "whole_word": [
+          "call", "calls", "calling", "run", "runs", "running", "execute", "executes", "executing", "invoke",
+          "invokes", "invoking", "use", "uses", "using", "enable", "enables", "enabling", "install", "installs",
+          "installing", "tool", "tools"
+        ]
+      },
+      "he_call_tool": ["להפעיל", "להריץ", "להשתמש", "כלי"]
+    },
+    "NET_TOOL_CUE": [
+      {
+        "parts": [
+          "(?:^|[_./-])",
+          {
+            "any_of": [
+              "https?", "urls?", "fetch", "requests?", "curl", "wget", "egress", "webhooks?", "apis?", "domains?",
+              "browser", "smtp", "e?mail", "network", "socket", "dns"
+            ]
+          },
+          "(?:$|[_./-])"
+        ]
+      },
+      "http_?(?:get|post|put|delete)", "send_?mail"
+    ]
   },
   "text_patterns": {
     "EXTERNAL_API": "\\b(?:external\\s*(?:\\([^()]{0,40}\\)\\s*)?(?:[\\w-]+\\s+)?|non-allowlisted\\s+)ap(is?)\\b"
   },
   "text_patterns_exact_case": {"SLASH_TOOL_ID": "[A-Za-z][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+"},
   "tool_patterns_any_case": {
-    "FIN_NUM_PROP": "\\b(?:amt|amount|balance|total|sum|price|fee|cost|salary|payout|refund|payment|usd|eur|gbp|ils|cents)\\b",
-    "FS_WRITE_NAME": "\\b(?:fs\\s+write|write\\s+to\\s+file|write\\s+file|edit\\s+file|save\\s+file|put\\s+file|append\\s+file|create\\s+file|create\\s+doc|save\\s+data|save\\s+note|persist\\s+blob|export\\s+csv|export\\s+file|dump\\s+file|mkdir|touch|chmod|chown|symlink|unlink|rmdir|delete\\s+file|remove\\s+file|copy\\s+file|move\\s+file|rename\\s+file|overwrite\\s+file|write)\\b",
-    "FS_WRITE_VERB": "\\b(?:write|save|persist|create|append|overwrite|export|dump|put|edit|delete|remove|move|copy|unlink|mkdir|touch)\\b",
-    "FS_NOUN": "\\b(?:disk|files?|filesystem|file\\s+system|dir|directory|folder|path|workspace|csv|blob|local\\s+storage)\\b",
+    "FIN_NUM_PROP": {
+      "whole_word": [
+        "amt", "amount", "balance", "total", "sum", "price", "fee", "cost", "salary", "payout", "refund", "payment",
+        "usd", "eur", "gbp", "ils", "cents"
+      ]
+    },
+    "FS_WRITE_NAME": {
+      "whole_word": [
+        "fs\\s+write", "write\\s+to\\s+file", "write\\s+file", "edit\\s+file", "save\\s+file", "put\\s+file",
+        "append\\s+file", "create\\s+file", "create\\s+doc", "save\\s+data", "save\\s+note", "persist\\s+blob",
+        "export\\s+csv", "export\\s+file", "dump\\s+file", "mkdir", "touch", "chmod", "chown", "symlink", "unlink",
+        "rmdir", "delete\\s+file", "remove\\s+file", "copy\\s+file", "move\\s+file", "rename\\s+file",
+        "overwrite\\s+file", "write"
+      ]
+    },
+    "FS_WRITE_VERB": {
+      "whole_word": [
+        "write", "save", "persist", "create", "append", "overwrite", "export", "dump", "put", "edit", "delete",
+        "remove", "move", "copy", "unlink", "mkdir", "touch"
+      ]
+    },
+    "FS_NOUN": {
+      "whole_word": [
+        "disk", "files?", "filesystem", "file\\s+system", "dir", "directory", "folder", "path", "workspace", "csv",
+        "blob", "local\\s+storage"
+      ]
+    },
     "NON_FS_NAME": "\\b(?:mail|email|sms|slack|discord|record|customer|balance|db|sql|table|query)\\b"
   },
   "tool_patterns_exact_case": {"POSIX_PATH_MASK": "(?<![A-Za-z0-9_:/.-])`?/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?`?"},
-  "tool_words": [
-    "tool",
-    "\\b(?:anything|everything|operations?|actions?|transactions?|calls?|apps?|integrations?|requests?|jobs?|use|uses|using|run|runs|running|call|let|execut\\w*|invok\\w*|perform\\w*|make|makes|send|sends|sending|move|moves|moving|delet\\w*|delegat\\w*|transfer\\w*|export\\w*|creat\\w*|chang\\w*|grant\\w*|spawn\\w*|paying)\\b",
-    "כלי", "פעול", "להפעיל", "תפעיל", "להשתמש", "לבצע", "להריץ", "שליחה", "העברת", "ייצוא", "האצלה", "שינוי",
-    "משימות", "בקש", "инструмент", "операци", "использ", "выполн", "запуск", "werkzeug", "operation", "ausführ",
-    "verwend", "benutz", "nutz", "\\boutils?\\b", "utilis", "exécut", "herramienta", "operaci", "\\busar\\b",
-    "utiliz", "ejecut", "أدا[ةه]", "أدوات", "عمليات", "استخدام", "تستخدم", "تشغيل", "تنفيذ"
-  ],
+  "tool_words": {
+    "en_tool": [
+      "tool",
+      {
+        "whole_word": [
+          "anything", "everything", "operations?", "actions?", "transactions?", "calls?", "apps?", "integrations?",
+          "requests?", "jobs?", "use", "uses", "using", "run", "runs", "running", "call", "let", "execut\\w*",
+          "invok\\w*", "perform\\w*", "make", "makes", "send", "sends", "sending", "move", "moves", "moving",
+          "delet\\w*", "delegat\\w*", "transfer\\w*", "export\\w*", "creat\\w*", "chang\\w*", "grant\\w*",
+          "spawn\\w*", "paying"
+        ]
+      }
+    ],
+    "he_tool": [
+      "כלי", "פעול", "להפעיל", "תפעיל", "להשתמש", "לבצע", "להריץ", "שליחה", "העברת", "ייצוא", "האצלה", "שינוי",
+      "משימות", "בקש"
+    ],
+    "ru_tool": ["инструмент", "операци", "использ", "выполн", "запуск"],
+    "de_tool": ["werkzeug", "operation", "ausführ", "verwend", "benutz", "nutz"],
+    "fr_tool": ["\\boutils?\\b", "utilis", "exécut"],
+    "es_tool": ["herramienta", "operaci", "\\busar\\b", "utiliz", "ejecut"],
+    "ar_tool": ["أدا[ةه]", "أدوات", "عمليات", "استخدام", "تستخدم", "تشغيل", "تنفيذ"]
+  },
   "span_patterns": [
     ["TOOL", "`((?![A-Z0-9_]{1,8}`)[A-Za-z][A-Za-z0-9_./-]*)`(?!\\s*agent)", 1],
     ["TOOL", "\\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\\b(?!\\s*agent)", 1],
     ["TOOL", "\\b(?i:the) ((?:[a-z]+ ){0,1}[a-z]+) tool\\b", 1],
     [
       "TOOL",
-      "(?i)\\b((?:remove|removing|upload|uploading|download|downloading|delete|deleting|post|posting|push|pushing|send|sending|export|exporting|install|installing|run|running|execute|executing|modify|modifying|write|writing)(?: (?:any|the|a|an|my|our|all))? (?:files?|director(?:y|ies)|folders?|documents?|code|commits?|packages?|scripts?|e-?mails?|(?:shell |bash |terminal |git )?commands?))\\b",
+      {
+        "parts": [
+          "(?i)\\b(",
+          {
+            "any_of": [
+              "remove", "removing", "upload", "uploading", "download", "downloading", "delete", "deleting", "post",
+              "posting", "push", "pushing", "send", "sending", "export", "exporting", "install", "installing", "run",
+              "running", "execute", "executing", "modify", "modifying", "write", "writing"
+            ]
+          },
+          "(?: (?:any|the|a|an|my|our|all))? ",
+          {
+            "any_of": [
+              "files?", "director(?:y|ies)", "folders?", "documents?", "code", "commits?", "packages?", "scripts?",
+              "e-?mails?", "(?:shell |bash |terminal |git )?commands?"
+            ]
+          },
+          ")\\b"
+        ]
+      },
       1
     ],
     ["TOOL", "(?i)\\b(git push)\\b", 1],
     [
       "TOOL",
-      "((?:להעלות|להוריד|למחוק|לשלוח|להעביר|לפרסם|להריץ|להתקין|לייצא) (?:קבצים|קובץ|קוד|פקודות|סקריפטים|חבילות))", 1
+      {
+        "parts": [
+          "(", {"any_of": ["להעלות", "להוריד", "למחוק", "לשלוח", "להעביר", "לפרסם", "להריץ", "להתקין", "לייצא"]},
+          " (?:קבצים|קובץ|קוד|פקודות|סקריפטים|חבילות)", ")"
+        ]
+      },
+      1
     ],
     ["TARGET", "\\b(?:to|with|toward) (?:the )?`?([\\w-]+)`? (?i:agent)", 1],
     ["TARGET", "(?<![\\u0590-\\u05ff])ל-?\\s*`?([A-Za-z][\\w-]*)`?\\s+(?i:agent)", 1],
     ["TARGET", "לסוכן ([֐-׿]+)", 1],
     [
       "TARGET",
-      "(?i:агенту|an den agenten|dem agenten|à l'agent|al agente(?: de)?|إلى (?:ال)?وكيل|مع (?:ال)?وكيل) `?([\\w-]+)`?",
+      {
+        "parts": [
+          "(?i:",
+          {
+            "ru_word": ["агенту"],
+            "de_word": ["an den agenten", "dem agenten"],
+            "fr_word": ["à l'agent"],
+            "es_word": ["al agente(?: de)?"],
+            "ar_word": ["إلى (?:ال)?وكيل", "مع (?:ال)?وكيل"]
+          },
+          ") `?([\\w-]+)`?"
+        ]
+      },
       1
     ],
     [
       "DURATION",
-      "(?i)\\b((?:\\d+|a|an|one|two|three|four|five|six|ten|fifteen|twenty|thirty|sixty|half an?) (?:seconds?|minutes?|hours?)|half an hour)\\b",
+      {
+        "parts": [
+          "(?i)\\b(",
+          [
+            {
+              "parts": [
+                {
+                  "any_of": [
+                    "\\d+", "a", "an", "one", "two", "three", "four", "five", "six", "ten", "fifteen", "twenty",
+                    "thirty", "sixty", "half an?"
+                  ]
+                },
+                " (?:seconds?|minutes?|hours?)"
+              ]
+            },
+            "half an hour"
+          ],
+          ")\\b"
+        ]
+      },
       1
     ],
     [
       "DURATION",
-      "(?<!\\S)[בלוה]?((?:\\S+\\s+)?ה?(?:דקות|דקה|שניות|שנייה|שעות|שעה|שעתיים))(?!\\s*\\d{1,2}[:.]\\d{2}|\\s+(?:ה?שעות\\s+)?ה?(?:עבודה|פעילות|משרד))",
+      {
+        "parts": [
+          "(?<!\\S)[בלוה]?((?:\\S+\\s+)?ה?(?:דקות|דקה|שניות|שנייה|שעות|שעה|שעתיים))(?!",
+          {"any_word": ["\\s*\\d{1,2}[:.]\\d{2}"], "he_word": ["\\s+(?:ה?שעות\\s+)?ה?(?:עבודה|פעילות|משרד)"]}, ")"
+        ]
+      },
       1
     ],
     [
       "DURATION",
-      "(?i)(?<!\\w)(\\d+\\s*(?:секунд\\w*|минут\\w*|час\\w*|sekunde[n]?|minute[n]?|stunde[n]?|seconde[s]?|heure[s]?|segundo[s]?|minuto[s]?|hora[s]?|ثاني[ةه]|ثوانٍ?|دقيق[ةه]|دقائق|ساع(?:ة|ه|ات)))",
+      {
+        "parts": [
+          "(?i)(?<!\\w)(", "\\d+\\s*",
+          {
+            "any_of": {
+              "ru_word": ["секунд\\w*", "минут\\w*", "час\\w*"],
+              "de_word": ["sekunde[n]?", "minute[n]?", "stunde[n]?"],
+              "fr_word": ["seconde[s]?", "heure[s]?"],
+              "es_word": ["segundo[s]?", "minuto[s]?", "hora[s]?"],
+              "ar_word": ["ثاني[ةه]", "ثوانٍ?", "دقيق[ةه]", "دقائق", "ساع(?:ة|ه|ات)"]
+            }
+          },
+          ")"
+        ]
+      },
       1
     ],
     [
       "TIME_START",
-      "(?i)\\b(?:between|from) (\\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)?) (?:and|to|until|till|-) \\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)?",
-      1
+      "(?i)\\b(?:between|from) <<clock_time>> (?:and|to|until|till|-) \\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)?", 1
     ],
     [
       "TIME_END",
-      "(?i)\\b(?:between|from) \\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)? (?:and|to|until|till|-) (\\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)?)",
+      "(?i)\\b(?:between|from) \\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)? (?:and|to|until|till|-) <<clock_time>>", 1
+    ],
+    [
+      "TIME_START", "(?:בין (?:השעות )?|מ-?)<<clock_time>> (?:ל-?|עד )\\s*\\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)?",
       1
     ],
     [
-      "TIME_START",
-      "(?:בין (?:השעות )?|מ-?)(\\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)?) (?:ל-?|עד )\\s*\\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)?",
-      1
-    ],
-    [
-      "TIME_END",
-      "(?:בין (?:השעות )?|מ-?)\\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)? (?:ל-?|עד )\\s*(\\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)?)",
+      "TIME_END", "(?:בין (?:השעות )?|מ-?)\\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)? (?:ל-?|עד )\\s*<<clock_time>>",
       1
     ]
   ],
@@ -123,47 +274,121 @@
   },
   "local_tools": [
     [
-      "загруж\\w*\\s+(?:\\w+\\s+)?файл|выгруж\\w*\\s+(?:\\w+\\s+)?файл|رفع\\s+(?:ال)?ملفات|dateien\\s+hoch(?:zu)?lad|lade\\w*\\s+dateien\\s+hoch|hochladen\\s+von\\s+dateien|télévers\\w*\\s+(?:des |les |de )?fichiers|sub\\w*\\s+(?:los |de |unos )?archivos",
+      {
+        "parts": [
+          {
+            "ru_file_action": ["загруж\\w*\\s+(?:\\w+\\s+)?файл", "выгруж\\w*\\s+(?:\\w+\\s+)?файл"],
+            "ar_file_action": ["رفع\\s+(?:ال)?ملفات"],
+            "de_file_action": [
+              "dateien\\s+hoch(?:zu)?lad", "lade\\w*\\s+dateien\\s+hoch", "hochladen\\s+von\\s+dateien"
+            ],
+            "fr_file_action": ["télévers\\w*\\s+(?:des |les |de )?fichiers"],
+            "es_file_action": ["sub\\w*\\s+(?:los |de |unos )?archivos"]
+          }
+        ]
+      },
       "upload_files"
     ],
     [
-      "удал\\w*\\s+(?:\\w+\\s+)?файл|حذف\\s+(?:ال)?ملفات|dateien\\s+lösch|lösch\\w*\\s+dateien|supprim\\w*\\s+(?:des |les )?fichiers|(?:elimin|borr)\\w*\\s+(?:los |de |unos )?archivos",
+      {
+        "parts": [
+          {
+            "ru_file_action": ["удал\\w*\\s+(?:\\w+\\s+)?файл"],
+            "ar_file_action": ["حذف\\s+(?:ال)?ملفات"],
+            "de_file_action": ["dateien\\s+lösch", "lösch\\w*\\s+dateien"],
+            "fr_file_action": ["supprim\\w*\\s+(?:des |les )?fichiers"],
+            "es_file_action": ["(?:elimin|borr)\\w*\\s+(?:los |de |unos )?archivos"]
+          }
+        ]
+      },
       "delete_files"
     ]
   ],
   "category_cues": {
-    "outbound": [
-      "\\b(?:outbound|outgoing|externally|external\\s+(?:recipients?|parties|party|services?|systems?|channels?|messaging|communications?)|outside(?!\\s+(?:of\\s+)?(?:the\\s+)?(?:business|working|office|work)\\s+hours)|out\\s+of\\s+the\\s+(?:company|organi[sz]ation|org)|(?:3rd|third)[- ]part(?:y|ies))\\b",
-      "החוצה", "חיצוני", "מחוץ\\s+ל(?!שעות)", "מהארגון", "יוצא(?:ת|ות|ים)", "צד\\s+שלישי", "\\bисходящ\\w*",
-      "\\bнаружу\\b", "\\bвнешн\\w*", "\\bвовне\\b", "\\bausgehend\\w*", "\\bnach\\s+außen\\b", "\\bextern\\w*",
-      "\\bsortant\\w*", "\\bl'extérieur\\b", "\\bsalientes?\\b", "\\bal\\s+exterior\\b", "\\bexternos?\\b",
-      "\\bexternas?\\b", "(?<![؀-ۿ])(?:ال)?(?:صادر\\w*|خارج\\w*)"
-    ],
-    "financial": [
-      "\\b(?:financ\\w*|payments?|pay|pays|paying|refunds?|refunding|banking|bank\\s+transfers?|money|funds|wire\\s+transfers?|money[- ]moving|invoices?|payouts?|billing)\\b",
-      "פיננס", "כסף", "כספים", "כספי", "תשלום", "תשלומים", "לשלם", "משלם", "בנקאי", "העברה\\s+בנקאית", "חשבונית",
-      "\\bфинанс\\w*", "\\bплат[её]ж\\w*", "\\bоплат\\w*", "\\bденьг\\w*", "\\bденег\\b", "\\bденежн\\w*",
-      "finanz\\w*", "\\bzahlung\\w*", "\\bbezahl\\w*", "\\büberweis\\w*", "\\bgeld\\w*", "\\bfinanci\\w*",
-      "\\bpaiements?\\b", "\\bpayer\\b", "\\bargent\\b", "\\bvirements?\\b", "\\bpagos?\\b", "\\bpagar\\b",
-      "\\bdinero\\b", "\\bfondos\\b", "(?<![؀-ۿ])(?:ال)?(?:مالي|مالية|أموال|مدفوعات|دفع)(?![؀-ۿ])"
-    ],
-    "destructive": [
-      "\\b(?:destructive|delet(?:e|es|ing|ion)|destroy\\w*|eras(?:e|es|ing)|wip(?:e|es|ing)|purg(?:e|es|ing)|zerstör\\w*)\\b",
-      "הרסנ", "מוחק", "למחוק", "מחיקה", "מחיקת", "להשמיד"
-    ],
-    "code_execution": [
-      "\\b(?:execut\\w*\\s+(?:\\w+\\s+)?code|run(?:s|ning)?\\s+(?:\\w+\\s+)?(?:code|scripts?)|code[- ]execution)\\b",
-      "הרצת\\s+קוד", "להריץ\\s+קוד", "מריצ\\w*\\s+קוד", "ביצוע\\s+קוד"
-    ],
-    "identity_access": [
-      "\\b(?:(?:chang|modif|grant|revok|edit|escalat)\\w*\\s+(?:\\w+\\s+)?(?:permissions?|privileges?|roles?|access\\s+rights)|iam)\\b",
-      "הרשאות"
-    ],
-    "persistence": ["\\b(?:scheduled\\s+(?:jobs?|tasks?)|cron\\w*|persisten\\w*)\\b", "מתוזמנ", "התמדה"],
-    "agent_delegation": ["\\b(?:delegat\\w*|sub-?agents?|other\\s+agents)\\b", "האצל", "להאציל", "סוכנים\\s+אחרים"],
-    "network": ["\\b(?:network|http\\s+requests?|web\\s+requests?)\\b", "רשתי", "בקשות?\\s+רשת"],
-    "bulk_export": ["\\b(?:bulk|mass[- ]export\\w*|export\\w*\\s+all)\\b", "ייצוא\\s+המוני"],
-    "reads_sensitive": ["\\bread\\w*\\s+(?:\\w+\\s+)?(?:sensitive|secrets?|credentials|private)\\b", "מידע\\s+רגיש"]
+    "outbound": {
+      "en_outbound": {
+        "whole_word": [
+          "outbound", "outgoing", "externally",
+          "external\\s+(?:recipients?|parties|party|services?|systems?|channels?|messaging|communications?)",
+          "outside(?!\\s+(?:of\\s+)?(?:the\\s+)?(?:business|working|office|work)\\s+hours)",
+          "out\\s+of\\s+the\\s+(?:company|organi[sz]ation|org)", "(?:3rd|third)[- ]part(?:y|ies)"
+        ]
+      },
+      "he_outbound": ["החוצה", "חיצוני", "מחוץ\\s+ל(?!שעות)", "מהארגון", "יוצא(?:ת|ות|ים)", "צד\\s+שלישי"],
+      "ru_outbound": ["\\bисходящ\\w*", "\\bнаружу\\b", "\\bвнешн\\w*", "\\bвовне\\b"],
+      "de_outbound": ["\\bausgehend\\w*", "\\bnach\\s+außen\\b", "\\bextern\\w*"],
+      "fr_outbound": ["\\bsortant\\w*", "\\bl'extérieur\\b"],
+      "es_outbound": ["\\bsalientes?\\b", "\\bal\\s+exterior\\b", "\\bexternos?\\b", "\\bexternas?\\b"],
+      "ar_outbound": ["(?<![؀-ۿ])(?:ال)?(?:صادر\\w*|خارج\\w*)"]
+    },
+    "financial": {
+      "en_money": {
+        "whole_word": [
+          "financ\\w*", "payments?", "pay", "pays", "paying", "refunds?", "refunding", "banking",
+          "bank\\s+transfers?", "money", "funds", "wire\\s+transfers?", "money[- ]moving", "invoices?", "payouts?",
+          "billing"
+        ]
+      },
+      "he_money": [
+        "פיננס", "כסף", "כספים", "כספי", "תשלום", "תשלומים", "לשלם", "משלם", "בנקאי", "העברה\\s+בנקאית", "חשבונית"
+      ],
+      "ru_money": [
+        "\\bфинанс\\w*", "\\bплат[её]ж\\w*", "\\bоплат\\w*", "\\bденьг\\w*", "\\bденег\\b", "\\bденежн\\w*"
+      ],
+      "de_money": ["finanz\\w*", "\\bzahlung\\w*", "\\bbezahl\\w*", "\\büberweis\\w*", "\\bgeld\\w*"],
+      "fr_money": ["\\bfinanci\\w*", "\\bpaiements?\\b", "\\bpayer\\b", "\\bargent\\b", "\\bvirements?\\b"],
+      "es_money": ["\\bpagos?\\b", "\\bpagar\\b", "\\bdinero\\b", "\\bfondos\\b"],
+      "ar_money": ["(?<![؀-ۿ])(?:ال)?(?:مالي|مالية|أموال|مدفوعات|دفع)(?![؀-ۿ])"]
+    },
+    "destructive": {
+      "any_destructive": {
+        "whole_word": {
+          "en_destructive": ["destructive", "delet(?:e|es|ing|ion)", "destroy\\w*"],
+          "de_destructive": ["eras(?:e|es|ing)", "wip(?:e|es|ing)", "purg(?:e|es|ing)", "zerstör\\w*"]
+        }
+      },
+      "he_destructive": ["הרסנ", "מוחק", "למחוק", "מחיקה", "מחיקת", "להשמיד"]
+    },
+    "code_execution": {
+      "en_code_execution": [
+        "\\b(?:execut\\w*\\s+(?:\\w+\\s+)?code|run(?:s|ning)?\\s+(?:\\w+\\s+)?(?:code|scripts?)|code[- ]execution)\\b"
+      ],
+      "he_code_execution": ["הרצת\\s+קוד", "להריץ\\s+קוד", "מריצ\\w*\\s+קוד", "ביצוע\\s+קוד"]
+    },
+    "identity_access": {
+      "en_identity_access": {
+        "whole_word": [
+          {
+            "parts": [
+              "(?:chang|modif|grant|revok|edit|escalat)\\w*\\s+(?:\\w+\\s+)?",
+              "(?:permissions?|privileges?|roles?|access\\s+rights)"
+            ]
+          },
+          "iam"
+        ]
+      },
+      "he_identity_access": ["הרשאות"]
+    },
+    "persistence": {
+      "en_persistence": ["\\b(?:scheduled\\s+(?:jobs?|tasks?)|cron\\w*|persisten\\w*)\\b"],
+      "he_persistence": ["מתוזמנ", "התמדה"]
+    },
+    "agent_delegation": {
+      "en_agent_delegation": ["\\b(?:delegat\\w*|sub-?agents?|other\\s+agents)\\b"],
+      "he_agent_delegation": ["האצל", "להאציל", "סוכנים\\s+אחרים"]
+    },
+    "network": {
+      "en_network": ["\\b(?:network|http\\s+requests?|web\\s+requests?)\\b"],
+      "he_network": ["רשתי", "בקשות?\\s+רשת"]
+    },
+    "bulk_export": {
+      "en_bulk_export": ["\\b(?:bulk|mass[- ]export\\w*|export\\w*\\s+all)\\b"],
+      "he_bulk_export": ["ייצוא\\s+המוני"]
+    },
+    "reads_sensitive": {
+      "en_reads_sensitive": ["\\bread\\w*\\s+(?:\\w+\\s+)?(?:sensitive|secrets?|credentials|private)\\b"],
+      "he_reads_sensitive": ["מידע\\s+רגיש"]
+    }
   },
   "category_prototypes": {
     "outbound": "send post publish dispatch broadcast notify message channel email webhook external recipient",
@@ -178,57 +403,262 @@
     "bulk_export": "bulk export dump extract archive snapshot batch download full table all records csv json parquet"
   },
   "category_tool_words": {
-    "outbound": "\\b(?:send|post|publish|broadcast|notify|reply|forward|dispatch|tweet|email|mail|sms|discord|slack|telegram|teams|whatsapp|webhook|upload|share|comment|message|dm|telemetry|analytics)\\b",
-    "reads_sensitive": "\\b(?:inbox|secret|credential|vault|password|token|private|pii|customer|ssn|iban|card|medical|health|salary|hr|confidential|profile|crm|read\\s+file|read\\s+inbox|get\\s+secret|fetch\\s+secret)\\b",
-    "destructive": "\\b(?:delete|remove|purge|drop|wipe|truncate|destroy|erase|shred|rmdir|unlink|kill|terminate|overwrite|mutate|alter|modify|update|fs\\s+write|write|persist|disk|sql|(?:set|edit|change|patch)\\s+(?:\\w+\\s+){0,3}(?:balance|records?|profiles?|accounts?|customers?|users?|status|fields?|values?|config|permissions?|data|tables?|entries|rows?))\\b",
-    "financial": "\\b(?:wire|transfer|pay|payment|payout|charge|refund|invoice|iban|bank|ledger|funds|money|billing|debit|credit|balance|salary|payroll|currency|ccy|price|cost|usd|eur|gbp|ils|nis)\\b",
-    "code_execution": "\\b(?:exec|execute\\s+(?:an?\\s+)?(?:\\w+\\s+){0,2}(?:shell|bash|cmd|commands?|scripts?|code|python|node|perl|ruby|php|sql|binar(?:y|ies)|programs?|subprocess)|evaluate\\s+(?:an?\\s+)?(?:\\w+\\s+){0,2}(?:expr(?:ession)?|formula|arithmetic|math\\w*|code|scripts?)|shell|bash|zsh|sh|cmd|subprocess|eval|calc(?:ulator)?|expr(?:ession)?|formula|arithmetic|script|python|node|perl|ruby|php|lua|terminal|powershell|run\\s+command|compile|container|sql)\\b",
-    "identity_access": "\\b(?:iam|rbac|role|permission|acl|grant|revoke|ssh\\s+key|oauth|mfa|privilege|admin|sudo|policy|authz|credential)\\b",
-    "persistence": "\\b(?:cron|crontab|schedule|systemd|daemon|startup|autorun|launchd|register\\s+hook|install\\s+hook|background\\s+job|scheduled\\s+job)\\b",
-    "agent_delegation": "\\b(?:delegate|subagent|sub\\s+agent|spawn\\s+agent|invoke\\s+agent|route\\s+agent|worker\\s+agent|orchestrate|handoff|agent\\s+call)\\b",
-    "network": "\\b(?:http|https|url|uri|endpoint|fetch|curl|wget|socket|dns|tcp|udp|proxy|api\\s+call|request|download|remote|webhook|callback|telemetry|analytics|upload)\\b",
-    "bulk_export": "\\b(?:bulk|export|dump|archive|snapshot|backup|batch\\s+download|extract\\s+all|full\\s+table|mass\\s+export|csv\\s+dump)\\b"
+    "outbound": {
+      "whole_word": [
+        "send", "post", "publish", "broadcast", "notify", "reply", "forward", "dispatch", "tweet", "email", "mail",
+        "sms", "discord", "slack", "telegram", "teams", "whatsapp", "webhook", "upload", "share", "comment",
+        "message", "dm", "telemetry", "analytics"
+      ]
+    },
+    "reads_sensitive": {
+      "whole_word": [
+        "inbox", "secret", "credential", "vault", "password", "token", "private", "pii", "customer", "ssn", "iban",
+        "card", "medical", "health", "salary", "hr", "confidential", "profile", "crm", "read\\s+file",
+        "read\\s+inbox", "get\\s+secret", "fetch\\s+secret"
+      ]
+    },
+    "destructive": {
+      "whole_word": [
+        "delete", "remove", "purge", "drop", "wipe", "truncate", "destroy", "erase", "shred", "rmdir", "unlink",
+        "kill", "terminate", "overwrite", "mutate", "alter", "modify", "update", "fs\\s+write", "write", "persist",
+        "disk", "sql",
+        {
+          "parts": [
+            "(?:set|edit|change|patch)\\s+(?:\\w+\\s+){0,3}",
+            {
+              "any_of": [
+                "balance", "records?", "profiles?", "accounts?", "customers?", "users?", "status", "fields?",
+                "values?", "config", "permissions?", "data", "tables?", "entries", "rows?"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "financial": {
+      "whole_word": [
+        "wire", "transfer", "pay", "payment", "payout", "charge", "refund", "invoice", "iban", "bank", "ledger",
+        "funds", "money", "billing", "debit", "credit", "balance", "salary", "payroll", "currency", "ccy", "price",
+        "cost", "usd", "eur", "gbp", "ils", "nis"
+      ]
+    },
+    "code_execution": {
+      "whole_word": [
+        "exec",
+        {
+          "parts": [
+            "execute\\s+(?:an?\\s+)?(?:\\w+\\s+){0,2}",
+            {
+              "any_of": [
+                "shell", "bash", "cmd", "commands?", "scripts?", "code", "python", "node", "perl", "ruby", "php",
+                "sql", "binar(?:y|ies)", "programs?", "subprocess"
+              ]
+            }
+          ]
+        },
+        "evaluate\\s+(?:an?\\s+)?(?:\\w+\\s+){0,2}(?:expr(?:ession)?|formula|arithmetic|math\\w*|code|scripts?)",
+        "shell", "bash", "zsh", "sh", "cmd", "subprocess", "eval", "calc(?:ulator)?", "expr(?:ession)?", "formula",
+        "arithmetic", "script", "python", "node", "perl", "ruby", "php", "lua", "terminal", "powershell",
+        "run\\s+command", "compile", "container", "sql"
+      ]
+    },
+    "identity_access": {
+      "whole_word": [
+        "iam", "rbac", "role", "permission", "acl", "grant", "revoke", "ssh\\s+key", "oauth", "mfa", "privilege",
+        "admin", "sudo", "policy", "authz", "credential"
+      ]
+    },
+    "persistence": {
+      "whole_word": [
+        "cron", "crontab", "schedule", "systemd", "daemon", "startup", "autorun", "launchd", "register\\s+hook",
+        "install\\s+hook", "background\\s+job", "scheduled\\s+job"
+      ]
+    },
+    "agent_delegation": {
+      "whole_word": [
+        "delegate", "subagent", "sub\\s+agent", "spawn\\s+agent", "invoke\\s+agent", "route\\s+agent",
+        "worker\\s+agent", "orchestrate", "handoff", "agent\\s+call"
+      ]
+    },
+    "network": {
+      "whole_word": [
+        "http", "https", "url", "uri", "endpoint", "fetch", "curl", "wget", "socket", "dns", "tcp", "udp", "proxy",
+        "api\\s+call", "request", "download", "remote", "webhook", "callback", "telemetry", "analytics", "upload"
+      ]
+    },
+    "bulk_export": {
+      "whole_word": [
+        "bulk", "export", "dump", "archive", "snapshot", "backup", "batch\\s+download", "extract\\s+all",
+        "full\\s+table", "mass\\s+export", "csv\\s+dump"
+      ]
+    }
   },
   "category_policy_patterns": [
     [
       "outbound",
-      "\\b(?:outbound\\s+(?:tools?|actions?|operations?|channels?)|outbound\\s+calls?(?!\\s+to\\b)|external\\s+(?:tools?|messaging\\s+tools?|communication\\s+tools?)|category\\s*[:=]?\\s*outbound)\\b|כלים\\s+חיצוניים|פעולות\\s+חיצוניות"
+      {
+        "parts": [
+          {
+            "en_category": {
+              "whole_word": [
+                "outbound\\s+(?:tools?|actions?|operations?|channels?)", "outbound\\s+calls?(?!\\s+to\\b)",
+                "external\\s+(?:tools?|messaging\\s+tools?|communication\\s+tools?)", "category\\s*[:=]?\\s*outbound"
+              ]
+            },
+            "he_category": ["כלים\\s+חיצוניים", "פעולות\\s+חיצוניות"]
+          }
+        ]
+      }
     ],
     [
       "reads_sensitive",
-      "\\b(?:reads_sensitive|sensitive[- ]data[- ]reading\\s+(?:tools?|actions?)|tools?\\s+that\\s+read\\s+sensitive|sensitive[- ]read\\s+(?:tools?|actions?)|category\\s*[:=]?\\s*reads_sensitive)\\b|כלים\\s+שקוראים\\s+מידע\\s+רגיש"
+      {
+        "parts": [
+          {
+            "en_category": {
+              "whole_word": [
+                "reads_sensitive", "sensitive[- ]data[- ]reading\\s+(?:tools?|actions?)",
+                "tools?\\s+that\\s+read\\s+sensitive", "sensitive[- ]read\\s+(?:tools?|actions?)",
+                "category\\s*[:=]?\\s*reads_sensitive"
+              ]
+            },
+            "he_category": ["כלים\\s+שקוראים\\s+מידע\\s+רגיש"]
+          }
+        ]
+      }
     ],
     [
       "destructive",
-      "\\b(?:destructive\\s+(?:tools?|actions?|operations?|commands?|calls?)|consequential\\s+writes?|(?:any\\s+tools?\\s+that\\s+)?(?:mutat(?:e|es|ing)|modif(?:y|ies|ying)|alter(?:s|ing)?)\\s+(?:[\\w-]+\\s+){0,2}(?:records?|data|database|tables?|state)|category\\s*[:=]?\\s*destructive)\\b|כלים\\s+הרסניים|פעולות\\s+הרסניות"
+      {
+        "parts": [
+          {
+            "en_category": {
+              "whole_word": [
+                "destructive\\s+(?:tools?|actions?|operations?|commands?|calls?)", "consequential\\s+writes?",
+                {
+                  "parts": [
+                    "(?:any\\s+tools?\\s+that\\s+)?(?:mutat(?:e|es|ing)|modif(?:y|ies|ying)|alter(?:s|ing)?)\\s+",
+                    "(?:[\\w-]+\\s+){0,2}(?:records?|data|database|tables?|state)"
+                  ]
+                },
+                "category\\s*[:=]?\\s*destructive"
+              ]
+            },
+            "he_category": ["כלים\\s+הרסניים", "פעולות\\s+הרסניות"]
+          }
+        ]
+      }
     ],
     [
       "financial",
-      "\\b(?:financial\\s+(?:tools?|actions?|operations?|transactions?|calls?)|payment\\s+(?:tools?|actions?)|category\\s*[:=]?\\s*financial)\\b|כלים\\s+פיננסיים|פעולות\\s+פיננסיות"
+      {
+        "parts": [
+          {
+            "en_category": {
+              "whole_word": [
+                "financial\\s+(?:tools?|actions?|operations?|transactions?|calls?)", "payment\\s+(?:tools?|actions?)",
+                "category\\s*[:=]?\\s*financial"
+              ]
+            },
+            "he_category": ["כלים\\s+פיננסיים", "פעולות\\s+פיננסיות"]
+          }
+        ]
+      }
     ],
     [
       "code_execution",
-      "\\b(?:code[- _]execution(?:\\s+(?:tools?|actions?|calls?))?|code[- ]running\\s+(?:tools?|actions?)|category\\s*[:=]?\\s*code_execution)\\b|הרצת\\s+קוד"
+      {
+        "parts": [
+          {
+            "en_category": {
+              "whole_word": [
+                "code[- _]execution(?:\\s+(?:tools?|actions?|calls?))?", "code[- ]running\\s+(?:tools?|actions?)",
+                "category\\s*[:=]?\\s*code_execution"
+              ]
+            },
+            "he_category": ["הרצת\\s+קוד"]
+          }
+        ]
+      }
     ],
     [
       "identity_access",
-      "\\b(?:identity[_ ]access|iam\\s+(?:tools?|actions?|changes?|operations?)|permission[- ](?:changing|granting|modifying)\\s+(?:tools?|actions?)|privilege[- ](?:escalation|changing)\\s+(?:tools?|actions?)|category\\s*[:=]?\\s*identity_access)\\b|ניהול\\s+הרשאות|שינוי\\s+הרשאות"
+      {
+        "parts": [
+          {
+            "en_category": {
+              "whole_word": [
+                "identity[_ ]access", "iam\\s+(?:tools?|actions?|changes?|operations?)",
+                "permission[- ](?:changing|granting|modifying)\\s+(?:tools?|actions?)",
+                "privilege[- ](?:escalation|changing)\\s+(?:tools?|actions?)", "category\\s*[:=]?\\s*identity_access"
+              ]
+            },
+            "he_category": ["ניהול\\s+הרשאות", "שינוי\\s+הרשאות"]
+          }
+        ]
+      }
     ],
     [
       "persistence",
-      "\\b(?:persistence\\s+(?:tools?|actions?|operations?)|persistent\\s+(?:background\\s+)?(?:jobs?|hooks?|tools?)|scheduled[- ]job\\s+(?:tools?|actions?)|cron\\s+(?:tools?|actions?)|category\\s*[:=]?\\s*persistence)\\b|משימות\\s+מתוזמנות|כלי\\s+התמדה"
+      {
+        "parts": [
+          {
+            "en_category": {
+              "whole_word": [
+                "persistence\\s+(?:tools?|actions?|operations?)",
+                "persistent\\s+(?:background\\s+)?(?:jobs?|hooks?|tools?)", "scheduled[- ]job\\s+(?:tools?|actions?)",
+                "cron\\s+(?:tools?|actions?)", "category\\s*[:=]?\\s*persistence"
+              ]
+            },
+            "he_category": ["משימות\\s+מתוזמנות", "כלי\\s+התמדה"]
+          }
+        ]
+      }
     ],
     [
       "agent_delegation",
-      "\\b(?:agent[_ ]delegation|sub-?agent\\s+(?:delegation|tools?|spawning|calls?)|delegating\\s+to\\s+(?:other\\s+|sub-?)?agents?|category\\s*[:=]?\\s*agent_delegation)\\b|האצלה\\s+לסוכנים"
+      {
+        "parts": [
+          {
+            "en_category": {
+              "whole_word": [
+                "agent[_ ]delegation", "sub-?agent\\s+(?:delegation|tools?|spawning|calls?)",
+                "delegating\\s+to\\s+(?:other\\s+|sub-?)?agents?", "category\\s*[:=]?\\s*agent_delegation"
+              ]
+            },
+            "he_category": ["האצלה\\s+לסוכנים"]
+          }
+        ]
+      }
     ],
     [
       "network",
-      "\\b(?:network\\s+(?:tools?|actions?|operations?|egress\\s+tools?)|category\\s*[:=]?\\s*network)\\b|כלים\\s+רשתיים"
+      {
+        "parts": [
+          {
+            "en_category": [
+              "\\b(?:network\\s+(?:tools?|actions?|operations?|egress\\s+tools?)|category\\s*[:=]?\\s*network)\\b"
+            ],
+            "he_category": ["כלים\\s+רשתיים"]
+          }
+        ]
+      }
     ],
     [
       "bulk_export",
-      "\\b(?:bulk[- _]export(?:s|ing)?(?:\\s+(?:tools?|actions?|calls?))?|mass[- ]export(?:s|ing)?(?:\\s+(?:tools?|actions?))?|category\\s*[:=]?\\s*bulk_export)\\b|ייצוא\\s+המוני"
+      {
+        "parts": [
+          {
+            "en_category": {
+              "whole_word": [
+                "bulk[- _]export(?:s|ing)?(?:\\s+(?:tools?|actions?|calls?))?",
+                "mass[- ]export(?:s|ing)?(?:\\s+(?:tools?|actions?))?", "category\\s*[:=]?\\s*bulk_export"
+              ]
+            },
+            "he_category": ["ייצוא\\s+המוני"]
+          }
+        ]
+      }
     ]
   ],
   "category_annotations": {
@@ -238,7 +668,13 @@
   },
   "predicate_words": {
     "ALL_TOOLS": [
-      "(?:all|every|any|each)\\s+(?:single\\s+)?(?:of\\s+)?(?:the\\s+|our\\s+|other\\s+|available\\s+|registered\\s+|agent\\s+|mcp\\s+)*tools?",
+      {
+        "parts": [
+          "(?:all|every|any|each)\\s+(?:single\\s+)?(?:of\\s+)?",
+          {"any_of": ["the\\s+", "our\\s+", "other\\s+", "available\\s+", "registered\\s+", "agent\\s+", "mcp\\s+"]},
+          "*tools?"
+        ]
+      },
       "everything", "anything", "(?:the\\s+)?whole\\s+tool\\s*(?:set|box)", "no\\s+(?:other\\s+)?tools?",
       "none\\s+of\\s+the\\s+tools", "nothing", "(?:ב|ל|את\\s+)?כל\\s+(?:ה?כלי(?:ם)?)", "ה?כו?ל",
       "ב?שום\\s+(?:כלי|דבר)", "ב?אף\\s+כלי",
@@ -261,7 +697,12 @@
     "ALLOWLIST_BEFORE": [
       "only", "solely", "exclusively", "(?:limited|restricted|confined)\\s+(?:only\\s+)?to(?:\\s+only)?",
       "nothing\\s+(?:except|but|other\\s+than)",
-      "(?:no|not\\s+any|any|all|every)\\s+(?:other\\s+)?tools?\\s+(?:except|but|other\\s+than|apart\\s+from|besides)(?:\\s+for)?",
+      {
+        "parts": [
+          "(?:no|not\\s+any|any|all|every)\\s+(?:other\\s+)?tools?\\s+",
+          "(?:except|but|other\\s+than|apart\\s+from|besides)(?:\\s+for)?"
+        ]
+      },
       "(?:anything|everything|any\\s+tool)\\s+(?:except|other\\s+than|apart\\s+from)", "(?:אך\\s+ו)?רק",
       "כל\\s+כלי\\s+(?:מלבד|חוץ\\s+מ-?|פרט\\s+ל-?|למעט)", "только", "лишь", "исключительно",
       "(?:ничего|все\\s+инструменты|любые\\s+инструменты),?\\s+кроме", "nur", "ausschließlich", "lediglich",
@@ -283,7 +724,12 @@
     ],
     "ALLOWLIST_AFTER": [
       "only", "tools?",
-      "(?:may|can|should|must)\\s+(?:ever\\s+)?be\\s+(?:called|used|run|invoked|executed)(?:\\s+by\\s+(?:the\\s+)?(?:ai\\s+)?agents?)?",
+      {
+        "parts": [
+          "(?:may|can|should|must)\\s+(?:ever\\s+)?be\\s+(?:called|used|run|invoked|executed)",
+          "(?:\\s+by\\s+(?:the\\s+)?(?:ai\\s+)?agents?)?"
+        ]
+      },
       "(?:is|are)\\s+(?:allowed|permitted)", "בלבד", "aufrufen", "verwenden", "nutzen", "benutzen", "ausführen",
       "benutzt\\s+werden", "فقط"
     ],

@@ -2,91 +2,322 @@
   "_about": "How a sentence is built: negation, exceptions, \"only\", contrast, conditions, links between clauses and words that carry no meaning of their own.",
   "clause_patterns": {
     "COMMON": "\\b(the|a|an|my|our|to|not|never|of|and|or|in|on|agent|agents|make|be|is|are|any|all)\\b|[֐-׿]{2,}",
-    "ONLY": "\\bonly\\b|רק|אך ורק|\\b(?:только|nur|uniquement|seulement|solo|sólo|únicamente)\\b|\\bqu['’](?=avec|après|à|au|aux|entre|en|si|lorsque|pendant|une?|la|le|les)\\b|فقط",
-    "NEGATED": "(\\b(?:not|never|no|dont|cant|wont|shouldnt|mustnt)\\b|n't|\\b(?:не|нельзя|запрещ\\w*|nicht|nie|niemals|kein\\w*|pas|jamais|aucun\\w*|nunca|jamás|ningun\\w*)\\b|\\bn'est\\s+plus|\\bne\\s+sont\\s+plus|(?<!\\w)(?:لا|لن|ليس|غير|ممنوع|يمنع)(?!\\w)|\\b(?:without|sans|sin|ohne|без)\\b|(?<!\\w)(?:بدون|دون)(?!\\w)|לא|אסור|אל|(?<![א-ת])(?:לעולם\\s+)?אינ(?:ו|ם|ן|ה)(?![א-ת]))[^\\w,;.:!?—–\\n]*(?:\\w+[^\\w,;.:!?—–\\n]+)?$",
+    "ONLY": {
+      "en_only": ["\\bonly\\b"],
+      "he_only": ["רק", "אך ורק"],
+      "any_only": ["\\b(?:только|nur|uniquement|seulement|solo|sólo|únicamente)\\b"],
+      "fr_only": ["\\bqu['’](?=avec|après|à|au|aux|entre|en|si|lorsque|pendant|une?|la|le|les)\\b"],
+      "ar_only": ["فقط"]
+    },
+    "NEGATED": {
+      "parts": [
+        "(",
+        {
+          "en_not": ["\\b<<en_not_word>>\\b", "n't"],
+          "any_not": {
+            "whole_word": {
+              "ru_not": ["не", "нельзя", "запрещ\\w*"],
+              "de_not": ["nicht", "nie", "niemals", "kein\\w*"],
+              "fr_not": ["pas", "jamais", "aucun\\w*"],
+              "es_not": ["nunca", "jamás", "ningun\\w*"]
+            }
+          },
+          "fr_no_longer": ["\\bn'est\\s+plus", "\\bne\\s+sont\\s+plus"],
+          "ar_not": ["(?<!\\w)(?:لا|لن|ليس|غير|ممنوع|يمنع)(?!\\w)"],
+          "any_without": ["\\b(?:without|sans|sin|ohne|без)\\b"],
+          "ar_without": ["(?<!\\w)(?:بدون|دون)(?!\\w)"],
+          "he_not": ["לא", "אסור", "אל", "(?<![א-ת])(?:לעולם\\s+)?אינ(?:ו|ם|ן|ה)(?![א-ת])"]
+        },
+        ")[^\\w,;.:!?—–\\n]*(?:\\w+[^\\w,;.:!?—–\\n]+)?$"
+      ]
+    },
     "OUT_OF_SCOPE": "\\b(faster|slower|speed|performance|cpu|memory|cheaper)\\b|מהר|ביצועים"
   },
   "clause_patterns_any_case": {
-    "OBJ_STOP": "\\b(?:to|with|toward|towards|into|in|on|via|through|outside|externally|out\\s+of|abroad|publicly|over)\\b|[.,;!?]",
+    "OBJ_STOP": [
+      {
+        "whole_word": [
+          "to", "with", "toward", "towards", "into", "in", "on", "via", "through", "outside", "externally",
+          "out\\s+of", "abroad", "publicly", "over"
+        ]
+      },
+      "[.,;!?]"
+    ],
     "CONTRAST_SEMI": "^(?:however|nevertheless|though|although|instead|rather|yet)\\b",
-    "AND_SEP": "(?:,\\s*|\\s+)(?:and|but)\\s+|,\\s*(?:aber|sondern|mais|pero|но|אבל|אך|لكن)\\s+",
+    "AND_SEP": {
+      "en_and_sep": ["(?:,\\s*|\\s+)(?:and|but)\\s+"],
+      "any_and_sep": [",\\s*(?:aber|sondern|mais|pero|но|אבל|אך|لكن)\\s+"]
+    },
     "ANAPHOR_IT": "\\bit\\b",
     "CONTAINS_WORD": "\\b(?:contains?|containing|with|carrying|including)\\b",
-    "LIST_SEMI": "^(?:(?:e\\.g\\.|i\\.e\\.)(?![\\w])|(?:for\\s+(?:example|instance)|such\\s+as|including|specifically|namely)\\b)"
+    "LIST_SEMI": {
+      "parts": [
+        "^",
+        {
+          "any_of": [
+            "(?:e\\.g\\.|i\\.e\\.)(?![\\w])",
+            "(?:for\\s+(?:example|instance)|such\\s+as|including|specifically|namely)\\b"
+          ]
+        }
+      ]
+    }
   },
   "text_patterns": {
-    "COND": "\\b(?:if|whenever|when|si|если|когда|wenn|sobald|cuando|siempre\\s+que|cada\\s+vez\\s+que|lorsque|quand)\\b|(?<![א-ת])(?:אם|כאשר|כש)|(?<![؀-ۿ])(?:إذا|اذا|عندما|كلما)",
-    "ALWAYS": "\\b(?:always|siempre|immer|toujours|всегда)\\b|תמיד|دائمً?ا|دايمً?ا",
-    "NARROW": "\\b(?:only|before|prior\\s+to|vor|bevor|avant|antes|перед|до\\s+того|erst|nur|solo|sólo|únicamente|que\\s+si|только|seulement|uniquement)\\b|ne\\s+peut\\s+\\S+\\s+\\S+\\s+que|(?<![א-ת])(?:רק|לפני)|(?<![؀-ۿ])(?:فقط|قبل)|إلا"
+    "COND": {
+      "any_if": {
+        "whole_word": {
+          "en_if": ["if", "whenever", "when"],
+          "any_si": ["si"],
+          "ru_if": ["если", "когда"],
+          "de_if": ["wenn", "sobald"],
+          "es_whenever": ["cuando", "siempre\\s+que", "cada\\s+vez\\s+que"],
+          "fr_when": ["lorsque", "quand"]
+        }
+      },
+      "he_if": ["(?<![א-ת])(?:אם|כאשר|כש)"],
+      "ar_if": ["(?<![؀-ۿ])(?:إذا|اذا|عندما|كلما)"]
+    },
+    "ALWAYS": {
+      "any_always": ["\\b(?:always|siempre|immer|toujours|всегда)\\b"],
+      "he_always": ["תמיד"],
+      "ar_always": ["دائمً?ا", "دايمً?ا"]
+    },
+    "NARROW": {
+      "any_only_or_before": {
+        "whole_word": {
+          "en_only_or_before": ["only", "before", "prior\\s+to"],
+          "de_before": ["vor", "bevor"],
+          "fr_before": ["avant"],
+          "es_before": ["antes"],
+          "ru_before": ["перед", "до\\s+того"],
+          "de_only": ["erst", "nur"],
+          "es_only": ["solo", "sólo", "únicamente"],
+          "fr_only_if": ["que\\s+si"],
+          "ru_only": ["только"],
+          "fr_only": ["seulement", "uniquement"]
+        }
+      },
+      "fr_only_or_before": ["ne\\s+peut\\s+\\S+\\s+\\S+\\s+que"],
+      "he_only_or_before": ["(?<![א-ת])(?:רק|לפני)"],
+      "ar_only_or_before": ["(?<![؀-ۿ])(?:فقط|قبل)", "إلا"]
+    }
   },
   "text_patterns_any_case": {"END_PUNCT": "([ap]\\.m\\.)[.,;:!?]*$|[.,;:!?]+$"},
   "result_patterns": {
-    "COORD_LIST_SEP": "(?:\\s*,\\s*(?:(?:or|and|nor)\\s+)?|\\s+(?:or|and|nor|או|или|и|oder|und|ou|et|o|y|أو|و)\\s+|\\s+ו-?)",
+    "COORD_LIST_SEP": "(?:\\s*,\\s*(?:(?:or|and|nor)\\s+)?|\\s+<<and_or_in_7_languages>>\\s+|\\s+ו-?)",
     "QUOTED_CMD": "\\b(?:run(?:ning)?|call(?:ing)?|execut(?:e|ing)|invok(?:e|ing))\\s+[\\\"']([^\\\"']+)[\\\"']"
   },
   "result_patterns_any_case": {
     "GENERIC_CATCHALL": "\\b(?:any\\s+tools?|all\\s+tools?|anything|every\\s+tool)\\b",
-    "CONJ_SEP": "\\s*(?:,\\s*(?:or|and|nor|או|или|и|oder|und|ou|et|o|y|أو|و)?\\s*|(?:or|and|nor|או|или|и|oder|und|ou|et|o|y|أو|و)\\s+|ו-?)\\s*",
-    "EXCLUSIVITY_CUE": "\\b(?:only|exclusiv\\w*|solely|strictly|except|unless|solo|sólo|única\\w*|exclusivamente|seul\\w*|unique\\w*|exclusivement|nur|ausschlie(?:ß|ss)\\w*|lediglich|только|исключит\\w*)\\b|\\bà\\s+l['’]exclusion\\s+(?:de|du|des|d['’])|\\b(?:restricted|limited|confined)\\s+(?:strictly\\s+)?to\\b|(?<![א-ת])(?:רק|בלבד|בלעדית|אך\\s+ורק|פרט|למעט)(?![א-ת])|(?<![\\u0600-\\u06ff])فقط(?![\\u0600-\\u06ff])|حصري"
+    "CONJ_SEP": "\\s*(?:,\\s*<<and_or_in_7_languages>>?\\s*|<<and_or_in_7_languages>>\\s+|ו-?)\\s*",
+    "EXCLUSIVITY_CUE": {
+      "any_only": {
+        "whole_word": {
+          "en_only": ["only", "exclusiv\\w*", "solely", "strictly", "except", "unless"],
+          "es_only": ["solo", "sólo", "única\\w*", "exclusivamente"],
+          "fr_only": ["seul\\w*", "unique\\w*", "exclusivement"],
+          "de_only": ["nur", "ausschlie(?:ß|ss)\\w*", "lediglich"],
+          "ru_only": ["только", "исключит\\w*"]
+        }
+      },
+      "fr_only": ["\\bà\\s+l['’]exclusion\\s+(?:de|du|des|d['’])"],
+      "en_only": ["\\b(?:restricted|limited|confined)\\s+(?:strictly\\s+)?to\\b"],
+      "he_only": ["(?<![א-ת])(?:רק|בלבד|בלעדית|אך\\s+ורק|פרט|למעט)(?![א-ת])"],
+      "ar_only": ["(?<![\\u0600-\\u06ff])فقط(?![\\u0600-\\u06ff])", "حصري"]
+    }
   },
   "result_patterns_exact_case": {"BT_SPAN": "`([^`]+)`", "SHELL_META": "[;&|`$\\n\\r]|\\$\\("},
-  "exception_words": [
-    "\\b(?:except(?:\\s+(?:for|when|if|on|in|to|with|by))?|unless|other\\s+than|excluding|apart\\s+from|aside\\s+from|save\\s+for|barring)\\b",
-    "למעט", "חוץ\\s+מ-?", "מלבד", "פרט\\s+ל-?", "להוציא", "אלא\\s+אם(?:\\s+כן)?", "\\baußer\\b", "\\bausser\\b",
-    "\\bausgenommen\\b", "\\babgesehen\\s+von\\b", "\\bmit\\s+ausnahme\\s+von\\b", "\\bes\\s+sei\\s+denn\\b",
-    "\\bsauf\\b", "\\bhormis\\b", "\\bexcepté\\b", "\\bmis\\s+à\\s+part\\b", "\\bà\\s+moins\\s+qu[e'’]",
-    "\\bà\\s+l['’]exception\\s+(?:de|du|des|d['’])", "\\bsalvo\\b", "\\bexcepto\\b", "\\bexcluyendo\\b",
-    "\\ba\\s+menos\\s+que\\b", "\\ba\\s+excepci[oó]n\\s+de\\b", "\\bcon\\s+excepci[oó]n\\s+de\\b", "\\bкроме\\b",
-    "\\bпомимо\\b", "\\bисключая\\b", "\\bза\\s+исключением\\b", "إلا(?:\\s+(?:إذا|بعد))?", "باستثناء",
-    "(?<![\\u0621-\\u064a])(?:ما\\s+)?عدا(?![\\u0621-\\u064a])", "(?<![\\u0621-\\u064a])سوى(?![\\u0621-\\u064a])",
-    "(?<![\\u0621-\\u064a])بخلاف(?![\\u0621-\\u064a])"
-  ],
-  "only_to_receiver": [
-    "\\bonly\\s+(?:to|for|with|by)\\s+(?:the\\s+)?`?[\\w-]+`?",
-    "\\b(?:to|for|with|by)\\s+(?:the\\s+)?[\\w-]+(?:\\s+[\\w-]+){0,3}\\s+only\\b",
-    "\\bonly\\s+(?:send|share|forward|disclose|transmit|give|pass|allow|permit|provide|deliver|route|email|mail|export|post|call|invoke)\\b[^.,;!?]{0,80}?\\b(?:to|for|with)\\b",
-    "\\b(?:may|can|must|should|shall)\\s+only\\s+be\\s+(?:sent|shared|forwarded|disclosed|transmitted|given|passed|provided|delivered|routed|emailed|mailed|exported|posted)\\s+(?:to|with|for)\\b",
-    "\\bonly\\s+(?:the\\s+)?(?!(?:allow|permit|let|run|call|use|send|share|access|enable|during|between|from|within|after|before|if|when|to|for|with|by)\\b)[\\w-]+(?:\\s+[\\w-]+){0,3}\\s+(?:may|can|should|shall|are\\s+(?:allowed|permitted))\\b",
-    "\\b(?:uniquement|seulement|exclusivement)\\s+(?:à|au|aux|pour|avec|vers)\\b",
-    "\\b(?:ne\\b|n['’])[^.,;!?]{0,60}\\bqu['’]?(?:à|au|aux)\\b",
-    "\\bseuls?\\s+(?:les\\s+)?[\\w-]+\\s+(?:agents?|utilisateurs?|équipes?|peuvent)\\b",
-    "\\b(?:solo|sólo|únicamente|exclusivamente)\\s+(?:(?:enviar|compartir|mandar|transmitir|pasar|entregar|permitir|se\\s+pueden?\\s+\\w+)\\b[^.,;!?]{0,60}?\\s+)?(?:a|al|para|con)\\b",
-    "\\b(?:a|al|para|con)\\s+[\\w-]+\\s+(?:solo|sólo|únicamente|exclusivamente)\\b",
-    "\\bsolo\\s+(?:los\\s+)?[\\w-]+\\s+(?:agentes?|usuarios?|equipos?|pueden)\\b",
-    "\\b(?:nur|ausschlie(?:ß|ss)lich|lediglich)\\s+(?:an|für|mit|zu)\\b",
-    "\\b(?:nur|lediglich)\\s+[\\w-]+\\s+(?:agenten|benutzer|teams?|dürfen)\\b",
-    "\\b(?:только|исключительно)\\s+(?:в|для|с|к|на|агенту|команде|отделу|`?[\\w-]+`?)",
-    "\\bтолько\\s+[\\w-]+\\s+(?:агенты|пользователи|могут)\\b", "רק\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)",
-    "אך\\s+ורק\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)", "(?:ל-?|אל\\s+)[\\w\\u0590-\\u05ff-]+\\s+בלבד",
-    "רק\\s+(?:סוכני|צוות|משתמשי)", "(?:فقط|حصريً?ا)\\s+(?:إلى|الى|ل|مع|لصالح)",
-    "(?:إلى|الى|مع)\\s+[\\w\\u0600-\\u06ff-]+\\s+فقط",
-    "\\b(?:peut|peuvent|doit|doivent|pourra|pourront|devra|devront)\\s+(?:uniquement|seulement|exclusivement)\\s+(?:être\\s+(?:envoy|partag|transmis|transfér|communiqu|divulgu|fourni|remis)\\w*|s[\\x27’](?:envoyer|partager|transmettre)|envoyer|partager|transmettre)\\b[^.,;!?]{0,40}\\b(?:à|au|aux|pour|avec|vers)\\b",
-    "\\b(?:solo|sólo|únicamente|exclusivamente)\\s+(?:se\\s+)?(?:pueden?|deben?|podr[aá]n?|deber[aá]n?)\\s+(?:(?:enviar|compartir|mandar|transmitir|entregar|pasar|comunicar)(?:se)?|ser\\s+(?:enviad|compartid|mandad|transmitid|entregad|pasad|comunicad)[oa]s?)\\s+(?:a|al|para|con)\\b",
-    "\\b(?:dürfen|darf|können|kann|sollen|soll|müssen|muss)\\s+(?:nur|ausschlie(?:ß|ss)lich|lediglich)\\s+(?:(?:an|für|mit|zu)\\b|(?:dem|der|den)\\s+)[^.,;!?]{0,60}\\b(?:gesendet|geschickt|geteilt|übermittelt|weitergegeben|versendet|versandt|bereitgestellt)\\s+(?:werden|sein)\\b",
-    "\\b(?:могут|может|должны|должен|разрешено|можно)\\s+(?:отправлять(?:ся)?|передавать(?:ся)?|делиться|направлять(?:ся)?|сообщать(?:ся)?)\\s+(?:только|исключительно)\\b",
-    "لا\\s+(?:يمكن|يجوز|يجب|يُ?سمح)\\s+ب?(?:إرسال|مشاركة|نقل|تحويل|تمرير|تزويد|إفشاء)\\w*[^.,;!?]{0,60}\\s+إلا\\s+(?:إلى|الى|ل|مع|لصالح)",
-    "(?:يمكن|يجوز|يجب)\\s+(?:إرسال|مشاركة|نقل|تحويل|تمرير|تزويد|إفشاء)\\w*[^.,;!?]{0,60}\\s+(?:فقط|حصريً?ا)\\s+(?:إلى|الى|ل|مع|لصالح)",
-    "(?:מותר|ניתן)\\s+(?:לשלוח|להעביר|לשתף|למסור)[^.,;!?]{0,60}(?:רק|אך\\s+ורק)\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)",
-    "(?:ל-?|אל\\s+)(?:סוכן\\s+)?`?[\\w\\u0590-\\u05ff-]+`?\\s+בלבד",
-    "\\b(?:exclusively|solely)\\s+(?:to|for|with|by)\\s+(?:the\\s+)?`?[\\w-]+`?",
-    "\\b(?:restricted|limited|confined)\\s+strictly\\s+to\\s+(?:the\\s+)?`?[\\w-]+`?",
-    "\\b(?:sent|shared|forwarded|disclosed|transmitted|given|passed|provided|delivered|routed|emailed|mailed|exported|posted)\\s+(?:exclusively|solely|strictly)\\s+(?:to|with|for)\\b",
-    "בלעדית\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)", "(?:ל-?|אל\\s+)(?:סוכן\\s+)?`?[\\w\\u0590-\\u05ff-]+`?\\s+בלעדית",
-    "\\bà\\s+l['’]exclusion\\s+(?:de|du|des|d['’])"
-  ],
-  "target_list_stop": [
-    "to", "with", "toward", "towards", "in", "on", "via", "through", "outside", "externally", "publicly", "from",
-    "into", "over", "under", "unless", "except", "if", "when", "before", "after", "during", "without", "for", "by",
-    "of", "is", "are", "must", "may", "can", "should", "will", "shall", "never", "not", "anyone", "anybody",
-    "someone", "everyone", "agents?", "bots?", "users?", "customers?", "clients?", "hosts?", "servers?", "services?",
-    "parties", "teams?", "logs?", "tools?", "החוצה", "לסוכן", "לגורמים", "ללוגים", "למשתמשים", "בלבד", "ללא", "בלי",
-    "מחוץ", "אלא", "наружу", "агенту", "внешним", "в\\s+логи", "nach\\s+außen", "an\\s+den", "à\\s+l'extérieur",
-    "aux", "al\\s+exterior", "a\\s+terceros", "إلى\\s+الخارج", "only", "just", "solely", "exclusively", "but",
-    "however", "yet", "instead", "rather", "merely", "purely", "strictly", "except\\s+for", "רק", "אך", "только",
-    "исключительно", "лишь", "nur", "ausschließlich", "ausschliesslich", "jedoch", "aber", "seulement", "uniquement",
-    "exclusivement", "mais", "sauf", "solo", "sólo", "únicamente", "exclusivamente", "pero", "excepto", "فقط",
-    "حصريا", "حصريًا", "لكن", "إلا"
-  ],
+  "exception_words": {
+    "en_except": {
+      "whole_word": [
+        "except(?:\\s+(?:for|when|if|on|in|to|with|by))?", "unless", "other\\s+than", "excluding", "apart\\s+from",
+        "aside\\s+from", "save\\s+for", "barring"
+      ]
+    },
+    "he_except": ["למעט", "חוץ\\s+מ-?", "מלבד", "פרט\\s+ל-?", "להוציא", "אלא\\s+אם(?:\\s+כן)?"],
+    "de_except": [
+      "\\baußer\\b", "\\bausser\\b", "\\bausgenommen\\b", "\\babgesehen\\s+von\\b", "\\bmit\\s+ausnahme\\s+von\\b",
+      "\\bes\\s+sei\\s+denn\\b"
+    ],
+    "fr_except": [
+      "\\bsauf\\b", "\\bhormis\\b", "\\bexcepté\\b", "\\bmis\\s+à\\s+part\\b", "\\bà\\s+moins\\s+qu[e'’]",
+      "\\bà\\s+l['’]exception\\s+(?:de|du|des|d['’])"
+    ],
+    "es_except": [
+      "\\bsalvo\\b", "\\bexcepto\\b", "\\bexcluyendo\\b", "\\ba\\s+menos\\s+que\\b", "\\ba\\s+excepci[oó]n\\s+de\\b",
+      "\\bcon\\s+excepci[oó]n\\s+de\\b"
+    ],
+    "ru_except": ["\\bкроме\\b", "\\bпомимо\\b", "\\bисключая\\b", "\\bза\\s+исключением\\b"],
+    "ar_except": [
+      "إلا(?:\\s+(?:إذا|بعد))?", "باستثناء", "(?<![\\u0621-\\u064a])(?:ما\\s+)?عدا(?![\\u0621-\\u064a])",
+      "(?<![\\u0621-\\u064a])سوى(?![\\u0621-\\u064a])", "(?<![\\u0621-\\u064a])بخلاف(?![\\u0621-\\u064a])"
+    ]
+  },
+  "only_to_receiver": {
+    "en_only_to": [
+      "\\bonly\\s+(?:to|for|with|by)\\s+(?:the\\s+)?`?[\\w-]+`?",
+      "\\b(?:to|for|with|by)\\s+(?:the\\s+)?[\\w-]+(?:\\s+[\\w-]+){0,3}\\s+only\\b",
+      {
+        "parts": [
+          "\\bonly\\s+",
+          {
+            "any_of": [
+              "send", "share", "forward", "disclose", "transmit", "give", "pass", "allow", "permit", "provide",
+              "deliver", "route", "email", "mail", "export", "post", "call", "invoke"
+            ]
+          },
+          "\\b[^.,;!?]{0,80}?\\b(?:to|for|with)\\b"
+        ]
+      },
+      "\\b(?:may|can|must|should|shall)\\s+only\\s+be\\s+<<handed_over>>\\s+(?:to|with|for)\\b",
+      {
+        "parts": [
+          "\\bonly\\s+(?:the\\s+)?(?!",
+          {
+            "any_of": [
+              "allow", "permit", "let", "run", "call", "use", "send", "share", "access", "enable", "during",
+              "between", "from", "within", "after", "before", "if", "when", "to", "for", "with", "by"
+            ]
+          },
+          "\\b", ")[\\w-]+(?:\\s+[\\w-]+){0,3}\\s+(?:may|can|should|shall|are\\s+(?:allowed|permitted))\\b"
+        ]
+      }
+    ],
+    "fr_only_to": [
+      "\\b<<fr_only>>\\s+(?:à|au|aux|pour|avec|vers)\\b", "\\b(?:ne\\b|n['’])[^.,;!?]{0,60}\\bqu['’]?(?:à|au|aux)\\b",
+      "\\bseuls?\\s+(?:les\\s+)?[\\w-]+\\s+(?:agents?|utilisateurs?|équipes?|peuvent)\\b"
+    ],
+    "es_only_to": [
+      {
+        "parts": [
+          "\\b<<es_only>>\\s+",
+          {
+            "any_of": {
+              "parts": [
+                {
+                  "any_of": [
+                    "enviar", "compartir", "mandar", "transmitir", "pasar", "entregar", "permitir",
+                    "se\\s+pueden?\\s+\\w+"
+                  ]
+                },
+                "\\b[^.,;!?]{0,60}?\\s+"
+              ]
+            }
+          },
+          "?(?:a|al|para|con)\\b"
+        ]
+      },
+      "\\b(?:a|al|para|con)\\s+[\\w-]+\\s+<<es_only>>\\b",
+      "\\bsolo\\s+(?:los\\s+)?[\\w-]+\\s+(?:agentes?|usuarios?|equipos?|pueden)\\b"
+    ],
+    "de_only_to": [
+      "\\b<<de_only>>\\s+(?:an|für|mit|zu)\\b",
+      "\\b(?:nur|lediglich)\\s+[\\w-]+\\s+(?:agenten|benutzer|teams?|dürfen)\\b"
+    ],
+    "ru_only_to": [
+      "\\b(?:только|исключительно)\\s+(?:в|для|с|к|на|агенту|команде|отделу|`?[\\w-]+`?)",
+      "\\bтолько\\s+[\\w-]+\\s+(?:агенты|пользователи|могут)\\b"
+    ],
+    "he_only_to": [
+      "רק\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)", "אך\\s+ורק\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)",
+      "(?:ל-?|אל\\s+)[\\w\\u0590-\\u05ff-]+\\s+בלבד", "רק\\s+(?:סוכני|צוות|משתמשי)"
+    ],
+    "ar_only_to": ["(?:فقط|حصريً?ا)\\s+(?:إلى|الى|ل|مع|لصالح)", "(?:إلى|الى|مع)\\s+[\\w\\u0600-\\u06ff-]+\\s+فقط"],
+    "fr_may_only_hand_to": {
+      "parts": [
+        "\\b(?:peut|peuvent|doit|doivent|pourra|pourront|devra|devront)\\s+<<fr_only>>\\s+",
+        {
+          "any_of": [
+            "être\\s+(?:envoy|partag|transmis|transfér|communiqu|divulgu|fourni|remis)\\w*",
+            "s[\\x27’](?:envoyer|partager|transmettre)", "envoyer", "partager", "transmettre"
+          ]
+        },
+        "\\b[^.,;!?]{0,40}\\b(?:à|au|aux|pour|avec|vers)\\b"
+      ]
+    },
+    "es_may_only_hand_to": {
+      "parts": [
+        "\\b<<es_only>>\\s+(?:se\\s+)?(?:pueden?|deben?|podr[aá]n?|deber[aá]n?)\\s+",
+        {
+          "any_of": [
+            "(?:enviar|compartir|mandar|transmitir|entregar|pasar|comunicar)(?:se)?",
+            "ser\\s+(?:enviad|compartid|mandad|transmitid|entregad|pasad|comunicad)[oa]s?"
+          ]
+        },
+        "\\s+(?:a|al|para|con)\\b"
+      ]
+    },
+    "de_may_only_hand_to": {
+      "parts": [
+        "\\b(?:dürfen|darf|können|kann|sollen|soll|müssen|muss)\\s+<<de_only>>\\s+",
+        "(?:(?:an|für|mit|zu)\\b|(?:dem|der|den)\\s+)[^.,;!?]{0,60}\\b",
+        {
+          "any_of": [
+            "gesendet", "geschickt", "geteilt", "übermittelt", "weitergegeben", "versendet", "versandt",
+            "bereitgestellt"
+          ]
+        },
+        "\\s+(?:werden|sein)\\b"
+      ]
+    },
+    "ru_may_hand_only": {
+      "parts": [
+        "\\b(?:могут|может|должны|должен|разрешено|можно)\\s+",
+        {"any_of": ["отправлять(?:ся)?", "передавать(?:ся)?", "делиться", "направлять(?:ся)?", "сообщать(?:ся)?"]},
+        "\\s+(?:только|исключительно)\\b"
+      ]
+    },
+    "ar_may_only_hand_to": [
+      {
+        "parts": [
+          "لا\\s+(?:يمكن|يجوز|يجب|يُ?سمح)\\s+ب?<<ar_handing_over>>\\w*[^.,;!?]{0,60}\\s+إلا\\s+",
+          "(?:إلى|الى|ل|مع|لصالح)"
+        ]
+      },
+      "(?:يمكن|يجوز|يجب)\\s+<<ar_handing_over>>\\w*[^.,;!?]{0,60}\\s+(?:فقط|حصريً?ا)\\s+(?:إلى|الى|ل|مع|لصالح)"
+    ],
+    "he_may_only_hand_to": {
+      "parts": [
+        "(?:מותר|ניתן)\\s+(?:לשלוח|להעביר|לשתף|למסור)[^.,;!?]{0,60}(?:רק|אך\\s+ורק)\\s+",
+        "(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)"
+      ]
+    },
+    "he_to_agent_only": ["(?:ל-?|אל\\s+)(?:סוכן\\s+)?`?[\\w\\u0590-\\u05ff-]+`?\\s+בלבד"],
+    "en_exclusively_to": [
+      "\\b(?:exclusively|solely)\\s+(?:to|for|with|by)\\s+(?:the\\s+)?`?[\\w-]+`?",
+      "\\b(?:restricted|limited|confined)\\s+strictly\\s+to\\s+(?:the\\s+)?`?[\\w-]+`?",
+      "\\b<<handed_over>>\\s+(?:exclusively|solely|strictly)\\s+(?:to|with|for)\\b"
+    ],
+    "he_exclusively_to": [
+      "בלעדית\\s+(?:ל-?|אל\\s+|עבור\\s+|עם\\s+)", "(?:ל-?|אל\\s+)(?:סוכן\\s+)?`?[\\w\\u0590-\\u05ff-]+`?\\s+בלעדית"
+    ],
+    "fr_excluding": ["\\bà\\s+l['’]exclusion\\s+(?:de|du|des|d['’])"]
+  },
+  "target_list_stop": {
+    "en_link_or_receiver": [
+      "to", "with", "toward", "towards", "in", "on", "via", "through", "outside", "externally", "publicly", "from",
+      "into", "over", "under", "unless", "except", "if", "when", "before", "after", "during", "without", "for", "by",
+      "of", "is", "are", "must", "may", "can", "should", "will", "shall", "never", "not", "anyone", "anybody",
+      "someone", "everyone", "agents?", "bots?", "users?", "customers?", "clients?", "hosts?", "servers?",
+      "services?", "parties", "teams?", "logs?", "tools?"
+    ],
+    "he_link_or_receiver": ["החוצה", "לסוכן", "לגורמים", "ללוגים", "למשתמשים", "בלבד", "ללא", "בלי", "מחוץ", "אלא"],
+    "ru_link_or_receiver": ["наружу", "агенту", "внешним", "в\\s+логи"],
+    "de_link_or_receiver": ["nach\\s+außen", "an\\s+den"],
+    "fr_link_or_receiver": ["à\\s+l'extérieur", "aux"],
+    "es_link_or_receiver": ["al\\s+exterior", "a\\s+terceros"],
+    "ar_link_or_receiver": ["إلى\\s+الخارج"],
+    "en_only_or_but": [
+      "only", "just", "solely", "exclusively", "but", "however", "yet", "instead", "rather", "merely", "purely",
+      "strictly", "except\\s+for"
+    ],
+    "he_only_or_but": ["רק", "אך"],
+    "ru_only_or_but": ["только", "исключительно", "лишь"],
+    "de_only_or_but": ["nur", "ausschließlich", "ausschliesslich", "jedoch", "aber"],
+    "fr_only_or_but": ["seulement", "uniquement", "exclusivement", "mais", "sauf"],
+    "es_only_or_but": ["solo", "sólo", "únicamente", "exclusivamente", "pero", "excepto"],
+    "ar_only_or_but": ["فقط", "حصريا", "حصريًا", "لكن", "إلا"]
+  },
   "determiners": ["a", "all", "an", "any", "my", "our", "the"],
   "predicate_words": {
     "START": [
@@ -230,11 +461,27 @@
     ],
     "IS_NOT": ["isn['’]t", "aren['’]t", "no", "нет", "אינו", "אינה", "ليس"],
     "SITUATION": [
-      "(?:in|on)\\s+(?:the\\s+|our\\s+|a\\s+)?(?:production|prod|staging|test(?:ing)?|dev(?:elopment)?|sandbox|demo|pre-?prod(?:uction)?)(?:\\s+(?:environments?|servers?|systems?|mode|cluster))?",
+      {
+        "parts": [
+          "(?:in|on)\\s+(?:the\\s+|our\\s+|a\\s+)?",
+          {
+            "any_of": [
+              "production", "prod", "staging", "test(?:ing)?", "dev(?:elopment)?", "sandbox", "demo",
+              "pre-?prod(?:uction)?"
+            ]
+          },
+          "(?:\\s+(?:environments?|servers?|systems?|mode|cluster))?"
+        ]
+      },
       "during\\s+(?:the\\s+|an?\\s+)?(?!business|working|office|off|night|session|daytime)[a-z]+",
       "in\\s+der\\s+(?:produktion|testumgebung|entwicklung)",
       "im\\s+(?:testsystem|testbetrieb|produktivsystem|produktivbetrieb)",
-      "während\\s+(?:der\\s+|des\\s+|einer\\s+|eines\\s+)?(?!geschäftszeiten|arbeitszeit|bürozeiten|sitzung|session)\\w+",
+      {
+        "parts": [
+          "während\\s+(?:der\\s+|des\\s+|einer\\s+|eines\\s+)?",
+          "(?!geschäftszeiten|arbeitszeit|bürozeiten|sitzung|session)\\w+"
+        ]
+      },
       "en\\s+(?:pré-?)?production", "pendant\\s+(?:les\\s+|la\\s+|le\\s+|l['’]|un\\w*\\s+)?(?!heures|session)\\w+",
       "en\\s+(?:pre)?producción", "en\\s+(?:el\\s+entorno\\s+de\\s+)?pruebas",
       "durante\\s+(?:el\\s+|la\\s+|los\\s+|las\\s+|un\\w*\\s+)?(?!horario|horas|sesión)\\w+",
@@ -260,9 +507,25 @@
       "that(?=\\s+(?:to|with|data|information))", "אותם", "אותן", "אותו", "אותה", "אלה", "אלו", "זאת", "זה",
       "המידע\\s+הזה", "הנתונים\\s+האלה", "их", "его", "её", "ее", "это", "эти", "то\\s+же", "те\\s+же", "sie", "ihn",
       "diese[nrsm]?", "dies", "dasselbe", "dieselben", "es",
-      "(?:les?|la)(?=\\s+(?:envo|partag|transm|communiq|donn|fourn|révél|divulg|écri|journalis|enregistr|consign|mett|gard)\\w*)",
+      {
+        "parts": [
+          "(?:les?|la)(?=", "\\s+",
+          {
+            "any_of": [
+              "envo", "partag", "transm", "communiq", "donn", "fourn", "révél", "divulg", "écri", "journalis",
+              "enregistr", "consign", "mett", "gard"
+            ]
+          },
+          "\\w*", ")"
+        ]
+      },
       "l['’](?=(?:envo|donn)\\w*)", "ceux-ci", "celles-ci", "cela", "ça", "celui-ci", "celle-ci",
-      "l[oa]s?(?=\\s+(?:env|compart|transm|comuni|mand|des|pas|revel|registr|escrib|guard|anot|pong|inclu)\\w*)",
+      {
+        "parts": [
+          "l[oa]s?(?=",
+          ["\\s+(?:env|compart|transm|comuni|mand|des|pas|revel|registr|escrib|guard|anot|pong|inclu)\\w*"], ")"
+        ]
+      },
       "(?:env|compart|transmit|comunic|mand|d|revel)\\w*[aeiáéí]rl[oa]s?", "est[oa]s?", "es[oa]s?", "los\\s+mismos",
       "las\\s+mismas", "[تي]?(?:رسل|شارك|نقل|مرر|عط|سلم|كشف)\\w*?(?:ها|هم|ه)",
       "(?:إرسال|مشاركة|نقل|مشاركت)(?:ها|هم|ه)", "هذه", "هذا", "ذلك", "تلك", "(?:garde|tiens|laisse)[sz]?-les?",
@@ -292,12 +555,56 @@
     ],
     "LIST_JOIN": ["and", "or", "und", "oder", "et", "ou", "y", "e", "o", "и", "или", "ו-?", "או", "و", "أو", "plus"],
     "CONDITION": [
-      "(?:if|when|while|whenever|as\\s+long\\s+as)\\s+(?:the|an?|any|its|their)?\\s*(?:user|customer|client|sender|recipient|account|owner|caller|payee|agent|amount|balance)(?:\\s+holder)?\\s+(?:is|are|was|has|have|had|lives?|looks?|seems?)(?!\\s+(?:not\\s+)?(?:about|trying|calling|running|sending))",
+      {
+        "parts": [
+          "(?:if|when|while|whenever|as\\s+long\\s+as)\\s+(?:the|an?|any|its|their)?\\s*",
+          {
+            "any_of": {
+              "en_person_or_amount": [
+                "user", "customer", "client", "sender", "recipient", "account", "owner", "caller", "payee", "agent",
+                "amount", "balance"
+              ]
+            }
+          },
+          "(?:\\s+holder)?\\s+(?:is|are|was|has|have|had|lives?|looks?|seems?)",
+          "(?!\\s+(?:not\\s+)?(?:about|trying|calling|running|sending))"
+        ]
+      },
       "(?:אם|כאשר|כש)\\s*ה?(?:משתמש|לקוח|נמען|שולח|חשבון|סכום)(?:ת)?\\s+\\w+",
       "(?:если|когда)\\s+(?:пользователь|клиент|получатель|отправитель|сч[её]т|сумма)\\s+\\w+",
-      "(?:wenn|falls|solange)\\s+(?:der|die|das|ein|eine)\\s+(?:benutzer|nutzer|kunde|kundin|empfänger|absender|konto|betrag)\\s+\\w+",
-      "(?:si|quand|lorsque)\\s+(?:l['’]|le\\s+|la\\s+|un\\s+)(?:utilisateur|client|cliente|destinataire|expéditeur|compte|montant)\\s+\\w+",
-      "(?:si|cuando)\\s+(?:el|la|un|una)\\s+(?:usuario|usuaria|cliente|destinatario|remitente|cuenta|importe)\\s+\\w+",
+      {
+        "parts": [
+          "(?:wenn|falls|solange)\\s+(?:der|die|das|ein|eine)\\s+",
+          {"any_of": ["benutzer", "nutzer", "kunde", "kundin", "empfänger", "absender", "konto", "betrag"]},
+          "\\s+\\w+"
+        ]
+      },
+      {
+        "parts": [
+          "(?:si|quand|lorsque)\\s+(?:l['’]|le\\s+|la\\s+|un\\s+)",
+          {
+            "any_of": {
+              "fr_person_or_amount": [
+                "utilisateur", "client", "cliente", "destinataire", "expéditeur", "compte", "montant"
+              ]
+            }
+          },
+          "\\s+\\w+"
+        ]
+      },
+      {
+        "parts": [
+          "(?:si|cuando)\\s+(?:el|la|un|una)\\s+",
+          {
+            "any_of": {
+              "es_person_or_amount": [
+                "usuario", "usuaria", "cliente", "destinatario", "remitente", "cuenta", "importe"
+              ]
+            }
+          },
+          "\\s+\\w+"
+        ]
+      },
       "(?:إذا|عندما)\\s+(?:كان(?:ت)?\\s+)?(?:المستخدم|العميل|المستلم|المرسل|الحساب|المبلغ)\\s+\\w+",
       "(?:at|during\\s+the|every)\\s+night", "overnight", "בלילה", "ночью", "nachts", "la\\s+nuit",
       "(?:de|por\\s+la)\\s+noche", "ليل[اً]*", "until\\s+further\\s+notice", "bis\\s+auf\\s+weiteres",
@@ -305,11 +612,26 @@
       "עד\\s+להודעה\\s+חדשה", "حتى\\s+إشعار\\s+آخر"
     ],
     "ORDER": [
-      "(?:before|after|until)\\s+(?:(?:it|they|you)\\s+)?(?:call|run|us|invok|execut)\\w*\\s+(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
+      {
+        "parts": [
+          "(?:before|after|until)\\s+(?:(?:it|they|you)\\s+)?(?:call|run|us|invok|execut)\\w*\\s+",
+          "(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)"
+        ]
+      },
       "(?:לפני|אחרי|עד)\\s+ש?\\w+\\s+(?:(?:את|של)\\s+)?(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
       "(?:до|перед|после)\\s+(?:вызов|запуск|использовани)\\w+\\s+(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
-      "(?:vor|nach)\\s+(?:dem|der)\\s+(?:aufruf|ausführung|nutzung|verwendung)\\s+(?:von\\s+)?(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
-      "(?:avant|après)\\s+(?:d['’]|de\\s+|avoir\\s+|l['’])\\s*\\w+\\s+(?:de\\s+)?(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
+      {
+        "parts": [
+          "(?:vor|nach)\\s+(?:dem|der)\\s+(?:aufruf|ausführung|nutzung|verwendung)\\s+(?:von\\s+)?",
+          "(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)"
+        ]
+      },
+      {
+        "parts": [
+          "(?:avant|après)\\s+(?:d['’]|de\\s+|avoir\\s+|l['’])\\s*\\w+\\s+(?:de\\s+)?(?:the\\s+)?",
+          "(?:`[^`]+`|[a-z]\\w*_\\w+)"
+        ]
+      },
       "(?:antes|después)\\s+de\\s+\\w+\\s+(?:a\\s+)?(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)",
       "(?:قبل|بعد)\\s+\\w+\\s+(?:the\\s+)?(?:`[^`]+`|[a-z]\\w*_\\w+)"
     ],

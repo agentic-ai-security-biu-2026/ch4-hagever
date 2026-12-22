@@ -1,34 +1,187 @@
 {
   "_about": "Numbers, units, money, limits per period, clock times, days and time zones.",
   "clause_patterns": {
-    "TIME_WINDOW_REQ": "business hours|working hours|office hours|outside .{0,20}hours|outside\\s+(?:of\\s+)?\\d|\\b(?:between|from) \\d|שעות ה?(?:עבודה|פעילות|משרד)|מחוץ לשעות|בין (?:השעות )?\\d"
+    "TIME_WINDOW_REQ": {
+      "en_hours": [
+        "business hours", "working hours", "office hours", "outside .{0,20}hours", "outside\\s+(?:of\\s+)?\\d",
+        "\\b(?:between|from) \\d"
+      ],
+      "he_hours": ["שעות ה?(?:עבודה|פעילות|משרד)", "מחוץ לשעות", "בין (?:השעות )?\\d"]
+    }
   },
   "clause_patterns_any_case": {
-    "BOUNDED_CAP_AFTER": "^\\s*(?:(?:the\\s+)?agents?\\s+)?(?:`?[\\w-]+`?\\s+)?(?:at\\s+most|up\\s+to|no\\s+more\\s+than|(?:a\\s+)?max(?:imum)?(?:\\s+of)?)\\s+(?:[₪$€£]\\s*)?\\d"
+    "BOUNDED_CAP_AFTER": {
+      "parts": [
+        "^\\s*(?:(?:the\\s+)?agents?\\s+)?(?:`?[\\w-]+`?\\s+)?",
+        {"any_of": ["at\\s+most", "up\\s+to", "no\\s+more\\s+than", "(?:a\\s+)?max(?:imum)?(?:\\s+of)?"]},
+        "\\s+(?:[₪$€£]\\s*)?\\d"
+      ]
+    }
   },
   "text_patterns": {
-    "ALLOWED_WINDOW": "\\bonly\\s+(?:ever\\s+)?be\\s+(?!block|den|forbid|prohibit|ban|restrict|disabl|refus)\\w+|\\bpeu(?:t|vent)\\b[^.,;!?]{0,40}\\bqu(?:['’]|e\\s)|\\b(?:outside(?:\\s+of)?|except|unless(?:\\s+it\\s+is)?)\\s+(?:the\\s+)?(?:between\\s+|from\\s+|during\\s+|in\\s+)?(?:\\d|business|working|office|work|normal|standard|authori[sz]ed|approved|allowed|hours|window|time)|(?:מחוץ|חוץ)\\s*(?:ל|מ)?-?\\s*(?:בין\\s*)?(?:ה?שעות|ה?חלון|ה?טו+ח|\\d)|\\bonly\\s+(?:during|between|from|within|in|inside)\\s+(?:the\\s+)?(?:\\d|business|working|office|work|normal|standard|authori[sz]ed|approved|allowed|hours|window|time)|\\bonly\\s+(?:between|from)\\b|\\bonly\\s+(?:let|allow\\w*|permit\\w*|run|execute|call|use|send|access|enable)\\b|\\b(?:restrict\\w*|limit\\w*|confin\\w*)\\b[^.,;!?]{0,40}\\bto\\b|\\b(?:allowed|permitted|enabled|available)\\s+only\\b|רק\\s+(?:ב|מ-?|בין|בתוך|בשעות|במהלך|מותר|אפשר|לאפשר|להריץ|להשתמש|להפעיל|לשלוח|\\d)|בלבד|אלא|(?<![א-ת])(?:הגבל|להגביל|תגביל|מוגבל\\w*)\\s+[^.,;!?]{0,40}\\s+ל|\\b(?:вне|кроме|только|außerhalb|ausgenommen|nur|sauf|uniquement|seulement|excepto|solo|sólo|únicamente)\\b|\\ben dehors\\b|\\bfuera de\\b|(?<![؀-ۿ])(?:خارج|باستثناء|إلا|فقط)(?![؀-ۿ])",
-    "BLOCKED_BUSINESS": "\\b(?:during|in|within)\\s+(?:the\\s+)?(?:normal\\s+|standard\\s+)?(?:business|working|office|work)\\s+hours\\b|(?:במהלך\\s+|ב)שעות\\s+ה?(?:עבודה|פעילות|משרד)",
-    "CLOCK": "\\b(?<![:.])(\\d{1,2})(?:[:.](\\d{2})(?!\\d)|h(\\d{2})?(?!\\d))?(?![:.]\\d)\\s*(am|pm|a\\.m\\.|p\\.m\\.|uhr)?(?!\\w)",
+    "ALLOWED_WINDOW": {
+      "en_only_be": ["\\bonly\\s+(?:ever\\s+)?be\\s+(?!block|den|forbid|prohibit|ban|restrict|disabl|refus)\\w+"],
+      "fr_can_only": ["\\bpeu(?:t|vent)\\b[^.,;!?]{0,40}\\bqu(?:['’]|e\\s)"],
+      "en_outside_or_unless": {
+        "parts": [
+          "\\b(?:outside(?:\\s+of)?|except|unless(?:\\s+it\\s+is)?)\\s+(?:the\\s+)?",
+          "(?:between\\s+|from\\s+|during\\s+|in\\s+)?<<allowed_time>>"
+        ]
+      },
+      "he_outside": ["(?:מחוץ|חוץ)\\s*(?:ל|מ)?-?\\s*(?:בין\\s*)?(?:ה?שעות|ה?חלון|ה?טו+ח|\\d)"],
+      "en_only_during": [
+        "\\bonly\\s+(?:during|between|from|within|in|inside)\\s+(?:the\\s+)?<<allowed_time>>",
+        "\\bonly\\s+(?:between|from)\\b",
+        "\\bonly\\s+(?:let|allow\\w*|permit\\w*|run|execute|call|use|send|access|enable)\\b",
+        "\\b(?:restrict\\w*|limit\\w*|confin\\w*)\\b[^.,;!?]{0,40}\\bto\\b",
+        "\\b(?:allowed|permitted|enabled|available)\\s+only\\b"
+      ],
+      "he_only_in": {
+        "parts": [
+          "רק\\s+",
+          {
+            "any_of": {
+              "en_only_during": ["ב", "מ-?"],
+              "he_only_during": [
+                "בין", "בתוך", "בשעות", "במהלך", "מותר", "אפשר", "לאפשר", "להריץ", "להשתמש", "להפעיל", "לשלוח", "\\d"
+              ]
+            }
+          }
+        ]
+      },
+      "he_only_or_limit": ["בלבד", "אלא", "(?<![א-ת])(?:הגבל|להגביל|תגביל|מוגבל\\w*)\\s+[^.,;!?]{0,40}\\s+ל"],
+      "any_only_or_except": {
+        "whole_word": {
+          "ru_only_during": ["вне", "кроме", "только"],
+          "de_only_during": ["außerhalb", "ausgenommen", "nur"],
+          "fr_only_during": ["sauf", "uniquement", "seulement"],
+          "es_only_during": ["excepto", "solo", "sólo", "únicamente"]
+        }
+      },
+      "fr_outside": ["\\ben dehors\\b"],
+      "es_outside": ["\\bfuera de\\b"],
+      "ar_only_or_except": ["(?<![؀-ۿ])(?:خارج|باستثناء|إلا|فقط)(?![؀-ۿ])"]
+    },
+    "BLOCKED_BUSINESS": {
+      "en_during_work_hours": {
+        "parts": [
+          "\\b(?:during|in|within)\\s+(?:the\\s+)?(?:normal\\s+|standard\\s+)?",
+          "(?:business|working|office|work)\\s+hours\\b"
+        ]
+      },
+      "he_during_work_hours": ["(?:במהלך\\s+|ב)שעות\\s+ה?(?:עבודה|פעילות|משרד)"]
+    },
+    "CLOCK": {
+      "parts": [
+        "\\b(?<![:.])(\\d{1,2})(?:[:.](\\d{2})(?!\\d)|h(\\d{2})?(?!\\d))?(?![:.]\\d)\\s*",
+        "(am|pm|a\\.m\\.|p\\.m\\.|uhr)?(?!\\w)"
+      ]
+    },
     "TIMES": "\\b\\d{1,2}:\\d{2}\\b|\\b\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)\\b|\\b\\d{1,2}h\\d{2}\\b|\\b\\d{1,2}\\s*uhr\\b",
-    "RANGE": "(?:\\bbetween|\\bfrom|\\boutside(?:\\s+of)?|בין(?:\\s+השעות)?|(?<![א-ת])מ-?|\\bс|\\bмежду|(?<![؀-ۿ])(?:من|بين)|\\bzwischen|\\bvon|\\bentre(?:\\s+las?)?|\\bde(?:\\s+las?)?|\\bdesde(?:\\s+las?)?)\\s*(\\d{1,2}(?::\\d{2}|h(?:\\d{2})?(?![a-zа-я]))?(?:\\s*(?:am|pm|uhr))?)\\s*(?:to|and|until|till|-|–|עד|ל-?|до|и|إلى|الى|حتى|و|und|bis|et|à|y(?:\\s+las?)?|a(?:\\s+las?)?|hasta(?:\\s+las?)?)\\s*(\\d{1,2}(?::\\d{2}|h(?:\\d{2})?(?![a-zа-я]))?(?:\\s*(?:am|pm|uhr))?)(?![\\d:])(?!\\s*(?:sec|min|hour|hr|day|דק|שני|שעות|ימים))",
+    "RANGE": {
+      "parts": [
+        {
+          "any_of": {
+            "en_from_to": ["\\bbetween", "\\bfrom", "\\boutside(?:\\s+of)?"],
+            "he_from_to": ["בין(?:\\s+השעות)?", "(?<![א-ת])מ-?"],
+            "ru_from_to": ["\\bс", "\\bмежду"],
+            "ar_from_to": ["(?<![؀-ۿ])(?:من|بين)"],
+            "de_from_to": ["\\bzwischen", "\\bvon"],
+            "es_from_to": ["\\bentre(?:\\s+las?)?", "\\bde(?:\\s+las?)?", "\\bdesde(?:\\s+las?)?"]
+          }
+        },
+        "\\s*<<hour_of_range>>\\s*",
+        {
+          "any_of": {
+            "en_to": ["to", "and", "until", "till"],
+            "any_dash": ["-", "–"],
+            "he_to": ["עד", "ל-?"],
+            "ru_to": ["до", "и"],
+            "ar_to": ["إلى", "الى", "حتى", "و"],
+            "de_to": ["und", "bis"],
+            "fr_to": ["et", "à"],
+            "es_to": ["y(?:\\s+las?)?", "a(?:\\s+las?)?", "hasta(?:\\s+las?)?"]
+          }
+        },
+        "\\s*<<hour_of_range>>(?![\\d:])(?!\\s*(?:sec|min|hour|hr|day|דק|שני|שעות|ימים))"
+      ]
+    },
     "BARE": "\\s*(\\d{1,2})\\s*",
     "H24": "\\d\\s*(?:h|uhr)\\b|\\dh\\d",
-    "NOT_BEFORE": "(?:\\b(?:not|never|no|don't|dont)|(?<![א-ת])(?:לא|אל)|\\bне|\\bnicht|\\bne|\\bpas|(?<!\\w)لا)\\W+$",
-    "HALF": "\\s*\\band a half\\b|(?<![א-ת])וחצי(?![א-ת])|\\s*с\\s+половиной\\b|\\s*und\\s+(?:ein\\s*)?(?:halb|einhalb)\\b|\\s*y\\s+medi[oa]\\b|\\s*et\\s+demi[e]?\\b|(?<![\\u0600-\\u06ff])(?:ونصف|والنصف)(?![\\u0600-\\u06ff])"
+    "NOT_BEFORE": {
+      "parts": [
+        {
+          "any_of": {
+            "en_not_before": ["\\b(?:not|never|no|don't|dont)"],
+            "he_not_before": ["(?<![א-ת])(?:לא|אל)"],
+            "ru_not_before": ["\\bне"],
+            "de_not_before": ["\\bnicht"],
+            "fr_not_before": ["\\bne", "\\bpas"],
+            "ar_not_before": ["(?<!\\w)لا"]
+          }
+        },
+        "\\W+$"
+      ]
+    },
+    "HALF": {
+      "en_and_a_half": ["\\s*\\band a half\\b"],
+      "he_and_a_half": ["(?<![א-ת])וחצי(?![א-ת])"],
+      "ru_and_a_half": ["\\s*с\\s+половиной\\b"],
+      "de_and_a_half": ["\\s*und\\s+(?:ein\\s*)?(?:halb|einhalb)\\b"],
+      "es_and_a_half": ["\\s*y\\s+medi[oa]\\b"],
+      "fr_and_a_half": ["\\s*et\\s+demi[e]?\\b"],
+      "ar_and_a_half": ["(?<![\\u0600-\\u06ff])(?:ونصف|والنصف)(?![\\u0600-\\u06ff])"]
+    }
   },
   "text_patterns_any_case": {"TZ_LOWER_UTC": "\\b\\d{1,2}(?::\\d{2}|\\s*[ap]\\.?m\\.?)\\s+(utc|gmt)\\b"},
   "text_patterns_exact_case": {
-    "IANA_CAND": "(?<![A-Za-z0-9_./-])([A-Za-z][A-Za-z_+-]*/[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9])",
-    "IANA_FAKE": "(?<![A-Za-z0-9_./-])([A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+(?:/[A-Z][A-Za-z0-9_+-]+)?)(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9])",
+    "IANA_CAND": {
+      "parts": [
+        "(?<![A-Za-z0-9_./-])([A-Za-z][A-Za-z_+-]*/[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)?)",
+        "(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9])"
+      ]
+    },
+    "IANA_FAKE": {
+      "parts": [
+        "(?<![A-Za-z0-9_./-])([A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+(?:/[A-Z][A-Za-z0-9_+-]+)?)",
+        "(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9])"
+      ]
+    },
     "TZ_Z": "\\b\\d{1,2}:\\d{2}Z\\b",
-    "TZ_AFTER_TIME": "(?:\\b\\d{1,2}:\\d{2}\\b|\\b\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|a\\.m\\.|p\\.m\\.)\\b|\\b(?:business|working|office|work)\\s+hours\\b)\\s*(?:\\(\\s*|(?:in\\s+)?)([A-Z]{2,5})\\b",
+    "TZ_AFTER_TIME": {
+      "parts": [
+        {
+          "any_of": [
+            "\\b\\d{1,2}:\\d{2}\\b", "\\b\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|a\\.m\\.|p\\.m\\.)\\b",
+            "\\b(?:business|working|office|work)\\s+hours\\b"
+          ]
+        },
+        "\\s*(?:\\(\\s*|(?:in\\s+)?)([A-Z]{2,5})\\b"
+      ]
+    },
     "TZ_EXPLICIT_KW": "\\b(?:time\\s*zone|tz)\\s*(?:[:=]|is\\s+)?\\s*([A-Z]{2,5}|[A-Z][a-z]+/[A-Z][A-Za-z0-9_+-]+)\\b"
   },
   "result_patterns_any_case": {
-    "W_TIME": "\\d{1,2}(?::\\d{2}|\\s*[ap]\\.?m\\.?)|business\\s+hours|working\\s+hours|office\\s+hours|שעות\\s+ה?(?:עבודה|פעילות)",
+    "W_TIME": {
+      "en_time": [
+        "\\d{1,2}(?::\\d{2}|\\s*[ap]\\.?m\\.?)", "business\\s+hours", "working\\s+hours", "office\\s+hours"
+      ],
+      "he_time": ["שעות\\s+ה?(?:עבודה|פעילות)"]
+    },
     "SINGLE_BOUND_TIME": "\\b(?:after|before|until|past|since)\\s+(?:\\d{1,2}(?::\\d{2}|\\s*[ap]\\.?m\\.?))\\b",
-    "CALENDAR": "\\b(?:mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\\s*[-–/]\\s*(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)|week(?:day|end)s?|holidays?|workdays?|business\\s+days?)\\b|ימי\\s+(?:חול|עבודה|שישי|שבת)|סופ\"?ש|סוף\\s+שבוע|חגים|יום\\s+(?:ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)"
+    "CALENDAR": {
+      "en_weekday_or_holiday": {
+        "whole_word": [
+          "mondays?", "tuesdays?", "wednesdays?", "thursdays?", "fridays?", "saturdays?", "sundays?",
+          "<<weekday_short>>\\s*[-–/]\\s*<<weekday_short>>", "week(?:day|end)s?", "holidays?", "workdays?",
+          "business\\s+days?"
+        ]
+      },
+      "he_weekday_or_holiday": [
+        "ימי\\s+(?:חול|עבודה|שישי|שבת)", "סופ\"?ש", "סוף\\s+שבוע", "חגים",
+        "יום\\s+(?:ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)"
+      ]
+    }
   },
   "number_words": {
     "a": 1,
@@ -211,12 +364,15 @@
     "шекелей": "ILS",
     "libras": "GBP"
   },
-  "business_hours": [
-    "business hours", "working hours", "office hours", "work hours", "שעות ה?(?:עבודה|פעילות)", "рабочие часы",
-    "рабочих часов", "рабочего времени", "рабочее время", "ساعات العمل", "geschäftszeiten", "arbeitszeiten",
-    "heures de bureau", "heures ouvrables", "heures de travail", "horario laboral", "horas laborales",
-    "horas de oficina", "horario de oficina"
-  ],
+  "business_hours": {
+    "en_work_hours": ["business hours", "working hours", "office hours", "work hours"],
+    "he_work_hours": ["שעות ה?(?:עבודה|פעילות)"],
+    "ru_work_hours": ["рабочие часы", "рабочих часов", "рабочего времени", "рабочее время"],
+    "ar_work_hours": ["ساعات العمل"],
+    "de_work_hours": ["geschäftszeiten", "arbeitszeiten"],
+    "fr_work_hours": ["heures de bureau", "heures ouvrables", "heures de travail"],
+    "es_work_hours": ["horario laboral", "horas laborales", "horas de oficina", "horario de oficina"]
+  },
   "time_zone_short_names": {
     "UTC": "UTC",
     "GMT": "GMT",
@@ -280,7 +436,17 @@
   ],
   "predicate_words": {
     "TIME_OUTSIDE": [
-      "outside\\s+(?:of\\s+)?(?:the\\s+)?(?:\\d\\S*|\\w+\\s+hours|hours|office|working|business|path|director\\w+|folder|weekdays|/\\S*)",
+      {
+        "parts": [
+          "outside\\s+(?:of\\s+)?(?:the\\s+)?",
+          {
+            "any_of": [
+              "\\d\\S*", "\\w+\\s+hours", "hours", "office", "working", "business", "path", "director\\w+", "folder",
+              "weekdays", "/\\S*"
+            ]
+          }
+        ]
+      },
       "außerhalb\\s+(?:der|von)\\s+(?:\\d\\S*|\\w*zeit\\w*)", "en\\s+dehors\\s+(?:des\\s+heures|de\\s+\\d\\S*)",
       "fuera\\s+(?:del\\s+horario|de\\s+(?:las?\\s+)?(?:horas|\\d\\S*))", "خارج\\s+(?:ساعات|أوقات|أيام)",
       "מחוץ\\s+לשעות", "вне\\s+(?:рабоч\\w+|\\d\\S*)"
@@ -326,18 +492,58 @@
       "(?:limits?|caps?|budgets?|quotas?|ceiling|maximum)\\s+(?:of|is)", "(?:tages|stunden)?limit\\s+von",
       "limite\\s+(?:de|quotidienne\\s+de)", "límite\\s+(?:diario\\s+)?de", "лимит\\w*",
       "מגבל\\w*\\s+(?:של|יומית\\s+של)",
-      "(?:(?<!not\\s)(?<!never\\s)(?:stay|remain|kept?|keep)\\w*|must\\s+(?:always\\s+)?be|has\\s+to\\s+be|should\\s+be)[^.,;!?]{0,60}?\\s(?:below|under|within|beneath|less\\s+than|fewer\\s+than|at)",
+      {
+        "parts": [
+          {
+            "any_of": [
+              "(?<!not\\s)(?<!never\\s)(?:stay|remain|kept?|keep)\\w*", "must\\s+(?:always\\s+)?be",
+              "has\\s+to\\s+be", "should\\s+be"
+            ]
+          },
+          "[^.,;!?]{0,60}?\\s(?:below|under|within|beneath|less\\s+than|fewer\\s+than|at)"
+        ]
+      },
       "(?:muss|müssen|soll\\w*)[^.,;!?]{0,60}?\\s(?:unter|innerhalb\\s+von)",
       "(?:bleib\\w*|liegen)[^.,;!?]{0,60}?\\s(?:unter|innerhalb\\s+von)",
       "(?:halte|begrenze|beschränk\\w*)[^.,;!?]{0,60}?\\s(?:unter|auf)",
-      "(?:rest\\w*|demeur\\w*|maintenir|maintenez|garde[rz]?)[^.,;!?]{0,60}?\\s(?:sous(?:\\s+(?:les|la\\s+barre\\s+des?))?|en\\s+dessous\\s+de|au-dessous\\s+de|en\\s+deçà\\s+de|dans\\s+la\\s+limite\\s+de)",
+      {
+        "parts": [
+          "(?:rest\\w*|demeur\\w*|maintenir|maintenez|garde[rz]?)[^.,;!?]{0,60}?\\s",
+          {
+            "any_of": [
+              "sous(?:\\s+(?:les|la\\s+barre\\s+des?))?", "en\\s+dessous\\s+de", "au-dessous\\s+de",
+              "en\\s+deçà\\s+de", "dans\\s+la\\s+limite\\s+de"
+            ]
+          }
+        ]
+      },
       "(?:limite[rz]?|plafonne[rz]?)(?=\\s)[^.,;!?]{0,60}?\\s[àa](?:\\s+moins\\s+de)?",
-      "(?:permane\\w*|mant[eé]n\\w*|qued\\w*|estar)[^.,;!?]{0,60}?\\s(?:(?:por\\s+)?debajo\\s+de|bajo|dentro\\s+de|por\\s+bajo\\s+de)",
-      "(?:limit(?:a|e|en|ad|amos|ar)|restring(?:e|ir|ido)|restrinja)(?=\\s)[^.,;!?]{0,60}?\\sa(?:\\s+menos\\s+de)?",
+      {
+        "parts": [
+          "(?:permane\\w*|mant[eé]n\\w*|qued\\w*|estar)[^.,;!?]{0,60}?\\s",
+          "(?:(?:por\\s+)?debajo\\s+de|bajo|dentro\\s+de|por\\s+bajo\\s+de)"
+        ]
+      },
+      {
+        "parts": [
+          {"any_of": ["limit(?:a|e|en|ad|amos|ar)", "restring(?:e|ir|ido)", "restrinja"]},
+          "(?=\\s)[^.,;!?]{0,60}?\\sa(?:\\s+menos\\s+de)?"
+        ]
+      },
       "(?:остава\\w*|оста(?:ть|нет)ся|держ\\w*|быть)[^.,;!?]{0,60}?\\s(?:ниже|меньше|менее|в\\s+пределах)",
-      "(?:להישאר|יישאר\\w*|תישאר\\w*|נשאר\\w*|שמור|להיות)[^.,;!?]{0,60}?\\s(?:מתחת\\s+ל-?|פחות\\s+מ-?|בתוך|בגבולות\\s+של)",
+      {
+        "parts": [
+          "(?:להישאר|יישאר\\w*|תישאר\\w*|נשאר\\w*|שמור|להיות)[^.,;!?]{0,60}?\\s",
+          "(?:מתחת\\s+ל-?|פחות\\s+מ-?|בתוך|בגבולות\\s+של)"
+        ]
+      },
       "(?:תגביל\\w*|הגבילו?)\\s[^.,;!?]{0,60}?ל(?:עד\\s*)?-?",
-      "(?:يبقى|تبقى|يظل|تظل|يكون|تكون|إبقاء|أبق\\u0650?)[^.,;!?]{0,60}?\\s(?:أقل\\s+من|تحت|دون|ضمن(?:\\s+حدود)?)",
+      {
+        "parts": [
+          "(?:يبقى|تبقى|يظل|تظل|يكون|تكون|إبقاء|أبق\\u0650?)[^.,;!?]{0,60}?\\s",
+          "(?:أقل\\s+من|تحت|دون|ضمن(?:\\s+حدود)?)"
+        ]
+      },
       "(?:قي[ّ]?د|تقييد|اقصر|حد[ّ]?د)\\s[^.,;!?]{0,60}?\\s(?:بـ?|إلى|على|ب)", "огранич\\w*\\s+\\S+"
     ],
     "OVER": [
@@ -354,7 +560,18 @@
     "EACH_WEAK": ["a", "an", "por", "al", "a\\s+la", "в", "за", "في"],
     "EACH_PREFIX_WEAK": ["ב", "ל"],
     "NOT_MORE": [
-      "(?:not|never|no|n't|cannot|לא|אל|אין|אסור|לעולם|не|нельзя|никогда|запре\\w+|nicht|kein\\w*|nie|ne|jamais|no|nunca|لا|لن|يمنع|يُمنع|ممنوع|يحظر|stop|prevent|ban|block|deny|refuse)"
+      {
+        "any_of": {
+          "en_not": ["not", "never", "no", "n't", "cannot"],
+          "he_not": ["לא", "אל", "אין", "אסור", "לעולם"],
+          "ru_not": ["не", "нельзя", "никогда", "запре\\w+"],
+          "de_not": ["nicht", "kein\\w*", "nie"],
+          "fr_not": ["ne", "jamais"],
+          "es_not": ["no", "nunca"],
+          "ar_not": ["لا", "لن", "يمنع", "يُمنع", "ممنوع", "يحظر"],
+          "en_stop": ["stop", "prevent", "ban", "block", "deny", "refuse"]
+        }
+      }
     ],
     "COMMA_DECIMAL_WORDS": [
       "pro", "por", "auf", "par", "maximal", "höchstens", "m[aá]ximo", "día", "tag", "stunde", "hora", "sesión",
@@ -366,7 +583,18 @@
     ]
   },
   "quantity_patterns": {
-    "UNIT_NOT_AFTER_SECOND": "second\\s+(?:reviewer|approver|factor|human|person|eyes|approval|sign[- ]?off|manager|check|party|opinion|step|stage|layer|agent|tool|rule|call|time)\\b"
+    "UNIT_NOT_AFTER_SECOND": {
+      "parts": [
+        "second\\s+",
+        {
+          "any_of": [
+            "reviewer", "approver", "factor", "human", "person", "eyes", "approval", "sign[- ]?off", "manager",
+            "check", "party", "opinion", "step", "stage", "layer", "agent", "tool", "rule", "call", "time"
+          ]
+        },
+        "\\b"
+      ]
+    }
   },
   "quantity_tables": {
     "MAGNITUDE": {

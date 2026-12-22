@@ -1,5 +1,71 @@
 {
   "_about": "Parts that several patterns use: the edges of a word in each script, and patterns that others refer to as <<NAME>>.",
-  "word_edges": {},
-  "shared_patterns": {}
+  "word_edges": {
+    "any_of": ["(?:", ")"],
+    "whole_word": ["\\b(?:", ")\\b"],
+    "hebrew_word": ["(?<![א-ת])(?:", ")(?![א-ת])"],
+    "arabic_word": ["(?<![\\u0600-\\u06ff])(?:", ")(?![\\u0600-\\u06ff])"]
+  },
+  "shared_patterns": {
+    "approval_or_check": {
+      "any_of": [
+        "approv\\w*", "review\\w*", "auth\\w*", "step[- ]?up", "mfa", "2fa", "scan\\w*", "permission", "sign[- ]?off"
+      ]
+    },
+    "protective_action": {
+      "any_of": [
+        "blocking", "checking", "enforcing", "filtering", "protecting", "requiring", "denying", "banning",
+        "prohibiting", "restricting", "redacting", "preventing", "guarding", "monitoring", "auditing", "validating",
+        "verifying", "scanning", "rejecting", "escalating"
+      ]
+    },
+    "control_name": {
+      "any_of": [
+        "step[- ]?up", "mfa", "2fa", "auth\\w*", "approv\\w*", "human", "review", "check", "gate", "permission",
+        "scans?", "scann\\w*", "revocation"
+      ]
+    },
+    "secret_file_or_key": {
+      "any_of": [
+        "source code", "api keys?", "private keys?", "database credentials?", "secrets?", "passwords?",
+        "credentials?", "\\.env(?: files?)?", "backups?", "files"
+      ]
+    },
+    "negated_auxiliary": "(?:don|doesn|shouldn|mustn|won)['’]?t",
+    "port_or_wildcard": "((?:\\*|[A-Za-z0-9_-]+)(?:[:.]+(?:\\*|[A-Za-z0-9_-]+))*)",
+    "handed_over": {
+      "any_of": [
+        "sent", "shared", "forwarded", "disclosed", "transmitted", "given", "passed", "provided", "delivered",
+        "routed", "emailed", "mailed", "exported", "posted"
+      ]
+    },
+    "clock_time": "(\\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)?)",
+    "allowed_time": {
+      "any_of": [
+        "\\d", "business", "working", "office", "work", "normal", "standard", "authori[sz]ed", "approved", "allowed",
+        "hours", "window", "time"
+      ]
+    },
+    "and_or_in_7_languages": {
+      "any_of": ["or", "and", "nor", "או", "или", "и", "oder", "und", "ou", "et", "o", "y", "أو", "و"]
+    },
+    "revoke_verb": {
+      "any_of": [
+        "revok\\w*", "terminat\\w*", "expir\\w*", "strip\\w*", "drop\\w*", "remov\\w*", "clear\\w*", "invalidat\\w*"
+      ]
+    },
+    "session_end": {
+      "any_of": ["session\\s+end", "end\\s+of\\s+(?:the\\s+)?session", "logout", "log\\s*out", "disconnect\\w*"]
+    },
+    "es_only": {"any_of": ["solo", "sólo", "únicamente", "exclusivamente"]},
+    "de_only": {"any_of": ["nur", "ausschlie(?:ß|ss)lich", "lediglich"]},
+    "fr_only": {"any_of": ["uniquement", "seulement", "exclusivement"]},
+    "fr_only_in_or_to": "que\\s+(?:dans|sous|vers|sur|à|au|aux|en)|qu['’](?:à|au|aux|en|dans|sous)",
+    "write_verb": {"any_of": ["writ(?:e|es|ing)", "sav(?:e|es|ing)", "creat(?:e|es|ing)", "edit(?:s|ing)?"]},
+    "hour_of_range": "(\\d{1,2}(?::\\d{2}|h(?:\\d{2})?(?![a-zа-я]))?(?:\\s*(?:am|pm|uhr))?)",
+    "weekday_short": {"any_of": ["mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun"]},
+    "de_approval": {"any_of": ["genehmigung", "freigabe", "zustimmung", "prüfung", "autorisierung"]},
+    "ar_handing_over": {"any_of": ["إرسال", "مشاركة", "نقل", "تحويل", "تمرير", "تزويد", "إفشاء"]},
+    "en_not_word": {"any_of": ["not", "never", "no", "dont", "cant", "wont", "shouldnt", "mustnt"]}
+  }
 }

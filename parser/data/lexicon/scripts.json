@@ -1,7 +1,26 @@
 {
   "_about": "Alphabets: letters that look alike, scripts that the parser does not support, and how a word is found.",
   "script_patterns_any_case": {
-    "NON_PROSE": "`[^`]*`|https?://\\S+|\\S+@\\S+|(?<![A-Za-z0-9:])/[A-Za-z0-9._/-]+|\\b[A-Za-z0-9-]+\\.(?:com|org|net|io|gov|edu|local|internal|example|dev|app|ai|bank|corp|cloud)\\b(?::[\\d*]+)?|\\b\\w*_\\w*\\b|\\b\\w*\\d\\w*\\b"
+    "NON_PROSE": {
+      "any_code": ["`[^`]*`"],
+      "any_url": ["https?://\\S+"],
+      "any_email": ["\\S+@\\S+"],
+      "any_path": ["(?<![A-Za-z0-9:])/[A-Za-z0-9._/-]+"],
+      "any_hostname": {
+        "parts": [
+          "\\b[A-Za-z0-9-]+\\.",
+          {
+            "any_of": [
+              "com", "org", "net", "io", "gov", "edu", "local", "internal", "example", "dev", "app", "ai", "bank",
+              "corp", "cloud"
+            ]
+          },
+          "\\b(?::[\\d*]+)?"
+        ]
+      },
+      "any_name_with_underscore": ["\\b\\w*_\\w*\\b"],
+      "any_word_with_digit": ["\\b\\w*\\d\\w*\\b"]
+    }
   },
   "script_patterns_exact_case": {
     "PROSE_TOKEN": "[A-Za-zÀ-ÖØ-öø-ÿœß]+(?:'[A-Za-zÀ-ÖØ-öø-ÿ]+)?",
