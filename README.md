@@ -22,12 +22,13 @@ Start the interactive Admin CLI with `./launch.sh` (macOS/Linux) or `.\launch.ba
 
 Policy Compiler consists of three components:
 
-1. **Law Parser (`parser/`):** Single-pass multilingual compiler translating plain-text rules (including compound multi-clause policies) into validated Pydantic v2 JSON policies (`DataRule` and `ActionRule` with optional budgets, multi-path `path_prefixes`, port-preserving `host_allowlist` constraints, and 8-class `require` head including `code_scan` and `session_revoke`) and OpenShell-shaped declarative YAML across English, Hebrew, mixed EN+HE, and 5 optional LoRA language packs (`ru`, `ar`, `de`, `fr`, `es`). A **Closed-World Allowlist Language Gate** (`parser/lang_router.py`) enforces exact per-script alphabets and a Latin prose coverage floor to fail closed on unsupported scripts and languages (`pt`, `it`, `nl`, `pl`, `tr`, `sv`, `ro`, `cs`, `uk`, `fa`, `vi`, `id`, etc.). Every compiled rule produces a deterministic English read-back and passes an embedded 8-check witness-based **Semantic Conservation Gate** (`parser/assemble.py`) that refuses silent drops of exception clauses, days of week, quorums, per-call thresholds, read-vs-write paths, `:port` qualifiers, PII entities, or backtick shell metacharacters. Structural monotonicity (no `allow` verdict, deny-overrides, append-only laws) backed by a 7-language loosening veto ensures new laws can only tighten existing laws. See [Evaluation Highlights](#evaluation-highlights) below for full gold-set metrics.
-2. **Police Proxy and transparent MCP gateway (`enforcer/`):** Exposes standard MCP JSON-RPC 2.0 (`python -m enforcer.mcp_plugin` over stdio or `POST /mcp` over loopback HTTP) and `POST /tools/call` on `127.0.0.1:8095`. When `UPSTREAM_MCP_CMD` or `UPSTREAM_MCP_URL` is configured, it acts as a transparent MCP proxy: `tools/list` auto-discovers upstream schemas and auto-quarantines new or mutated tools in the signed event log (backed by a deterministic schema+verb capability suggestion floor unioned with `category_head.npz` and a `409 Conflict` dropped-category guard), and allowed `tools/call` requests execute against the real upstream MCP server (falling back to local REST `UPSTREAM_URL` or `local_stub` when unset; see the live `UPSTREAM_MCP_CMD` trace in [TRACE.md](TRACE.md)). Enforcement is organized around four minimal, composable invariants:
-   - **Handle-Isolated Response Vaulting + Data-Driven Taint (`enforcer/vault.py`):** Scrubs protected PII, secrets, and canaries (plaintext and encoded) out of proxied upstream responses into opaque session-scoped handles (`<<REF:ENTITY:16hex>>`, raw values strictly in RAM) *before* the LLM sees raw digits — achieving 0-bit exposure without deadlocking benign workflows (only tools explicitly marked `unscrubbable_secret=True` taint a session). Zero implicit detokenization: `ToolRegistry.approve()` enforces a hard invariant forbidding `detokenize_sinks` on any tool carrying `code_execution`, `outbound`, `network`, `destructive`, `persistence`, `agent_delegation`, `bulk_export`, or `fs_write`.
-   - **Capability-Driven Containment (`enforcer/engine.py`, zero Bash parsing):** Under active `path_prefixes` or `host_allowlist` rules, arbitrary `code_execution` tools (`shell_exec`, `python_exec`, etc.) fail closed unconditionally (no brittle shell denylists). Unsynced `path_prefixes` uses an inverted pure-read allowlist and validates all path-shaped arguments (including `@/path` CLI flags, symlink `os.path.realpath`, and percent-encoding checks). `host_allowlist` preserves exact `:port` rules (`host`, `host:8443`, `host:*`) and inspects URLs, destination keys, and external email domains.
-   - **One signed event log (`enforcer/store.py`):** One signed event log, `events.jsonl`, is the only state. Each line carries an HMAC over the previous line and its own body. The current laws, tools, honeytokens, budgets, sessions and warrants are the result of reading the log from the start. A separate `witness.json` (`ENFORCER_WITNESS_PATH`, on its own volume in `compose.yaml`) holds the last sequence number and MAC, so a shortened or replaced log is detected too. After any damage every tool call is refused with `state_tampered`, and `GET /healthz` returns `503`.
-   - **Shared Single-Pass Egress Pipeline (`enforcer/detectors.py`, `enforcer/honeytokens.py`):** One shared `iter_decoded_texts()` generator (bounded BFS URL/HTML/Unicode/Base64/Hex/Base32/gzip/zlib/bz2/lzma/2-pass-raw-deflate + `s_k_-_...` folding) feeds detectors, honeytokens, and the response vault with honest entity attribution (`OPAQUE_BINARY`, `PAYLOAD_LIMIT_EXCEEDED`, `DECODE_DEPTH_EXCEEDED`).
+1. **Law Parser (`parser/`):** Single-pass multilingual compiler translating plain-text rules into validated Pydantic v2 JSON policies (`DataRule` and `ActionRule` with optional budgets, multi-path `path_prefixes`, port-preserving `host_allowlist`, `except_tools`, `denied_hosts`, and an 8-class `require` head including `code_scan` and `session_revoke`) and OpenShell-shaped declarative YAML across English, Hebrew, mixed EN+HE, and 5 optional LoRA language packs (`ru`, `ar`, `de`, `fr`, `es`). Multi-sentence policies are split into clauses first (`ParseResult.clauses`), compiled clause-by-clause, and checked by a single multilingual quantity grammar (`parser/quantity.py`), an accounting gate (`parser/account.py`), and a predicate check (`parser/predicate.py`) so no clause, quantity, host, tool identifier, or non-control phrasing is silently dropped or inverted; anything no rule holds becomes a clarification question. A **Closed-World Allowlist Language Gate** (`parser/lang_router.py`) enforces per-script alphabets and a Latin prose coverage floor to fail closed on unsupported scripts and languages. Structural monotonicity (no `allow` verdict, deny-overrides, append-only laws) backed by a 7-language loosening veto ensures new laws can only tighten existing laws. See [Evaluation Highlights](#evaluation-highlights) below for full gold-set metrics.
+2. **Police Proxy and transparent MCP gateway (`enforcer/`):** Exposes standard MCP JSON-RPC 2.0 (`python -m enforcer.mcp_plugin` over stdio or `POST /mcp` over loopback HTTP) and `POST /tools/call` on `127.0.0.1:8095`. Unknown or modified tools are quarantined from the first request (no unsynced bypass mode). Administrators sync tools via `POST /admin/tools/sync` and approve them via `POST /admin/tools/<name>/approve` with explicit risk categories, declared argument roles (`arg_roles`: `read_path`, `write_path`, `host`, `recipient`, `amount`, `currency`, `code`, `text`), and explicit `law_binding` (`"same"` or `"different"`) when a namespaced tool matches an enacted law tool name (`409 law_binding_required`). Compiling a law returns a real-engine `preview` of verdicts per tool and stores the source clauses, preview, and bindings in the compile receipt (`python -m enforcer.trace <LAW_ID>`). Enforcement is organized around five invariants:
+   - **Canonical Forwarding & Declared Containment (`enforcer/engine.py`, `enforcer/registry.py`):** JSON arguments are normalized once at entrance (integral floats converted to integers, control characters and authority-splitting whitespace in hosts/URLs rejected); evaluation, hashing, auditing, and upstream forwarding all use the same normalized object. Under `path_prefixes` or `host_allowlist` laws, `code_execution` tools fail closed, declared `arg_roles` govern path/host/recipient/budget checks, undeclared path- or URL-like values fail closed (while clear readers `read_*`/`list_*`/`get_*`/`search_*` may read undeclared paths), and email addresses inside JSON bodies for an allowed host stay `text`.
+   - **Capability-Gated Sandboxed Code Execution (`enforcer/codescan.py`, `enforcer/runner.py`):** Under a `code_scan` law, Python source passes a narrow `module.symbol` capability gate (336 symbols across 27 stdlib modules) and runs inside our own isolated sandbox (`ENFORCER_RUNNER_SOCKET` container service with `network_mode: none`, or Linux bubblewrap) with hard memory, CPU, wall-time, output, and process limits. Accepted code is never forwarded upstream, and missing sandbox support fails closed (`no_code_runner`).
+   - **Handle-Isolated Response Vaulting + Shared Known-Value Matcher (`enforcer/vault.py`, `enforcer/known_values.py`):** Scrubs protected PII, secrets, and canaries out of proxied upstream responses into opaque session-scoped handles (`<<REF:ENTITY:16hex>>`, raw values in RAM only) before the LLM sees raw digits. Vault handles and honeytokens share one matcher (`enforcer/known_values.py`) producing `evidence="known"` findings; `ToolRegistry.approve()` forbids `detokenize_sinks` on dangerous or `fs_write` tools.
+   - **Three Evidence Levels (`enforcer/detectors.py`, `enforcer/window.py`):** Findings carry `known` (vault/honeytoken), `strong` (card with real issuer prefix, ID/phone/IBAN next to cue word, known secret format), or `weak` (checksum-only or opaque binary). Under a deny data law, `known` and `strong` deny outright while `weak` holds for a human; approved doubtful numbers are remembered for the session as keyed hashes only. Whole SHA-1/SHA-256 hex hashes are masked before digit-joining.
+   - **One Signed Event Log (`enforcer/store.py`):** One HMAC-chained `events.jsonl` holds both the audit trail and all durable state (laws, receipts, tool approvals, sessions, budgets, warrants, honeytokens, sealed window fragments), paired with an external witness (`ENFORCER_WITNESS_PATH`). Session approvals must name their tools and expire (default 15 min, max 8 h); admin session resets preserve hourly and daily budgets. Any tampering fails closed with `403 state_tampered` and `503` on `/healthz`. `python -m enforcer.store verify <state_dir>` verifies a log offline.
 3. **Admin CLI (`chat_ui.py`):** Provides an ANSI-colored terminal console with no GUI dependencies. Administrators open the Admin CLI on demand while the Police Proxy and MCP plugin run in the background. From the console, administrators compile and sign laws (English, Hebrew, or 5 optional LoRA languages), review clarifications and deterministic English read-backs, approve quarantined MCP tools, answer held `[y/N]` escalations, and inspect the audit log. The Admin CLI also runs against an embedded local sandbox (`./launch.sh --embedded`).
 
 Standalone CLI targets also generate compliance tests (`make generated-tests`) and replay before-vs-after prompt-injection attacks (`make demo`).
@@ -52,11 +53,24 @@ The runtime policy core is compact and separated from the verification suite (`t
 
 #### Trusted Computing Base (TCB) Breakdown
 
-| Layer | Paths | Approx. SLOC |
+| Layer | Paths | SLOC (non-blank, non-comment) |
 |---|---|---:|
-| Runtime enforcement & compiler core | `parser/` + core `enforcer/` (excl. `testgen`/`regressions`/`sandbox`) | **~13.2k** *(13,156 SLOC / 15,186 raw lines)* |
-| Admin CLI, demo, and test-export tooling | `chat_ui.py`, `demo.py`, `enforcer/{testgen,regressions,sandbox}.py` | ~2.4k *(2,350 SLOC / 2,703 raw lines)* |
-| Verification & red-team suites | `redteam/`, `tests/` | ~24.8k *(24,792 SLOC / 30,570 raw lines)* |
+| Runtime enforcement & compiler core (loaded by proxy) | `parser/` + runtime `enforcer/` (34 modules) | **10,831** |
+| Offline tooling, trace CLI, Admin CLI, and demo (outside runtime TCB) | `tools/{testgen,regressions,sandbox}.py`, `enforcer/trace.py`, `chat_ui.py`, `demo.py` | 2,485 |
+| Verification & red-team suites (outside runtime TCB) | `redteam/`, `tests/` | 24,778 |
+
+Measure runtime trusted SLOC from the repository root:
+
+```bash
+.venv/bin/python -c '
+import pathlib, sys; import enforcer.proxy  # loads runtime modules
+mods = sorted({pathlib.Path(m.__file__).resolve() for m in sys.modules.values() if getattr(m, "__file__", None)})
+root = pathlib.Path.cwd().resolve()
+trusted = [p for p in mods if p.is_relative_to(root) and p.parts[len(root.parts)] in ("parser", "enforcer")]
+sloc = sum(sum(1 for l in p.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")) for p in trusted)
+print(f"{sloc} trusted SLOC in {len(trusted)} modules")
+'
+```
 
 ### Evaluation Highlights
 
@@ -135,7 +149,7 @@ python -m spacy download en_core_web_sm
 The ONNX model weights are not stored in git because `core.int8.onnx` is `283.04 MiB`, above GitHub's 100 MB file limit.
 
 - **Offline / clean clone:** `make demo`, `make test`, `OFFLINE=1 ./launch.sh`, `podman compose up --build`, and `docker compose up --build` run offline without `checkpoints/` using `parser/rule_based.py`.
-- **Full neural parser (local or Compose):** Run `make download-models` (automatically invoked by `./launch.sh`) for local use, or `make download-models && docker compose -f compose.yaml -f compose.checkpoints.yaml up --build` to mount the `81.7% / 98.0%` strict (`98.3% / 100.0%` v3-reconciled) v6 ONNX core + `643.0 KB` LoRA packs inside containers:
+- **Full neural parser (local or Compose):** Run `make download-models` (automatically invoked by `./launch.sh`) for local use, or `make download-models && docker compose -f compose.yaml -f compose.checkpoints.yaml up --build` to mount the `81.7% / 96.0%` strict hybrid (`98.3% / 100.0%` v3-reconciled) v6 ONNX core + `643.0 KB` LoRA packs inside containers:
   ```bash
   make download-models
   ```
@@ -209,11 +223,21 @@ make compose-smoke
 
 On SELinux Linux hosts (such as Fedora or RHEL with Podman), set `SELINUX_LABEL=,z`.
 
-### 5. Security Behavior Note: Unsynced Tool Registry (Fail-Closed Trade-Off)
+### 5. First-Run Tool Approval (Always-On Quarantine)
 
-Before an administrator calls `POST /admin/tools/sync` and approves internal tools with explicit risk categories via `POST /admin/tools/<name>/approve`, the Police Proxy fails closed. It treats every unclassified tool as carrying all 10 risk categories (including `outbound`).
+Every unknown or modified tool is quarantined from the first request until an administrator syncs and approves it. Sync the tool descriptors and approve each tool with its risk categories (and optional `arg_roles` and `law_binding`):
 
-This default prevents unknown, newly added, or obfuscated tools from bypassing `all_outbound` data laws or category laws. The trade-off is intentional: an unsynced internal lookup tool that passes a checksum-valid payment card number (PAN) or Israeli ID is denied under an `all_outbound` data law until an administrator syncs the tool registry and approves that internal tool without the `outbound` category.
+```bash
+curl -s -H "Authorization: Bearer admin-dev" -H "Content-Type: application/json" \
+  http://127.0.0.1:8095/admin/tools/sync \
+  -d '{"tools":[{"name":"send_mail","description":"Send an email","inputSchema":{"type":"object","properties":{"to":{"type":"string"},"body":{"type":"string"}}}}]}'
+
+curl -s -H "Authorization: Bearer admin-dev" -H "Content-Type: application/json" \
+  http://127.0.0.1:8095/admin/tools/send_mail/approve \
+  -d '{"categories":["outbound"],"arg_roles":{"to":"recipient","body":"text"}}'
+```
+
+`demo.py`, `chat_ui.py` (`--embedded`), and `docs/demo/run-beats.sh` perform this sync-and-approve step automatically for their demo tools. If a tool name ends with a tool named in an active law after a separator (for example `mcp__bank__wire_transfer`), approval returns HTTP `409 law_binding_required` until `"law_binding": {"wire_transfer": "same" | "different"}` is supplied.
 
 ---
 
@@ -243,7 +267,8 @@ make compose-smoke    # Runs the Podman/Docker Compose smoke test for Police Pro
 | Path | Description |
 |---|---|
 | `parser/` | Multilingual runtime Law Parser (`xlm-roberta-base` int8 ONNX core loader, `643.0 KB` LoRA pack manager, `rule_based.py` fallback, category MLP `categories.py`, English read-back, and OpenShell YAML exporter). Offline training, synthetic data generation, and standalone analysis scripts live on the `training` branch (`git checkout training`). See `parser/README.md`. |
-| `enforcer/` | Offline Police Proxy, MCP JSON-RPC 2.0 gateway/plugin (`mcp_plugin.py`), shared spaCy NER, multilingual NER, and evasion detectors, one signed event log for all state (`store.py`), compliance proof generator (`testgen.py`), and `trace.py`, which follows a law from its text to its audit entries. See `enforcer/README.md`. |
+| `enforcer/` | Offline Police Proxy, MCP JSON-RPC 2.0 gateway/plugin (`mcp_plugin.py`), capability-gated sandbox code runner (`codescan.py`, `runner.py`), shared known-value matcher (`known_values.py`), evidence-graded detectors (`detectors.py`), response vault (`vault.py`), one signed event log for all state (`store.py`), and `trace.py` (clause-to-control-to-proof trace). See `enforcer/README.md`. |
+| `tools/` | Offline developer and verification tooling outside the runtime TCB: compliance proof generator (`testgen.py`), audit regression exporter (`regressions.py`), and loopback sandbox client (`sandbox.py`). |
 | `redteam/` | Seeded deterministic adversarial red-team harness (780 episodes across 13 attack categories) with delta minimization and regression export. |
 | `demo.py` | Offline prompt-injection demo (`--compare`, `--no-enforcer`, `--json`, `--no-color`). |
 | `chat_ui.py` | ANSI-colored on-demand Admin CLI (unified Law Parser and Police Proxy console). |
