@@ -56,6 +56,16 @@ _EXCEPTED_AGENT = re.compile(
     rf"(?P<name>\w+\s+{words('AGENT_NOUN')}|{words('AGENT_NOUN')}\s+\w+|{words('AGENT_NOUN')})", _I)
 _AGENT_EXCEPTED = re.compile(rf"(?P<name>\w+\s+{words('AGENT_NOUN')}),?\s+{words('EXCEPTED')}", _I)
 _NO_NAME = re.compile(rf"(?:{words('NO_NAME')}[\s-]*)+", _I)
+_AGENT_NOUN, _AGENT_PLURAL, _RECEIVER_NOUN, _TOWARD, _RECEIVER_SKIP, _ADJECTIVE, _RECEIVER_NOT, _INFINITIVE = (
+    re.compile(words(key), _I) for key in (
+        "AGENT_NOUN", "AGENT_PLURAL", "RECEIVER_NOUN", "TOWARD", "RECEIVER_SKIP", "RECEIVER_ADJECTIVE",
+        "RECEIVER_NOT", "INFINITIVE"))
+_ROLE = re.compile(rf"[\u05d5\u05dc]?\u05d4?(?:\u0627\u0644|\u0644\u0644)?(?:{'|'.join(_P['ROLE'])})", _I)
+_EN_NOUN = re.compile(r"(?:agent|bot|assistant|team|department)s?", _I)
+_QUOTES = "`\"'\u201c\u201d"
+_TOKEN = re.compile(  # a path, "do not" + verb, "to-" before a name, a quoted name, a word, a sign
+    r"[\w.]*/[\w./-]+|\u05d0\u05dc\s+\u05ea\w+|\u05dc-?(?=[`A-Za-z])|`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d"
+    r"|\w+(?:-\w+)*|[^\w\s'\u2019]")
 _REASON = re.compile(words("REASON"), _I)
 _KNOWN = re.compile("|".join(words(key) for key in _KNOWN_WORDS), _I)
 _NUMBER = re.compile(r"[\w.,]*\d[\w.,]*")
@@ -170,12 +180,68 @@ def is_spared(name: str, text: str) -> bool:
 
 def is_no_name(target: str, text: str) -> bool:
     """True when `target` is a word such as "any", "other" or "external", so the law means more than one agent."""
-    return f"`{target}`" not in text and bool(_NO_NAME.fullmatch(target.strip()))
+    word = target.strip()
+    is_verb = _INFINITIVE.fullmatch(word) and not _ROLE.fullmatch(word)  # "forbidden for the agent to call X"
+    return f"`{target}`" not in text and bool(_NO_NAME.fullmatch(word) or is_verb)
 
 
-def is_agent_group(target: str, text: str) -> bool:
-    """True for a word before a plural, as in "competitor agents": it can be a kind of agent and not a name."""
-    return bool(re.search(rf"(?<![\w`-]){re.escape(target)}\s+(?:agents|bots|assistants|teams)(?!\w)", text, _I))
+def _is_name(word: str, text: str) -> bool:
+    """A name has quotes, a digit, "_" or "-", or is a host. Any other name must be a known role such as "sales"."""
+    is_marked = re.search(rf"[`\"'\u201c]{re.escape(word)}[`\"'\u201d]", text) or re.search(r"\w[\d_-]|\d|\w\.\w", word)
+    return bool(is_marked or _ROLE.fullmatch(word))
+
+
+def _receiver_words(tokens: list[str], at: int, step: int) -> tuple[list[str], bool]:
+    """(content words beside the token `at`, True when a word such as "to" or "with" starts the phrase)."""
+    found: list[str] = []
+    beside = tokens[:at][:-9:-1] if step < 0 else tokens[at + 1:at + 9]
+    for token in beside:
+        word = token.strip(_QUOTES)
+        if step < 0 and (_TOWARD.fullmatch(token) or _RECEIVER_NOUN.fullmatch(token)):
+            return found, True
+        if token == word and (_RECEIVER_SKIP.fullmatch(word) or _AGENT_NOUN.fullmatch(word)):
+            continue
+        is_not = step > 0 and not found and _RECEIVER_NOT.fullmatch(word)  # "an agent not authorized"
+        is_content = is_not or token != word or _ROLE.fullmatch(word) or _NO_NAME.fullmatch(word)
+        ends = _KNOWN.fullmatch(word) or not re.match(r"\w", word) or step > 0 and _INFINITIVE.fullmatch(word)
+        if not is_content and ends:
+            break
+        found.append(word)
+    return found, False
+
+
+def unclear_receiver(targets: list[str], text: str) -> str:
+    """The receiver words that do not name one agent each ("our supplier agent"), else an empty string.
+
+    No list of words that are no name can be complete, so a receiver has to prove that it is one. A describing word
+    beside a name, one name before a plural, and a name that no target holds are unclear too.
+    """
+    held = " ".join(targets).lower()
+    for target in targets:
+        if not all(_is_name(word, text) for word in ([target] if f"`{target}`" in text else target.split())):
+            return target
+    tokens = _TOKEN.findall(text)
+    for at, token in enumerate(tokens):
+        is_noun = _AGENT_NOUN.fullmatch(token)
+        if not is_noun and token.strip(_QUOTES).lower() not in held.split():
+            continue
+        if _RECEIVER_NOUN.fullmatch(token):  # the noun itself says "to"
+            found = [tokens[at - 1]] if at and _ADJECTIVE.fullmatch(tokens[at - 1]) else []
+        else:
+            found, is_receiver = _receiver_words(tokens, at, -1)
+            found.reverse()
+            if not is_receiver:
+                continue
+        is_plural = bool(_AGENT_PLURAL.fullmatch(token))
+        if is_noun and not (_EN_NOUN.fullmatch(token) and (found or is_plural)):
+            found += _receiver_words(tokens, at, 1)[0]
+        names = [word for word in found if not _NO_NAME.fullmatch(word)]
+        unnamed = [word for word in names if not _is_name(word, text)]
+        dropped = [word for word in names if held and word.lower() not in held]
+        group = is_plural and len(names) == 1 and f"`{names[0]}`" not in text  # "sales agents", not "A or B agents"
+        if names and (unnamed or dropped or group or len(names) < len(found)):
+            return " ".join(found)
+    return ""
 
 
 def unexplained(text: str, held: str) -> str:

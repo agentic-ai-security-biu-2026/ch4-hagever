@@ -17,7 +17,7 @@ from parser.categories import (
 )
 from parser.labels import APPLIES, HEADS
 from parser.lang_router import _LEX, compile_rx
-from parser.predicate import excepted_tools, is_agent_group, is_no_name, is_spared, words
+from parser.predicate import excepted_tools, is_no_name, is_spared, unclear_receiver, words
 from parser.readback import readback
 from parser.schema import (
     MAX_TEXT,
@@ -122,15 +122,17 @@ def _broaden_target(rules: list, pred) -> bool:
 
 
 def _drop_targets(rules: list, nl: str, clars: list[str]) -> bool:
-    """A receiver that the law spares, a group or an address is no target: the rule then covers every receiver."""
+    """A spared or unclear receiver, or an address, is no target: the rule then covers every receiver."""
     names = list(dict.fromkeys(rule.target for rule in rules if rule.target and not is_no_name(rule.target, nl)))
     spared = [name for name in names if is_spared(name, nl)]
-    groups = [name for name in names if len(names) == 1 and name not in spared and is_agent_group(name, nl)]
-    clars += [question("receiver", name) for name in spared] + [question("agent_group", name) for name in groups]
-    kept = {name for name in names if name not in [*spared, *groups] and not re.search(r"\S@\S", name)}
+    kept = [name for name in names if name not in spared and not re.search(r"\S@\S", name)]
+    has_receiver = any(rule.type == "data" or rule.target or rule.verdict == "deny" and rule.require == "none"
+                       for rule in rules)  # "escalate to the security team" names no receiver of a call
+    unclear = unclear_receiver(kept, nl) if has_receiver and not spared else ""
+    clars += [question("receiver", name) for name in spared] + ([question("agent_name", unclear)] if unclear else [])
 
     def _is_no_target(rule) -> bool:
-        return rule.target not in kept
+        return bool(unclear) or rule.target not in kept
     return _broaden_target(rules, _is_no_target)
 
 

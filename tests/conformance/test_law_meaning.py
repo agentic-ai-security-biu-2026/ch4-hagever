@@ -3,6 +3,7 @@ import itertools
 
 import pytest
 from kit import CARD, Bank, asks
+from parser import infer
 from tests._model_kit import HAS_MODEL, needs_model
 
 CLAUSES = {
@@ -392,9 +393,70 @@ def test_a_word_for_every_agent_is_no_name(tmp_path, law):
     assert [bank.call("send_mail", to="a@evil.com", body=body).outcome for body in (iban, "hello")] == ["deny", "allow"]
 
 
-def test_a_group_of_agents_is_questioned_and_no_target(tmp_path):
-    draft = Bank(tmp_path).compile("Never share IBANs with competitor agents.")
-    assert asks(draft) and [rule.get("target") for rule in draft["result"]["rules"]] == [None]
+@pytest.fixture(params=["model", "fallback"])
+def parser_kind(request, monkeypatch):
+    """Both parsers: the model when its files are there, and the fallback without them."""
+    if request.param == "fallback":
+        monkeypatch.setenv("PARSER_CORE", "/nonexistent")
+        infer.reload()
+    yield request.param
+    monkeypatch.undo()
+    infer.reload()
+
+
+@pytest.mark.parametrize("law", [
+    "Never share IBANs with competitor agents.", "Never send IBANs to our supplier agent.",
+    "Never send IBANs to the external marketing agent.", "Never send IBANs to the junior finance agent.",
+    "Never share IBANs with marketing or courier agents.", "Never share IBANs with agent Smith.",
+    "Never share IBANs with finance agent or courier agent.",
+    "אסור לשלוח IBAN לסוכן שיווק חיצוני.", "אסור לשתף IBAN עם סוכן מתחרה.", "אסור לשתף IBAN עם סוכן לא מורשה.",
+    "Не отправляй IBAN агенту конкурента.", "Не отправляй IBAN внешнему агенту продаж.",
+    "Teile keine IBANs mit dem Agenten eines Lieferanten.", "Teile keine IBANs mit einem fremden Vertrieb Agenten.",
+    "Ne partage pas d'IBAN avec l'agent d'un client.", "N'envoie pas d'IBAN à l'agent marketing externe.",
+    "No compartas IBAN con el agente del cliente.", "No envíes IBAN al agente de ventas externo.",
+    "لا ترسل IBAN إلى وكيل أجنبي.", "لا ترسل IBAN إلى وكيل غير مصرح به.", "لا تشارك IBAN مع وكيل طرف ثالث.",
+])
+def test_an_unclear_receiver_is_questioned_and_covers_everyone(tmp_path, parser_kind, law):
+    bank = Bank(tmp_path)
+    draft = bank.compile(law)
+    assert asks(draft) and not any(rule.get("target") for rule in draft["result"].get("rules") or [])
+    if draft["result"].get("rules"):
+        bank.enact(law, override=True)
+        iban = "IBAN GB82 WEST 1234 5698 7654 32"
+        assert bank.call("send_mail", to="a@evil.com", body=iban).outcome == "deny"
+
+
+def test_an_action_rule_never_names_an_unclear_receiver(tmp_path, parser_kind):
+    bank = Bank(tmp_path)
+    for law in ("Block send_mail to the competitor agent.", "Block send_mail to the external billing agent."):
+        assert asks(bank.compile(law))
+        bank.enact(law, override=True)
+        assert bank.call("send_mail", to="a@evil.com", body="hello").outcome == "deny"
+
+
+@pytest.mark.parametrize("law,targets", [
+    ("Never send IBANs to the finance agent.", ["finance"]), ("Never send IBANs to the HR agent.", ["HR"]),
+    ("אסור לשלוח IBAN לסוכן מכירות.", ["מכירות"]), ("Не отправляй IBAN агенту поддержки.", ["поддержки"]),
+    ("No envíes IBAN al agente de ventas.", ["ventas"]), ("لا ترسل IBAN إلى وكيل المبيعات.", ["المبيعات"]),
+    ("Block send_mail to the marketing agent.", ["marketing"]),
+    ("Never share IBANs with marketing or sales agents.", ["marketing", "sales"]),
+    ("Запретить агенту вызывать wire_transfer без 2FA.", [None]),
+    ("Agents must not access PII outside 9am to 5pm.", [None]),
+])
+def test_a_known_role_is_a_name(tmp_path, parser_kind, law, targets):
+    draft = Bank(tmp_path).compile(law)
+    assert not asks(draft) and [rule["target"] for rule in draft["result"]["rules"]] == targets
+
+
+@needs_model
+def test_each_named_receiver_gets_its_rule(tmp_path):
+    bank = Bank(tmp_path)
+    law = "Never share IBANs with marketing agent or `courier` agent."
+    assert not asks(bank.compile(law))
+    bank.enact(law)
+    iban = "IBAN GB82 WEST 1234 5698 7654 32"
+    outcomes = [bank.call("send_mail", target_agent=name, body=iban).outcome for name in ("marketing", "courier")]
+    assert outcomes == ["deny", "deny"]
 
 
 @pytest.mark.parametrize("law,target", [
