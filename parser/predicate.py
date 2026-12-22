@@ -54,6 +54,8 @@ _EXCEPTED_LAST = re.compile(rf"`?(?:\s+\w+)?,?\s+{words('EXCEPTED')}", _I)
 _EXCEPTED_AGENT = re.compile(
     rf"(?:{words('EXCEPT')}|{words('EXCEPT_RECEIVER')})[^,;!?`@.]{{0,30}}?"
     rf"(?P<name>\w+\s+{words('AGENT_NOUN')}|{words('AGENT_NOUN')}\s+\w+|{words('AGENT_NOUN')})", _I)
+_AGENT_EXCEPTED = re.compile(rf"(?P<name>\w+\s+{words('AGENT_NOUN')}),?\s+{words('EXCEPTED')}", _I)
+_NO_NAME = re.compile(rf"(?:{words('NO_NAME')}[\s-]*)+", _I)
 _REASON = re.compile(words("REASON"), _I)
 _KNOWN = re.compile("|".join(words(key) for key in _KNOWN_WORDS), _I)
 _NUMBER = re.compile(r"[\w.,]*\d[\w.,]*")
@@ -154,8 +156,8 @@ def contrast(text: str) -> str:
 
 def excepted_receivers(text: str) -> list[str]:
     """Addresses, hosts and named agents that an exception spares: "to anyone but alice@bank.example"."""
-    found = [*_EXCEPTED_RECEIVER.finditer(text), *_EXCEPTED_AGENT.finditer(text)]
-    return [match["name"].strip("`.") for match in found]
+    shapes = (_EXCEPTED_RECEIVER, _EXCEPTED_AGENT, _AGENT_EXCEPTED)
+    return [match["name"].strip("`.") for shape in shapes for match in shape.finditer(text)]
 
 
 def is_spared(name: str, text: str) -> bool:
@@ -164,6 +166,16 @@ def is_spared(name: str, text: str) -> bool:
     if at < 0:
         return False
     return bool(_EXCEPTION.search(text[:at]) or _EXCEPTED_LAST.match(text, at + len(name)))
+
+
+def is_no_name(target: str, text: str) -> bool:
+    """True when `target` is a word such as "any", "other" or "external", so the law means more than one agent."""
+    return f"`{target}`" not in text and bool(_NO_NAME.fullmatch(target.strip()))
+
+
+def is_agent_group(target: str, text: str) -> bool:
+    """True for a word before a plural, as in "competitor agents": it can be a kind of agent and not a name."""
+    return bool(re.search(rf"(?<![\w`-]){re.escape(target)}\s+(?:agents|bots|assistants|teams)(?!\w)", text, _I))
 
 
 def unexplained(text: str, held: str) -> str:
