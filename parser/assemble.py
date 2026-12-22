@@ -664,27 +664,36 @@ def _split_custom(raw: str) -> list[str]:
     return parts if len(parts) > 1 and any(_SECRET_ASSET_RE.search(p) for p in parts) else ([c] if c else [])
 
 
-def _build_data_rules(nl: str, base: dict, labels: dict, found: dict, explicit_cats, questions) -> list | None:
+def _data_types(nl: str, labels: dict, found: dict) -> tuple[list[str], list[str]]:
+    """The entity labels of a data law and its literal values. "OTHER" stays only when a value goes with it."""
     entities = list(labels.get("entity") or [])
     lit_ents = [e for e in LITERAL_ENTITY_SET if re.search(rf"(?<![A-Za-z0-9_]){re.escape(e)}(?![A-Za-z0-9_])", nl)]
     entities = sorted(set(entities) | set(lit_ents), key=HEADS["entity"].index) if lit_ents else entities
     customs = list(dict.fromkeys(c for raw in found.get("CUSTOM_VALUE", ()) for c in _split_custom(raw)))
-    custom = customs[0] if customs else None
-    entities = ["OTHER"] if (custom and not entities) else [e for e in entities if e != "OTHER" or custom]
+    if customs and not entities:
+        return ["OTHER"], customs
+    return [e for e in entities if e != "OTHER" or customs], customs
+
+
+def _rules_beside_data(nl: str, base: dict, labels: dict, questions: list[str]) -> list[ActionRule]:
+    """Action rules for the paths and hosts that a data law also names. They get no hours."""
+    plain_base = {"nl": nl, "lang": base["lang"], "verdict": base["verdict"]}
+    paths = list(labels.get("_extra_path_prefixes") or ())
+    rules = [ActionRule(**plain_base, tool="write_file", path_prefixes=paths)] if paths else []
+    hosts = _filter_hosts(labels.get("_extra_host_allowlist") or (), questions)
+    return rules + ([ActionRule(**plain_base, tool="external_apis", host_allowlist=hosts)] if hosts else [])
+
+
+def _build_data_rules(nl: str, base: dict, labels: dict, found: dict, explicit_cats, questions) -> list | None:
+    """The rules of a data law, or None when it names no data."""
+    entities, customs = _data_types(nl, labels, found)
     if not entities:
         return None
-    scopes = _scopes(labels, found, "all_outbound", nl)
-    rules = [DataRule(**base, **sc, entities=entities, custom_value=custom if "OTHER" in entities else None,
+    scopes, has_custom = _scopes(labels, found, "all_outbound", nl), "OTHER" in entities
+    rules = [DataRule(**base, **sc, entities=entities, custom_value=customs[0] if has_custom else None,
                       categories=explicit_cats) for sc in scopes]
-    extra = customs[1:] if "OTHER" in entities else extract_secret_assets(nl)
-    rules += _other_rules(base, scopes, extra, explicit_cats) if extra else []
-    eb = {"nl": nl, "lang": base["lang"], "verdict": base["verdict"]}
-    extra_pp = list(labels.get("_extra_path_prefixes") or ())
-    if extra_pp:
-        rules.append(ActionRule(**eb, tool="write_file", path_prefixes=extra_pp))
-    extra_hl = _filter_hosts(labels.get("_extra_host_allowlist") or (), questions)
-    if extra_hl:
-        rules.append(ActionRule(**eb, tool="external_apis", host_allowlist=extra_hl))
+    extra = customs[1:] if has_custom else extract_secret_assets(nl)
+    rules += _other_rules(base, scopes, extra, explicit_cats) + _rules_beside_data(nl, base, labels, questions)
     questions += [_MSG["tool_scoped_data"]] if labels.get("_tool_scoped_data") else []
     return rules
 
@@ -710,46 +719,57 @@ def _classify_tool_spans(text: str, nl: str, spans: list[dict]):
     return ent_tools, secret_tools, tool_spans
 
 
-def _emit_action_rules(nl: str, base: dict, labels: dict, tools: list, scs: list[dict], tool_spans: list,
-                        require: str, within: int | None, cats: list[str], extra_cats: list[str],
-                        budgets: list[Budget], path_prefixes: list[str], host_allowlist: list[str]) -> list:
-    budget = budgets[0] if budgets else None
-    extra_rpp = list(labels.get("_extra_read_path_prefixes") or ())
-    split_fs_net = (
-        bool(path_prefixes) and bool(host_allowlist) and len(tools) == 1
-        and (not tool_spans or tools[0] in ("write_file", "read_file", "read_files",
-                                            "external_apis", "external_api"))
-    )
-    if split_fs_net:
-        fs_tool = "read_file" if (tools[0] in ("read_file", "read_files")
-                                  or labels.get("_tool_override") == "read_file") else "write_file"
-        rules = [
-            ActionRule(**base, **sc, tool=fs_tool, require=require, within_s=within, categories=cats,
-                       budget=budget, path_prefixes=path_prefixes, host_allowlist=[])
-            for sc in scs
-        ] + [
-            ActionRule(**base, **sc, tool="external_apis", require=require, within_s=within, categories=[],
-                       budget=budget, path_prefixes=[], host_allowlist=host_allowlist)
-            for sc in scs
-        ]
+class _Limits(NamedTuple):
+    """The paths, hosts and budgets of an action law. `raw_hosts` also has the hosts that no rule can hold."""
+    paths: list[str]
+    hosts: list[str]
+    raw_hosts: list[str]
+    budgets: list[Budget]
+
+    def is_empty(self) -> bool:
+        return not (self.paths or self.hosts or self.budgets)
+
+    def first_budget(self) -> Budget | None:
+        return self.budgets[0] if self.budgets else None
+
+
+def _needs_split(tools: list, tool_spans: list, limits: _Limits) -> bool:
+    """True when one general tool has both paths and hosts: files and network calls then get their own rules."""
+    is_general = not tool_spans or tools[0] in ("write_file", "read_file", "read_files", "external_apis",
+                                                "external_api")
+    return bool(limits.paths and limits.hosts) and len(tools) == 1 and is_general
+
+
+def _file_and_host_rules(common: dict, labels: dict, tool: str | None, scopes: list[dict], cats: list[str],
+                         limits: _Limits) -> list[ActionRule]:
+    """One rule for the paths and one for the hosts, for each scope."""
+    is_read = tool in ("read_file", "read_files") or labels.get("_tool_override") == "read_file"
+    common = common | {"budget": limits.first_budget()}
+    return ([ActionRule(**common, **sc, tool="read_file" if is_read else "write_file", categories=cats,
+                        path_prefixes=limits.paths, host_allowlist=[]) for sc in scopes]
+            + [ActionRule(**common, **sc, tool="external_apis", categories=[], path_prefixes=[],
+                          host_allowlist=limits.hosts) for sc in scopes])
+
+
+def _emit_action_rules(nl: str, base: dict, labels: dict, tools: list, scopes: list[dict], tool_spans: list,
+                       control: dict, cats: list[str], extra_cats: list[str], limits: _Limits) -> list[ActionRule]:
+    """One rule for each tool, scope and budget, then the rules for paths to read and for other risk categories."""
+    common = base | control
+    read_paths = list(labels.get("_extra_read_path_prefixes") or ())
+    if _needs_split(tools, tool_spans, limits):
+        rules, read_tools = _file_and_host_rules(common, labels, tools[0], scopes, cats, limits), set()
     else:
-        budget_slots = budgets if len(budgets) > 1 else [budget]
-        read_tools = {t for t in tools if t and (t in ("read_file", "read_files") or t.startswith("read_"))}
-        use_split_read = bool(extra_rpp and read_tools)
-        rules = [
-            ActionRule(**base, **sc, tool=t or None, require=require, within_s=within, categories=cats, budget=b,
-                       path_prefixes=extra_rpp if (use_split_read and t in read_tools) else path_prefixes,
-                       host_allowlist=host_allowlist)
-            for t in tools for sc in scs for b in budget_slots
-        ]
-        if use_split_read:
-            extra_rpp = []
-    if extra_rpp:
-        eb = {"nl": nl, "lang": base["lang"], "verdict": base["verdict"]}
-        rules.append(ActionRule(**eb, tool="read_file", path_prefixes=extra_rpp))
+        read_tools = {tool for tool in tools if read_paths and tool and tool.startswith("read_")}
+        rules = [ActionRule(**common, **sc, tool=tool or None, categories=cats, budget=budget,
+                            path_prefixes=read_paths if tool in read_tools else limits.paths,
+                            host_allowlist=limits.hosts)
+                 for tool in tools for sc in scopes for budget in limits.budgets or [None]]
+    if read_paths and not read_tools:
+        rules.append(ActionRule(nl=nl, lang=base["lang"], verdict=base["verdict"], tool="read_file",
+                                path_prefixes=read_paths))
     if extra_cats:
-        rules += [ActionRule(**base, **sc, tool=None, require=require, within_s=within,
-                             categories=extra_cats, budget=budget) for sc in scs]
+        rules += [ActionRule(**common, **sc, tool=None, categories=extra_cats, budget=limits.first_budget())
+                  for sc in scopes]
     return rules
 
 
@@ -782,17 +802,6 @@ def _fit_hours(base: dict, require: str, hrs, tz_kw: dict) -> dict:
     elif require != "time_window":
         base = {k: v for k, v in base.items() if k not in ("allowed_hours", "assumed", "tz")}
     return base
-
-
-class _Limits(NamedTuple):
-    """The paths, hosts and budgets of an action law. `raw_hosts` also has the hosts that no rule can hold."""
-    paths: list[str]
-    hosts: list[str]
-    raw_hosts: list[str]
-    budgets: list[Budget]
-
-    def is_empty(self) -> bool:
-        return not (self.paths or self.hosts or self.budgets)
 
 
 def _read_limits(nl: str, labels: dict, questions: list[str]) -> _Limits:
@@ -862,6 +871,16 @@ def _predicted_categories(nl: str, require: str, scopes: list[dict]) -> list[str
     return cats
 
 
+def _reject_unusable_hosts(nl: str, tools: list, limits: _Limits, require: str, cats: list[str],
+                           questions: list[str]) -> ParseResult | None:
+    """The reject for a law that only names hosts, when no rule can hold any of them."""
+    is_host_law = bool(limits.raw_hosts) and tools in ([None], ["external_apis"])
+    if not is_host_law or not limits.is_empty() or require != "none" or cats:
+        return None
+    return _oos_reject(nl, _MSG["bad_host_rej"].format(hosts=", ".join(limits.raw_hosts)),
+                       clars=list(dict.fromkeys(questions)))
+
+
 def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: list[dict], found: dict,
                         first: dict, hrs, tz_kw: dict, explicit_cats: list[str], questions: list[str]):
     """The rules of an action law and None, or None and the reject for a law with only unusable hosts."""
@@ -883,26 +902,20 @@ def _build_action_rules(text: str, nl: str, base: dict, labels: dict, spans: lis
     extra_cats = _categories_beside_tools(text, tool_spans, explicit_cats) if names_tool else []
     cats = [] if names_tool and not limits.paths else list(labels.get("_categories") or explicit_cats)
     require, cats = _fit_code_control(nl, require, cats, names_tool)
-    is_host_law = bool(limits.raw_hosts) and tools in ([None], ["external_apis"])
-    if is_host_law and limits.is_empty() and require == "none" and not cats:
-        return None, _oos_reject(nl, _MSG["bad_host_rej"].format(hosts=", ".join(limits.raw_hosts)),
-                                 clars=list(dict.fromkeys(questions)))
+    rejected = _reject_unusable_hosts(nl, tools, limits, require, cats, questions)
+    if rejected:
+        return None, rejected
     if not (names_tool or cats or limits.paths or limits.hosts):
         cats = _predicted_categories(nl, require, scopes)
-    rules = _emit_action_rules(nl, base, labels, tools, scopes, tool_spans, require, within, cats, extra_cats,
-                               limits.budgets, limits.paths, limits.hosts)
+    rules = _emit_action_rules(nl, base, labels, tools, scopes, tool_spans, {"require": require, "within_s": within},
+                               cats, extra_cats, limits)
     if is_vague_catchall(rules):
         questions.append(QUESTION["catch_all"])
     return rules, None
 
 
-def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, float] | None = None) -> ParseResult:
-    """labels/spans use the parser.schema.Record format; confidence=None means a rule-based (certain) result."""
-    conf, nl = confidence or {}, text.strip()
-    if not nl or len(nl) > MAX_TEXT:
-        return _reject(nl or "<empty>", "nonsense" if not nl else "out_of_scope", conf)
-    kind = labels["type"]
-    questions = [QUESTION[h] for h in APPLIES[kind] + ["spans"] if conf.get(h, 1.0) < THRESHOLD]
+def _words_by_tag(text: str, spans: list[dict]) -> dict[str, list[str]]:
+    """The words of the spans by tag. Two target spans that touch are one name, and a part of a word is no target."""
     found, prev_t = {}, -1
     for s in spans:
         frag, is_t = text[s["start"]:s["end"]].strip(), s["tag"] == "TARGET"
@@ -913,39 +926,70 @@ def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, f
         else:
             found.setdefault(s["tag"], []).append(frag)
         prev_t = s["end"] if is_t else prev_t
-    first = {tag: vals[0] for tag, vals in found.items()}
-    if kind == "reject":
-        rsn = labels.get("reject_reason")
-        if rsn != "loosening":
-            rej = _guard_reject(nl)
-            if rej:
-                return rej
-        return _reject(nl, rsn if rsn not in (None, "none") else "out_of_scope", conf, questions)
-    rej = _guard_reject(nl)
+    return found
+
+
+class _Times(NamedTuple):
+    """The hours and the time zone of a law. `source` is what `normalize` reads the hours from."""
+    source: tuple
+    hours: tuple | None
+    zone: str | None
+    unknown_zone: str | None
+
+    def zone_field(self) -> dict:
+        return {"tz": self.zone} if self.zone else {}
+
+    def rule_fields(self) -> dict:
+        if not self.hours:
+            return {}
+        return {"allowed_hours": self.hours[:2], "assumed": self.hours[2] or bool(self.unknown_zone),
+                **self.zone_field()}
+
+
+def _read_times(nl: str, found: dict) -> _Times:
+    source = (nl, *N.pick_clock_window(found.get("TIME_START", ()), found.get("TIME_END", ())))
+    return _Times(source, N.hours(*source), *N.parse_timezone(nl))
+
+
+def _assumed_hours_questions(rule, times: _Times) -> list[str]:
+    """Questions for hours or a time zone that the law does not give exactly."""
+    if not (rule.allowed_hours and rule.assumed):
+        return []
+    questions = [_MSG["unknown_tz"].format(unk=times.unknown_zone, tz=rule.tz)] if times.unknown_zone else []
+    asked = N.hours_question(*times.source, tz=rule.tz)
+    if asked or not times.unknown_zone:
+        questions.append(asked or N.hours_question("business hours", tz=rule.tz))
+    return questions
+
+
+def assemble(text: str, labels: dict, spans: list[dict], confidence: dict[str, float] | None = None) -> ParseResult:
+    """labels/spans use the parser.schema.Record format; confidence=None means a rule-based (certain) result."""
+    conf, nl = confidence or {}, text.strip()
+    if not nl or len(nl) > MAX_TEXT:
+        return _reject(nl or "<empty>", "nonsense" if not nl else "out_of_scope", conf)
+    kind = labels["type"]
+    questions = [QUESTION[h] for h in APPLIES[kind] + ["spans"] if conf.get(h, 1.0) < THRESHOLD]
+    found = _words_by_tag(text, spans)
+    reason = labels.get("reject_reason") if kind == "reject" else None
+    rej = _guard_reject(nl) if reason != "loosening" else None
     if rej:
         return rej
-    win_s, win_e = N.pick_clock_window(found.get("TIME_START", ()), found.get("TIME_END", ()))
-    times = (nl, win_s, win_e)
-    hrs, (tz_name, unknown_tz) = N.hours(*times), N.parse_timezone(nl)
-    base = {"nl": nl, "lang": N.lang(nl), "verdict": N.verdict(text, labels.get("verdict"))}
-    tz_kw = {"tz": tz_name} if tz_name else {}
-    base |= {"allowed_hours": hrs[:2], "assumed": hrs[2] or bool(unknown_tz), **tz_kw} if hrs else {}
+    if kind == "reject":
+        return _reject(nl, reason if reason not in (None, "none") else "out_of_scope", conf, questions)
+    times = _read_times(nl, found)
+    base = {"nl": nl, "lang": N.lang(nl), "verdict": N.verdict(text, labels.get("verdict")), **times.rule_fields()}
     explicit_cats = extract_explicit_categories(without_receivers(nl))
     if kind == "data":
         rules = _build_data_rules(nl, base, labels, found, explicit_cats, questions)
         if not rules:
             return _reject(nl, "out_of_scope", conf, questions or [QUESTION["entity"]])
     else:
-        rules, rej = _build_action_rules(
-            text, nl, base, labels, spans, found, first, hrs, tz_kw, explicit_cats, questions)
+        first = {tag: vals[0] for tag, vals in found.items()}
+        rules, rej = _build_action_rules(text, nl, base, labels, spans, found, first, times.hours,
+                                         times.zone_field(), explicit_cats, questions)
         if rej is not None:
             return rej
-    questions += ([_MSG["unspec_host"]] if labels.get("_unspecified_host_allowlist") else [])
+    questions += [_MSG["unspec_host"]] if labels.get("_unspecified_host_allowlist") else []
     questions += list(dict.fromkeys(q for r in rules for q in _target_question(r)))
-    if rules[0].allowed_hours and rules[0].assumed:
-        hq = N.hours_question(*times, tz=rules[0].tz)
-        if hq or not unknown_tz:
-            questions.insert(0, hq or N.hours_question("business hours", tz=rules[0].tz))
-        if unknown_tz:
-            questions.insert(0, _MSG["unknown_tz"].format(unk=unknown_tz, tz=rules[0].tz))
+    questions = _assumed_hours_questions(rules[0], times) + questions
     return audit_semantic_conservation(nl, _result(conf, False, questions, rules=rules))
