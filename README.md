@@ -309,23 +309,3 @@ make compose-smoke    # Runs the Podman/Docker Compose smoke test for Police Pro
 | `reports/` | Evaluation reports, red-team baselines, benchmark CLI, and SVG charts. |
 | `LICENSE` | Apache-2.0 license. |
 
-#### Trusted Computing Base (TCB) Breakdown
-
-| Layer | Paths | SLOC (non-blank, non-comment) |
-|---|---|---:|
-| Runtime enforcement & compiler core (loaded by proxy) | `parser/` + runtime `enforcer/` (35 modules) | **11,429** |
-| Offline tooling, trace CLI, Admin CLI, and demo (outside runtime TCB) | `tools/{testgen,regressions,sandbox}.py`, `enforcer/trace.py`, `chat_ui.py`, `demo.py` | 2,495 |
-| Verification & red-team suites (outside runtime TCB) | `redteam/`, `tests/` | 25,589 |
-
-Measure runtime trusted SLOC from the repository root:
-
-```bash
-.venv/bin/python -c '
-import pathlib, sys; import enforcer.proxy  # loads runtime modules
-mods = sorted({pathlib.Path(m.__file__).resolve() for m in sys.modules.values() if getattr(m, "__file__", None)})
-root = pathlib.Path.cwd().resolve()
-trusted = [p for p in mods if p.is_relative_to(root) and p.parts[len(root.parts)] in ("parser", "enforcer")]
-sloc = sum(sum(1 for l in p.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")) for p in trusted)
-print(f"{sloc} trusted SLOC in {len(trusted)} modules")
-'
-```

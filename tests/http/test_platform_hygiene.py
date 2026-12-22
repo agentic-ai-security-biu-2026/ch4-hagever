@@ -98,7 +98,7 @@ def test_launchers_enforce_python_312_to_314_and_drop_311():
     assert "usebackq" in bat_text
 
 
-def test_readme_python_prereqs_crisp_opening_and_tcb_table():
+def test_readme_python_prereqs_and_crisp_opening():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     lines = readme.splitlines()
     opening = "\n".join(lines[:30])
@@ -116,14 +116,6 @@ def test_readme_python_prereqs_crisp_opening_and_tcb_table():
     assert "numpy==2.5.5" in prereq
     assert "python:3.12-slim" in prereq
     assert "Python 3.11 or 3.12" not in readme
-
-    tcb_match = re.search(
-        r"#### Trusted Computing Base \(TCB\) Breakdown\s+\|.*?\n\|.*?\n((?:\|.*?\n)+)",
-        readme,
-    )
-    assert tcb_match is not None, "TCB Breakdown table missing from README.md"
-    tcb_rows = [row for row in tcb_match.group(1).strip().splitlines() if row.startswith("|")]
-    assert len(tcb_rows) == 3, f"Expected 3 TCB rows, found {len(tcb_rows)}"
 
 
 def test_download_models_sha256_config_and_style():
