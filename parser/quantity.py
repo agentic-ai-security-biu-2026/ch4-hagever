@@ -257,6 +257,17 @@ def _periods(text: str, counts: list[Quantity]) -> list[Quantity]:
     return [Quantity("period", None, m.start(), m.end(), m[0], unit=m.lastgroup) for m in matches]
 
 
+def _bare_units(masked: str) -> list[Quantity]:
+    """Units up to an hour that may stand without a number: "within the hour" is one hour, "minutes" has no value."""
+    found = []
+    for m in _UNIT.finditer(masked):
+        seconds = int(m.lastgroup[1:])
+        if seconds <= 3600 and not _ORDINAL_SECOND.match(masked, m.start()):
+            value = None if _PLURAL_ALONE.match(m[0]) else float(seconds)
+            found.append(Quantity("duration", value, m.start(), m.end(), m[0], exact=False))
+    return found
+
+
 def quantities(text: str) -> list[Quantity]:
     """Every quantity in the text, in order. Offsets refer to the text as given."""
     masked, lang = _masked(text or ""), detect_lang(text or "")
@@ -273,11 +284,8 @@ def quantities(text: str) -> list[Quantity]:
         typed = _typed(number, suffix, masked)
         if typed.exact or typed.kind == "duration":
             add(typed)
-    for m in _UNIT.finditer(masked):
-        seconds = int(m.lastgroup[1:])
-        if seconds <= 3600 and not _ORDINAL_SECOND.match(masked, m.start()):
-            value = None if _PLURAL_ALONE.match(m[0]) else float(seconds)
-            add(Quantity("duration", value, m.start(), m.end(), m[0], exact=False))
+    for unit in _bare_units(masked):
+        add(unit)
     found = _join_durations(sorted(found, key=_start), masked)
     periods = _periods(masked, [q for q in found if q.exact])
     kept = [q for q in found if q.kind != "duration" or not any(q.start < p.end and p.start < q.end for p in periods)]

@@ -39,35 +39,53 @@ def _budget(r) -> str:
     return f" (budget: {', '.join(parts)} per {b.window})"
 
 
+def _data_readback(rule: DataRule) -> str:
+    what = _join([f'"{rule.custom_value}"' if e == "OTHER" else ENTITY[e] for e in rule.entities])
+    where = f" to the `{rule.target}` agent" if rule.target else WHERE[rule.scope]
+    cats = f" on {', '.join(rule.categories)} tools" if rule.categories else ""
+    verb = "accessing or sending" if rule.scope == "n/a" else "sending"
+    lead = "Block" if rule.verdict == "deny" else "Escalate before allowing"
+    return f"{lead} {verb} {what}{where}{cats}{_hours(rule)}."
+
+
+_UNNAMED = {"review_before_enable": "any unreviewed tool", "code_scan": "agent-generated code",
+            "session_revoke": "any elevated tool"}
+
+
+def _tools_text(rule: ActionRule) -> str:
+    if rule.except_tools:
+        return f"any tool other than {_join([f'`{t}`' for t in rule.except_tools])}"
+    if rule.tool:
+        return f"`{rule.tool}`"
+    return f"any {', '.join(rule.categories)} tool" if rule.categories else _UNNAMED.get(rule.require, "any tool")
+
+
+def _limits_text(rule: ActionRule) -> str:
+    """The receiver, paths and hosts that an action rule names."""
+    where = f" toward the `{rule.target}` agent" if rule.target else ACTION_WHERE[rule.scope]
+    if rule.path_prefixes:
+        where += f" outside path prefix{'es' if len(rule.path_prefixes) > 1 else ''} "
+        where += ", ".join(f"`{p}`" for p in rule.path_prefixes)
+    if rule.denied_hosts:
+        return f"{where} with a destination on {_join(rule.denied_hosts)} (subdomains included)"
+    return where + (f" to hosts outside allowlist [{', '.join(rule.host_allowlist)}]" if rule.host_allowlist else "")
+
+
+def _control_text(rule: ActionRule) -> str:
+    """The control that lets a call through, and for how long it counts."""
+    if not rule.within_s:
+        return REQUIRE[rule.require]
+    if rule.require == "session_revoke":
+        return f" (revoked within {_duration(rule.within_s)} of session end)"
+    return f"{REQUIRE[rule.require]} within the last {_duration(rule.within_s)}"
+
+
 def readback(item: DataRule | ActionRule | Reject) -> str:
     if isinstance(item, Reject):
         return REJECT[item.reason]
     if isinstance(item, DataRule):
-        what = _join([f'"{item.custom_value}"' if e == "OTHER" else ENTITY[e] for e in item.entities])
-        where = f" to the `{item.target}` agent" if item.target else WHERE[item.scope]
-        cats = f" on {', '.join(item.categories)} tools" if item.categories else ""
-        verb = "accessing or sending" if item.scope == "n/a" else "sending"
-        lead = "Block" if item.verdict == "deny" else "Escalate before allowing"
-        return f"{lead} {verb} {what}{where}{cats}{_hours(item)}."
-    tool = (f"`{item.tool}`" if item.tool else f"any {', '.join(item.categories)} tool" if item.categories
-            else "any unreviewed tool" if item.require == "review_before_enable"
-            else "agent-generated code" if item.require == "code_scan"
-            else "any elevated tool" if item.require == "session_revoke" else "any tool")
-    if item.except_tools:
-        tool = f"any tool other than {_join([f'`{t}`' for t in item.except_tools])}"
-    is_read_allow = item.tool == "read_file" and bool(item.path_prefixes)
-    verb = "enabling" if item.require == "review_before_enable" else ("reading via" if is_read_allow else "running")
+        return _data_readback(item)
+    is_read_limit = item.tool == "read_file" and bool(item.path_prefixes)
+    verb = "enabling" if item.require == "review_before_enable" else "reading via" if is_read_limit else "running"
     lead = f"Block {verb}" if item.verdict == "deny" else f"Escalate before {verb}"
-    req_txt = "" if (item.require == "session_revoke" and item.within_s) else REQUIRE[item.require]
-    within = (f" (revoked within {_duration(item.within_s)} of session end)" if item.require == "session_revoke"
-              else f" within the last {_duration(item.within_s)}") if item.within_s else ""
-    where = f" toward the `{item.target}` agent" if item.target else ACTION_WHERE[item.scope]
-    path = (
-        f" outside path prefix{'es' if len(item.path_prefixes) > 1 else ''} "
-        + ", ".join(f"`{p}`" for p in item.path_prefixes)
-        if item.path_prefixes else ""
-    )
-    hosts = f" to hosts outside allowlist [{', '.join(item.host_allowlist)}]" if item.host_allowlist else ""
-    if item.denied_hosts:
-        hosts = f" with a destination on {_join(item.denied_hosts)} (subdomains included)"
-    return f"{lead} {tool}{where}{path}{hosts}{req_txt}{within}{_hours(item)}{_budget(item)}."
+    return f"{lead} {_tools_text(item)}{_limits_text(item)}{_control_text(item)}{_hours(item)}{_budget(item)}."

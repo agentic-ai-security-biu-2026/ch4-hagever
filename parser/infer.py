@@ -96,6 +96,18 @@ def _temperatures() -> dict[str, float]:
     raw = {} if meta.get("temperatures_applied", False) else meta.get("calibration", {}).get("temperatures", {})
     return {k: float(v) for k, v in raw.items() if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0}
 
+
+def _check_pins(got_model: str, got_tok: str | None, meta_path: str) -> None:
+    """Compare the files with the digests that the code pins, because meta.json could be changed with the files."""
+    pin_core, pin_tok, pin_meta = _expected_pins()
+    if pin_core is not None and not lang_packs._digest_ok(got_model, pin_core):
+        raise lang_packs.PackTamperError("ONNX model sha256 does not match independent pin")
+    if pin_tok is not None and not lang_packs._digest_ok(got_tok, pin_tok):
+        raise lang_packs.PackTamperError("tokenizer.json sha256 does not match independent pin")
+    if pin_meta is not None and not lang_packs._digest_ok(lang_packs._sha256(meta_path), pin_meta):
+        raise lang_packs.PackTamperError("meta.json sha256 does not match independent pin")
+
+
 @cache
 def _model():
     """Return (session, tokenizer), or None if missing/broken; raise PackTamperError on SHA-256 mismatch."""
@@ -123,14 +135,7 @@ def _model():
         tok_bad = not lang_packs._digest_ok(got_tok, want_tok)
         if (tok_req or want_tok is not None) and tok_bad:
             raise lang_packs.PackTamperError("tokenizer.json sha256 missing or mismatch")
-        pin_core, pin_tok, pin_meta = _expected_pins()
-        if pin_core is not None and not lang_packs._digest_ok(got_model, pin_core):
-            raise lang_packs.PackTamperError("ONNX model sha256 does not match independent pin")
-        if pin_tok is not None and not lang_packs._digest_ok(got_tok, pin_tok):
-            raise lang_packs.PackTamperError("tokenizer.json sha256 does not match independent pin")
-        meta_path = os.path.join(found[0], "meta.json")
-        if pin_meta is not None and not lang_packs._digest_ok(lang_packs._sha256(meta_path), pin_meta):
-            raise lang_packs.PackTamperError("meta.json sha256 does not match independent pin")
+        _check_pins(got_model, got_tok, os.path.join(found[0], "meta.json"))
         tok = Tokenizer.from_file(tok_path)
         tok.enable_truncation(int(meta["max_len"]))  # _predict raises TooLong when truncated
         return ort.InferenceSession(path, providers=["CPUExecutionProvider"]), tok
@@ -320,17 +325,18 @@ def _compile_clause(clause: str, threshold: float) -> tuple[ParseResult, str]:
         return (result if cue.rejected else cue), _cue_route(cue)
     if detect_lang(clause) in SUPPORTED_PACKS:
         return _pack_result(clause, result, conf, threshold)
-    is_vague = bool(result.rules) and is_vague_catchall(result.rules)
-    is_sure = conf >= threshold and not is_pseudo and not (result.rejected and result.low_confidence)
-    route = f"hybrid → onnx{' reject' if result.rejected else ''} (min conf {conf:.2f})"
-    if is_sure and not is_vague:
-        return result, route
-    cue = rule_based.compile_clause(clause)
-    if is_sure and cue.rules and not cue.clarifications:  # the model found the control but not what it covers
-        return cue, "hybrid → rule_based (catch-all scope)"
-    if is_sure:
-        return result, route
-    return _unsure_reading(clause, result, cue, conf, is_pseudo)
+    if conf < threshold or is_pseudo or (result.rejected and result.low_confidence):
+        return _unsure_reading(clause, result, rule_based.compile_clause(clause), conf, is_pseudo)
+    return _sure_reading(clause, result, conf)
+
+
+def _sure_reading(clause: str, result: ParseResult, conf: float) -> tuple[ParseResult, str]:
+    """The model is sure. When it found the control but not what it covers, the cue rules may know what it covers."""
+    if result.rules and is_vague_catchall(result.rules):
+        cue = rule_based.compile_clause(clause)
+        if cue.rules and not cue.clarifications:
+            return cue, "hybrid → rule_based (catch-all scope)"
+    return result, f"hybrid → onnx{' reject' if result.rejected else ''} (min conf {conf:.2f})"
 
 
 def _unsure_reading(clause: str, result: ParseResult, cue: ParseResult, conf: float,
