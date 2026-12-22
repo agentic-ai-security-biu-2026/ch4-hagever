@@ -22,7 +22,7 @@ from pydantic import ValidationError
 
 from enforcer.budgets import _SAFE_KEY_RE
 from enforcer.detectors import Detector, _clean_text, decode_layers, has_secret_value
-from enforcer.engine import InvalidArgumentError, build_preview, canonicalize_args
+from enforcer.engine import InvalidArgumentError, build_preview
 from enforcer.honeytokens import HoneytokenRegistry, _build_token
 from enforcer.mcp_plugin import _OPENER, handle_jsonrpc
 from enforcer.registry import DroppedSuggestedCategoriesError, LawBindingRequiredError, resolve_tool
@@ -527,7 +527,7 @@ def _post_warrant(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
             "channel": body.get("channel", "tool"), "target_agent": body.get("target_agent"), "session_id": sid,
         })
         try:
-            call = call.model_copy(update={"args": canonicalize_args(call.args)})
+            call = app.canonical_call(call)
         except InvalidArgumentError as exc:
             raise _err(400, "invalid_warrant_request", detail=str(exc)) from None
         blocked = app.sessions.blocked(sid)

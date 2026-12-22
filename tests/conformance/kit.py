@@ -28,6 +28,28 @@ TOOLS = {
     "log_event": [],
 }
 FS_WRITE = {"write_file"}
+
+
+def schema(*names, **properties):
+    """An inputSchema as a tool server sends it: plain strings, or `name={...}` for a property with more detail."""
+    return {"type": "object", "properties": {**{name: {"type": "string"} for name in names}, **properties}}
+
+
+SCHEMAS = {
+    "send_mail": schema("to", "subject", "body"),
+    "http_get": schema(url={"type": "string", "format": "uri"}),
+    "http_post": schema(url={"type": "string", "format": "uri"}, json={"type": "object"}),
+    "wire_transfer": schema("to", "currency", amount={"type": "number"}),
+    "shell_exec": schema("command"),
+    "python_exec": schema("code"),
+    "write_file": schema("path", "content"),
+    "read_file": schema("path", "note"),
+    "list_files": schema("directory"),
+    "search_docs": schema("query"),
+    "delete_user": schema(id={"type": "integer"}),
+    "update_customer": schema("address", id={"type": "integer"}),
+    "log_event": schema("message"),
+}
 _DETECTOR = Detector(use_ner=False)
 
 
@@ -80,10 +102,16 @@ class Bank:
         self.forwarded.append(call)
         return 200, {"ok": True, "decision": "allow", "tool": call.tool, "executed": "mock_upstream"}
 
-    def approve(self, tools, **fields):
+    def sync(self, tools, schemas=None):
+        """Announce tools as their server does. `schemas` replaces the usual schemas; {} means that none is sent."""
+        schemas = SCHEMAS if schemas is None else schemas
         self.app.sync_tools([
-            {"name": name, "description": name.replace("_", " "), "inputSchema": {"type": "object"}} for name in tools
+            {"name": name, "description": name.replace("_", " "), "inputSchema": schemas.get(name, {"type": "object"})}
+            for name in tools
         ])
+
+    def approve(self, tools, schemas=None, **fields):
+        self.sync(tools, schemas)
         for name, categories in tools.items():
             body = {"categories": categories, "fs_write": name in FS_WRITE, "acknowledge_dropped_categories": True}
             self.app.admin_post(["tools", name, "approve"], {**body, **fields})

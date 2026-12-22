@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from collections.abc import Iterable
 from difflib import SequenceMatcher
 from typing import Any, Literal
@@ -10,6 +9,7 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from enforcer.names import is_url_key, law_tools_in_name, norm_key
 from enforcer.store import Parsed, State, _canon
 from parser.categories import (
     RISK_CATEGORIES,
@@ -29,14 +29,7 @@ ARG_ROLES: tuple[str, ...] = ("read_path", "write_path", "host", "recipient", "a
 ARG_ROLE_SET = frozenset(ARG_ROLES)
 ArgRole = Literal["read_path", "write_path", "host", "recipient", "amount", "currency", "code", "text"]
 LawBindingChoice = Literal["same", "different"]
-_READER_PREFIXES = ("read_", "list_", "get_", "search_")
-_READER_TOOLS = frozenset({"read_file", "list_files", "search_docs", "cat", "head", "tail", "ls", "dir", "stat"})
 _CODE_ROLE_KEYS = frozenset({"code", "python_code", "script", "program", "cmd", "command", "shell", "shell_cmd"})
-_HOST_ROLE_KEYS = frozenset({
-    "url", "uri", "href", "endpoint", "host", "hostname", "domain", "webhook", "server", "base_url", "target_url",
-    "remote_url", "api_url",
-})
-_HOST_ROLE_SUFFIXES = ("_url", "_uri", "_host", "_hostname", "_endpoint", "_domain", "_webhook")
 _RECIPIENT_ROLE_KEYS = frozenset({"to", "cc", "bcc", "recipient", "recipients", "to_email", "recipient_email"})
 _WRITE_PATH_KEYS = frozenset({
     "dest", "destination", "into", "output", "output_path", "out", "out_path", "save_to", "write_to",
@@ -47,17 +40,6 @@ _PATH_ROLE_KEYS = _WRITE_PATH_KEYS | {
 }
 _CURR_ROLE_KEYS = frozenset({"currency", "ccy", "curr", "denom", "iso_currency"})
 _AMT_ROLE_KEYS = frozenset({"amount", "amt", "total", "sum"})
-_CAMEL_KEY = re.compile(r"([a-z0-9])([A-Z])")
-
-
-def _snake(key: str) -> str:
-    return _CAMEL_KEY.sub(r"\1_\2", key.strip()).lower()
-
-
-def is_reader_tool_name(name: str) -> bool:
-    """True for tools clearly named as readers (read_*, list_*, get_*, search_*)."""
-    low = name.strip().lower()
-    return low.startswith(_READER_PREFIXES) or tool_name(low) in _READER_TOOLS
 
 
 def canonicalize_arg_roles(values: dict[str, Any] | None) -> dict[str, ArgRole]:
@@ -91,23 +73,25 @@ def canonicalize_law_binding(values: dict[str, Any] | None) -> dict[str, LawBind
 
 
 def suggest_arg_roles(tool_desc: dict[str, Any], *, fs_write: bool = False) -> dict[str, ArgRole]:
-    """Suggest argument roles from an MCP tool's inputSchema properties and name."""
+    """Suggest argument roles from the inputSchema, for the administrator to confirm.
+
+    The tool server writes the schema, so an unconfirmed suggestion may only add a check (see engine.ToolFacts).
+    """
     schema = _input_schema(tool_desc)
     props = schema.get("properties") if isinstance(schema, dict) else None
     if not isinstance(props, dict):
         return {}
-    reader = is_reader_tool_name(str(tool_desc.get("name") or "")) and not fs_write
     out: dict[str, ArgRole] = {}
     for raw_k, spec in sorted(props.items()):
         if not isinstance(raw_k, str) or not raw_k.strip():
             continue
         k = raw_k.strip()
-        nk = _snake(k)
+        nk = norm_key(k)
         fmt = str(spec.get("format") or "").lower() if isinstance(spec, dict) else ""
         ptype = spec.get("type") if isinstance(spec, dict) else None
         if nk in _CODE_ROLE_KEYS:
             role: ArgRole = "code"
-        elif fmt in ("uri", "hostname") or nk in _HOST_ROLE_KEYS or nk.endswith(_HOST_ROLE_SUFFIXES):
+        elif fmt in ("uri", "hostname") or is_url_key(k):
             role = "host"
         elif fmt == "email" or nk in _RECIPIENT_ROLE_KEYS or nk.endswith(("_recipient", "_recipients")):
             role = "recipient"
@@ -125,23 +109,6 @@ def suggest_arg_roles(tool_desc: dict[str, Any], *, fs_write: bool = False) -> d
             role = "text"
         out[k] = role
     return out
-
-
-def namespaced_law_matches(name: str, law_tools: Iterable[str]) -> list[str]:
-    """Law tool names that `name` ends with after a separator (e.g. mcp__bank__wire_transfer -> wire_transfer)."""
-    raw = name.strip().casefold()
-    norm = tool_name(raw)
-    hits: list[str] = []
-    for lt in sorted({t.strip() for t in law_tools if t and t.strip()}):
-        lt_low, lt_norm = lt.casefold(), tool_name(lt)
-        if raw == lt_low or norm == lt_norm or lt_norm in ("external_api", "external_apis"):
-            continue
-        seps = ("__", "_", ".", ":", "/", "-")
-        if any(raw.endswith(sep + lt_low) and len(raw) > len(sep) + len(lt_low) for sep in seps):
-            hits.append(lt)
-        elif norm.endswith("_" + lt_norm) and len(norm) > 1 + len(lt_norm):
-            hits.append(lt)
-    return hits
 
 
 class _Model(BaseModel):
@@ -239,7 +206,7 @@ class DroppedSuggestedCategoriesError(Exception):
 
 
 class LawBindingRequiredError(Exception):
-    """Raised when approving a namespaced tool that matches enacted law tool name(s) without an explicit binding."""
+    """Raised when the name of a tool contains the tool of an enacted law and the administrator did not decide."""
 
     def __init__(self, tool: str, candidates: list[str]):
         self.tool = tool
@@ -270,14 +237,16 @@ class ToolRegistry:
 
     def _build_quarantined_record(
         self, raw_t: dict[str, Any], name: str, schema: dict[str, Any], ann: dict[str, Any],
-        s_hash: str, data_classes: list[str], now_iso: str,
+        s_hash: str, data_classes: list[str], now_iso: str, prev: ToolRecord | None,
     ) -> ToolRecord:
-        fs_w = bool(suggest_fs_write(raw_t))
+        """Start again from quarantine, but keep each marking that restricts: the server must not be able to drop it."""
+        fs_w = bool(suggest_fs_write(raw_t)) or (prev is not None and prev.fs_write)
         return ToolRecord(
             name=name, description=str(raw_t.get("description") or ""), input_schema=schema, annotations=ann,
             schema_hash=s_hash, status="quarantined", categories=list(RISK_CATEGORIES),
             suggested_categories=suggest_tool_categories(raw_t), data_classes=data_classes,
-            fs_write=fs_w, suggested_arg_roles=suggest_arg_roles(raw_t, fs_write=fs_w), updated_at=now_iso,
+            fs_write=fs_w, unscrubbable_secret=prev is not None and prev.unscrubbable_secret,
+            suggested_arg_roles=suggest_arg_roles(raw_t, fs_write=fs_w), updated_at=now_iso,
         )
 
     def sync_from_mcp(self, tools: list[dict[str, Any]], now_iso: str) -> dict[str, Any]:
@@ -296,15 +265,16 @@ class ToolRegistry:
                 if not isinstance(schema, dict) or not isinstance(ann, dict):
                     raise ValueError(f"tool '{name}' inputSchema and annotations must be objects")
                 s_hash = compute_schema_hash(raw_t)
-                raw_dc = raw_t.get("data_classes")
                 prev = existing.get(name)
-                dc = canonicalize_data_classes(raw_dc) if raw_dc is not None else []
-                changed = prev is None or prev.schema_hash != s_hash or (raw_dc is not None and dc != prev.data_classes)
+                known = set(prev.data_classes) if prev else set()
+                data_classes = sorted(known | set(canonicalize_data_classes(raw_t.get("data_classes"))))
+                changed = prev is None or prev.schema_hash != s_hash or data_classes != prev.data_classes
                 if not changed:
                     unchanged.append(name)
                     continue
-                data_classes = dc if (prev is None or raw_dc is not None) else list(prev.data_classes)
-                existing[name] = self._build_quarantined_record(raw_t, name, schema, ann, s_hash, data_classes, now_iso)
+                existing[name] = self._build_quarantined_record(
+                    raw_t, name, schema, ann, s_hash, data_classes, now_iso, prev
+                )
                 (quarantined if prev is None else re_quarantined).append(name)
             for name in dict.fromkeys([*quarantined, *re_quarantined]):
                 self._put(existing[name])
@@ -347,7 +317,7 @@ class ToolRegistry:
             if eff_sinks and ((set(cats) & FORBIDDEN_DETOKENIZE_CATS) or eff_fs_write):
                 raise ValueError("detokenize_sinks forbidden on dangerous or fs_write tool")
             eff_bindings = {**rec.law_bindings, **(bindings or {})}
-            missing = [c for c in namespaced_law_matches(name, enacted_law_tools or ()) if c not in eff_bindings]
+            missing = [c for c in law_tools_in_name(name, enacted_law_tools or ()) if c not in eff_bindings]
             if missing:
                 raise LawBindingRequiredError(name, missing)
             dropped = [c for c in rec.suggested_categories if c not in cats]
@@ -357,11 +327,10 @@ class ToolRegistry:
                 and not acknowledge_dropped_categories
             ):
                 raise DroppedSuggestedCategoriesError(name, list(rec.suggested_categories), dropped)
-            eff_roles = dict(rec.suggested_arg_roles) if roles is None else roles
             upd: dict[str, Any] = {
                 "status": "approved", "categories": cats, "updated_at": now_iso,
                 "fs_write": eff_fs_write, "detokenize_sinks": eff_sinks,
-                "arg_roles": eff_roles, "law_bindings": eff_bindings,
+                "arg_roles": rec.arg_roles if roles is None else roles, "law_bindings": eff_bindings,
             }
             if dc is not None:
                 upd["data_classes"] = dc
@@ -372,7 +341,7 @@ class ToolRegistry:
             return updated
 
     def bind_law_tools(self, law_tools: Iterable[str], now_iso: str) -> list[dict[str, str]]:
-        """Bind already-approved namespaced tools as 'same' when a law naming their suffix tool is enacted."""
+        """Bind each approved tool whose name contains the tool of a new law to that law, until a person decides."""
         names = [t for t in law_tools if t]
         if not names:
             return []
@@ -383,7 +352,7 @@ class ToolRegistry:
                     continue
                 new_bindings = dict(rec.law_bindings)
                 changed = False
-                for lt in namespaced_law_matches(rec.name, names):
+                for lt in law_tools_in_name(rec.name, names):
                     if lt not in new_bindings:
                         new_bindings[lt] = "same"
                         changed = True
@@ -411,14 +380,6 @@ class ToolRegistry:
 
     def record_for(self, name: str) -> ToolRecord | None:
         return self._approved(name)
-
-    def arg_roles_for(self, name: str) -> dict[str, ArgRole]:
-        rec = self._approved(name)
-        return dict(rec.arg_roles) if rec else {}
-
-    def law_bindings_for(self, name: str) -> dict[str, LawBindingChoice]:
-        rec = self._approved(name)
-        return dict(rec.law_bindings) if rec else {}
 
     def is_approved(self, name: str) -> bool:
         return self._approved(name) is not None

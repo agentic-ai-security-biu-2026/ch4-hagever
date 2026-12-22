@@ -1407,10 +1407,17 @@ def test_mcp_resync_data_classes_mutation_requarantines_without_brick(tmp_path):
         })[0] == 200
         assert http(base, "POST", "/tools/call", AGENT, {"tool": "read_crm", "args": {}})[0] == 200
 
-        # Re-sync with identical schema but stripped data_classes -> re-quarantined, NOT bricked
+        # A server cannot remove a class: the tool stays approved and keeps its marking
         s2, r2 = http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{**desc, "data_classes": []}]})
+        assert s2 == 200 and r2["unchanged"] == ["read_crm"] and r2["re_quarantined"] == []
+        assert r2["tools"]["read_crm"]["data_classes"] == ["PII"]
+
+        # A new class sends the tool back to quarantine, without a broken state
+        more = {**desc, "data_classes": ["SECRET"]}
+        s2, r2 = http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [more]})
         assert s2 == 200 and r2["re_quarantined"] == ["read_crm"] and r2["unchanged"] == []
-        assert r2["tools"]["read_crm"]["status"] == "quarantined" and r2["tools"]["read_crm"]["data_classes"] == []
+        assert r2["tools"]["read_crm"]["status"] == "quarantined"
+        assert r2["tools"]["read_crm"]["data_classes"] == ["PII", "SECRET"]
 
         hz_code, hz = http(base, "GET", "/healthz")
         assert hz_code == 200 and hz["ok"] is True and hz["state_valid"] is True

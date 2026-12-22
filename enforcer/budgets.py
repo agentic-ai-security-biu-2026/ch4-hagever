@@ -8,6 +8,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from enforcer.detectors import _RX, has_secret_value
+from enforcer.names import norm_key
 from enforcer.store import State
 from enforcer.types import ToolCall
 from parser.normalize import _CURR_MAP
@@ -20,9 +21,6 @@ _CURRENCY_KEY_RE = re.compile(
 _UNIT_KEY_RE = re.compile(r"(?:^|_)unit(?:$|_)", re.I)
 _ISO_CODE_RE = re.compile(r"^[A-Z]{3}$")
 _CURR_SYM_RE = re.compile(r"[$€£₪¥₹₿]")
-_CAMEL_KEY_RE = re.compile(r"([a-z0-9])([A-Z])")
-_ACRONYM_KEY_RE = re.compile(r"([A-Z]+)([A-Z][a-z])")
-_ALLCAPS_NET_RE = re.compile(r"([A-Z]{2,})(URL|URI|HOST)$")
 _AMOUNT_PREFIXES = ("amount_", "amt_", "total_", "sum_")
 _AMOUNT_SUFFIXES = ("_amount", "_total", "_sum", "_value", "_amt")
 _NON_MONETARY_SUFFIXES = (
@@ -92,12 +90,6 @@ def _collect_keys(obj: Any, pred) -> list[tuple[str, Any]]:
     return hits
 
 
-def _norm_key(k: str) -> str:
-    snake = _ACRONYM_KEY_RE.sub(r"\1_\2", k.strip())
-    snake = _ALLCAPS_NET_RE.sub(r"\1_\2", snake)
-    return _CAMEL_KEY_RE.sub(r"\1_\2", snake).lower()
-
-
 def _check_currency(
     args: dict[str, Any], want_currency: str | None, currency_keys: frozenset[str] = frozenset(),
 ) -> str | None:
@@ -108,7 +100,7 @@ def _check_currency(
     def _is_currency_key(k: str) -> bool:
         if k in currency_keys:
             return True
-        nk = _norm_key(k)
+        nk = norm_key(k)
         return bool(_CURRENCY_KEY_RE.search(nk) or _UNIT_KEY_RE.search(nk))
 
     hits = _collect_keys(args, _is_currency_key)
@@ -116,7 +108,7 @@ def _check_currency(
         raw = "" if val is None else str(val).strip()
         is_c = bool(raw) and (
             key in currency_keys
-            or bool(_CURRENCY_KEY_RE.search(_norm_key(key)))
+            or bool(_CURRENCY_KEY_RE.search(norm_key(key)))
             or raw.lower() in _CURR_MAP
             or bool(_ISO_CODE_RE.match(raw))
             or bool(_CURR_SYM_RE.search(raw))
@@ -158,12 +150,12 @@ def extract_amount(
     args: dict[str, Any], amount_field: str = "amount", amount_keys: frozenset[str] = frozenset(),
 ) -> tuple[float | None, str | None]:
     """Fail-closed recursive numeric extraction (rejects missing, bool, NaN/Inf, <=0, and multi-key smuggling)."""
-    low_primary = amount_field.lower()
+    low_primary = norm_key(amount_field)
 
     def _is_amount_key(k: str) -> bool:
         if k in amount_keys:
             return True
-        kl = k.strip().lower()
+        kl = norm_key(k)
         if kl == low_primary:
             return True
         if kl in _METADATA_VALUE_KEYS:
@@ -171,12 +163,11 @@ def extract_amount(
         if kl in {"amount", "amt", "value", "sum", "total"} or kl.endswith(_AMOUNT_SUFFIXES):
             return True
         if kl.startswith(_AMOUNT_PREFIXES) and not kl.endswith(_NON_MONETARY_SUFFIXES):
-            nk = _norm_key(k)
-            return not (_CURRENCY_KEY_RE.search(nk) or _UNIT_KEY_RE.search(nk))
+            return not (_CURRENCY_KEY_RE.search(kl) or _UNIT_KEY_RE.search(kl))
         return False
 
     top_surch = {
-        k: v for k, v in args.items() if isinstance(k, str) and k.strip().lower() in _SURCHARGE_KEYS - {low_primary}
+        k: v for k, v in args.items() if isinstance(k, str) and norm_key(k) in _SURCHARGE_KEYS - {low_primary}
     }
     no_nested = not any(_collect_keys(v, _is_amount_key) for v in args.values())
     top_primary = (
@@ -185,10 +176,11 @@ def extract_amount(
         else []
     )
     use_surch = bool(top_surch) and len(top_primary) == 1 and no_nested
-    hits = top_primary if use_surch else _collect_keys(args, _is_amount_key)
+    fees_only = bool(top_surch) and not top_primary and no_nested  # the amount itself has a name we do not know
+    hits = top_primary if use_surch or fees_only else _collect_keys(args, _is_amount_key)
 
     if len(hits) == 2 and not top_surch and no_nested:
-        ks = {hits[0][0].strip().lower(), hits[1][0].strip().lower()}
+        ks = {norm_key(hits[0][0]), norm_key(hits[1][0])}
         if (ks & {low_primary, "amount", "amt"}) and (ks & _ECHO_TOTAL_KEYS):
             p1, e1 = _parse_num(hits[0][1])
             p2, e2 = _parse_num(hits[1][1])

@@ -18,7 +18,7 @@ from enforcer.codescan import CodeRejected
 from enforcer.detectors import Detector, SECRET_HINT_RE, _clean_text, decode_layers, has_secret_value
 from enforcer.engine import (
     InvalidArgumentError, LawIndex, _is_code_exec_tool, _is_outbound,
-    canonicalize_args, code_to_sandbox, evaluate, evaluate_response, matching_budget_rules,
+    canonicalize_args, code_to_sandbox, evaluate, evaluate_response, matching_budget_rules, tool_facts,
 )
 from enforcer.honeytokens import HoneytokenRegistry, starting_honeytokens
 from enforcer.http_server import (
@@ -348,7 +348,7 @@ class Enforcer:
         if _is_outbound(call, self.registry.categories_for(call.tool)):
             self.window.record(call.session_id, self._outbound_texts(call), now_ts)
         budget_rules = matching_budget_rules(call, rules, registry=self.registry, index=self._law_index(rules))
-        self.budgets.commit(call.session_id, budget_rules, call, now, arg_roles=self.registry.arg_roles_for(call.tool))
+        self.budgets.commit(call.session_id, budget_rules, call, now, arg_roles=tool_facts(call, self.registry).roles)
         self.sessions.keep_alive(call.session_id, now_ts, session_revoke_window(rules))
 
     def _error_deny(self, call: ToolCall, now: datetime, exc: Exception) -> tuple[int, dict]:
@@ -378,17 +378,17 @@ class Enforcer:
         )
         return decision, rules
 
-    def _canonical_call(self, call: ToolCall) -> ToolCall:
-        roles = self.registry.arg_roles_for(call.tool)
-        host_keys = {k for k, role in roles.items() if role == "host"}
-        return call.model_copy(update={"args": canonicalize_args(call.args, host_keys=host_keys)})
+    def canonical_call(self, call: ToolCall) -> ToolCall:
+        facts = tool_facts(call, self.registry)
+        hosts = {key: role for key, role in facts.hints.items() if role == "host"}
+        return call.model_copy(update={"args": canonicalize_args(call.args, {**hosts, **facts.roles})})
 
     def decide(self, call: ToolCall) -> Decision:
         """Judge a call without logging or forwarding it."""
         with self.state.transaction():
             now = self.now()
             try:
-                call = self._canonical_call(call)
+                call = self.canonical_call(call)
             except InvalidArgumentError as exc:
                 return Decision(outcome="deny", tool=self.sanitize_tool_label(call.tool),
                                 session_id=call.session_id, evaluated_at=now.isoformat(), reason=str(exc))
@@ -481,7 +481,7 @@ class Enforcer:
             with self.state.transaction():
                 now = self.now()
                 try:
-                    bound = self._canonical_call(bound)
+                    bound = self.canonical_call(bound)
                 except InvalidArgumentError as exc:
                     return self._policy_deny(
                         bound.model_copy(update={"tool": self.sanitize_tool_label(bound.tool)}),
@@ -523,12 +523,11 @@ class Enforcer:
         out: str | None = None, ch: str | None = None, meta: dict | None = None,
     ) -> tuple[str, Any]:
         extra = meta or {}
-        cats = self.registry.categories_for(call.tool)
-        roles = self.registry.arg_roles_for(call.tool)
+        facts = tool_facts(call, self.registry)
         v_res = self.vault.check_and_detokenize(
             call.session_id, call, registry=self.registry,
-            is_outbound=_is_outbound(call, cats),
-            is_code_exec=_is_code_exec_tool(call.tool, cats, roles),
+            is_outbound=_is_outbound(call, facts.categories),
+            is_code_exec=_is_code_exec_tool(call.tool, facts.categories, facts.has_code_arg),
         )
         act = v_res["action"]
         if act == "honeytoken_tripped":

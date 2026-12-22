@@ -8,12 +8,13 @@ import ntpath
 import os
 import posixpath
 import re
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
-from enforcer.budgets import BudgetLedger, _norm_key
+from enforcer.budgets import BudgetLedger
 from enforcer.codescan import (
     _ALWAYS_CODE_KEYS,
     _SHELL_CMD_KEYS,
@@ -24,10 +25,24 @@ from enforcer.codescan import (
     scan_code_call,
 )
 from enforcer.detectors import PII_ENTITIES, SECRET_HINT_RE, compile_patterns, load_tables
-from enforcer.registry import is_reader_tool_name
+from enforcer.names import (
+    CONFUSABLE,
+    EXTERNAL_APIS,
+    FAMILIES,
+    is_destination_key,
+    is_file_read_tool,
+    is_fs_write_tool,
+    is_pure_read_tool,
+    is_reader,
+    is_url_key,
+    is_write_file_tool,
+    match_key,
+    may_read_files,
+    norm_key,
+    tool_tokens,
+)
 from enforcer.types import Decision, Finding, RuleMatch, SessionState, ToolCall
 from enforcer.window import extract_outbound_texts
-from parser.lang_router import _CONFUSABLE as CONFUSABLE
 from parser.normalize import canon, tool_name
 from parser.schema import TZ, ActionRule, DataRule, Rule, _norm_host_entry
 
@@ -38,11 +53,7 @@ _TP = {k: tuple(v) for k, v in _T["tuples"].items()}
 _RX = compile_patterns(_T["patterns"])
 INTERNAL_HOSTS, SHELL_TOOLS, INTERNAL_SUFFIXES = _SET["INTERNAL_HOSTS"], _FS["SHELL_TOOLS"], _TP["INTERNAL_SUFFIXES"]
 URL, _CAMEL_RE, _EXEC_VERB_TOKENS = _RX["URL"], _RX["_CAMEL_RE"], frozenset(_T["exec_verb_tokens"])
-FAMILIES: list[set[str]] = [set(f) for f in _T["families"]]
 _CODE_TOOL_NAMES = SHELL_TOOLS | PYTHON_EXEC_TOOLS | SHELL_EXEC_TOOLS | {"math_eval"}
-_FS_PAIR_VERBS = _FS["_FS_WRITE_TOKENS"] | {
-    "put", "save", "create", "dump", "overwrite", "append", "cp", "mv", "copy", "move",
-}
 _JSON_BODY_KEYS = frozenset({
     "json", "body", "data", "payload", "content", "text", "message", "msg", "form", "params", "metadata", "record",
     "customer", "user", "fields",
@@ -51,87 +62,100 @@ OUTBOUND_TOKENS = {*_SET["MESSAGING_TOKENS"], "post", "upload", "http", "https",
 Endpoint = tuple[str, int | None, str]
 
 
-def _match_key(name: str) -> str:
-    folded = _CAMEL_RE.sub(r"\1_\2", canon(name).translate(CONFUSABLE))
-    return _RX["_VER_SUFFIX_RE"].sub("", tool_name(folded))
-
-
-def _tool_tokens(name: str) -> set[str]:
-    return {tok for tok in _match_key(name).split("_") if tok}
-
-
 def _external(host: str) -> bool:
     return not (host in INTERNAL_HOSTS or host.endswith(INTERNAL_SUFFIXES) or host == "internal.example")
 
 
 _WIN_ABS_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
-_READ_FILE_VERBS = frozenset({"read", "open", "load", "view", "cat", "head", "tail", "ls", "dir", "stat"})
-_READ_FILE_TARGETS = frozenset({"file", "files", "dir", "directory", "disk", "fs", "path"})
-_DIRECT_FS_READ_TOOLS = frozenset({"cat", "head", "tail", "ls", "dir", "stat"})
 _MAX_NEST_DEPTH = 64
 _SCHEME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-")
 _URL_STOP_CHARS = frozenset(" \t\r\n\v\f'\"<>")
-_CTRL_OR_SPACE_HOST_RE = re.compile(r"[\x00-\x1f\x7f]")
-_SPLIT_URL_TAIL_RE = re.compile(r"^[\t\r\n\x00-\x1f\x7f ]*(?:[\x00-\x1f\x7f]| +[./:@])")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_AUTHORITY_RE = re.compile(r"(?:[a-z][a-z0-9+.-]*:)?[/\\]{2}[^/\\?#]*", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ToolFacts:
+    """What the registry knows about the tool of one call.
+
+    The administrator gives `roles`, and a role may lift a check. `hints` come from the schema, which the tool server
+    writes, so a hint only adds a check: every place that reads one treats the argument as if it had no role too.
+    """
+
+    categories: set[str] = field(default_factory=set)
+    data_classes: set[str] = field(default_factory=set)
+    fs_write: bool = False
+    roles: dict[str, str] = field(default_factory=dict)
+    hints: dict[str, str] = field(default_factory=dict)
+    bindings: dict[str, str] = field(default_factory=dict)
+    has_code_arg: bool = False
 
 
 class InvalidArgumentError(ValueError):
     """Raised when call arguments contain unsafe values such as control characters in a host or URL."""
 
 
-def _has_bad_url_chars(text: str, *, is_host: bool = False) -> bool:
-    """True when a URL or host value carries control characters or whitespace splitting its authority."""
-    stripped = text.strip()
-    if is_host and stripped:
-        if _CTRL_OR_SPACE_HOST_RE.search(text):
-            return True
-        after_scheme = stripped.split("://", 1)[1] if "://" in stripped else stripped.lstrip("/")
-        authority = re.split(r"[/?#]", after_scheme, maxsplit=1)[0]
-        if any(ch.isspace() for ch in authority):
-            return True
-    for _, end in _find_url_spans(text):
-        tail = text[end:]
-        if not tail:
-            continue
-        first = tail[0]
-        if ord(first) < 32 or ord(first) == 127:
-            rest = tail.lstrip(" \t\r\n\v\f")
-            if is_host or (rest and rest[0] in ".:/@"):
-                return True
-        elif first == " " and _SPLIT_URL_TAIL_RE.match(tail):
-            return True
-    return False
+def _hides_host(text: str, *, bare: bool = False) -> bool:
+    """True when a client that drops control characters would reach another host than the one we read.
+
+    Text with a space in it is prose, and so is a list of URLs. `bare` also covers a host without a scheme.
+    """
+    value = text.strip()
+    if " " in value or not _CONTROL_RE.search(value):
+        return False
+    if all(_find_url_spans(piece) == [(0, len(piece))] for piece in value.split()):
+        return False
+    joined = _CONTROL_RE.sub("", value)
+    authority = _AUTHORITY_RE.match(joined)
+    if authority:
+        return not value.startswith(authority.group())
+    return bare and bool(_RX["BARE_HOST_RE"].fullmatch(joined))
 
 
-def canonicalize_args(
-    args: dict[str, Any], *, host_keys: frozenset[str] | set[str] = frozenset(),
-) -> dict[str, Any]:
-    """Normalize JSON arguments once: integral floats become ints, and control chars in URLs/hosts are rejected."""
-    def _walk_norm(obj: Any, *, is_host: bool, depth: int) -> Any:
+def _is_bad_host_value(text: str, *, strict: bool) -> bool:
+    """True for a host argument with a control character or a space in the host.
+
+    `strict` is False for an argument such as `address`, which may hold a street. There only a URL is checked fully.
+    """
+    value = text.strip()
+    if _hides_host(value, bare=True):
+        return True
+    if not value or not (strict or _AUTHORITY_RE.match(value)):
+        return False
+    after_scheme = value.split("://", 1)[1] if "://" in value else value.lstrip("/")
+    authority = re.split(r"[/?#]", after_scheme, maxsplit=1)[0]
+    return bool(_CONTROL_RE.search(text)) or any(ch.isspace() for ch in authority)
+
+
+def canonicalize_args(args: dict[str, Any], roles: dict[str, str] | None = None) -> dict[str, Any]:
+    """Normalize JSON arguments once: whole floats become ints. A host that cannot be read safely is refused.
+
+    `host` is None outside host arguments. Inside one, it says whether the argument can hold only a host.
+    """
+    def _host_kind(key: Any, inherited: bool | None, depth: int) -> bool | None:
+        role = (roles or {}).get(key) if depth == 0 else None
+        if role is not None:
+            return True if role == "host" else None
+        if inherited or not isinstance(key, str) or not _is_host_arg_key(key):
+            return inherited
+        return is_url_key(key)
+
+    def _walk_norm(obj: Any, host: bool | None, depth: int) -> Any:
         if depth >= _MAX_NEST_DEPTH:
             return obj
         if type(obj) is float:
             if not math.isfinite(obj):
                 raise InvalidArgumentError("non-finite float in tool arguments")
             return int(obj) if obj.is_integer() else obj
-        if isinstance(obj, str):
-            if _has_bad_url_chars(obj, is_host=is_host):
-                raise InvalidArgumentError("control character or whitespace in host or URL")
-            return obj
+        if isinstance(obj, str) and host is not None and _is_bad_host_value(obj, strict=host):
+            raise InvalidArgumentError("control character or whitespace in host or URL")
         if isinstance(obj, dict):
-            return {
-                k: _walk_norm(
-                    v,
-                    is_host=is_host or (isinstance(k, str) and (k in host_keys or _is_host_arg_key(k))),
-                    depth=depth + 1,
-                )
-                for k, v in obj.items()
-            }
+            return {k: _walk_norm(v, _host_kind(k, host, depth), depth + 1) for k, v in obj.items()}
         if isinstance(obj, (list, tuple)):
-            return [_walk_norm(item, is_host=is_host, depth=depth + 1) for item in obj]
+            return [_walk_norm(item, host, depth + 1) for item in obj]
         return obj
 
-    return _walk_norm(args, is_host=False, depth=0)
+    return _walk_norm(args, None, 0)
 
 
 def _enter_container(
@@ -250,31 +274,15 @@ def _under_os_path(path: str, base: str) -> bool:
         return False
 
 
-def _is_file_read_tool(tool: str) -> bool:
-    toks = _tool_tokens(tool)
-    if not (toks & _READ_FILE_VERBS):
-        return False
-    return bool((toks & _READ_FILE_TARGETS) or toks <= _DIRECT_FS_READ_TOOLS)
-
-
 def _is_read_path_rule(rule: ActionRule) -> bool:
-    return bool(rule.path_prefixes and rule.tool is not None and _is_pure_read_tool(rule.tool))
-
-
-def _is_write_file_tool(norm_tool: str) -> bool:
-    return norm_tool in _FS["WRITE_FILE_TOOLS"] or bool(_RX["WRITE_FILE_TOOL_RE"].match(norm_tool))
-
-
-def _is_pure_read_tool(tool: str) -> bool:
-    toks = _tool_tokens(tool)
-    return bool(toks) and toks <= _FS["_PURE_READ_TOKENS"] and not (toks & _FS["_WRITE_EXEC_TOKENS"])
+    return bool(rule.path_prefixes and rule.tool is not None and is_pure_read_tool(rule.tool))
 
 
 def _is_net_tool(tool: str) -> bool:
-    key = _match_key(tool)
-    if key in _SET["URL_TARGETED_TOOLS"] or key in ("external_api", "external_apis"):
+    key = match_key(tool)
+    if key in _SET["URL_TARGETED_TOOLS"] or key in EXTERNAL_APIS:
         return True
-    return bool(_tool_tokens(key) & _FS["_NET_TOOL_TOKENS"])
+    return bool(tool_tokens(key) & _FS["_NET_TOOL_TOKENS"])
 
 
 def _clean_hostname(host: str) -> str:
@@ -304,20 +312,20 @@ def _parse_endpoint(url: str, *, bare: bool = False) -> Endpoint:
 
 
 def _is_host_arg_key(key: str) -> bool:
-    norm = _norm_key(key)
+    norm = norm_key(key)
     return norm in _FS["HOST_ARG_KEYS"] or norm.endswith(_TP["_HOST_ARG_SUFFIXES"])
 
 
 def _is_port_key(key: str) -> bool:
-    norm = _norm_key(key)
+    norm = norm_key(key)
     return norm == "port" or norm.endswith("_port")
 
 
 def _is_recipient_key(key: str) -> bool:
-    norm = _norm_key(key)
+    norm = norm_key(key)
     if norm in _TP["RECIPIENT_KEYS"] or norm.endswith(_TP["_RECIPIENT_SUFFIXES"]):
         return True
-    return bool(_tool_tokens(norm) & _FS["_RECIPIENT_TOKENS"])
+    return bool(tool_tokens(norm) & _FS["_RECIPIENT_TOKENS"])
 
 
 def _parse_port(raw: Any) -> int | None:
@@ -405,9 +413,9 @@ def _is_odd_host(value: str) -> bool:
 
 def _scan_str_endpoints(
     obj: str, *, allow_bare: bool, in_prose: bool, include_email: bool,
-    scan_bare_domains: bool, prose_soft_tlds: bool, prose_scoped: bool = False, in_body: bool = False,
+    scan_bare_domains: bool, prose_soft_tlds: bool, prose_scoped: bool = False,
 ) -> list[Endpoint]:
-    if _has_bad_url_chars(obj, is_host=allow_bare):
+    if allow_bare and _is_bad_host_value(obj, strict=False):
         return [("", None, "")]
     found: list[Endpoint] = [
         ("", None, "") if "\\" in u.split("://", 1)[1].split("/", 1)[0] else _parse_endpoint(u)
@@ -460,18 +468,21 @@ def _apply_ports_to_slice(out: list[Endpoint], start_idx: int, ports: list[int])
 
 def _dict_endpoints(
     obj: dict[Any, Any], allow_bare: bool, depth: int, include_email: bool, out: list[Endpoint],
-    *, arg_roles: dict[str, str] | None = None, in_body: bool = False,
+    *, facts: ToolFacts, in_body: bool = False,
 ) -> tuple[list[int], list[tuple[Any, ...]]]:
     own_ports: list[int] = []
     children: list[tuple[Any, ...]] = []
     for k, v in obj.items():
         ks = str(k)
-        role = arg_roles.get(ks) if (depth == 0 and arg_roles) else None
+        role, hint = (facts.roles.get(ks), facts.hints.get(ks)) if depth == 0 else (None, None)
         if _is_port_key(ks):
             parsed_port = _parse_port(v)
             if parsed_port is not None:
                 own_ports.append(parsed_port)
-        if include_email and (role == "recipient" or (role is None and not in_body and _is_recipient_key(ks))):
+        is_recipient = hint == "recipient" or (not in_body and _is_recipient_key(ks)) if role is None else (
+            role == "recipient"
+        )
+        if include_email and is_recipient:
             for text in _safe_strings(v):
                 out.extend(
                     (_clean_hostname(d), None, "mailto")
@@ -485,18 +496,23 @@ def _dict_endpoints(
         elif role is not None:
             child_bare, child_body, in_p = False, True, True
         else:
-            child_bare = allow_bare or (not in_body and _is_host_arg_key(ks))
+            child_bare = allow_bare or hint == "host" or (not in_body and _is_host_arg_key(ks))
             is_body_key = not child_bare and not _is_recipient_key(ks) and ks.strip().lower() in _JSON_BODY_KEYS
             child_body = in_body or is_body_key
             in_p = child_body or (ks.strip().lower() in _FS["_PROSE_KEYS"] and not child_bare)
+            is_text = is_body_key or ks.strip().lower() in _FS["_PROSE_KEYS"]
+            values = v if isinstance(v, (list, tuple)) else (v,)
+            if not is_text and any(isinstance(item, str) and _hides_host(item) for item in values):
+                out.append(("", None, ""))
         children.append(("visit", v, child_bare, in_p, child_body, depth + 1))
     return own_ports, children
 
 
 def _endpoints(
     args: Any, *, include_email: bool = False, scan_bare_domains: bool = False,
-    prose_soft_tlds: bool = False, prose_scoped: bool = False, arg_roles: dict[str, str] | None = None,
+    prose_soft_tlds: bool = False, prose_scoped: bool = False, facts: ToolFacts | None = None,
 ) -> list[Endpoint]:
+    facts = facts or ToolFacts()
     out: list[Endpoint] = []
     active: set[int] = set()
     port_stack: list[list[int]] = [[]]
@@ -522,7 +538,7 @@ def _endpoints(
                 _scan_str_endpoints(
                     obj, allow_bare=allow_bare, in_prose=in_prose, include_email=include_email,
                     scan_bare_domains=scan_bare_domains, prose_soft_tlds=prose_soft_tlds,
-                    prose_scoped=prose_scoped, in_body=in_body,
+                    prose_scoped=prose_scoped,
                 )
             )
         elif isinstance(obj, dict):
@@ -530,7 +546,7 @@ def _endpoints(
                 out.append(("", None, ""))
                 continue
             own_ports, children = _dict_endpoints(
-                obj, allow_bare, depth, include_email, out, arg_roles=arg_roles, in_body=in_body
+                obj, allow_bare, depth, include_email, out, facts=facts, in_body=in_body
             )
             port_stack.append(own_ports)
             stack.extend(reversed(children))
@@ -574,39 +590,33 @@ def _is_outbound(call: ToolCall, tool_categories: set[str] | None = None) -> boo
 
 
 def _tool_matches(
-    rule_tool: str | None, call: ToolCall, tool_categories: set[str] | None = None,
-    law_bindings: dict[str, str] | None = None,
+    rule_tool: str | None, call: ToolCall, facts: ToolFacts,
 ) -> bool:
     if rule_tool is None:
         return True
-    r_key = _match_key(rule_tool)
-    c_key = _match_key(call.tool)
-    if r_key in ("external_api", "external_apis"):
+    r_key = match_key(rule_tool)
+    c_key = match_key(call.tool)
+    if r_key in EXTERNAL_APIS:
         hosts = [h for h, _, _ in _endpoints(call.args, include_email=True, scan_bare_domains=True)]
-        is_net = bool(tool_categories and "network" in tool_categories) or r_key == c_key
+        is_net = "network" in facts.categories or r_key == c_key
         return any(_external(h) for h in hosts) or (is_net and not hosts)
     if r_key == c_key:
         return True
-    if law_bindings:
-        choice = law_bindings.get(rule_tool)
-        if choice is None:
-            choice = next((val for lt, val in law_bindings.items() if _match_key(lt) == r_key), None)
-        if choice == "same":
-            return True
-        if choice == "different":
-            return False
+    choice = next((val for lt, val in facts.bindings.items() if match_key(lt) == r_key), None)
+    if choice is not None:
+        return choice == "same"
     return any(r_key in fam and c_key in fam for fam in FAMILIES)
 
 
 def _is_code_exec_tool(
-    tool: str, tool_categories: set[str], arg_roles: dict[str, str] | None = None,
+    tool: str, tool_categories: set[str], has_code_arg: bool = False,
 ) -> bool:
-    key = _match_key(tool)
-    if "code_execution" in tool_categories or key in _CODE_TOOL_NAMES or "code" in (arg_roles or {}).values():
+    key = match_key(tool)
+    if "code_execution" in tool_categories or key in _CODE_TOOL_NAMES or has_code_arg:
         return True
     if tool_categories:
         return False
-    toks = _tool_tokens(tool)
+    toks = tool_tokens(tool)
     pure_read = _FS["_PURE_READ_TOKENS"]
     is_code_read = bool(toks & pure_read) and toks <= (pure_read | {"code"})
     if bool(toks & _FS["_CODE_EXEC_TOKENS"]):
@@ -615,19 +625,13 @@ def _is_code_exec_tool(
 
 
 def _looks_like_code_exec(call: ToolCall) -> bool:
-    return bool(_tool_tokens(call.tool) & _EXEC_VERB_TOKENS) and looks_like_code_payload(call.args)
+    return bool(tool_tokens(call.tool) & _EXEC_VERB_TOKENS) and looks_like_code_payload(call.args)
 
 
-def _executes_code(call: ToolCall, tool_cats: set[str], arg_roles: dict[str, str] | None = None) -> bool:
-    return _is_code_exec_tool(call.tool, tool_cats, arg_roles) or (not tool_cats and _looks_like_code_exec(call))
-
-
-def _is_explicit_fs_write_tool(tool: str) -> bool:
-    key = _match_key(tool)
-    toks = _tool_tokens(tool)
-    if _is_write_file_tool(key) or bool(toks & _FS["_FS_WRITE_TOKENS"]):
+def _executes_code(call: ToolCall, facts: ToolFacts) -> bool:
+    if _is_code_exec_tool(call.tool, facts.categories, facts.has_code_arg):
         return True
-    return bool((toks & _FS_PAIR_VERBS) and (toks & _FS["_FS_TARGET_TOKENS"]))
+    return not facts.categories and _looks_like_code_exec(call)
 
 
 def _extract_file_uri_path(uri: str) -> str:
@@ -657,11 +661,17 @@ def _extract_path_items(kl: str, v: Any, dir_v: str | None, found: list[Any]) ->
             found.append(item)
 
 
+def _looks_like_path(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    is_url = _RX["_URL_SCHEME_OR_HOST_RE"].match(value.strip()) and not _RX["_FILE_URI_RE"].search(value)
+    return not is_url and re.search(r"[/\\~]|\.[A-Za-z]", value) is not None
+
+
 def _dict_paths(
     obj: dict[Any, Any], depth: int, include_target: bool, found: list[Any],
-    *, arg_roles: dict[str, str] | None = None, want_role: str = "write_path", skip_undeclared: bool = False,
+    *, facts: ToolFacts, want_role: str, only_destinations: bool,
 ) -> list[tuple[str, Any, int]]:
-    path_keys = _FS["PATH_ARG_KEYS"]
     dir_v = next(
         (
             v for k, v in obj.items()
@@ -673,17 +683,23 @@ def _dict_paths(
     for k, v in obj.items():
         ks = str(k)
         kl = ks.strip().lower()
-        role = arg_roles.get(ks) if (depth == 0 and arg_roles) else None
+        role, hint = (facts.roles.get(ks), facts.hints.get(ks)) if depth == 0 else (None, None)
         if role is not None:
             if role == want_role:
                 _extract_path_items(kl, v, dir_v, found)
             continue
-        if depth == 0 and skip_undeclared:
+        hinted = hint == "write_path" == want_role
+        if only_destinations:
+            if hinted or is_destination_key(ks):
+                _extract_path_items(kl, [text for text in _safe_strings(v) if _looks_like_path(text)], dir_v, found)
+            elif not isinstance(v, str):
+                children.append(("visit", v, depth + 1))
             continue
         is_pk = (
-            kl in path_keys
+            hinted
+            or kl in _FS["PATH_ARG_KEYS"]
             or (include_target and kl == "target")
-            or bool(_tool_tokens(kl) & _FS["_PATH_KEY_TOKENS"])
+            or bool(tool_tokens(kl) & _FS["_PATH_KEY_TOKENS"])
         )
         if not is_pk or (isinstance(v, dict) and v):
             children.append(("visit", v, depth + 1))
@@ -693,9 +709,12 @@ def _dict_paths(
 
 
 def _extract_paths(
-    args: Any, *, include_target: bool = False, arg_roles: dict[str, str] | None = None,
-    want_role: str = "write_path", skip_undeclared: bool = False,
+    args: Any, facts: ToolFacts, want_role: str, *, include_target: bool = False, only_destinations: bool = False,
 ) -> list[Any]:
+    """Collect the values that may be paths of `want_role`.
+
+    `only_destinations` is for a tool that reads: it may read any path, but not write to every path.
+    """
     found: list[Any] = []
     file_uri_re, url_re = _RX["_FILE_URI_RE"], _RX["_URL_SCHEME_OR_HOST_RE"]
     active: set[int] = set()
@@ -704,7 +723,7 @@ def _extract_paths(
         kind, obj, depth = stack.pop()
         if kind == "exit":
             active.discard(obj)
-        elif isinstance(obj, str):
+        elif isinstance(obj, str) and not only_destinations:
             found.extend(_extract_file_uri_path(u) for u in file_uri_re.findall(obj))
             stripped = obj.strip()
             if not url_re.match(stripped):
@@ -719,7 +738,7 @@ def _extract_paths(
                     reversed(
                         _dict_paths(
                             obj, depth, include_target, found,
-                            arg_roles=arg_roles, want_role=want_role, skip_undeclared=skip_undeclared,
+                            facts=facts, want_role=want_role, only_destinations=only_destinations,
                         )
                     )
                 )
@@ -828,84 +847,67 @@ def _check_host_allowlist(allowlist: list[str], eps: list[Endpoint], *, cli_over
     return None
 
 
-def _containment_ctx(
-    call: ToolCall, tool_cats: set[str], fs_write: bool, arg_roles: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    roles = arg_roles or {}
-    has_write_role = "write_path" in roles.values()
-    is_fs = fs_write or has_write_role or _is_explicit_fs_write_tool(call.tool)
-    net = _is_net_tool(call.tool) or "host" in roles.values()
-    pure_read = _is_pure_read_tool(call.tool)
-    is_reader = (is_reader_tool_name(call.tool) or pure_read or _is_file_read_tool(call.tool)) and not is_fs
-    scan_domains = net or (not pure_read and _is_outbound(call, tool_cats))
+def _find_destinations(call: ToolCall, facts: ToolFacts, net: bool, scan_domains: bool) -> list[Endpoint]:
     has_host_dest = _has_structured_dest(call.args) or any(
-        roles.get(k) == "host" and bool(v) for k, v in call.args.items()
+        facts.roles.get(k) == "host" and bool(v) for k, v in call.args.items()
     )
-    write_paths = _extract_paths(
-        call.args, include_target=is_fs, arg_roles=roles, want_role="write_path", skip_undeclared=is_reader
+    return _endpoints(
+        call.args, include_email=True, scan_bare_domains=scan_domains,
+        prose_soft_tlds=not net, prose_scoped=has_host_dest, facts=facts,
     )
-    read_paths = _extract_paths(
-        call.args, include_target=False, arg_roles=roles, want_role="read_path", skip_undeclared=False
-    )
+
+
+def _containment_ctx(call: ToolCall, facts: ToolFacts) -> dict[str, Any]:
+    writes = facts.fs_write or is_fs_write_tool(call.tool)
+    reader = is_reader(call.tool) and not writes
+    is_fs = writes or (not reader and "write_path" in facts.roles.values())
+    net = _is_net_tool(call.tool) or "host" in facts.roles.values()
+    scan_domains = net or (not is_pure_read_tool(call.tool) and _is_outbound(call, facts.categories))
+    eps = _find_destinations(call, facts, net, scan_domains)
+    # A host that only the schema points at must not stand in for the host that a network tool has to name.
+    if eps and "host" in facts.hints.values() and (net or "network" in facts.categories):
+        eps = eps if _find_destinations(call, replace(facts, hints={}), net, scan_domains) else []
     return {
-        "is_code": _is_code_exec_tool(call.tool, tool_cats, roles),
+        "is_code": _is_code_exec_tool(call.tool, facts.categories, facts.has_code_arg),
         "is_fs": is_fs,
-        "fs_write": fs_write,
-        "pure_read": pure_read,
-        "is_reader": is_reader,
+        "is_reader": reader,
         "net": net,
-        "paths": write_paths,
-        "read_paths": read_paths,
-        "eps": _endpoints(
-            call.args, include_email=True, scan_bare_domains=scan_domains,
-            prose_soft_tlds=not net, prose_scoped=has_host_dest, arg_roles=roles,
-        ),
+        "paths": _extract_paths(call.args, facts, "write_path", include_target=is_fs, only_destinations=reader),
+        "read_paths": _extract_paths(call.args, facts, "read_path"),
+        "eps": eps,
         "cli_override": any(_RX["_CLI_NET_OVERRIDE_RE"].search(s) for s in _safe_strings(call.args)),
     }
 
 
-def _path_rule_applies(
-    rule: ActionRule, r_key: str | None, call: ToolCall, tool_cats: set[str], cont: dict[str, Any],
-    law_bindings: dict[str, str] | None = None,
-) -> bool:
+def _path_rule_applies(rule: ActionRule, call: ToolCall, facts: ToolFacts, cont: dict[str, Any]) -> bool:
+    in_category = bool(facts.categories & set(rule.categories))
     if _is_read_path_rule(rule):
-        if _tool_matches(rule.tool, call, tool_cats, law_bindings):
+        if _tool_matches(rule.tool, call, facts) or may_read_files(call.tool):
             return True
-        is_read = _is_file_read_tool(call.tool) or is_reader_tool_name(call.tool)
-        if cont["is_fs"] and not is_read:
-            return False
-        cat_read = bool(rule.categories and (tool_cats & set(rule.categories)) and cont["read_paths"])
-        return is_read or (bool(cont["read_paths"]) and cont["pure_read"]) or cat_read
-    explicit = (
-        r_key is not None and not _is_write_file_tool(r_key) and _tool_matches(rule.tool, call, tool_cats, law_bindings)
-    )
-    if cont["is_reader"] and not explicit:
-        return False
-    cat_write = bool(rule.categories and (tool_cats & set(rule.categories)) and cont["paths"])
-    return (
-        explicit or cont["is_fs"] or _is_write_file_tool(_match_key(call.tool)) or cat_write or bool(cont["paths"])
-    )
+        return in_category and bool(cont["read_paths"]) and not is_fs_write_tool(call.tool)
+    if rule.tool is not None and not is_write_file_tool(rule.tool) and _tool_matches(rule.tool, call, facts):
+        return True
+    return cont["is_fs"] or bool(cont["paths"])
 
 
 def _cat_rule_applies(
-    rule: ActionRule, call: ToolCall, tool_cats: set[str], arg_roles: dict[str, str] | None = None,
-    law_bindings: dict[str, str] | None = None,
+    rule: ActionRule, call: ToolCall, facts: ToolFacts,
 ) -> bool:
-    cats = set(rule.categories)
+    cats, tool_cats = set(rule.categories), facts.categories
     if tool_cats & cats:
         return True
     if not tool_cats and "outbound" in cats and _is_outbound(call):
         return True
     if not tool_cats and "network" in cats and (_is_net_tool(call.tool) or bool(_endpoints(call.args))):
         return True
-    if "code_execution" in cats and _is_code_exec_tool(call.tool, tool_cats, arg_roles):
+    if "code_execution" in cats and _is_code_exec_tool(call.tool, tool_cats, facts.has_code_arg):
         return True
     is_code_scan = (
         rule.require == "code_scan"
         and not tool_cats
         and (any(k in call.args for k in _ALWAYS_CODE_KEYS + _SHELL_CMD_KEYS) or _looks_like_code_exec(call))
     )
-    return is_code_scan or (rule.tool is not None and _tool_matches(rule.tool, call, tool_cats, law_bindings))
+    return is_code_scan or (rule.tool is not None and _tool_matches(rule.tool, call, facts))
 
 
 _IDNA_DOTS = str.maketrans("\u3002\uff0e\uff61", "...")
@@ -936,31 +938,27 @@ def _reaches_denied_host(denied: list[str], call: ToolCall) -> bool:
 
 
 def _action_applies(
-    rule: ActionRule, call: ToolCall, tool_cats: set[str], *,
-    fs_write: bool = False, ctx: dict[str, Any] | None = None,
-    arg_roles: dict[str, str] | None = None, law_bindings: dict[str, str] | None = None,
+    rule: ActionRule, call: ToolCall, facts: ToolFacts, cont: dict[str, Any] | None = None,
 ) -> bool:
     if rule.except_tools:
         return canon(call.tool).casefold() not in rule.except_tools
     if rule.denied_hosts:
-        return _tool_matches(rule.tool, call, tool_cats, law_bindings) and _reaches_denied_host(rule.denied_hosts, call)
-    r_key = _match_key(rule.tool) if rule.tool is not None else None
-    ext_api = r_key in ("external_api", "external_apis")
+        return _tool_matches(rule.tool, call, facts) and _reaches_denied_host(rule.denied_hosts, call)
+    ext_api = rule.tool is not None and match_key(rule.tool) in EXTERNAL_APIS
     if rule.path_prefixes or rule.host_allowlist or ext_api:
-        cont = ctx or _containment_ctx(call, tool_cats, fs_write, arg_roles)
+        cont = cont or _containment_ctx(call, facts)
         if cont["is_code"] or (ext_api and not rule.path_prefixes and cont["cli_override"]):
             return True
         if rule.path_prefixes:
-            return _path_rule_applies(rule, r_key, call, tool_cats, cont, law_bindings)
+            return _path_rule_applies(rule, call, facts, cont)
         if rule.host_allowlist:
-            rule_match = (
-                rule.tool is not None and not ext_api
-                and _tool_matches(rule.tool, call, tool_cats, law_bindings)
+            return (
+                cont["cli_override"] or bool(cont["eps"]) or cont["net"] or "network" in facts.categories
+                or (rule.tool is not None and not ext_api and _tool_matches(rule.tool, call, facts))
             )
-            return cont["cli_override"] or bool(cont["eps"]) or cont["net"] or ("network" in tool_cats) or rule_match
     if rule.categories:
-        return _cat_rule_applies(rule, call, tool_cats, arg_roles, law_bindings)
-    return _tool_matches(rule.tool, call, tool_cats, law_bindings)
+        return _cat_rule_applies(rule, call, facts)
+    return _tool_matches(rule.tool, call, facts)
 
 
 def _words(text: str) -> str:
@@ -981,7 +979,7 @@ def _in_scope(rule: Rule, call: ToolCall, tool_categories: set[str] | None = Non
         return any(target_words in _words(v) for v in values)
     if rule.scope == "logs":
         nt = tool_name(call.tool)
-        toks = _tool_tokens(call.tool)
+        toks = tool_tokens(call.tool)
         if call.channel == "logs" or "log" in nt or bool(toks & _FS["_LOG_ALWAYS_TOKENS"]):
             return True
         return bool((toks & _FS["_LOG_EVENT_TOKENS"]) and (toks & _FS["_LOG_WRITE_VERBS"]))
@@ -1008,8 +1006,8 @@ class LawIndex:
             for cat in rule.categories:
                 self.category_to_laws.setdefault(cat, []).append(idx)
             if isinstance(rule, ActionRule):
-                norm = _match_key(rule.tool) if rule.tool is not None else None
-                if rule.host_allowlist or rule.path_prefixes or norm in ("external_api", "external_apis"):
+                norm = match_key(rule.tool) if rule.tool is not None else None
+                if rule.host_allowlist or rule.path_prefixes or norm in EXTERNAL_APIS:
                     self.global_laws.append(idx)
                 elif norm is not None:
                     aliases = {norm}
@@ -1025,46 +1023,56 @@ class LawIndex:
                     self.category_to_laws.setdefault("outbound", []).append(idx)
                 self.global_laws.append(idx)
 
-    def candidates(
-        self, call: ToolCall, tool_categories: set[str], law_bindings: dict[str, str] | None = None,
-    ) -> list[Rule]:
+    def candidates(self, call: ToolCall, facts: ToolFacts) -> list[Rule]:
         idxs = set(self.global_laws)
-        idxs.update(self.tool_to_laws.get(_match_key(call.tool), ()))
-        for lt, choice in (law_bindings or {}).items():
+        idxs.update(self.tool_to_laws.get(match_key(call.tool), ()))
+        for lt, choice in facts.bindings.items():
             if choice == "same":
-                idxs.update(self.tool_to_laws.get(_match_key(lt), ()))
-        for cat in tool_categories:
+                idxs.update(self.tool_to_laws.get(match_key(lt), ()))
+        for cat in facts.categories:
             idxs.update(self.category_to_laws.get(cat, ()))
         return [self.rules[i] for i in sorted(idxs)]
 
 
-def _reg_info(call: ToolCall, registry) -> tuple[set[str], set[str], bool, dict[str, str], dict[str, str]]:
-    tool_cats = registry.categories_for(call.tool) if registry is not None else set()
-    has_dc = registry is not None and hasattr(registry, "data_classes_for")
-    tool_dc = registry.data_classes_for(call.tool) if has_dc else set()
-    fs_write = bool(registry is not None and hasattr(registry, "fs_write_for") and registry.fs_write_for(call.tool))
-    arg_roles = (
-        registry.arg_roles_for(call.tool) if (registry is not None and hasattr(registry, "arg_roles_for")) else {}
+def tool_facts(call: ToolCall, registry) -> ToolFacts:
+    """Look up the tool of `call`. A suggested role counts only for an argument that is present and has no role."""
+    if registry is None:
+        return ToolFacts()
+    if not hasattr(registry, "record_for"):  # the exported test files know only categories
+        return ToolFacts(categories=registry.categories_for(call.tool))
+    record = registry.record_for(call.tool)
+    roles = dict(record.arg_roles) if record else {}
+    suggested = record.suggested_arg_roles if record else {}
+    hints = {
+        key: suggested[key] for key, value in call.args.items()
+        if key in suggested and key not in roles and value not in (None, "")
+    }
+    return ToolFacts(
+        categories=registry.categories_for(call.tool), data_classes=registry.data_classes_for(call.tool),
+        fs_write=registry.fs_write_for(call.tool), roles=roles, hints=hints,
+        bindings=dict(record.law_bindings) if record else {},
+        has_code_arg="code" in roles.values() or any(
+            role == "code" and not (key == "code" and _is_plain_word(call.args[key])) for key, role in hints.items()
+        ),
     )
-    bindings = (
-        registry.law_bindings_for(call.tool) if (registry is not None and hasattr(registry, "law_bindings_for")) else {}
-    )
-    return tool_cats, tool_dc, fs_write, arg_roles, bindings
+
+
+def _is_plain_word(value: Any) -> bool:
+    """True for a value such as SAVE10 or IL: an argument named `code` often holds one, and it is not a program."""
+    return isinstance(value, int) or (isinstance(value, str) and re.fullmatch(r"[\w-]{1,32}", value) is not None)
 
 
 def matching_budget_rules(
     call: ToolCall, rules: list[Rule], *, registry=None, index: LawIndex | None = None,
 ) -> list[ActionRule]:
     """Return all ActionRules with budgets applicable to `call` (used to commit usage on allow)."""
-    tool_cats, _, fs_write, arg_roles, bindings = _reg_info(call, registry)
+    facts = tool_facts(call, registry)
     return [
         rule
-        for rule in (index or LawIndex(rules)).candidates(call, tool_cats, bindings)
+        for rule in (index or LawIndex(rules)).candidates(call, facts)
         if isinstance(rule, ActionRule) and rule.budget is not None
-        and _in_scope(rule, call, tool_cats)
-        and _action_applies(
-            rule, call, tool_cats, fs_write=fs_write, arg_roles=arg_roles, law_bindings=bindings
-        )
+        and _in_scope(rule, call, facts.categories)
+        and _action_applies(rule, call, facts)
     ]
 
 
@@ -1227,21 +1235,20 @@ def _data_match(
 
 
 def _eval_action_rule(
-    rule: ActionRule, call: ToolCall, session: SessionState, now: datetime, tool_cats: set[str],
+    rule: ActionRule, call: ToolCall, session: SessionState, now: datetime, facts: ToolFacts,
     c_ctx: dict[str, Any] | None, *, registry=None, budget_ledger: BudgetLedger | None = None,
-    live_mono: float | None = None, clock_invalid: bool = False, law_bindings: dict[str, str] | None = None,
-    arg_roles: dict[str, str] | None = None,
+    live_mono: float | None = None, clock_invalid: bool = False,
 ) -> RuleMatch | None:
     reasons: list[str] = []
     if rule.require != "none" or not (rule.budget or rule.path_prefixes or rule.host_allowlist):
         why = _unmet(
             rule, call, session, now, registry=registry, live_mono=live_mono,
-            is_code_tool=_executes_code(call, tool_cats, arg_roles), clock_invalid=clock_invalid,
+            is_code_tool=_executes_code(call, facts), clock_invalid=clock_invalid,
         )
         if why:
             reasons.append(why)
     if rule.budget is not None:
-        why = (budget_ledger or BudgetLedger()).check(call.session_id, rule, call, now, arg_roles=arg_roles)
+        why = (budget_ledger or BudgetLedger()).check(call.session_id, rule, call, now, arg_roles=facts.roles)
         if why:
             reasons.append(why)
     if rule.path_prefixes and c_ctx is not None:
@@ -1250,7 +1257,7 @@ def _eval_action_rule(
         else:
             is_read_law = _is_read_path_rule(rule)
             req_path = (
-                (_tool_matches(rule.tool, call, tool_cats, law_bindings) or _is_file_read_tool(call.tool))
+                (_tool_matches(rule.tool, call, facts) or is_file_read_tool(call.tool))
                 if is_read_law
                 else c_ctx["is_fs"]
             )
@@ -1288,7 +1295,8 @@ def evaluate(
     """`now`: aware datetime or Unix epoch seconds (injectable clock); default is real UTC time."""
     now, clock_invalid = _parse_now(now)
     matched: list[RuleMatch] = []
-    tool_cats, tool_dc, fs_write, arg_roles, bindings = _reg_info(call, registry)
+    facts = tool_facts(call, registry)
+    tool_cats = facts.categories
     if registry is not None:
         quarantined, q_reason = registry.is_quarantined_or_unknown(call.tool)
         if quarantined and q_reason:
@@ -1301,21 +1309,17 @@ def evaluate(
     is_out = _is_outbound(call, tool_cats)
     c_ctx: dict[str, Any] | None = None
     win_cands: list[str] | None = None
-    for rule in (index or LawIndex(rules)).candidates(call, tool_cats, bindings):
+    for rule in (index or LawIndex(rules)).candidates(call, facts):
         if not _in_scope(rule, call, tool_cats):
             continue
         if isinstance(rule, ActionRule):
             if (rule.path_prefixes or rule.host_allowlist) and c_ctx is None:
-                c_ctx = _containment_ctx(call, tool_cats, fs_write, arg_roles)
-            if not _action_applies(
-                rule, call, tool_cats, fs_write=fs_write, ctx=c_ctx,
-                arg_roles=arg_roles, law_bindings=bindings,
-            ):
+                c_ctx = _containment_ctx(call, facts)
+            if not _action_applies(rule, call, facts, c_ctx):
                 continue
             hit = _eval_action_rule(
-                rule, call, session, now, tool_cats, c_ctx, registry=registry,
+                rule, call, session, now, facts, c_ctx, registry=registry,
                 budget_ledger=budget_ledger, live_mono=live_mono, clock_invalid=clock_invalid,
-                law_bindings=bindings, arg_roles=arg_roles,
             )
             if hit is not None:
                 matched.append(hit)
@@ -1328,7 +1332,8 @@ def evaluate(
             if use_win and win_cands is None:
                 win_cands = _window_candidates(window, call, now)
             options = {"number_tag": window.number_tag(call.session_id)} if use_win else {}
-            rule_match = _data_match(rule, call, detector, tool_dc, win_cands if use_win else None, **options)
+            texts = win_cands if use_win else None
+            rule_match = _data_match(rule, call, detector, facts.data_classes, texts, **options)
             if rule_match is not None:
                 matched.append(rule_match)
     verdicts = {m.verdict for m in matched}
@@ -1342,17 +1347,15 @@ def code_to_sandbox(call: ToolCall, rules: list[Rule], registry=None) -> str | N
     Raise CodeRejected when the call executes something that cannot be named as one Python program, for example a
     shell command that a human approved.
     """
-    tool_cats, _, fs_write, arg_roles, bindings = _reg_info(call, registry)
+    facts = tool_facts(call, registry)
     covered = any(
-        isinstance(rule, ActionRule) and rule.require == "code_scan" and _in_scope(rule, call, tool_cats)
-        and _action_applies(
-            rule, call, tool_cats, fs_write=fs_write, arg_roles=arg_roles, law_bindings=bindings
-        )
+        isinstance(rule, ActionRule) and rule.require == "code_scan" and _in_scope(rule, call, facts.categories)
+        and _action_applies(rule, call, facts)
         for rule in rules
     )
     if not covered:
         return None
-    return extract_source(call.tool, call.args, is_code_tool=_executes_code(call, tool_cats, arg_roles))
+    return extract_source(call.tool, call.args, is_code_tool=_executes_code(call, facts))
 
 
 class _PreviewRegistry:
@@ -1383,17 +1386,10 @@ class _PreviewRegistry:
     def fs_write_for(self, name: str) -> bool:
         if self._reg is not None and self._reg.is_approved(name):
             return self._reg.fs_write_for(name)
-        return _is_write_file_tool(_match_key(name))
+        return is_write_file_tool(match_key(name))
 
-    def arg_roles_for(self, name: str) -> dict[str, str]:
-        if self._reg is not None and self._reg.is_approved(name):
-            return self._reg.arg_roles_for(name)
-        return {}
-
-    def law_bindings_for(self, name: str) -> dict[str, str]:
-        if self._reg is not None and self._reg.is_approved(name):
-            return self._reg.law_bindings_for(name)
-        return {}
+    def record_for(self, name: str):
+        return self._reg.record_for(name) if self._reg is not None else None
 
 
 def _probe_args_for(rule: Rule) -> dict[str, Any]:
@@ -1435,7 +1431,7 @@ def build_preview(rules: list[Rule], registry, detector, now: datetime) -> list[
     for rule in rules:
         named: list[str] = []
         if isinstance(rule, ActionRule):
-            if rule.tool and _match_key(rule.tool) not in ("external_api", "external_apis"):
+            if rule.tool and match_key(rule.tool) not in EXTERNAL_APIS:
                 named.append(rule.tool)
             named.extend(rule.except_tools)
             if rule.categories:
@@ -1443,8 +1439,8 @@ def build_preview(rules: list[Rule], registry, detector, now: datetime) -> list[
         elif rule.scope == "all_outbound":
             named.extend(t for t in approved if "outbound" in preview_reg.categories_for(t))
         named = list(dict.fromkeys(named))
-        named_keys = {_match_key(t) for t in named}
-        other = next((t for t in approved if _match_key(t) not in named_keys), None)
+        named_keys = {match_key(t) for t in named}
+        other = next((t for t in approved if match_key(t) not in named_keys), None)
         if other is None:
             other = "read_file" if "read_file" not in named_keys else "delete_user"
         probe_tools = [*named, other]
