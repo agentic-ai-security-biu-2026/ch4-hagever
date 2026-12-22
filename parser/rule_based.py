@@ -49,6 +49,7 @@ from parser.predicate import (
     is_negated,
     missing_control,
     names_everyone,
+    places,
     receivers,
     refers_back,
     unclear_receiver,
@@ -959,17 +960,21 @@ def _referring_clause(clause: str, before: list[ParseResult]) -> ParseResult | N
         return None
     plain = without_reference(clause)
     names, unread = receivers(plain), unread_words(plain)
-    unclear = unclear_receiver(names, plain) or ("" if names or names_everyone(plain) else clause.strip())
+    named = places(clause)
+    unclear = unclear_receiver(names, plain) or ("" if names or named or names_everyone(plain) else clause.strip())
     is_near = bool(data[-1]) and len(data[-1]) == len(before[-1].rules or ())
     questions = [question("agent_name", unclear)] if unclear else []
     questions += [question("refers", clause.strip())] if not is_near else []
     questions += [question("unexplained", unread)] if unread else []
+    questions += [question("place", clause.strip())] if set(named.values()) - {"forbidden"} else []
     is_wide = bool(questions or excepted_receivers(clause))
+    where = [(scope, None) for scope, state in named.items() if state == "forbidden"]
+    where += [("target_agent", name) for name in names if not is_wide]
+    where += [("all_outbound", None)] if is_wide or not where else []
     rules = []
     for rule in earlier:
         change = {} if kind == "same" else {"verdict": "deny", "allowed_hours": None, "tz": None}
-        for name in [None] if is_wide or not names else names:
-            scope = "target_agent" if name else "all_outbound"
+        for scope, name in where:
             new = rule.model_copy(update={**change, "nl": clause, "scope": scope, "target": name})
             rules += [] if new in rules else [new]
     questions += account(clause, rules, [], _COVERED, detect_entities)

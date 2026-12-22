@@ -3,6 +3,7 @@
 A tool name beside the word "block" is not a rule yet. "We used to block it", "there is no need to block it" and
 "log every call" name a tool and order no control. Only a clause that states a control may become a rule.
 """
+import itertools
 import re
 
 from parser import normalize as N
@@ -63,7 +64,7 @@ _AGENT_NOUN, _AGENT_PLURAL, _RECEIVER_NOUN, _TOWARD, _RECEIVER_SKIP, _ADJECTIVE,
         "RECEIVER_NOT", "INFINITIVE"))
 _PRONOUN, _TRANSFER = (re.compile(words(key), _I) for key in ("PRONOUN", "TRANSFER"))
 _SAME = re.compile(rf"{words('SAME')}(?:\s+{words('SAME_FOR')})*", _I)
-_TO_EVERYONE = re.compile(rf"{words('TOWARD')}\s+(?!(?:the|a|an)\s){words('NO_NAME')}", _I)
+_TO_EVERYONE = re.compile(rf"{words('TOWARD')}\s+(?!(?:the|a|an)\s){words('NO_NAME')}(?!\.\w)", _I)
 _NOR_TO = re.compile(
     rf"\W*(?:{words('RECEIVER_SKIP')}\s+)?(?:{words('ALSO')}\s+)?(?:{words('NEGATED')}|{words('NOR')})\s+"
     rf"(?:{words('ALSO')}\s+)?(?:{words('TOWARD')}|{words('RECEIVER_NOUN')})", _I)
@@ -73,6 +74,17 @@ _QUOTES = "`\"'\u201c\u201d"
 _TOKEN = re.compile(  # a path, "do not" + verb, "to-" before a name, a quoted name, a word, a sign
     r"[\w.]*/[\w./-]+|\u05d0\u05dc\s+\u05ea\w+|\u05dc-?(?=[`A-Za-z])|`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d"
     r"|\w+(?:-\w+)*|[^\w\s'\u2019]")
+_KEEP_OUT, _STORE, _LOG_VERB, _HANDS_OUT, _TIME_OUTSIDE = (
+    re.compile(words(key), _I) for key in ("KEEP_OUT", "STORE", "LOG_VERB", "HANDS_OUT", "TIME_OUTSIDE"))
+_PLACES = (("all_outbound", re.compile(words("OUTSIDE") + r"(?!\.\w)", _I)),
+           ("logs", re.compile("|".join([words("LOG_VERB"), *_LEX["LOGS_ALTS"]]), _I)))
+_LOG_ORDER = re.compile(rf"\s*(?:{words('START')}\s*)?{words('RECORD')}\s+(?!{words('PRONOUN')})", _I)
+_ONLY_WORD = re.compile(r"(?<![^\W\d_])(?:" + "|".join(_LEX["ACCOUNT"]["ONLY_WORD"]) + r")(?!\w)", _I)
+_PART_JOIN = re.compile(
+    rf"[,;:\u060c]|(?<!\w)(?:{'|'.join(_LEX['ACCOUNT']['LIST_JOIN'])}|\u05d5(?=\u05d0\u05dc|\u05dc\u05d0))(?!\w)"
+    rf"|(?={words('NOR')})|{words('BUT')}", _I)
+_BUT_ORDER = re.compile(
+    rf"{words('BUT')}(?=\s+(?:\w+\s+){{0,2}}?(?:{words('NEGATED')}|{words('PERMIT')}))", _I)
 _REASON = re.compile(words("REASON"), _I)
 _KNOWN = re.compile("|".join(words(key) for key in _KNOWN_WORDS), _I)
 _NUMBER = re.compile(r"[\w.,]*\d[\w.,]*")
@@ -264,7 +276,8 @@ def _receiver_places(text: str) -> tuple[list[re.Match[str]], set[int]]:
     """The tokens of `text` and the places of the words that name a receiver, with or without an agent noun."""
     matches = list(_TOKEN.finditer(text))
     tokens = [match[0] for match in matches]
-    marked = [token for token in tokens if token.strip(_QUOTES) != token or _ROLE.fullmatch(token)]
+    marked = [token for token, after in itertools.zip_longest(tokens, tokens[1:], fillvalue="")
+              if token.strip(_QUOTES) != token or _ROLE.fullmatch(token) and not _PLACES[1][1].fullmatch(after)]
     places: set[int] = set()
     for at, found in _receiver_phrases(tokens, [name.strip(_QUOTES).lower() for name in marked]):
         places |= {*found, *([] if _AGENT_NOUN.fullmatch(tokens[at]) else [at])}
@@ -302,8 +315,36 @@ def refers_back(text: str) -> str:
     """"same" for "the same for X" or "nor to X", "pronoun" for "do not send them to X", else an empty string."""
     if _SAME.search(text) or _NOR_TO.match(text):
         return "same"
-    is_order = _NEGATED.search(text) or orders_block(without_names(text))
+    is_order = _NEGATED.search(text) or _KEEP_OUT.search(text) or orders_block(without_names(text))
     return "pronoun" if is_order and _PRONOUN.search(text) else ""
+
+
+def places(text: str) -> dict[str, str]:
+    """{scope: "forbidden", "allowed" or "unclear"} for "outside" and "the logs" in a clause about data.
+
+    Each part of the clause is read alone, because one clause can allow one place and forbid the other: "you may log
+    them, but never send them outside". A part without its own order continues the part before it.
+    """
+    plain = _KEEP_OUT.sub(" never in ", _TIME_OUTSIDE.sub(N._blank_match, without_names(text)))
+    found: dict[str, str] = {}
+    order = "forbidden" if _NEGATED.search(plain) or orders_block(plain) else "unclear"
+    starts = [0, *(match.end() for match in _PART_JOIN.finditer(plain))]
+    for start, end in zip(starts, [*starts[1:], len(plain)], strict=True):
+        part = plain[start:end]
+        is_log_order = _LOG_ORDER.match(part) and not _PRONOUN.search(part)
+        if _NEGATED.search(part) or orders_block(part):
+            order = "forbidden"
+        elif _PERMIT.search(part) or is_log_order:
+            order = "allowed"
+        named = [scope for scope, shape in _PLACES if shape.search(part)]
+        is_open = not named and "\u25a1" not in part and not receivers(part)
+        if is_open and (names_everyone(part) or _HANDS_OUT.search(part) and _LOG_VERB.search(plain)):
+            named = ["all_outbound"]
+        for scope in named:
+            is_limit = _ONLY_WORD.search(plain) or _EXCEPTION.search(_BUT_ORDER.sub(N._blank_match, plain)[:end])
+            state = "unclear" if is_limit else order
+            found[scope] = state if found.get(scope, state) == state else "unclear"
+    return found
 
 
 def is_negated(text: str) -> bool:
@@ -312,7 +353,7 @@ def is_negated(text: str) -> bool:
 
 def names_everyone(text: str) -> bool:
     """True for "to anyone" and "with other agents": no exact name is missing there."""
-    return bool(_TO_EVERYONE.search(text)) and not _EXCEPTION.search(text)
+    return bool(_TO_EVERYONE.search(text)) and not _EXCEPTION.search(text) and not receivers(text)
 
 
 def without_reference(text: str) -> str:
@@ -325,7 +366,9 @@ def unread_words(text: str) -> str:
     matches, places = _receiver_places(text)
     for place in places:
         text = text[:matches[place].start()] + " " * len(matches[place][0]) + text[matches[place].end():]
-    for shape in (_SAME, _PRONOUN, _TRANSFER, _TOWARD, _AGENT_NOUN, _NO_NAME, _KNOWN, _RECEIVER_SKIP):
+    places_and_verbs = (_KEEP_OUT, _PLACES[0][1], _PLACES[1][1], _LOG_VERB, _STORE)
+    others = (_SAME, _PRONOUN, _TRANSFER, _TOWARD, _AGENT_NOUN, _NO_NAME, _KNOWN, _RECEIVER_SKIP)
+    for shape in (*places_and_verbs, *others):
         text = shape.sub(N._blank_match, text)
     return " ".join(re.findall(r"[^\W_]{2,}", text))
 

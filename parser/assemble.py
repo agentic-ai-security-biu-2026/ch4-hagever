@@ -17,7 +17,16 @@ from parser.categories import (
 )
 from parser.labels import APPLIES, HEADS
 from parser.lang_router import _LEX, compile_rx
-from parser.predicate import excepted_tools, is_no_name, is_spared, unclear_receiver, without_receivers, words
+from parser.predicate import (
+    excepted_tools,
+    is_no_name,
+    is_spared,
+    places,
+    receivers,
+    unclear_receiver,
+    without_receivers,
+    words,
+)
 from parser.readback import readback
 from parser.schema import (
     MAX_TEXT,
@@ -134,6 +143,36 @@ def _drop_targets(rules: list, nl: str, clars: list[str]) -> bool:
     def _is_no_target(rule) -> bool:
         return bool(unclear) or rule.target not in kept
     return _broaden_target(rules, _is_no_target)
+
+
+def _add_places(rules: list, nl: str, clars: list[str]) -> bool:
+    """Give each deny data rule for every place that the clause forbids: a rule for "outside" does not cover logs.
+
+    A rule for a place that the clause allows moves to the place that it forbids, with a question.
+    """
+    named = places(nl)
+    data = [rule for rule in rules if rule.type == "data" and rule.verdict == "deny" and rule.scope != "n/a"]
+    if not named or not data:
+        return False
+    before = list(rules)
+    forbidden = [scope for scope, state in named.items() if state == "forbidden"]
+    agents = [name for name in receivers(nl) if forbidden and not unclear_receiver([name], nl)]
+    wanted = [(scope, None) for scope in forbidden] + [("target_agent", name) for name in agents]
+    for rule in data:
+        for scope, target in wanted:
+            new = rule.model_copy(update={"scope": scope, "target": target})
+            rules += [] if new in rules else [new]
+    wrong = [rule for rule in data if forbidden and named.get(rule.scope) == "allowed"]
+    rules[:] = [rule for rule in rules if rule not in wrong]
+    held = {rule.scope for rule in data}
+    unsure = [scope for scope, state in named.items()
+              if state == "unclear" and (len(named) > 1 or scope not in held) or state == "allowed" and wrong]
+    if unsure:
+        clars.append(question("place", " and ".join(PLACE_NAME[scope] for scope in unsure)))
+    return rules != before
+
+
+PLACE_NAME = {"all_outbound": "outside", "logs": "logs"}
 
 
 def _result(conf: dict, low: bool, questions: list[str], rules=None, rejected=None) -> ParseResult:
@@ -483,6 +522,7 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     has_rng = bool(N.RANGE.search(nl)) or len(N.TIMES.findall(nl.translate(N.DIGITS))) >= 2
     clars += [_MSG["single_time"]] if _RX["SINGLE_BOUND_TIME"].search(nl) and not has_rng else []
     hosts = [h for h in denied if not any(h in c for c in clars)]
+    changed = _add_places(rules, nl, clars) or changed
     changed = _drop_targets(rules, nl, clars) or changed
     clars += account(nl, rules, hosts, _COVERED, detect_entities)
     dedup = list(dict.fromkeys(clars))

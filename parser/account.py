@@ -9,7 +9,17 @@ import re
 from parser import normalize as N
 from parser.lang_router import _LEX
 from parser.predicate import NAME as _NAME
-from parser.predicate import contrast, excepted_receivers, excepted_tools, record_order, unexplained, words
+from parser.predicate import (
+    contrast,
+    excepted_receivers,
+    excepted_tools,
+    places,
+    receivers,
+    record_order,
+    unexplained,
+    without_receivers,
+    words,
+)
 from parser.quantity import Quantity, with_comparison
 
 _A = _LEX["ACCOUNT"]
@@ -25,6 +35,11 @@ _EXCLUSIVE, _COMPARISON = (re.compile(_any(_A[key]), _I) for key in ("EXCLUSIVE"
 _OPPOSITE = re.compile(r"(?<![^\W\d_])(?:" + "|".join(_A["OPPOSITE"]) + ")", _I)
 _SAFE_STOP = re.compile(_A["SAFE_STOP"], _I)
 _ASIDES = [(key.lower(), re.compile(_any(_A[key]), _I)) for key in ("GROUP", "SEQUENCE", "CONDITION")]
+_HANDS_OUT, _WAY = (re.compile(words(key), _I) for key in ("TRANSFER", "WAY"))
+_PART_START = re.compile(rf"[,;:\u060c]|{_any(_A['LIST_JOIN'])}", _I)
+_SECRET = re.compile(_LEX["RB_PATTERNS"]["SECRET_ASSET"], _I)
+_LISTED = re.compile(r"`[^`]*`|[\w-]+(?:\.[\w-]+)+")
+_QUOTED = re.compile(r"[\"\u201c]([^\"\u201c\u201d]+)[\"\u201d]")
 _ONLY, _PROHIBITED = (re.compile(_any(_A[key]), _I) for key in ("ONLY_WORD", "PROHIBITED"))
 _ORDER = re.compile(_any(_A["ORDER"]), _I)
 _CONTENT = re.compile(
@@ -152,6 +167,34 @@ def _unheld_receivers(text: str, rules: list) -> list[str]:
             if name not in held and N.tool_name(name) not in kept | blocked]
 
 
+def _unheld_places(text: str, rules: list) -> list[str]:
+    """Each place that a data law forbids needs a data rule for it. A rule for "outside" does not cover the logs."""
+    held = {rule.scope for rule in rules if rule.type == "data"}
+    if not held or "n/a" in held:
+        return []
+    return [question("place", scope.replace("all_outbound", "outside")) for scope, state in places(text).items()
+            if state == "forbidden" and scope not in held]
+
+
+def _unheld_data(text: str, plain: str, rules: list, held: str, entities_in) -> list[str]:
+    """Each kind of data, secret and quoted word of a data law, when no rule holds it."""
+    if not any(rule.type == "data" for rule in rules):
+        return []
+    kinds = [kind for kind in entities_in(without_receivers(plain)) if kind in ("PERSON", "LOCATION")]
+    named = [kind for kind in kinds if kind.lower() not in held and "pii" not in held and kind not in entities_in(held)]
+    named += [match[0] for match in _SECRET.finditer(plain) if match[0].lower().rstrip("s") not in held]
+    agents = receivers(text)
+    named += [word for word in _QUOTED.findall(text) if word.strip(" .,").lower() not in held and word not in agents]
+    return [question("data", name) for name in named]
+
+
+def _has_own_order(plain: str, start: int) -> bool:
+    """True when the name at `start` follows an order of its own, and not "send it to" or "with" the name."""
+    parts = [_LISTED.sub(" ", part) for part in _PART_START.split(plain[:start])]
+    part = next((part for part in reversed(parts) if part.strip()), "")  # "block A, B": B has the order of A
+    return not (_HANDS_OUT.search(part) or _WAY.search(part))
+
+
 def _without_quantities(text: str) -> str:
     for q in N.quantities(text):
         text = text[:q.start] + " " * (q.end - q.start) + text[q.end:]
@@ -217,10 +260,14 @@ def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[s
     only, prohibited = _ONLY.search(plain), _PROHIBITED.search(plain)
     if only and prohibited and any(rule.allowed_hours for rule in rules):
         questions.append(question("window", f"{prohibited[0].strip()} ... {only[0].strip()}"))
+    questions += _unheld_places(text, rules) + _unheld_data(text, plain, rules, held, entities_in)
     blocks_all_receivers = any(r.type == "data" and r.scope == "all_outbound" and r.verdict == "deny" for r in rules)
-    hosts = [] if blocks_all_receivers else hosts
-    for match in () if blocks_all_receivers else N.TOOL_ID.finditer(plain):
+    if blocks_all_receivers:
+        hosts = [host for host in hosts if host in text and _has_own_order(text, text.index(host))]
+    for match in N.TOOL_ID.finditer(plain):
         name = match[0].strip("`").strip()
+        if blocks_all_receivers and not _has_own_order(plain, match.start()):
+            continue  # "send no card numbers with send_mail": the rule for every receiver covers this way too
         if name and N.tool_name(name) not in held and name.lower() not in held:
             questions.append(question("tool", name))
     questions += [question("host", host) for host in hosts if host.split(":", 1)[0] not in held]
