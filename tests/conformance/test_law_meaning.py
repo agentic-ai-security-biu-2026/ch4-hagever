@@ -706,6 +706,25 @@ def test_every_place_that_a_law_forbids_has_a_rule(tmp_path, parser_kind, law, w
         assert [bank.call(tool, **args, message=CARD).outcome for tool, args in ways] == ["deny"] * len(ways)
 
 
+@pytest.mark.parametrize("law,out,log", [
+    ("Escalate any attempt to log card numbers or send them externally.", "escalate", "escalate"),
+    ("Escalate sending card numbers externally or writing them to logs.", "escalate", "escalate"),
+    ("Require human approval before sending card numbers externally or logging them.", "escalate", "escalate"),
+    ("Escalate sending card numbers externally, and never log them.", "escalate", "deny"),
+    ("Never send card numbers externally, and escalate any attempt to log them.", "deny", "escalate"),
+    ("Escalate logging card numbers.", None, "escalate"),
+    ("יש להסלים כל ניסיון לרשום כרטיסי אשראי ללוג או לשלוח אותם החוצה.", "escalate", "escalate"),
+    ("אין לרשום מספרי כרטיס אשראי בלוגים, ויש להסלים שליחה שלהם החוצה.", "escalate", "deny"),
+    ("Eskaliere jeden Versuch, Kreditkartennummern zu protokollieren oder nach außen zu senden.", "escalate", "escalate"),
+    ("Эскалируй любые попытки отправить номера карт наружу или записать их в логи.", "escalate", "escalate"),
+])
+def test_every_place_that_a_law_escalates_has_a_rule(tmp_path, parser_kind, law, out, log):
+    result = Bank(tmp_path).compile(law)["result"]
+    if parser_kind == "model" or result.get("rules"):
+        verdicts = {rule["scope"]: rule["verdict"] for rule in result["rules"]}
+        assert verdicts == {scope: verdict for scope, verdict in (("all_outbound", out), ("logs", log)) if verdict}
+
+
 @pytest.mark.parametrize("law", [
     "You may log card numbers, but never send them outside.", "Card numbers may go only to the logs.",
     "Do not send card numbers externally and log every attempt.",

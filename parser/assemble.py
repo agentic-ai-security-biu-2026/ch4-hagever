@@ -146,23 +146,29 @@ def _drop_targets(rules: list, nl: str, clars: list[str]) -> bool:
 
 
 def _add_places(rules: list, nl: str, clars: list[str]) -> bool:
-    """Give each deny data rule for every place that the clause forbids: a rule for "outside" does not cover logs.
+    """Give each data rule for every place that the clause controls: a rule for "outside" does not cover logs.
 
-    A rule for a place that the clause allows moves to the place that it forbids, with a question.
+    A rule for a place that the clause allows moves to the place that it forbids, with a question. When the clause
+    forbids one place and escalates the other, each place gets its own verdict.
     """
-    named = places(nl)
-    data = [rule for rule in rules if rule.type == "data" and rule.verdict == "deny" and rule.scope != "n/a"]
+    data = [rule for rule in rules if rule.type == "data" and rule.scope != "n/a"]
+    named = places(nl, escalates=any(rule.verdict == "escalate" for rule in data))
     if not named or not data:
         return False
     before = list(rules)
-    forbidden = [scope for scope, state in named.items() if state == "forbidden"]
+    verdicts = {scope: "deny" if state == "forbidden" else "escalate" for scope, state in named.items()
+                if state in ("forbidden", "escalated")}
+    forbidden = list(verdicts)
+    is_mixed = len(set(verdicts.values())) > 1
     agents = [name for name in receivers(nl) if forbidden and not unclear_receiver([name], nl)]
     wanted = [(scope, None) for scope in forbidden] + [("target_agent", name) for name in agents]
     for rule in data:
         for scope, target in wanted:
-            new = rule.model_copy(update={"scope": scope, "target": target})
+            verdict = verdicts.get(scope, rule.verdict) if is_mixed else rule.verdict
+            new = rule.model_copy(update={"scope": scope, "target": target, "verdict": verdict})
             rules += [] if new in rules else [new]
-    wrong = [rule for rule in data if forbidden and named.get(rule.scope) == "allowed"]
+    wrong = [rule for rule in data if forbidden and named.get(rule.scope) == "allowed"
+             or is_mixed and verdicts.get(rule.scope, rule.verdict) != rule.verdict]
     rules[:] = [rule for rule in rules if rule not in wrong]
     held = {rule.scope for rule in data}
     unsure = [scope for scope, state in named.items()

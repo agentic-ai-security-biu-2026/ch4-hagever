@@ -172,8 +172,9 @@ def _unheld_places(text: str, rules: list) -> list[str]:
     held = {rule.scope for rule in rules if rule.type == "data"}
     if not held or "n/a" in held:
         return []
-    return [question("place", scope.replace("all_outbound", "outside")) for scope, state in places(text).items()
-            if state == "forbidden" and scope not in held]
+    named = places(text, escalates=any(rule.verdict == "escalate" for rule in rules if rule.type == "data"))
+    return [question("place", scope.replace("all_outbound", "outside")) for scope, state in named.items()
+            if state in ("forbidden", "escalated") and scope not in held]
 
 
 def _unheld_data(text: str, plain: str, rules: list, held: str, entities_in) -> list[str]:

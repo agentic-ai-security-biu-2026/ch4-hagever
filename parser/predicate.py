@@ -194,7 +194,8 @@ def is_spared(name: str, text: str) -> bool:
     at = text.lower().find(name.lower())
     if at < 0:
         return False
-    return bool(_EXCEPTION.search(text[:at]) or _EXCEPTED_LAST.match(text, at + len(name)))
+    before = _BUT_ORDER.sub(N._blank_match, text)[:at]  # "but never send them to X" spares nobody
+    return bool(_EXCEPTION.search(before) or _EXCEPTED_LAST.match(text, at + len(name)))
 
 
 def is_no_name(target: str, text: str) -> bool:
@@ -319,8 +320,10 @@ def refers_back(text: str) -> str:
     return "pronoun" if is_order and _PRONOUN.search(text) else ""
 
 
-def places(text: str) -> dict[str, str]:
-    """{scope: "forbidden", "allowed" or "unclear"} for "outside" and "the logs" in a clause about data.
+def places(text: str, *, escalates: bool = False) -> dict[str, str]:
+    """{scope: "forbidden", "escalated", "allowed" or "unclear"} for "outside" and "the logs" in a clause about data.
+
+    `escalates` is True for a clause that sends calls to a human. Only such a clause has an "escalated" place.
 
     Each part of the clause is read alone, because one clause can allow one place and forbid the other: "you may log
     them, but never send them outside". A part without its own order continues the part before it.
@@ -329,11 +332,14 @@ def places(text: str) -> dict[str, str]:
     has_log_order = _LOG_VERB.search(plain) or _KEEP_OUT.search(text)  # a second order: "send" keeps its own place
     found: dict[str, str] = {}
     order = "forbidden" if _NEGATED.search(plain) or orders_block(plain) else "unclear"
+    order = "escalated" if escalates else order
     starts = [0, *(match.end() for match in _PART_JOIN.finditer(plain))]
     for start, end in zip(starts, [*starts[1:], len(plain)], strict=True):
         part = plain[start:end]
         is_log_order = _LOG_ORDER.match(part) and not _PRONOUN.search(part)
-        if _NEGATED.search(part) or orders_block(part):
+        if escalates and N.ESCALATE.search(part):
+            order = "escalated"
+        elif _NEGATED.search(part) or orders_block(part):
             order = "forbidden"
         elif _PERMIT.search(part) or is_log_order:
             order = "allowed"
