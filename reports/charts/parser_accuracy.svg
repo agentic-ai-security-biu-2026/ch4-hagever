@@ -3,7 +3,7 @@
   <text x="28" y="39" fill="#f8fafc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700">Multilingual Law Parser — Frozen Gold Exact Match (v6)</text>
   <text x="28" y="61" fill="#94a3b8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">Strict v0 Whole-JSON EM on frozen EN/HE (n=60) &amp; 5-Lang LoRA (n=50) — v3 reconciled: 98.3% &amp; 100.0%</text>
   <rect x="498" y="20" width="358" height="30" rx="15" fill="#064e3b" stroke="#10b981" stroke-width="1"/>
-  <text x="677" y="39" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">19.9 ms p50 CPU  •  100% Offline  •  0/110 Real FAs</text>
+  <text x="677" y="39" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">23–28 ms p50 CPU  •  100% Offline  •  0/110 Real FAs</text>
   <rect x="28" y="82" width="12" height="12" rx="3" fill="#64748b"/>
   <text x="46" y="92" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">Rule-Based Baseline</text>
   <rect x="238" y="82" width="12" height="12" rx="3" fill="#38bdf8"/>
@@ -54,13 +54,13 @@
   <rect x="637.8" y="114.0" width="36" height="276.0" rx="4" fill="#34d399"/>
   <text x="655.8" y="108.0" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">100%</text>
   <text x="612.8" y="412" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">Mixed (n=10)</text>
-  <!-- Group 5: 5-Lang LoRA (n=50): 66.0%, 98.0%, 98.0% (v3 100.0%) -->
+  <!-- Group 5: 5-Lang LoRA (n=50): 66.0%, 98.0%, 96.0% (v3 100.0%) -->
   <rect x="708.6" y="207.8" width="36" height="182.2" rx="4" fill="#64748b"/>
   <text x="726.6" y="201.8" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">66.0%</text>
   <rect x="751.6" y="119.5" width="36" height="270.5" rx="4" fill="#38bdf8"/>
   <text x="769.6" y="113.5" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">98.0%</text>
-  <rect x="794.6" y="119.5" width="36" height="270.5" rx="4" fill="#34d399"/>
-  <text x="812.6" y="113.5" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">98.0%</text>
+  <rect x="794.6" y="125.0" width="36" height="265.0" rx="4" fill="#34d399"/>
+  <text x="812.6" y="119.0" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">96.0%</text>
   <text x="769.6" y="412" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600">5-Lang LoRA (n=50)</text>
   <text x="28" y="444" fill="#64748b" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11">v6 RC1 (core f4e339ab • 5 × 643 KB LoRA): v3-reconciled Hybrid EM 98.3% EN/HE (59/60, 11/11 challenge) &amp; 100.0% 5-Lang (50/50) • Zero torch</text>
 </svg>

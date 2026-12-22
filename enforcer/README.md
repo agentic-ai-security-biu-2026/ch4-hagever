@@ -27,8 +27,8 @@ human --ADMIN_TOKEN--> /admin/*  (compile and confirm laws, sessions, escalation
 | `vault.py` | Replaces sensitive values in responses with handles (`<<REF:ENTITY:16hex>>`), and tracks session taint. Raw values stay in RAM. The log holds only a keyed `HMAC-SHA256` of each value. |
 | `codescan.py` | Capability gate for agent code: a positive list of 336 `module.symbol` pairs in 27 modules, no dunder names, no frame or code attributes, no dangerous builtins, no module used as a value. It also finds the one Python program in a call; script files, other languages and shell commands other than `python -c "<source>"` are denied. |
 | `runner.py` | Runs accepted code in a sandbox: 256 MB memory, 2 s CPU, 4 s wall time, 64 KB output, no network, no home folder, no new processes. It uses the `runner` container behind `ENFORCER_RUNNER_SOCKET`, or bubblewrap on Linux. With neither, code execution is denied (`no_code_runner`). |
-| `sandbox.py` | Embedded loopback sandbox proxy used by `./launch.sh --embedded` and tests. |
-| `testgen.py`, `regressions.py` | Auto-generated compliance pytest proofs (`make generated-tests`) and regression tests from past denials (`make export-regressions`). |
+| `tools/sandbox.py` | Embedded loopback sandbox proxy used by `./launch.sh --embedded` and tests. |
+| `tools/testgen.py`, `tools/regressions.py` | Auto-generated compliance pytest proofs (`make generated-tests`) and regression tests from past denials (`make export-regressions`). |
 | `trace.py` | `python -m enforcer.trace <LAW_ID>` prints the source clause, the rule, its proof tests with results, and the audit entries that name the law. |
 
 ## Run

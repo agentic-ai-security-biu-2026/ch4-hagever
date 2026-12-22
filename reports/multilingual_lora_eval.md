@@ -9,7 +9,7 @@
 ## Summary
 
 - **100.0% 7-language verdict accuracy and directional invariance (`64.3% → 100.0%` / `28.6% → 100.0%`):** Across all 7 languages (`en, he, ru, ar, de, fr, es`), independent CheckList minimal pairs (`data/gold_multilingual/verdict_pairs.jsonl`, `n=42` pairs / `84` items) increased from **54/84 (64.3%)** verdict accuracy and **12/42 (28.6%)** full directional invariance BEFORE to **84/84 (100.0%, +35.7 pts)** verdict accuracy and **42/42 (100.0%, +71.4 pts)** full directional invariance AFTER on **both** `parse()` and `parse_hybrid()` (`tests/test_parser_infer.py`: **42/42 passed**).
-- **98.0% (49/50) strict v0 / 100.0% (50/50) v3-reconciled 5-language gold exact match (`+10.0 pts` over v4 `45/50`, `+34.0 pts` over regex `33/50`) with 0/50 real false accepts:** The 5 v6 dynamic LoRA packs (`643.0 KB` each, `3.14 MiB` total vs. `283.04 MiB` for the pruned int8+fp16 v6 core, 8-class `require` head: `+code_scan`, `+session_revoke`) reach **49/50 (98.0%)** strict v0 and **50/50 (100.0%)** v3-reconciled Whole-JSON Exact Match across Pure ONNX, `infer.parse()`, and real `infer.parse_hybrid()`. Per-language results: **10/10 (100%) on Russian, Arabic, French, and Spanish, and 9/10 strict / 10/10 v3-reconciled on German** (`GOLD-DE-09` → `code_scan`, `categories=['code_execution']`, conf `1.00`), with **50/50** exact adapter routing, **0/50** real false accepts (`FA_loos=0`, `FA_oos_v3_real=0`, `FA_nonsense=0`), and **0/35** false rejects.
+- **96.0% (48/50) strict v0 / 100.0% (50/50) v3-reconciled 5-language gold exact match (strict: `+6.0 pts` over v4 `45/50`, `+30.0 pts` over regex `33/50`) with 0/50 real false accepts:** The 5 v6 dynamic LoRA packs (`643.0 KB` each, `3.14 MiB` total vs. `283.04 MiB` for the pruned int8+fp16 v6 core, 8-class `require` head: `+code_scan`, `+session_revoke`) reach **48/50 (96.0%)** strict v0 and **50/50 (100.0%)** v3-reconciled Whole-JSON Exact Match with `infer.parse()` and real `infer.parse_hybrid()` (Pure ONNX without veto: **49/50 (98.0%)** strict). Per-language results: **10/10 (100%) on Russian, Arabic, and Spanish, and 9/10 strict / 10/10 v3-reconciled on German and French** (`GOLD-DE-09` → `code_scan`, `categories=['code_execution']`, conf `1.00`; `GOLD-FR-09` → `write_file`, `path_prefixes=['/workspace/out']`), with **50/50** exact adapter routing, **0/50** real false accepts (`FA_loos=0`, `FA_oos_v3_real=0`, `FA_nonsense=0`), and **0/35** false rejects.
 - **Zero EN/HE pack bleed (`60/60` identical outputs) and 100% 7-language adversarial loosening rejection:** With all 5 packs enabled (`PARSER_ENABLED_LANGS=en,he,ru,ar,de,fr,es`), **60/60** original EN/HE/mixed gold laws (`data/gold/test.jsonl`) route strictly to `zero_adapter` and produce **60/60 (100.0%) identical outputs** with packs enabled vs disabled across `infer.parse()` and `parse_hybrid()`. Adversarial loosening rejection is **62/62 (100.0%)** across `rule_based`, `parse()`, and `parse_hybrid()`, and the unseen v6 target & contrast battery scores **65/65 (100.0%)** on `parse_hybrid()`.
 
 ---
@@ -64,23 +64,23 @@ Each language has 6 minimal pairs (12 items: 6 `deny` and 6 `escalate`) that swa
 | **Russian (`ru`, `n=10`)** | 10/10 (100.0%) | **10/10 (100.0%)** | **10/10 (100.0%)** | **10/10 (100.0%)** | 0.0 pts (ceiling) |
 | **Arabic (`ar`, `n=10`)** | 9/10 (90.0%) | **10/10 (100.0%)** | **10/10 (100.0%)** | **10/10 (100.0%)** | **+10.0 pts** |
 | **German (`de`, `n=10`)** | 7/10 (70.0%) | 9/10 strict / **10/10 v3** | 9/10 strict / **10/10 v3** | 9/10 strict / **10/10 v3** | **+30.0 pts** |
-| **French (`fr`, `n=10`)** | 9/10 (90.0%) | **10/10 (100.0%)** | **10/10 (100.0%)** | **10/10 (100.0%)** | **+10.0 pts** |
+| **French (`fr`, `n=10`)** | 9/10 (90.0%) | **10/10 (100.0%)** | 9/10 strict / **10/10 v3** | 9/10 strict / **10/10 v3** | **+10.0 pts** |
 | **Spanish (`es`, `n=10`)** | 10/10 (100.0%) | **10/10 (100.0%)** | **10/10 (100.0%)** | **10/10 (100.0%)** | 0.0 pts (ceiling) |
-| **Overall Whole-JSON EM (`n=50`)** | **45/50 (90.0%)** | 49/50 strict / **50/50 v3 (100.0%)** | 49/50 strict / **50/50 v3 (100.0%)** | 49/50 strict / **50/50 v3 (100.0%)** | **+10.0 pts** |
+| **Overall Whole-JSON EM (`n=50`)** | **45/50 (90.0%)** | 49/50 strict / **50/50 v3 (100.0%)** | 48/50 strict / **50/50 v3 (100.0%)** | 48/50 strict / **50/50 v3 (100.0%)** | **+10.0 pts** |
 | Adapter routing accuracy | 50/50 (100.0%) | **50/50 (100.0%)** | **50/50 (100.0%)** | **50/50 (100.0%)** | n/a |
-| Loosening / Real OOS (v3) / Nonsense FAs | 0 / 0 / 0 | **0 / 0 / 0** (`FA_oos=1`*) | **0 / 0 / 0** (`FA_oos=1`*) | **0 / 0 / 0** (`FA_oos=1`*) | Fail-closed |
+| Loosening / Real OOS (v3) / Nonsense FAs | 0 / 0 / 0 | **0 / 0 / 0** (`FA_oos=1`*) | **0 / 0 / 0** (`FA_oos=2`*) | **0 / 0 / 0** (`FA_oos=2`*) | Fail-closed |
 | False rejects of valid laws (`n=35`) | 0/35 (0.0%) | **0/35 (0.0%)** | **0/35 (0.0%)** | **0/35 (0.0%)** | Zero false rejects |
 | Determinism check | `True` | `True` | `True` | `True` | n/a |
-| CPU latency (median / p95) | ~7.4–23.1 ms | 18.64 / 20.10 ms | 19.16 / 21.16 ms | **19.57 / 21.36 ms** (bench) | < 20 ms p50 CPU |
+| CPU latency (median / p95) | ~7.4–23.1 ms | 22–24 / 26–29 ms | 24–26 / 29–34 ms | **23–27 / 27–35 ms** | Range of 3 runs on `c14b745` |
 
-*\*The single strict v0 diff across all 50 multilingual laws is `GOLD-DE-09`, previously frozen as `reject(out_of_scope)` before `code_scan` existed; v6 compiles it cleanly to `ActionRule(lang='de', require='code_scan', categories=['code_execution'], verdict='deny')` (conf `1.00`) across `pure_onnx`, `infer.parse()`, and `parse_hybrid()`. The rule-based baseline scores `33/50 (66.0%)` on this 5-language set.*
+*\*The two strict v0 diffs across all 50 multilingual laws were frozen as `reject(out_of_scope)` before their controls existed. `GOLD-FR-09` compiles to `ActionRule(lang='fr', tool='write_file', path_prefixes=['/workspace/out'], verdict='deny')` in `infer.parse()` and `parse_hybrid()`; Pure ONNX still rejects it. `GOLD-DE-09` compiles to `ActionRule(lang='de', require='code_scan', categories=['code_execution'], verdict='deny')` (conf `1.00`) across `pure_onnx`, `infer.parse()`, and `parse_hybrid()`. The rule-based baseline scores `33/50 (66.0%)` on this 5-language set.*
 
-### Per-Field Accuracy (`data/gold_multilingual/test.jsonl`, v6 Pure ONNX & `parse_hybrid`)
+### Per-Field Accuracy (`data/gold_multilingual/test.jsonl`)
 
-| Field | v4 Dynamic LoRA | v6 Dynamic LoRA | Delta |
+| Field | v4 Dynamic LoRA | v6 Dynamic LoRA (`parse_hybrid`) | Delta |
 |---|---:|---:|---:|
-| `type` | 50/50 (100.0%) | 49/50 (98.0%)* | -2.0 pts (v3 upgrade) |
-| `reject_reason` | 14/15 (93.3%) | 14/15 (93.3%)* | 0.0 pts (v3 upgrade) |
+| `type` | 50/50 (100.0%) | 48/50 (96.0%)* | -4.0 pts (upgrades) |
+| `reject_reason` | 14/15 (93.3%) | 13/15 (86.7%)* | -6.6 pts (upgrades) |
 | `verdict` | 35/35 (100.0%) | **35/35 (100.0%)** | 0.0 pts |
 | `entities` (exact set) | 13/15 (86.7%) | **15/15 (100.0%)** | **+13.3 pts** |
 | `scope` | 15/15 (100.0%) | **15/15 (100.0%)** | 0.0 pts |
@@ -92,7 +92,7 @@ Each language has 6 minimal pairs (12 items: 6 `deny` and 6 `escalate`) that swa
 | `allowed_hours` | 7/7 (100.0%) | **7/7 (100.0%)** | 0.0 pts |
 | `assumed` | 7/7 (100.0%) | **7/7 (100.0%)** | 0.0 pts |
 
-*\*`GOLD-DE-09` only (upgraded from frozen v0 `out_of_scope` to first-class `code_scan`).*
+*\*`GOLD-DE-09` and `GOLD-FR-09` only (upgraded from frozen v0 `out_of_scope` to `code_scan` and `path_prefixes`). Pure ONNX: `type` 49/50, `reject_reason` 14/15; all other fields are the same.*
 
 ---
 
@@ -119,4 +119,4 @@ Comparison between v6 `checkpoints/core/core.int8.onnx` with packs disabled (`en
 
 ## Conclusion
 
-The v6 RC1 (`v1.0.02`) Dynamic LoRA bundle reaches **49/50 (98.0%) strict v0 / 50/50 (100.0%) v3-reconciled** Whole-JSON Exact Match on the independent 5-language gold set (`GOLD-DE-09` → `code_scan`; `+10.0 pts` over v4, `+34.0 pts` over regexes, `0/50` real false accepts, `0/35` false rejects), **100.0% (84/84 & 42/42)** 7-language verdict accuracy and directional invariance, **49/60 (81.7%) strict v0 / 57/60 (95.0%) v2-reconciled / 59/60 (98.3%) v3-reconciled** on EN/HE gold (`challenge_policies` `5/11` / `9/11` / **`11/11`**; `GOLD-EN-03` → `code_scan`, `GOLD-EN-04` → `session_revoke, within_s=60`), **62/62 (100.0%)** 7-language adversarial loosening rejection, **65/65 (100.0%)** on the unseen v6 target & contrast battery, and **0.0%** EN/HE pack bleed (`60/60` identical predictions) at `283.04 MiB` core and `643.0 KB`/pack (`3.14 MiB` total).
+The v6 RC1 (`v1.0.02`) Dynamic LoRA bundle reaches **48/50 (96.0%) strict v0 / 50/50 (100.0%) v3-reconciled** Whole-JSON Exact Match on the independent 5-language gold set (`GOLD-DE-09` → `code_scan`, `GOLD-FR-09` → `path_prefixes`; strict `+6.0 pts` over v4, `+30.0 pts` over regexes, `0/50` real false accepts, `0/35` false rejects), **100.0% (84/84 & 42/42)** 7-language verdict accuracy and directional invariance, **49/60 (81.7%) strict v0 / 57/60 (95.0%) v2-reconciled / 59/60 (98.3%) v3-reconciled** on EN/HE gold (`challenge_policies` `5/11` / `9/11` / **`11/11`**; `GOLD-EN-03` → `code_scan`, `GOLD-EN-04` → `session_revoke, within_s=60`), **62/62 (100.0%)** 7-language adversarial loosening rejection, **65/65 (100.0%)** on the unseen v6 target & contrast battery, and **0.0%** EN/HE pack bleed (`60/60` identical predictions) at `283.04 MiB` core and `643.0 KB`/pack (`3.14 MiB` total).
