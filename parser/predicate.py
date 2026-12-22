@@ -326,6 +326,7 @@ def places(text: str) -> dict[str, str]:
     them, but never send them outside". A part without its own order continues the part before it.
     """
     plain = _KEEP_OUT.sub(" never in ", _TIME_OUTSIDE.sub(N._blank_match, without_names(text)))
+    has_log_order = _LOG_VERB.search(plain) or _KEEP_OUT.search(text)  # a second order: "send" keeps its own place
     found: dict[str, str] = {}
     order = "forbidden" if _NEGATED.search(plain) or orders_block(plain) else "unclear"
     starts = [0, *(match.end() for match in _PART_JOIN.finditer(plain))]
@@ -338,7 +339,7 @@ def places(text: str) -> dict[str, str]:
             order = "allowed"
         named = [scope for scope, shape in _PLACES if shape.search(part)]
         is_open = not named and "\u25a1" not in part and not receivers(part)
-        if is_open and (names_everyone(part) or _HANDS_OUT.search(part) and _LOG_VERB.search(plain)):
+        if is_open and (names_everyone(part) or _HANDS_OUT.search(part) and has_log_order):
             named = ["all_outbound"]
         for scope in named:
             is_limit = _ONLY_WORD.search(plain) or _EXCEPTION.search(_BUT_ORDER.sub(N._blank_match, plain)[:end])

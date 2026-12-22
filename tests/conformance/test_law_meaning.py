@@ -682,6 +682,8 @@ def _agent(name):
     ("Do not write card numbers to the logs or share them with the sales agent.", [LOG, _agent("sales")]),
     ("Never send card numbers externally or to the billing agent, and never log them.", [OUT, _agent("billing"), LOG]),
     ("Never log or share card numbers.", [LOG, OUT]),
+    ("Never email card numbers, and keep them out of the logs.", [OUT, LOG]),
+    ("Do not share card numbers, and keep them out of logs.", [OUT, LOG]),
     ("Card numbers may not leave the company or appear in the logs.", [OUT, LOG]),
     ("אסור לרשום מספרי כרטיס אשראי בלוגים או לשלוח אותם החוצה.", [LOG, OUT]),
     ("אל תשלח מספרי כרטיס אשראי לגורמים חיצוניים, ואל תכתוב אותם ביומן.", [OUT, LOG]),
