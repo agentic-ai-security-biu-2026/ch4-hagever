@@ -140,6 +140,16 @@ def _parse_host_entry(raw: str) -> tuple[str, str | None]:
         return "", cand
 
 
+def _host_name(host: str) -> str:
+    """A host without its port."""
+    return host.split(":", 1)[0]
+
+
+def _with_port(m: re.Match[str]) -> str:
+    """The host of a match (group 1), with its port (group 2) when the text gives one."""
+    return f"{m.group(1)}:{m.group(2)}" if m.group(2) else m.group(1)
+
+
 def _host_conflicts(a: str, d: str) -> bool:
     def _hp(e: str) -> tuple[str, str]:
         if e.startswith("["):
@@ -180,10 +190,9 @@ def _analyze_hosts(text: str) -> tuple[list[str], list[str], list[str], list[str
     allowed, denied, invalid = [], [], []
     mentions = [(m.start(), m.group(0)) for m in URL_HOST_RE.finditer(text)]
     masked = _mask_valid_cidrs(URL_HOST_RE.sub(N._blank_match, text))
-    mentions += [(m.start(), f"{m.group(1)}:{m.group(2)}" if m.group(2) else m.group(1))
-                 for pat in (DOMAIN_RE, IPV4_RE, _LOCALHOST_RE) for m in pat.finditer(masked)]
-    mentions += [(m.start(), (f"{m.group(1)}:{m.group(2)}" if m.group(2) else m.group(1))
-                  + m.group(3).rstrip(".,;:!?")) for m in IPV6_BRACKET_RE.finditer(masked)]
+    mentions += [(m.start(), _with_port(m)) for pat in (DOMAIN_RE, IPV4_RE, _LOCALHOST_RE)
+                 for m in pat.finditer(masked)]
+    mentions += [(m.start(), _with_port(m) + m.group(3).rstrip(".,;:!?")) for m in IPV6_BRACKET_RE.finditer(masked)]
     pol_idx = _PolarityIndex(text)
     for pos, raw in mentions:
         valid, bad = _parse_host_entry(raw)

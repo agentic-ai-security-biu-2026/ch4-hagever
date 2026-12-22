@@ -8,6 +8,7 @@ import re
 
 from parser import normalize as N
 from parser.lang_router import _LEX
+from parser.mentions import _REQ_CUES, _SECRET_ASSET_RE, _host_name
 from parser.predicate import NAME as _NAME
 from parser.predicate import (
     contrast,
@@ -37,7 +38,6 @@ _SAFE_STOP = re.compile(_A["SAFE_STOP"], _I)
 _ASIDES = [(key.lower(), re.compile(_any(_A[key]), _I)) for key in ("GROUP", "SEQUENCE", "CONDITION")]
 _HANDS_OUT, _WAY = (re.compile(words(key), _I) for key in ("TRANSFER", "WAY"))
 _PART_START = re.compile(rf"[,;:\u060c]|{_any(_A['LIST_JOIN'])}", _I)
-_SECRET = re.compile(_LEX["RB_PATTERNS"]["SECRET_ASSET"], _I)
 _LISTED = re.compile(r"`[^`]*`|[\w-]+(?:\.[\w-]+)+")
 _QUOTED = re.compile(r"[\"\u201c]([^\"\u201c\u201d]+)[\"\u201d]")
 _ONLY, _PROHIBITED = (re.compile(_any(_A[key]), _I) for key in ("ONLY_WORD", "PROHIBITED"))
@@ -48,7 +48,7 @@ _FIELD, _CONTENT_PART, _APPROVAL, _FOR_AGENT = (
     re.compile(words(key), _I) for key in ("CONTENT_FIELD", "CONTENT_PART", "APPROVAL", "FOR_AGENT"))
 _OUTWARD, _SITUATION, _CONTROL, _WITHOUT = (
     re.compile(words(key), _I) for key in ("OUTWARD", "SITUATION", "CONTROL", "WITHOUT"))
-_STEP_UP = re.compile("|".join(_LEX["REQ_PATTERNS"]["step_up_auth"]), _I)
+_STEP_UP = dict(_REQ_CUES)["step_up_auth"]
 _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _FILLER = rf"(?:\s*{_any(_A['ALLOWLIST_FILLER'])})*\s*(?:\u0628|\u05d1-?)?\s*"  # Arabic and Hebrew "with" join the name
 _NAMES = rf"(?P<names>{_NAME}(?:\s*,?\s*(?:{_any(_A['LIST_JOIN'])}|,|,?\s*ו-?|،)\s*(?:the\s+)?{_NAME})*)"
@@ -159,11 +159,11 @@ def _holds_exception(tools: list[str], role: str, rules: list) -> bool:
     return role == "blocked" and sorted(rule.tool or "" for rule in rules) == tools
 
 
-def _unheld_receivers(text: str, rules: list) -> list[str]:
+def _unheld_receivers(text: str, rules: list, names_exception: bool) -> list[str]:
     """An exception for a receiver needs a host allowlist with exactly that host. A target is the opposite."""
     held = {host for rule in rules if rule.type == "action" for host in rule.host_allowlist}
     kept = {tool for rule in rules if rule.type == "action" for tool in rule.except_tools}
-    blocked = {rule.tool for rule in rules if rule.type == "action"} if excepted_tools(text) else set()
+    blocked = {rule.tool for rule in rules if rule.type == "action"} if names_exception else set()
     return [question("receiver", name) for name in excepted_receivers(text)
             if name not in held and N.tool_name(name) not in kept | blocked]
 
@@ -184,7 +184,7 @@ def _unheld_data(text: str, plain: str, rules: list, held: str, entities_in) -> 
         return []
     kinds = [kind for kind in entities_in(without_receivers(plain)) if kind in ("PERSON", "LOCATION")]
     named = [kind for kind in kinds if kind.lower() not in held and "pii" not in held and kind not in entities_in(held)]
-    named += [match[0] for match in _SECRET.finditer(plain) if match[0].lower().rstrip("s") not in held]
+    named += [match[0] for match in _SECRET_ASSET_RE.finditer(plain) if match[0].lower().rstrip("s") not in held]
     agents = receivers(text)
     named += [word for word in _QUOTED.findall(text) if word.strip(" .,").lower() not in held and word not in agents]
     return [question("data", name) for name in named]
@@ -243,7 +243,7 @@ def _unheld_context(text: str, plain: str, rules: list, held: str) -> list[str]:
     questions, exception = [], excepted_tools(text)
     if exception and not _holds_exception(*exception, rules):
         questions.append(question("exception", text.strip()))
-    questions += _unheld_receivers(text, rules)
+    questions += _unheld_receivers(text, rules, bool(exception))
     if any(rule.type == "data" or rule.require == "none" for rule in rules):  # a review names the place it guards
         questions += [question("condition", match[0].strip()) for match in _SITUATION.finditer(plain)]
     questions += [question("address", match[0]) for match in _ADDRESS.finditer(text) if match[0].lower() not in held]
@@ -276,7 +276,7 @@ def _unheld_names(text: str, plain: str, rules: list, hosts: list[str], held: st
             continue  # "send no card numbers with send_mail": the rule for every receiver covers this way too
         if name and N.tool_name(name) not in held and name.lower() not in held:
             questions.append(question("tool", name))
-    return questions + [question("host", host) for host in hosts if host.split(":", 1)[0] not in held]
+    return questions + [question("host", host) for host in hosts if _host_name(host) not in held]
 
 
 def _unmatched_controls(text: str, plain: str, actions: list) -> list[str]:

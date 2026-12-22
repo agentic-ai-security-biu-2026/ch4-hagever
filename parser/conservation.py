@@ -20,6 +20,7 @@ from parser.mentions import (
     POSIX_PATH_RE,
     UNSAFE_PATH_RE,
     _analyze_hosts,
+    _host_name,
     _IoVerbIndex,
     detect_entities,
     extract_cidr_mentions,
@@ -135,6 +136,11 @@ def _add_places(rules: list, nl: str, clars: list[str]) -> bool:
     return rules != before
 
 
+def _normal_path(path: str) -> str:
+    """The path as the rules write it: forward slashes, and no "." or ".." parts."""
+    return posixpath.normpath(path.replace("\\", "/"))
+
+
 def _names_held_tools(span: str, rules: list) -> bool:
     """True when the tools of an exception are exactly the tools that the rules block or spare."""
     named = {N.tool_name(m[0]) for m in N.TOOL_ID.finditer(span)}
@@ -155,11 +161,11 @@ def _span_witnessed(span: str, rules: list, covered_hosts: set[str], covered_pat
         return False
     if names_time and not any(r.allowed_hours is not None for r in rules):
         return False
-    paths = [posixpath.normpath(m.group(1).rstrip(".,;:!?").replace("\\", "/"))
+    paths = [_normal_path(m.group(1).rstrip(".,;:!?"))
              for m in POSIX_PATH_RE.finditer(_RX["URL_STRIP"].sub(" ", span))]
     if paths:
         return all(p in covered_paths for p in paths)
-    return bool(controls) or names_time or any(h.split(":", 1)[0] in span.lower() for h in covered_hosts)
+    return bool(controls) or names_time or any(_host_name(h) in span.lower() for h in covered_hosts)
 
 
 def _apply_req_swap(rules: list, act: list, nl: str, cued: set[str], missing: list[str]) -> bool:
@@ -299,7 +305,7 @@ def _allow_outside_hosts(nl: str, rules: list, chosts: set[str], clars: list[str
             return bool(r.target and _target_in_span(r.target.lstrip("@"), host))
 
         changed = _broaden_target(rules, _matches_outside) or changed
-        if h in chosts or h.split(":", 1)[0] in {ch.split(":", 1)[0] for ch in chosts}:
+        if h in chosts or _host_name(h) in {_host_name(held) for held in chosts}:
             continue
         if "@" in h:
             clars.append(_MSG["outside_email"].format(h=h))
@@ -312,7 +318,7 @@ def _unheld_denied_hosts(rules: list, denied: list[str], clars: list[str]) -> li
     """Questions for forbidden hosts beside an allowlist, when no rule and no earlier question names them."""
     held = {h for r in rules if r.type == "action" for h in r.denied_hosts}
     return [_MSG["denied_host"].format(dh=dh) for dh in denied if dh not in held
-            and not any(dh in c or dh.split(":", 1)[0] in c for c in clars)]
+            and not any(dh in c or _host_name(dh) in c for c in clars)]
 
 
 def _dropped_ports(no_url: str, chosts: set[str]) -> list[str]:
@@ -371,7 +377,7 @@ def _audit_paths(no_url: str, cpaths: set[str], is_read_gov, clars) -> None:
         p = m.group(1).rstrip(".,;:!?")
         if p.startswith("//") or any(m.start() < be and bs < m.end() for bs, be in bad_spans):
             continue
-        np = posixpath.normpath(p.replace("\\", "/"))
+        np = _normal_path(p)
         if ".." in p.replace("\\", "/").split("/"):
             clars.append(_MSG["path_trav"].format(p=p, np=np))
         if p not in cpaths:
