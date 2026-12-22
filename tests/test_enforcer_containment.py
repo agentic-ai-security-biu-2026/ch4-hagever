@@ -10,7 +10,7 @@ from enforcer.detectors import Detector
 from enforcer.engine import evaluate
 from enforcer.mcp_plugin import mcp_servers_config
 from enforcer.registry import ToolRegistry
-from enforcer.testgen import generate_pytest
+from tools.testgen import generate_pytest
 from enforcer.types import SessionState, ToolCall
 from parser.schema import ActionRule, DataRule
 from tests._enforcer_kit import CARD

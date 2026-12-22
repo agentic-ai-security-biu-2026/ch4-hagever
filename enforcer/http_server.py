@@ -608,7 +608,7 @@ def dispatch_admin_post(app: Any, parts: list[str], body: dict[str, Any]) -> tup
 
 def _export_tests(app: Any) -> str:
     try:
-        from enforcer.testgen import generate_pytest
+        from tools.testgen import generate_pytest
     except ModuleNotFoundError:
         raise _err(501, "testgen_unavailable") from None
     return generate_pytest(app.load_laws())

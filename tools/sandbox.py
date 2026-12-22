@@ -149,7 +149,9 @@ class SandboxClient:
         self._fixed_hhmm = f"{int(parts[0]):02d}:{int(parts[1]):02d}"
         return self._fixed_hhmm
 
-    def _req(self, method: str, path: str, token: str | None = None, body: dict | None = None) -> tuple[int, dict, float]:
+    def _req(
+        self, method: str, path: str, token: str | None = None, body: dict | None = None,
+    ) -> tuple[int, dict, float]:
         data = json.dumps(body).encode("utf-8") if body is not None else None
         headers = {"Content-Type": "application/json"} if data is not None else {}
         if token:

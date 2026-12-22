@@ -118,12 +118,12 @@ def test_trace_of_a_law_without_text(proxy, monkeypatch, capsys):
 def test_trace_reports_a_proof_that_fails(monkeypatch):
     rule = ActionRule(id="L-001", nl="no shell", lang="en", tool="shell_exec")
     weaker = rule.model_copy(update={"tool": "other_tool"})
-    monkeypatch.setattr("enforcer.testgen._named_cases", lambda rules, real=trace_cases(rule): real)
+    monkeypatch.setattr("tools.testgen._named_cases", lambda rules, real=trace_cases(rule): real)
     assert any(result.startswith("FAILED") for _, result in trace.run_proofs(weaker))
 
 
 def trace_cases(rule):
-    from enforcer.testgen import _named_cases
+    from tools.testgen import _named_cases
     return _named_cases([rule])
 
 

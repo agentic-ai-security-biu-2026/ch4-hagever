@@ -93,7 +93,7 @@ def test_uniform_state_valid_across_all_admin_get_endpoints(
                 assert body.get("valid") is True, (endpoint, body)
 
         # Missing testgen still returns 501.
-        monkeypatch.setitem(sys.modules, "enforcer.testgen", None)
+        monkeypatch.setitem(sys.modules, "tools.testgen", None)
         code, body = _get(port, "/admin/laws/export-tests")
         assert code == 501 and body == {"error": "testgen_unavailable"}
 

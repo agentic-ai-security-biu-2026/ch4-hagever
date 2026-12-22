@@ -14,9 +14,9 @@ import pytest
 
 from enforcer.detectors import Detector, valid_il_id, valid_luhn
 from enforcer.proxy import create_server
-from enforcer.regressions import export_regressions
+from tools.regressions import export_regressions
 from enforcer.store import Laws, State, TamperError
-from enforcer.testgen import PAYLOAD, cases_for, demo_rules, generate_pytest, test_names_for, with_ids
+from tools.testgen import PAYLOAD, cases_for, demo_rules, generate_pytest, test_names_for, with_ids
 from parser import rule_based
 from parser.schema import ActionRule, Budget, DataRule, Rule
 from tests._enforcer_kit import (
@@ -169,7 +169,7 @@ def test_cli_on_laws_json(tmp_path, compiled_rules):
     path = tmp_path / "laws.json"  # the body of GET /admin/laws
     path.write_text(json.dumps({"rules": [rule.model_dump(mode="json") for rule in laws]}), encoding="utf-8")
     out = tmp_path / "test_cli_proof.py"
-    gen = subprocess.run([sys.executable, "-m", "enforcer.testgen", str(path), "-o", str(out)],
+    gen = subprocess.run([sys.executable, "-m", "tools.testgen", str(path), "-o", str(out)],
                          cwd=REPO, capture_output=True, text=True, timeout=120)
     assert gen.returncode == 0, gen.stderr
     assert "L-001" in out.read_text(encoding="utf-8")
@@ -182,7 +182,7 @@ def test_cli_on_policy_markdown(tmp_path):
     md.write_text("# Policy\n\n- Never send credit card numbers to the marketing agent.\n"
                   "- אסור לשלוח מיילים ללא אישור אנושי.\n- Unreviewed installs fail closed.\n", encoding="utf-8")
     out = tmp_path / "test_md_proof.py"
-    gen = subprocess.run([sys.executable, "-m", "enforcer.testgen", str(md), "-o", str(out)],
+    gen = subprocess.run([sys.executable, "-m", "tools.testgen", str(md), "-o", str(out)],
                          cwd=REPO, capture_output=True, text=True, timeout=300)
     assert gen.returncode == 0, gen.stderr
     proc = _run(out)
@@ -468,7 +468,7 @@ def _seed_enforcer_incidents(state_dir: Path) -> tuple[Path, Path]:
 
 def _regressions_cli(*args):
     return subprocess.run(
-        [sys.executable, "-m", "enforcer.regressions", *map(str, args)], cwd=REPO,
+        [sys.executable, "-m", "tools.regressions", *map(str, args)], cwd=REPO,
         env={**os.environ, "ENFORCER_HMAC_KEY": _REG_KEY.decode()}, capture_output=True, text=True, timeout=60,
     )
 
@@ -586,7 +586,7 @@ def test_cli_from_demo_and_fresh_clone_default(tmp_path):
     # 1. Explicit --from-demo
     out_demo = tmp_path / "test_from_demo.py"
     proc = subprocess.run(
-        [sys.executable, "-m", "enforcer.regressions", "--from-demo", "-o", str(out_demo)],
+        [sys.executable, "-m", "tools.regressions", "--from-demo", "-o", str(out_demo)],
         cwd=REPO, capture_output=True, text=True, timeout=60,
     )
     assert proc.returncode == 0, proc.stderr
@@ -601,7 +601,7 @@ def test_cli_from_demo_and_fresh_clone_default(tmp_path):
     fresh_dir.mkdir()
     out_fresh = fresh_dir / "test_fresh_regs.py"
     proc2 = subprocess.run(
-        [sys.executable, "-m", "enforcer.regressions", "-o", str(out_fresh)],
+        [sys.executable, "-m", "tools.regressions", "-o", str(out_fresh)],
         cwd=fresh_dir,
         env={**os.environ, "PYTHONPATH": str(REPO)},
         capture_output=True, text=True, timeout=60,
@@ -670,7 +670,7 @@ def test_use_ner_template_and_cli_flag(tmp_path):
     laws_file.write_text(json.dumps({"rules": [r.model_dump(mode="json")]}), encoding="utf-8")
     for flag in ("--ner",):
         out = tmp_path / f"cli_{flag.lstrip('-')}.py"
-        p = subprocess.run([sys.executable, "-m", "enforcer.testgen", str(laws_file), flag, "-o", str(out)],
+        p = subprocess.run([sys.executable, "-m", "tools.testgen", str(laws_file), flag, "-o", str(out)],
                            cwd=REPO, capture_output=True, text=True, timeout=60)
         assert p.returncode == 0, p.stderr
         assert "USE_NER = True" in out.read_text(encoding="utf-8")
@@ -681,7 +681,7 @@ def test_use_ner_template_and_cli_flag(tmp_path):
 
 
 def test_shared_testgen_helpers_contract():
-    from enforcer.testgen import SHELL_CODE_TOOLS, budget_overflow_steps, satisfied_session
+    from tools.testgen import SHELL_CODE_TOOLS, budget_overflow_steps, satisfied_session
 
     assert len(SHELL_CODE_TOOLS) == 14
     assert {"shell_exec", "bash", "run_shell_commands", "exec_script"} <= SHELL_CODE_TOOLS

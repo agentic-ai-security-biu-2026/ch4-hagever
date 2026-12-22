@@ -28,7 +28,7 @@ import chat_ui
 from enforcer.detectors import Detector
 from enforcer.proxy import create_server
 from enforcer.registry import ToolRegistry, resolve_tool
-from enforcer.sandbox import SandboxClient
+from tools.sandbox import SandboxClient
 from enforcer.store import Laws, State
 from parser import infer, rule_based
 from parser.categories import (

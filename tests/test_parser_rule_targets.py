@@ -5,7 +5,7 @@ import yaml
 
 from enforcer.detectors import Detector
 from enforcer.engine import evaluate
-from enforcer.testgen import generate_pytest, with_ids
+from tools.testgen import generate_pytest, with_ids
 from enforcer.types import SessionState, ToolCall
 from parser import infer, rule_based
 from parser.export_openshell import to_openshell_yaml

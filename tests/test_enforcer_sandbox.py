@@ -1,4 +1,4 @@
-"""Headless tests for the Enforcer Sandbox controller (enforcer/sandbox.py) and Admin CLI (chat_ui.py)."""
+"""Headless tests for the Enforcer Sandbox controller (tools/sandbox.py) and Admin CLI (chat_ui.py)."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ import time
 import pytest
 
 import chat_ui
-from enforcer.sandbox import PRESETS, SandboxClient
+from tools.sandbox import PRESETS, SandboxClient
 
 
 @pytest.fixture

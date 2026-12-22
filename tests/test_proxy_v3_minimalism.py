@@ -37,12 +37,12 @@ def test_server_has_no_top_level_testgen_import():
     tree = ast.parse(src)
     for node in tree.body:
         if isinstance(node, ast.Import):
-            assert all(alias.name != "enforcer.testgen" for alias in node.names)
+            assert all(alias.name != "tools.testgen" for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            assert node.module != "enforcer.testgen"
+            assert node.module != "tools.testgen"
     nested = [
         node for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "enforcer.testgen"
+        if isinstance(node, ast.ImportFrom) and node.module == "tools.testgen"
     ]
     assert len(nested) == 1
     assert any(
@@ -62,7 +62,7 @@ def test_export_tests_200_and_501_when_testgen_absent(tmp_path: Path, monkeypatc
         assert body["valid"] is True
         assert isinstance(body["pytest_code"], str) and body["pytest_code"]
 
-        monkeypatch.setitem(sys.modules, "enforcer.testgen", None)
+        monkeypatch.setitem(sys.modules, "tools.testgen", None)
         code, body = _get(port, "/admin/laws/export-tests")
         assert code == 501
         assert body == {"error": "testgen_unavailable"}

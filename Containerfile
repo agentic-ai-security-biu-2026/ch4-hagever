@@ -30,8 +30,8 @@ RUN groupadd --gid 10001 appuser \
 COPY parser/ /app/parser/
 COPY enforcer/ /app/enforcer/
 COPY policies/ /app/policies/
-# Drop non-proxy CLI and test-generation helpers inside the container image to tighten the runtime TCB.
-RUN rm -f /app/enforcer/regressions.py /app/enforcer/sandbox.py /app/enforcer/testgen.py && chmod -R a+rX /app
+# Offline tooling lives in tools/ and is not copied into the runtime container image.
+RUN chmod -R a+rX /app
 
 USER 10001:10001
 EXPOSE 8095

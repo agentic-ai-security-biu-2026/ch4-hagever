@@ -19,7 +19,7 @@ demo:
 
 export-regressions:
 	$(PYTHON) -c "import pathlib; pathlib.Path('dist').mkdir(exist_ok=True)"
-	$(PYTHON) -m enforcer.regressions --from-demo -o dist/test_audit_regressions.py
+	$(PYTHON) -m tools.regressions --from-demo -o dist/test_audit_regressions.py
 
 redteam:
 	$(PYTHON) -m redteam.runner --episodes 780 --seed 42
@@ -28,7 +28,7 @@ compose-smoke:
 	./scripts/compose_smoke.sh
 
 generated-tests:
-	$(PYTHON) -m enforcer.testgen --demo -o tests/generated/test_demo_laws.py
+	$(PYTHON) -m tools.testgen --demo -o tests/generated/test_demo_laws.py
 
 download-models:
 	$(PYTHON) scripts/download_models.py --repo "$(MODEL_REPO)" --tag "$(MODEL_TAG)" --asset "$(MODEL_ASSET)" --sha256 "$(MODEL_SHA256)"

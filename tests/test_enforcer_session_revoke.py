@@ -16,7 +16,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from enforcer import regressions, testgen
+from tools import regressions, testgen
 from enforcer.detectors import Detector
 from enforcer.engine import evaluate
 from enforcer.proxy import create_server

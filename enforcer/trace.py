@@ -21,7 +21,7 @@ from parser.readback import readback
 
 def run_proofs(rule: Any) -> list[tuple[str, str]]:
     """Generate the tests of one rule and run them here. Return (test name, result) pairs."""
-    from enforcer.testgen import generate_pytest
+    from tools.testgen import generate_pytest
 
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "proofs.py"

@@ -26,7 +26,7 @@ import urllib.request
 from pathlib import Path
 
 from enforcer.mcp_plugin import _read_dotenv
-from enforcer.sandbox import PRESETS, SandboxClient
+from tools.sandbox import PRESETS, SandboxClient
 from parser import infer, rule_based
 from parser.infer import HYBRID_THRESHOLD  # one source of truth
 from parser.schema import ParseResult
