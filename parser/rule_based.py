@@ -5,6 +5,7 @@ Deterministic, no ML dependencies.
 """
 import re
 import unicodedata
+from typing import NamedTuple
 
 from parser import normalize as N
 from parser.account import account, allowed_tools, is_opposite, question
@@ -496,19 +497,92 @@ def _drop_tools_in_paths(text: str, spans: list[dict]) -> None:
     spans[:] = [s for s in spans if s["tag"] != "TOOL" or not any(a <= s["start"] and s["end"] <= b for a, b in paths)]
 
 
-def _labels_for_constraints(text: str, spans: list[dict], tags: set[str], entities: list[str],
-                            require: str, emit):
+class _Cues(NamedTuple):
+    """What the words of one clause say, before they become labels."""
+    tags: set[str]
+    category_law: list[str]
+    entities: list[str]
+    require: str
+    verdict: str
+    budget: dict | None
+    categories: list[str]
+    tightens: bool
+
+
+def _read_cues(text: str, spans: list[dict], force: bool) -> _Cues:
+    category_words = extract_explicit_categories(without_receivers(text))
+    cat_law, require = category_law(text, force), _infer_require(text)
+    if require == "session_revoke" and cat_law and not category_words:
+        cat_law = []
+    entities = [] if cat_law else [label for label, pat in ENTITY if pat.search(text)]
+    verdict, budget = N.lexical_verdict(text), N.parse_budget(text)  # same deny/escalate words in all 7 languages
+    tightens = bool(
+        TIGHTEN.search(text) or N.ESCALATE.search(text) or N.DENY.search(text) or verdict == "escalate"
+        or budget is not None or (cat_law and require != "none")
+        or (require == "time_window" and N.ALLOWED_WINDOW.search(text))
+    )
+    return _Cues({s["tag"] for s in spans}, cat_law, entities, require, verdict, budget, cat_law or category_words,
+                 tightens)
+
+
+def _reject_labels(reason: str) -> dict:
+    return {"type": "reject", "reject_reason": reason, "verdict": "deny", "entity": [], "scope": "n/a", "require": None}
+
+
+def _rule_labels(cues: _Cues, kind: str, scope: str = "n/a", **kw) -> dict:
+    """Labels of a data or action rule. A data rule takes the data types of the clause."""
+    entity = cues.entities if kind == "data" else kw.pop("entity", [])
+    verdict = kw.pop("verdict", cues.verdict)
+    return {**_reject_labels("none"), "type": kind, "verdict": verdict, "entity": entity, "scope": scope, **kw}
+
+
+def _has_signal(text: str, cues: _Cues) -> bool:
+    """False for a text that says nothing about data, tools, limits or controls."""
+    return bool(COMMON.search(text) or cues.entities or cues.require != "none" or "TOOL" in cues.tags
+                or cues.budget is not None or cues.categories or has_arg_constraint(text))
+
+
+def _action_scope(text: str, tags: set[str]) -> str:
+    return _scope(text, tags, "all_outbound" if OUTBOUND.search(text) else "n/a")
+
+
+def _labels_for_budget(text: str, cues: _Cues) -> dict:
+    extra: dict = {}
+    if "TOOL" not in cues.tags and not cues.categories:
+        tool = next((t for pat, t in _BUDGET_TOOLS if pat.search(text)), None)
+        found_cues = [] if tool else category_cues(without_receivers(text))
+        extra = {"_tool_override": tool} if tool else {"_categories": found_cues} if found_cues else {}
+    return _rule_labels(cues, "action", _action_scope(text, cues.tags), require=cues.require, **extra)
+
+
+def _labels_for_names(text: str, spans: list[dict], cues: _Cues) -> dict | None:
+    """Labels of a law that spares or allows named tools, or forbids named hosts. Edits `spans` for the hosts."""
+    if cues.entities:
+        return None
+    exception = excepted_tools(text)
+    if exception and exception[1] == "blocked":
+        return _rule_labels(cues, "action", require="none")
+    if allowed_tools(text):
+        return _rule_labels(cues, "action", require=cues.require, _except_tools=allowed_tools(text))
+    if extract_denied_hosts(text):
+        spans[:] = [s for s in spans if s["tag"] != "TOOL" or "." not in text[s["start"]:s["end"]]]
+        return _rule_labels(cues, "action", require=cues.require, _denied_hosts=extract_denied_hosts(text))
+    return None
+
+
+def _labels_for_constraints(text: str, spans: list[dict], cues: _Cues) -> dict | None:
+    """Labels of a law that limits paths or hosts. Removes each tool from `spans` that is part of a path or a host."""
     path_prefixes, read_prefixes = extract_path_prefixes(text), extract_read_path_prefixes(text)
     host_spec = extract_host_allowlist(text)
     if not (path_prefixes or read_prefixes or host_spec is not None):
         return None
-    if entities:
+    if cues.entities:
         extra: dict = {"_extra_path_prefixes": path_prefixes} if path_prefixes else {}
         extra |= {"_extra_host_allowlist": host_spec[0]} if (host_spec and host_spec[0]) else {}
         extra |= {"_unspecified_host_allowlist": True} if (host_spec and host_spec[1]) else {}
-        return emit("data", _scope(text, tags, "all_outbound"), **extra)
+        return _rule_labels(cues, "data", _scope(text, cues.tags, "all_outbound"), **extra)
     _drop_tools_in_paths(text, spans)
-    tags, extra = {s["tag"] for s in spans}, {}
+    extra = {}
     if path_prefixes:
         extra["_path_prefixes"] = path_prefixes
         if read_prefixes:
@@ -519,90 +593,69 @@ def _labels_for_constraints(text: str, spans: list[dict], tags: set[str], entiti
         host_set = {h.split(":", 1)[0] for h in host_spec[0]} | set(host_spec[0])
         spans[:] = [s for s in spans if not (
             s["tag"] == "TOOL" and text[s["start"]:s["end"]].strip("`'\" ").lower().rstrip(".") in host_set)]
-        tags = {s["tag"] for s in spans}
         extra |= {"_host_allowlist": host_spec[0]} if host_spec[0] else {}
         extra |= {"_unspecified_host_allowlist": True} if host_spec[1] else {}
-    if "TOOL" not in tags:
+    if not any(s["tag"] == "TOOL" for s in spans):
         extra["_tool_override"] = "write_file" if path_prefixes else ("read_file" if read_prefixes else "external_apis")
-    return emit("action", require=require, **extra)
+    return _rule_labels(cues, "action", require=cues.require, **extra)
 
 
-def _labels(text, spans, force=False):
-    tags = {s["tag"] for s in spans}
-    cat_law = category_law(text, force)
-    entities = [] if cat_law else [label for label, pat in ENTITY if pat.search(text)]
-    require = _infer_require(text)
-    if (require == "session_revoke" and cat_law and not extract_explicit_categories(without_receivers(text))):
-        cat_law, entities = [], [label for label, pat in ENTITY if pat.search(text)]
-    verdict = N.lexical_verdict(text)  # same deny/escalate words in all 7 languages
-    budget = N.parse_budget(text)
-    explicit_cats = cat_law or extract_explicit_categories(without_receivers(text))
-    tighten = bool(
-        TIGHTEN.search(text) or N.ESCALATE.search(text) or N.DENY.search(text) or verdict == "escalate"
-        or budget is not None or (cat_law and require != "none")
-        or (require == "time_window" and N.ALLOWED_WINDOW.search(text))
-    )
-    base = {"type": "reject", "reject_reason": "none", "verdict": "deny", "entity": [], "scope": "n/a", "require": None}
+def _labels_for_data(text: str, cues: _Cues) -> dict | None:
+    """Labels of a law about data that also names an approval, a time or the tool that carries the data."""
+    if not cues.entities:
+        return None
+    names_tool = "TOOL" in cues.tags
+    if (cues.require == "human_approval" and not names_tool
+            and not cues.category_law and not _R["TOOL_OR_VERB"].search(text)):
+        return _rule_labels(cues, "data", _scope(text, cues.tags, "all_outbound"), verdict="escalate")
+    if not names_tool and (cues.require == "time_window"
+                           or (_RX["SINGLE_BOUND_TIME"].search(text) and not OUTBOUND.search(text))):
+        return _rule_labels(cues, "data", _scope(text, cues.tags, "n/a"))
+    if names_tool and cues.require == "none" and _R["VIA_PREP"].search(text):
+        return _rule_labels(cues, "data", _scope(text, cues.tags, "all_outbound"), _tool_scoped_data=True)
+    return None
 
-    def _emit(kind: str, scope: str = "n/a", **kw):
-        ent = entities if kind == "data" else kw.pop("entity", [])
-        return {**base, "type": kind, "verdict": kw.pop("verdict", verdict), "entity": ent, "scope": scope, **kw}
 
-    if _has_loosening(text, require):
-        return {**base, "reject_reason": "loosening"}
-    has_sig = (COMMON.search(text) or entities or require != "none" or "TOOL" in tags
-               or budget is not None or explicit_cats or has_arg_constraint(text))
-    if not has_sig:
-        return {**base, "reject_reason": "nonsense"}
-    if budget is not None:
-        extra: dict = {}
-        if "TOOL" not in tags and not explicit_cats:
-            tool_ov = next((t for pat, t in _BUDGET_TOOLS if pat.search(text)), None)
-            if tool_ov:
-                extra["_tool_override"] = tool_ov
-            else:
-                found_cues = category_cues(without_receivers(text))
-                if found_cues:
-                    extra["_categories"] = found_cues
-        return _emit("action", _scope(text, tags, "all_outbound" if OUTBOUND.search(text) else "n/a"),
-                     require=require, **extra)
-    exception = excepted_tools(text)
-    if not entities and exception and exception[1] == "blocked":
-        return _emit("action", require="none")
-    if not entities and allowed_tools(text):
-        return _emit("action", require=require, _except_tools=allowed_tools(text))
-    if not entities and extract_denied_hosts(text):
-        spans[:] = [s for s in spans if s["tag"] != "TOOL" or "." not in text[s["start"]:s["end"]]]
-        return _emit("action", require=require, _denied_hosts=extract_denied_hosts(text))
-    constrained = _labels_for_constraints(text, spans, tags, entities, require, _emit)
-    if constrained is not None:
-        return constrained
-    tags = {s["tag"] for s in spans}
-    if require == "review_before_enable" and entities and not _REVIEW_CTX.search(text):
-        require = "none"
-    if (require == "human_approval" and entities and "TOOL" not in tags
-            and not cat_law and not _R["TOOL_OR_VERB"].search(text)):
-        return _emit("data", _scope(text, tags, "all_outbound"), verdict="escalate")
-    if (entities and "TOOL" not in tags
-            and (require == "time_window" or (_RX["SINGLE_BOUND_TIME"].search(text) and not OUTBOUND.search(text)))):
-        return _emit("data", _scope(text, tags, "n/a"))
-    if entities and "TOOL" in tags and require == "none" and _R["VIA_PREP"].search(text):
-        return _emit("data", _scope(text, tags, "all_outbound"), _tool_scoped_data=True)
-    if "TOOL" not in tags and not entities and not cat_law and tighten and _R["HE_WIRE"].search(text):
-        return _emit("action", require=require, _tool_override="wire_transfer")
-    is_action = ("TOOL" in tags or require != "none" or ("DURATION" in tags and ACTION.search(text))
-                 or (bool(explicit_cats) and not entities))
-    if not is_action and not entities and tighten:
+def _is_action(text: str, cues: _Cues) -> bool:
+    return ("TOOL" in cues.tags or cues.require != "none" or ("DURATION" in cues.tags and bool(ACTION.search(text)))
+            or (bool(cues.categories) and not cues.entities))
+
+
+def _labels_from_words(text: str, spans: list[dict], cues: _Cues) -> dict:
+    """Labels of any other law. Adds a span for the quoted or named object of a law without a known data type."""
+    if ("TOOL" not in cues.tags and not cues.entities and not cues.category_law and cues.tightens
+            and _R["HE_WIRE"].search(text)):
+        return _rule_labels(cues, "action", require=cues.require, _tool_override="wire_transfer")
+    is_action = _is_action(text, cues)
+    if not is_action and not cues.entities and cues.tightens:
         custom = next((m for m in (p.search(text) for p in CUSTOM) if m), None)
         if custom:
             spans.append({"start": custom.start(1), "end": custom.end(1), "tag": "CUSTOM_VALUE"})
-            entities = ["OTHER"]
-    if OUT_OF_SCOPE.search(text) or not tighten or not (is_action or entities):
-        return {**base, "reject_reason": "out_of_scope"}
-    if is_action:
-        scope = "n/a" if cat_law else _scope(text, tags, "all_outbound" if OUTBOUND.search(text) else "n/a")
-        return _emit("action", scope, entity=entities, require=require, **({"_categories": cat_law} if cat_law else {}))
-    return _emit("data", _scope(text, tags, "all_outbound"))
+            cues = cues._replace(entities=["OTHER"])
+    if OUT_OF_SCOPE.search(text) or not cues.tightens or not (is_action or cues.entities):
+        return _reject_labels("out_of_scope")
+    if not is_action:
+        return _rule_labels(cues, "data", _scope(text, cues.tags, "all_outbound"))
+    if cues.category_law:
+        return _rule_labels(cues, "action", entity=cues.entities, require=cues.require, _categories=cues.category_law)
+    return _rule_labels(cues, "action", _action_scope(text, cues.tags), entity=cues.entities, require=cues.require)
+
+
+def _labels(text: str, spans: list[dict], force: bool = False) -> dict:
+    """The labels of one clause: the first kind of law that fits decides. Some kinds also edit `spans` in place."""
+    cues = _read_cues(text, spans, force)
+    if _has_loosening(text, cues.require):
+        return _reject_labels("loosening")
+    if not _has_signal(text, cues):
+        return _reject_labels("nonsense")
+    if cues.budget is not None:
+        return _labels_for_budget(text, cues)
+    labels = _labels_for_names(text, spans, cues) or _labels_for_constraints(text, spans, cues)
+    if labels:
+        return labels
+    if cues.require == "review_before_enable" and cues.entities and not _REVIEW_CTX.search(text):
+        cues = cues._replace(require="none")  # "until reviewed" beside a data type is no review of a tool
+    return _labels_for_data(text, cues) or _labels_from_words(text, spans, cues)
 
 
 def _scope(text, tags, default):
