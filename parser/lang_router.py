@@ -133,6 +133,27 @@ def _fold_match(m: re.Match[str]) -> str:
     return fold_mixed_word(m[0])
 
 
+def _prose_words(clean: str) -> list[str]:
+    """The Latin words of a law in lower case, without abbreviations in capitals."""
+    return [t.lower() for t in _LRX["PROSE_TOKEN"].findall(clean.replace("’", "'"))
+            if not (len(t) >= 2 and t.isupper() and t.lower() not in ALL_CORE_WORDS)]
+
+
+def _check_latin_unsup(words: list[str], mostly_hebrew: bool) -> str | None:
+    """The unsupported language of the Latin words: few words of a supported language and some of another one."""
+    best_rate = max(sum(w in CORE_WORDS[lang] for w in words) for lang in CORE_WORDS) / len(words)
+    unsup_hits = {name: sum(w in vocab for w in words) for name, vocab in UNSUP_WORDS.items()}
+    top_unsup = max(unsup_hits, key=unsup_hits.get)
+    hits, is_long = unsup_hits[top_unsup], len(words) >= 4
+    if mostly_hebrew:
+        return top_unsup if is_long and hits >= 2 and best_rate < 0.50 else None
+    if is_long and best_rate < 0.25:
+        return top_unsup if hits >= 1 else "unsupported Latin"
+    if is_long:
+        return top_unsup if hits >= 2 and best_rate < 0.85 else None
+    return top_unsup if best_rate == 0.0 and (hits >= 2 or (len(words) == 3 and hits >= 1)) else None
+
+
 def detect_unsupported_lang(text: str) -> str | None:
     """Closed-world allowlist language gate over {en, he, ru, ar, de, fr, es}."""
     stripped = _LRX["NON_PROSE"].sub(" ", _INVISIBLE.sub("", text or ""))
@@ -143,27 +164,11 @@ def detect_unsupported_lang(text: str) -> str | None:
     if bad:
         return bad
     non_lat = heb + cyr + arab
-    words = [t.lower() for t in _LRX["PROSE_TOKEN"].findall(clean.replace("’", "'"))
-             if not (len(t) >= 2 and t.isupper() and t.lower() not in ALL_CORE_WORDS)]
     dom_non_lat = non_lat >= 4 and non_lat / (non_lat + latin) >= 0.15
     if dom_non_lat and heb == 0:
         return _check_non_latin_unsup(clean, cyr, arab)
-    if len(words) < 2:
-        return None
-    best_rate = max(sum(w in CORE_WORDS[lang] for w in words) for lang in CORE_WORDS) / len(words)
-    unsup_hits = {name: sum(w in vocab for w in words) for name, vocab in UNSUP_WORDS.items()}
-    top_unsup = max(unsup_hits, key=unsup_hits.get)
-    if dom_non_lat:
-        return top_unsup if len(words) >= 4 and unsup_hits[top_unsup] >= 2 and best_rate < 0.50 else None
-    if len(words) >= 4:
-        if best_rate < 0.25:
-            return top_unsup if unsup_hits[top_unsup] >= 1 else "unsupported Latin"
-        if unsup_hits[top_unsup] >= 2 and best_rate < 0.85:
-            return top_unsup
-        return None
-    if best_rate == 0.0 and (unsup_hits[top_unsup] >= 2 or (len(words) == 3 and unsup_hits[top_unsup] >= 1)):
-        return top_unsup
-    return None
+    words = _prose_words(clean)
+    return _check_latin_unsup(words, mostly_hebrew=dom_non_lat) if len(words) >= 2 else None
 
 
 def route_adapter(text: str, enabled_packs) -> str | None:
