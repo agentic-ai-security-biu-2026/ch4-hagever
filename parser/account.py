@@ -8,7 +8,8 @@ import re
 
 from parser import normalize as N
 from parser.lang_router import _LEX
-from parser.predicate import NAME as _NAME, excepted_tools, record_order, words
+from parser.predicate import NAME as _NAME
+from parser.predicate import contrast, excepted_receivers, excepted_tools, record_order, unexplained, words
 from parser.quantity import Quantity, with_comparison
 
 _A = _LEX["ACCOUNT"]
@@ -30,6 +31,8 @@ _CONTENT = re.compile(
     rf"{words('CONTENT_LINK')}\s+(?:[^\s.,;!?]+\s+){{0,4}}?{words('CONTENT_VERB')}\s+(?P<object>[^,;!?]+)", _I)
 _FIELD, _CONTENT_PART, _APPROVAL, _FOR_AGENT = (
     re.compile(words(key), _I) for key in ("CONTENT_FIELD", "CONTENT_PART", "APPROVAL", "FOR_AGENT"))
+_OUTWARD, _SITUATION = (re.compile(words(key), _I) for key in ("OUTWARD", "SITUATION"))
+_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _FILLER = rf"(?:\s*{_any(_A['ALLOWLIST_FILLER'])})*\s*(?:\u0628|\u05d1-?)?\s*"  # Arabic and Hebrew "with" join the name
 _NAMES = rf"(?P<names>{_NAME}(?:\s*,?\s*(?:{_any(_A['LIST_JOIN'])}|,|,?\s*ו-?|،)\s*(?:the\s+)?{_NAME})*)"
 _AFTER = rf"(?:\s*{_any(_A['ALLOWLIST_AFTER'])})*\s*[.!]*\s*$"
@@ -139,6 +142,36 @@ def _holds_exception(tools: list[str], role: str, rules: list) -> bool:
     return role == "blocked" and sorted(rule.tool or "" for rule in rules) == tools
 
 
+def _unheld_receivers(text: str, rules: list) -> list[str]:
+    """An exception for a receiver needs a host allowlist with exactly that host. A target is the opposite."""
+    held = {host for rule in rules if rule.type == "action" for host in rule.host_allowlist}
+    kept = {tool for rule in rules if rule.type == "action" for tool in rule.except_tools}
+    blocked = {rule.tool for rule in rules if rule.type == "action"} if excepted_tools(text) else set()
+    return [question("receiver", name) for name in excepted_receivers(text)
+            if name not in held and N.tool_name(name) not in kept | blocked]
+
+
+def _without_quantities(text: str) -> str:
+    for q in N.quantities(text):
+        text = text[:q.start] + " " * (q.end - q.start) + text[q.end:]
+    return text
+
+
+def _unexplained(plain: str, rules: list, held: str) -> list[str]:
+    """Words that narrow the law ("in production", "every second call") and that no rule holds.
+
+    Only a plain block or limit of a named tool is checked: a control such as "unless approved" brings its own words.
+    """
+    is_plain = all(
+        rule.type == "action" and rule.tool and rule.verdict == "deny" and rule.require == "none"
+        and not (rule.allowed_hours or rule.path_prefixes or rule.host_allowlist or rule.denied_hosts
+                 or rule.target) for rule in rules)
+    if any(rule.scope != "n/a" for rule in rules):
+        plain = _OUTWARD.sub(" ", plain)
+    left = unexplained(plain, held) if is_plain and N.TOOL_ID.search(plain) else ""
+    return [question("unexplained", left)] if left else []
+
+
 def _shared_limits(rules: list) -> bool:
     """One tool with two amounts for the same period: "A and B to 10 and 20 calls" gave both limits to both tools."""
     seen: dict[tuple, float] = {}
@@ -169,6 +202,12 @@ def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[s
     exception, record = excepted_tools(text), record_order(text)
     if exception and not _holds_exception(*exception, rules):
         questions.append(question("exception", text.strip()))
+    questions += _unheld_receivers(text, rules)
+    if any(rule.type == "data" or rule.require == "none" for rule in rules):  # a review names the place it guards
+        questions += [question("condition", match[0].strip()) for match in _SITUATION.finditer(plain)]
+    questions += [question("address", match[0]) for match in _ADDRESS.finditer(text) if match[0].lower() not in held]
+    if contrast(text) and any(rule.type == "action" for rule in rules):
+        questions.append(question("contrast", contrast(text)))
     if record and any(rule.type == "action" for rule in rules):
         questions.append(question("record", record))
     only = _EXCLUSIVE.search(plain)
@@ -197,4 +236,4 @@ def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[s
     if any(rule.verdict == "deny" and rule.require == "none" for rule in actions):
         asides.append(("order", _ORDER.search(plain)))  # with a control, "before calling X" names the guarded tool
     questions += [question(key, match[0].strip()) for key, match in asides if match]
-    return list(dict.fromkeys(questions))
+    return list(dict.fromkeys(questions or _unexplained(_without_quantities(plain), rules, held)))

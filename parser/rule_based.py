@@ -42,7 +42,7 @@ from parser.lang_router import (
     detect_unsupported_lang,
     fold_mixed_word,
 )
-from parser.predicate import excepted_tools, missing_control
+from parser.predicate import excepted_tools, missing_control, without_contrast
 from parser.readback import REJECT, readback
 from parser.schema import MAX_TEXT, Clause, ParseResult, Reject, _norm_host_entry
 
@@ -902,7 +902,8 @@ def compile_law(text: str, compile_clause) -> ParseResult:
     if veto or has_shell_metachar_identifier(text):
         return veto or _shell_meta_reject(text)
     clauses = split_clauses(text) or [text]
-    return merge_clause_results(text, clauses, [_with_control(clause, compile_clause(clause)) for clause in clauses])
+    return merge_clause_results(text, clauses, [
+        _with_control(clause, compile_clause(clause)) for clause in map(without_contrast, clauses)])
 
 
 def _with_control(clause: str, result: ParseResult) -> ParseResult:

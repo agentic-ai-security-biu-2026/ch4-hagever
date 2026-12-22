@@ -22,6 +22,7 @@ from parser.labels import APPLIES, HEADS, IGNORE_INDEX, MULTI_LABEL, bio_spans
 from parser.lang_router import (
     SUPPORTED_DISPLAY, SUPPORTED_PACKS, _LEX, detect_lang, detect_unsupported_lang, route_adapter,
 )
+from parser.predicate import missing_control, orders_block, without_names
 from parser.schema import MAX_TEXT, ParseResult
 
 _DEFAULT_MODEL_DIR = "checkpoints/best"
@@ -266,6 +267,9 @@ def _cue_route(result: ParseResult) -> str:
 def _missed_by_model(clause: str, reason: str) -> bool:
     """Forms the model was not trained on and answers with a refusal, while the words name the control exactly."""
     if reason == "loosening":  # the deterministic veto has already passed this clause
+        names_a_tool = any("_" in match[0] for match in N.TOOL_ID.finditer(clause))
+        if names_a_tool and orders_block(without_names(clause)) and missing_control(clause) is None:
+            return True  # "Bloquea shell_exec."
         exact = rule_based.detect_entities(clause) or rule_based.DOMAIN_RE.search(clause) or (
             N.TOOL_ID.search(clause) and N.hours(clause))
         return bool(exact and _TIGHTENS.search(clause) and not _STOP_GERUND.search(clause))

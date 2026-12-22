@@ -121,6 +121,10 @@ def _broaden_target(rules: list, pred) -> bool:
     return changed
 
 
+def _names_an_address(rule) -> bool:
+    return bool(re.search(r"\S@\S", rule.target or ""))
+
+
 def _result(conf: dict, low: bool, questions: list[str], rules=None, rejected=None) -> ParseResult:
     text = readback(rejected) if rejected else " ".join(readback(r) for r in rules)
     return ParseResult(rules=rules, rejected=rejected, confidence=conf, low_confidence=low or bool(questions),
@@ -437,7 +441,8 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
         detect_entities,
         extract_cidr_mentions,
     )
-    rules, clars, changed = list(res.rules), list(res.clarifications), False
+    rules, clars = list(res.rules), list(res.clarifications)
+    changed = False
     cidrs = extract_cidr_mentions(nl)
     clars += [f"CIDR range '{c}' is not representable as a single host_allowlist entry; "
               f"specify explicit hostnames or IP addresses." for c in cidrs]
@@ -467,6 +472,7 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     has_rng = bool(N.RANGE.search(nl)) or len(N.TIMES.findall(nl.translate(N.DIGITS))) >= 2
     clars += [_MSG["single_time"]] if _RX["SINGLE_BOUND_TIME"].search(nl) and not has_rng else []
     hosts = [h for h in denied if not any(h in c for c in clars)]
+    changed = _broaden_target(rules, _names_an_address) or changed
     clars += account(nl, rules, hosts, _COVERED, detect_entities)
     dedup = list(dict.fromkeys(clars))
     if not changed and dedup == res.clarifications and res.low_confidence == (res.low_confidence or bool(dedup)):

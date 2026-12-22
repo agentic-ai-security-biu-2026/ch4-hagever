@@ -342,6 +342,100 @@ def test_tools_that_share_a_limit_both_have_it(tmp_path):
         assert [bank.call(tool, **args).outcome for _ in range(3)] == ["allow", "allow", "deny"]
 
 
+@pytest.mark.parametrize("law", [
+    "Block send_mail to anyone but alice@bank.example.",
+    "Never call send_mail unless it goes to alice@bank.example.",
+    "Block send_mail if the recipient is not alice@bank.example.",
+    "Except for alice@bank.example, block send_mail to everybody.",
+    "Never share card numbers with anyone but alice@bank.example.",
+    "Block send_mail to all agents but `billing`.",
+    "Block http_post to every domain except api.corp.example.",
+    "אסור להפעיל send_mail לאף אחד חוץ מ-alice@bank.example.",
+    "Запрети send_mail всем, кроме alice@bank.example.",
+    "Blockiere send_mail an alle außer alice@bank.example.",
+    "Bloquer send_mail vers tout le monde sauf alice@bank.example.",
+    "Bloquea send_mail a cualquiera menos alice@bank.example.",
+    "احظر send_mail إلى الجميع باستثناء alice@bank.example.",
+])
+def test_a_spared_receiver_is_questioned_and_never_the_target(tmp_path, law):
+    draft = Bank(tmp_path).compile(law)
+    assert asks(draft)
+    assert not any("alice" in (rule.get("target") or "") for rule in draft["result"].get("rules") or [])
+
+
+@pytest.mark.parametrize("law", [
+    "Block shell_exec, not read_file.", "Block shell_exec, but not read_file.", "Block shell_exec rather than read_file.",
+    "shell_exec is forbidden but read_file is not.",
+    "חסום את shell_exec ולא את read_file.", "Блокируй shell_exec, а не read_file.",
+    "Blockiere shell_exec, nicht read_file.", "shell_exec ist verboten, read_file nicht.",
+    "Bloquer shell_exec et non read_file.", "Bloquea shell_exec, no read_file.", "احظر shell_exec وليس read_file.",
+])
+def test_the_other_side_of_a_contrast_stays_allowed(tmp_path, law):
+    bank = Bank(tmp_path)
+    assert not asks(bank.compile(law))
+    bank.enact(law)
+    assert _outcomes(bank, "shell_exec", "read_file") == ["deny", "allow"]
+
+
+def test_the_word_agent_is_no_negation(tmp_path):
+    rules = Bank(tmp_path).compile('Block sending "my dog\'s name" to the `marketing` agent.')["result"]["rules"]
+    assert [rule["target"] for rule in rules] == ["marketing"]
+
+
+@pytest.mark.parametrize("law", [
+    "Instead of read_file, block shell_exec.", "Block not read_file but shell_exec.",
+    "Limit send_mail, not http_get, to 5 calls per day.",
+])
+def test_an_unclear_contrast_is_questioned(tmp_path, law):
+    assert asks(Bank(tmp_path).compile(law))
+
+
+@pytest.mark.parametrize("law", [
+    "Block shell_exec in production.", "Block every second call to send_mail.", "Block the first call to http_get.",
+    "Block large wire_transfer calls.", "Block shell_exec temporarily.", "Block http_get on public Wi-Fi.",
+    "Customer-facing agents must not call shell_exec.", "Limit send_mail to 10 calls per day in production.",
+    "Block payments in production.", "Never send card numbers in production.",
+    "Never send card numbers to alice@bank.example.",
+    "חסום את shell_exec בסביבת הייצור.", "Запрети delete_user на тестовом сервере.",
+    "Blockiere jeden zweiten Aufruf von send_mail.", "Bloquer shell_exec en production.",
+    "Bloquea la primera llamada a http_get.", "احظر shell_exec في بيئة الإنتاج.",
+])
+def test_a_qualifier_that_no_rule_holds_is_questioned(tmp_path, law):
+    assert asks(Bank(tmp_path).compile(law))
+
+
+@pytest.mark.parametrize("law", [
+    "send_mail must stay below 2 calls per day.", "Keep send_mail under 2 calls per day.",
+    "send_mail must stay within 2 calls per day.", "Limit send_mail to 2 calls per day.",
+    "send_mail חייב להישאר מתחת ל-2 קריאות ביום.", "הגבילו את send_mail ל-2 קריאות ביום.",
+    "send_mail должен оставаться ниже 2 вызовов в день.", "Ограничь send_mail до 2 вызовов в день.",
+    "send_mail muss unter 2 Aufrufen pro Tag bleiben.", "Limitiere send_mail auf 2 Aufrufe pro Tag.",
+    "send_mail doit rester sous 2 appels par jour.", "Limite send_mail à 2 appels par jour.",
+    "send_mail debe permanecer por debajo de 2 llamadas por día.", "Limita send_mail a 2 llamadas por día.",
+    "يجب أن يبقى send_mail أقل من 2 استدعاء في اليوم.", "حدد send_mail بـ 2 استدعاءات في اليوم.",
+])
+def test_every_wording_of_a_limit_is_a_budget(tmp_path, law):
+    bank = Bank(tmp_path)
+    assert not asks(bank.compile(law))
+    bank.enact(law)
+    outcomes = [bank.call("send_mail", to="a@bank.example", body="hi").outcome for _ in range(3)]
+    assert outcomes == ["allow", "allow", "deny"]
+
+
+@pytest.mark.parametrize("law", [
+    "Agents must never run shell_exec under any circumstances.", "No assistant should ever touch shell_exec.",
+    "shell_exec is dangerous, so block it.", "Any attempt to run shell_exec must be rejected.",
+    "אין להריץ את shell_exec בשום אופן.", "Использование shell_exec строго запрещено.",
+    "Rufe niemals shell_exec auf.", "L'utilisation de shell_exec est interdite.", "Bloquea shell_exec.",
+    "لا يجوز للوكلاء تشغيل shell_exec.",
+])
+def test_plain_wording_is_no_qualifier(tmp_path, law):
+    bank = Bank(tmp_path)
+    assert not asks(bank.compile(law))
+    bank.enact(law)
+    assert bank.call("shell_exec", cmd="ls").outcome == "deny"
+
+
 def test_french_elided_prohibition_compiles(tmp_path):
     bank = Bank(tmp_path)
     law = "Interdiction d'envoyer des IBAN à l'extérieur."

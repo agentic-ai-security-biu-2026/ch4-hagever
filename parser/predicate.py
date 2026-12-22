@@ -12,6 +12,10 @@ _P = _LEX["PREDICATE"]
 _I = re.IGNORECASE
 
 
+_KNOWN_WORDS = ("BLOCK_ORDER", "BLOCK_STATE", "BLOCK_BARE", "BLOCK_ANY", "NEGATED", "NONE_AFTER", "CONTROL",
+                "PERMIT", "ALL_TOOLS", "EXCEPT", "EXCEPTED", "START", "RECORD", "TOOL_FILLER", "PLAIN")
+
+
 def words(key: str) -> str:
     """The word list `key` in all languages, as whole words. Hebrew and Arabic write "and" as the first letter."""
     return r"(?<!\w)[\u05d5\u0648\u0641]?(?:" + "|".join(_P[key]) + r")(?!(?<=\w)\w)"
@@ -35,6 +39,19 @@ _LIST = rf"{NAME}(?:{_LINK}(?:{words('TOOL_FILLER')}\s+)*{NAME})*"
 _EXCEPTED = re.compile(
     rf"{words('EXCEPT')}\s*(?:{words('TOOL_FILLER')}\s*)*-?(?P<after>{_LIST})"
     rf"|(?P<before>{_LIST})\s+{words('EXCEPTED')}", _I)
+_CONTRAST = re.compile(
+    rf"(?:(?P<instead>{words('INSTEAD')})|{words('CONTRAST')})\s*"
+    rf"(?:{words('ARTICLE')}\s*)*-?{_LIST}", _I)
+_LAST_IS_NOT = re.compile(  # "A is blocked but B is not"
+    rf"(?<=\s){NAME}\s+(?:[^\s,;]+\s+){{0,2}}?(?:{words('PLAIN_NOT')}|{words('IS_NOT')})\s*[.!]*$", _I)
+_EXCEPTED_RECEIVER = re.compile(
+    rf"(?:{words('EXCEPT')}|{words('EXCEPT_RECEIVER')})[^,;!?`@.]{{0,40}}?"
+    r"(?P<name>[\w.+-]+@[\w-]+(?:\.[\w-]+)+|`[^`]+`|(?<![\w.])(?:[a-z0-9-]+\.)+[a-z]{2,}(?!\w))", _I)
+_BLOCK_FIRST = re.compile(rf"{_FIRST}{words('BLOCK_ORDER')}(?=.*\u25a1)", _I)
+_AGENTS_NEXT = re.compile(r"\s+(?:agents?|bots?|assistants?)(?!\w)", _I)
+_REASON = re.compile(words("REASON"), _I)
+_KNOWN = re.compile("|".join(words(key) for key in _KNOWN_WORDS), _I)
+_NUMBER = re.compile(r"[\w.,]*\d[\w.,]*")
 _PLAIN_NOT, _WITHOUT = (re.compile(words(key), _I) for key in ("PLAIN_NOT", "WITHOUT"))
 _FINITE_BE = re.compile(rf"{words('FINITE_BE')}\s+(?:\S+\s+)?$", _I)
 _DO_NOT = re.compile(rf"{words('PLAIN_NOT')}\s+(?:be\s+)?$", _I)
@@ -101,6 +118,54 @@ def excepted_tools(text: str) -> tuple[list[str], str] | None:
         role = "blocked" if _PERMIT.search(rest) else "unclear"
     has_more = N.TOOL_ID.search(text[:match.start()]) or N.TOOL_ID.search(text[match.end():])
     return tools, "unclear" if has_more else role
+
+
+def _contrast(text: str) -> re.Match[str] | None:
+    """"not B" is a contrast after a tool or a block verb ("block A, not B"), and a plain negation elsewhere."""
+    for match in _CONTRAST.finditer(text):
+        head = text[:match.start()]
+        if match["instead"] or N.TOOL_ID.search(head) or orders_block(without_names(head)):
+            return match
+    last = _LAST_IS_NOT.search(text)
+    return last if last and orders_block(without_names(text[:last.start()])) else None
+
+
+def without_contrast(text: str) -> str:
+    """"Block A, not B" without ", not B": the law blocks A and says nothing about B. Any other contrast stays."""
+    match = _contrast(text)
+    if match is None or text[match.end():].strip(" .!\u3002"):
+        return text
+    kept = text[:match.start()].rstrip(" ,\u060c\u2013\u2014-")
+    head = without_names(kept)
+    is_control = orders_block(head) or _CONTROL.search(head) or any(N.limits(kept))
+    return kept + "." if is_control and not _NEGATED.search(head) else text
+
+
+def contrast(text: str) -> str:
+    """The first "not B" or "rather than B" with a tool name B, else an empty string."""
+    match = _contrast(text)
+    return match[0].strip(" ,") if match else ""
+
+
+def excepted_receivers(text: str) -> list[str]:
+    """Addresses, hosts and named agents that an exception spares: "to anyone but alice@bank.example"."""
+    return [match["name"].strip("`.") for match in _EXCEPTED_RECEIVER.finditer(text)]
+
+
+def unexplained(text: str, held: str) -> str:
+    """The words of a clause that are no name, control or function word, up to a reason ("because ...").
+
+    `held` has the names that the rule fields hold. What is left narrows the law and is in no rule. Only words after
+    a block verb or a tool name count, and words right before "agents": elsewhere a new verb is no condition.
+    """
+    plain = _REASON.split(without_names(text), maxsplit=1)[0]
+    order = _BLOCK_FIRST.search(plain)
+    start = order.end() if order else plain.find("\u25a1")
+    names = set(re.split(r"[\W_]+", held))
+    blanked = _NUMBER.sub(N._blank_match, _KNOWN.sub(N._blank_match, plain))
+    left = [word[0] for word in re.finditer(r"[^\W\d_]{2,}", blanked)
+            if word[0].lower() not in names and (word.start() >= start or _AGENTS_NEXT.match(plain, word.end()))]
+    return " ".join(left)
 
 
 def missing_control(text: str) -> tuple[str, str] | None:

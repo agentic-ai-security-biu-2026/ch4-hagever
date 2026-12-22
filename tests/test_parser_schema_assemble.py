@@ -203,7 +203,8 @@ def test_ws2_adjacent_target_spans_merge_and_comma_witness():
     em_text = "Never send credit cards to billing@levtech.example."
     res = assemble(em_text, DATA | {"entity": ["CREDIT_CARD"], "scope": "target_agent"},
                    [_sp(em_text, "billing@", "TARGET"), _sp(em_text, "levtech.example", "TARGET")])
-    assert [(r.scope, r.target) for r in res.rules] == [("target_agent", "billing@levtech.example")]
+    assert [(r.scope, r.target) for r in res.rules] == [("all_outbound", None)]  # an address is no agent name
+    assert any("'billing@levtech.example' is an e-mail address" in c for c in res.clarifications)
 
     t = "Never send credit cards to marketing, sales, or support agents."
     dropped = assemble(t, DATA | {"entity": ["CREDIT_CARD"], "scope": "target_agent"}, [_sp(t, "marketing", "TARGET")])
