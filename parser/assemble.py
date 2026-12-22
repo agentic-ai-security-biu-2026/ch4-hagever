@@ -152,6 +152,23 @@ def _drop_targets(rules: list, nl: str, clars: list[str]) -> bool:
     return _broaden_target(rules, _is_no_target)
 
 
+def _wanted_places(nl: str, named: dict[str, str], forbidden: list[str]) -> list[tuple[str, str | None]]:
+    """The scope and the target of each place and each receiver that the clause forbids."""
+    agents = [name for name in receivers(nl) if forbidden and not is_informed(name, nl)]
+    clear = [name for name in agents if not unclear_receiver([name], nl)]
+    is_wide = len(clear) < len(agents) and named.get("all_outbound") != "allowed"  # the question for a name says so
+    scopes = dict.fromkeys([*forbidden, *(["all_outbound"] if is_wide else [])])
+    return [(scope, None) for scope in scopes] + [("target_agent", name) for name in clear]
+
+
+def _unsure_places(named: dict[str, str], data: list, has_wrong_place: bool) -> list[str]:
+    """The question about places that the clause names without a clear order, or that a rule had wrong."""
+    held = {rule.scope for rule in data}
+    unsure = [scope for scope, state in named.items()
+              if state == "unclear" and (len(named) > 1 or scope not in held) or state == "allowed" and has_wrong_place]
+    return [question("place", " and ".join(PLACE_NAME[scope] for scope in unsure))] if unsure else []
+
+
 def _add_places(rules: list, nl: str, clars: list[str]) -> bool:
     """Give each data rule for every place that the clause controls: a rule for "outside" does not cover logs.
 
@@ -165,26 +182,17 @@ def _add_places(rules: list, nl: str, clars: list[str]) -> bool:
     before = list(rules)
     verdicts = {scope: "deny" if state == "forbidden" else "escalate" for scope, state in named.items()
                 if state in ("forbidden", "escalated")}
-    forbidden = list(verdicts)
-    is_mixed = len(set(verdicts.values())) > 1
-    agents = [name for name in receivers(nl) if forbidden and not is_informed(name, nl)]
-    clear = [name for name in agents if not unclear_receiver([name], nl)]
-    is_wide = len(clear) < len(agents) and named.get("all_outbound") != "allowed"  # the question for a name says so
-    wanted = [(scope, None) for scope in dict.fromkeys([*forbidden, *(["all_outbound"] if is_wide else [])])]
-    wanted += [("target_agent", name) for name in clear]
+    own_verdicts = verdicts if len(set(verdicts.values())) > 1 else {}
+    wanted = _wanted_places(nl, named, list(verdicts))
     for rule in data:
         for scope, target in wanted:
-            verdict = verdicts.get(scope, rule.verdict) if is_mixed else rule.verdict
+            verdict = own_verdicts.get(scope, rule.verdict)
             new = rule.model_copy(update={"scope": scope, "target": target, "verdict": verdict})
             rules += [] if new in rules else [new]
-    wrong = [rule for rule in data if forbidden and named.get(rule.scope) == "allowed"
-             or is_mixed and verdicts.get(rule.scope, rule.verdict) != rule.verdict]
+    wrong = [rule for rule in data if verdicts and named.get(rule.scope) == "allowed"
+             or own_verdicts.get(rule.scope, rule.verdict) != rule.verdict]
     rules[:] = [rule for rule in rules if rule not in wrong]
-    held = {rule.scope for rule in data}
-    unsure = [scope for scope, state in named.items()
-              if state == "unclear" and (len(named) > 1 or scope not in held) or state == "allowed" and wrong]
-    if unsure:
-        clars.append(question("place", " and ".join(PLACE_NAME[scope] for scope in unsure)))
+    clars += _unsure_places(named, data, bool(wrong))
     return rules != before
 
 
@@ -247,31 +255,31 @@ def _other_rules(base: dict, scopes: list[dict], vals, cats: list[str] = ()) -> 
     return [DataRule(**base, **sc, entities=["OTHER"], custom_value=v, categories=c) for v in vals for sc in scopes]
 
 
-def _span_witnessed(span: str, rules: list, covered_hosts: set[str], covered_paths: set[str]) -> bool:
+def _names_held_tools(span: str, rules: list) -> bool:
+    """True when the tools of an exception are exactly the tools that the rules block or spare."""
     named = {N.tool_name(m[0]) for m in N.TOOL_ID.finditer(span)}
     if named and named == {r.tool for r in rules if r.type == "action"} and excepted_tools(rules[0].nl):
         return True
     kept_tools = {tool for r in rules if r.type == "action" for tool in r.except_tools}
-    if kept_tools and named == kept_tools:
+    return bool(kept_tools) and named == kept_tools
+
+
+def _span_witnessed(span: str, rules: list, covered_hosts: set[str], covered_paths: set[str]) -> bool:
+    """True when the rules hold what an exception names: its tools, controls, hours, and its paths or hosts."""
+    if _names_held_tools(span, rules):
         return True
-    has_money = any(q.kind == "money" for q in N.quantities(span))
-    if _RX["CALENDAR"].search(span) or has_money:
+    if _RX["CALENDAR"].search(span) or any(q.kind == "money" for q in N.quantities(span)):
         return False
-    reqs = {r.require for r in rules if r.type == "action"}
-    witnessed = False
-    for req, pat in _REQ_CUES:
-        if pat.search(span):
-            if req not in reqs:
-                return False
-            witnessed = True
-    if _RX["W_TIME"].search(span):
-        if not any(r.allowed_hours is not None for r in rules):
-            return False
-        witnessed = True
+    controls, names_time = {req for req, pat in _REQ_CUES if pat.search(span)}, bool(_RX["W_TIME"].search(span))
+    if not controls <= {r.require for r in rules if r.type == "action"}:
+        return False
+    if names_time and not any(r.allowed_hours is not None for r in rules):
+        return False
     paths = [posixpath.normpath(m.group(1).rstrip(".,;:!?").replace("\\", "/"))
              for m in POSIX_PATH_RE.finditer(_RX["URL_STRIP"].sub(" ", span))]
-    return all(p in covered_paths for p in paths) if paths else (
-        witnessed or bool(covered_hosts and any(h.split(":", 1)[0] in span.lower() for h in covered_hosts)))
+    if paths:
+        return all(p in covered_paths for p in paths)
+    return bool(controls) or names_time or any(h.split(":", 1)[0] in span.lower() for h in covered_hosts)
 
 
 def _apply_req_swap(rules: list, act: list, nl: str, cued: set[str], missing: list[str]) -> bool:
@@ -288,38 +296,55 @@ def _apply_req_swap(rules: list, act: list, nl: str, cued: set[str], missing: li
     return True
 
 
+def _names_window(text: str) -> bool:
+    """True for a range of hours or for two clock times."""
+    return bool(N.RANGE.search(text)) or len(N.TIMES.findall(text.translate(N.DIGITS))) >= 2
+
+
+def _named_controls(masked: str) -> dict[str, str]:
+    """Each control that the clause names, with its words. A time window that only clock times show has no words."""
+    named = {req: m.group(0) for req, pat in _REQ_CUES for m in (pat.search(masked),) if m}
+    if N.BUSINESS.search(masked) or _names_window(masked):
+        named.setdefault("time_window", "")
+    return named
+
+
+def _add_joined_controls(nl: str, rules: list, act: list, missing: list[str]) -> bool:
+    """"Approval and step-up": copy the rules of the first control for each control that no rule has yet."""
+    changed, primary = False, [r for r in act if r.require == act[0].require]
+    seen = {(r.tool, tuple(r.categories), r.scope, r.target, r.require) for r in act}
+    for m_req in (x for x in missing if x != "time_window"):
+        win_s = N.duration_s(nl) if m_req in ("step_up_auth", "session_revoke") else None
+        for b in primary:
+            key = (b.tool, tuple(b.categories), b.scope, b.target, m_req)
+            if key not in seen:
+                seen.add(key)
+                upd = {"require": m_req, "within_s": win_s, "allowed_hours": None, "assumed": False}
+                rules.append(b.model_copy(update=upd))
+                changed = True
+    return changed
+
+
 def _check_requirements(nl: str, rules: list, has_hours: bool, clars: list[str]) -> bool:
+    """Every control that the clause names needs a rule: correct or add one where that is safe, else ask."""
     act = [r for r in rules if r.type == "action"]
     if not act:
         return False
     masked = N.TOOL_ID.sub(" ", nl)
-    hits = {req: m.group(0) for req, pat in _REQ_CUES for m in (pat.search(masked),) if m}
-    cued = set(hits)
-    if N.RANGE.search(masked) or N.BUSINESS.search(masked) or len(N.TIMES.findall(masked.translate(N.DIGITS))) >= 2:
-        cued.add("time_window")
+    named = _named_controls(masked)
     compiled = {r.require for r in act} | ({"time_window"} if has_hours else set())
     if any(r.verdict == "escalate" for r in act):
         compiled.add("human_approval")
-    missing = sorted(cued - compiled)
+    missing = sorted(set(named) - compiled)
     if not missing:
         return False
-    if _apply_req_swap(rules, act, nl, cued, missing):
+    if _apply_req_swap(rules, act, nl, set(named), missing):
         return True
-    if len(cued) >= 2 and _RX["CONJUNCTIVE_REQ"].search(masked) and not _RX["DISJUNCTIVE_REQ"].search(masked):
-        changed, primary = False, [r for r in act if r.require == act[0].require]
-        seen = {(r.tool, tuple(r.categories), r.scope, r.target, r.require) for r in act}
-        for m_req in (x for x in missing if x != "time_window"):
-            win_s = N.duration_s(nl) if m_req in ("step_up_auth", "session_revoke") else None
-            for b in primary:
-                key = (b.tool, tuple(b.categories), b.scope, b.target, m_req)
-                if key not in seen:
-                    seen.add(key)
-                    upd = {"require": m_req, "within_s": win_s, "allowed_hours": None, "assumed": False}
-                    rules.append(b.model_copy(update=upd))
-                    changed = True
-        clars.append(_MSG["req_conj"].format(reqs=", ".join(sorted(cued))))
+    if len(named) >= 2 and _RX["CONJUNCTIVE_REQ"].search(masked) and not _RX["DISJUNCTIVE_REQ"].search(masked):
+        changed = _add_joined_controls(nl, rules, act, missing)
+        clars.append(_MSG["req_conj"].format(reqs=", ".join(sorted(named))))
         return changed
-    desc = ", ".join(f"{r} ('{hits[r]}')" if r in hits else r for r in missing)
+    desc = ", ".join(f"{req} ('{named[req]}')" if named[req] else req for req in missing)
     clars.append(_MSG["req_missing"].format(desc=desc))
     return False
 
@@ -354,21 +379,24 @@ def _audit_exceptions(nl: str, rules: list, chosts: set[str], cpaths: set[str], 
     return triggers, changed
 
 
+def _denies_data_to(scope: str, rules: list) -> bool:
+    return any(r.type == "data" and r.scope == scope and r.verdict == "deny" for r in rules)
+
+
 def _audit_target_polarity(nl: str, rules: list, scoped: bool, triggers: list, clars: list[str]):
+    """"Only to X" allows X, so a rule that denies X is the wrong way around: deny every receiver, and ask."""
     plain = re.sub(r"[\u064b-\u0652]", "", nl)
-    has_al = any("allowlist" in c.lower() for c in clars)
     no_prohib = not _RX["EXPLICIT_PROHIB"].search(plain)
     has_excl = bool(_RX["EXCLUSIVITY_CUE"].search(plain))
-    has_td = any(r.type == "data" and r.scope == "target_agent" and r.verdict == "deny" for r in rules)
-    has_ao = any(r.type == "data" and r.scope == "all_outbound" and r.verdict == "deny" for r in rules)
-    only_hit = not triggers and not scoped and not has_al and bool(_EXC_ONLY.search(plain))
-    fail_gate = has_td and (no_prohib or has_excl)
-    excl_data_hit = not scoped and not triggers and has_ao and no_prohib and has_excl and not has_al
+    is_unscoped = not triggers and not scoped and not any("allowlist" in c.lower() for c in clars)
+    only_hit = is_unscoped and bool(_EXC_ONLY.search(plain))
+    fail_gate = _denies_data_to("target_agent", rules) and (no_prohib or has_excl)
+    excl_data_hit = is_unscoped and no_prohib and has_excl and _denies_data_to("all_outbound", rules)
     if not (fail_gate or only_hit or excl_data_hit):
         return rules, False
 
     def _should_broaden(r) -> bool:
-        return r.verdict == "deny" if only_hit else (r.type == "data" and r.verdict == "deny")
+        return r.verdict == "deny" and (only_hit or r.type == "data")
 
     changed = _broaden_target(rules, _should_broaden)
     rules = list({r.model_dump_json(): r for r in rules}.values()) if changed else rules
@@ -376,7 +404,23 @@ def _audit_target_polarity(nl: str, rules: list, scoped: bool, triggers: list, c
     return rules, changed
 
 
-def _audit_outside(nl: str, no_url: str, rules: list, chosts: set[str], denied: list[str], inv: list[str], clars):
+def _allow_host(host: str, rules: list, chosts: set[str], clars: list[str]) -> bool:
+    """Put a host on the allowlist of each rule for network calls, or ask when there is no such rule."""
+    acts = [i for i, r in enumerate(rules) if _is_net_action(r)]
+    if not acts:
+        tools = ", ".join(dict.fromkeys(r.tool for r in rules
+                                        if r.type == "action" and not r.path_prefixes and r.tool))
+        clars.append(_MSG["outside_non_net" if tools else "outside_data"].format(h=host, tool=tools))
+        return False
+    for idx in acts:
+        merged_hl = sorted(set(rules[idx].host_allowlist) | {host})
+        rules[idx] = rules[idx].model_copy(update={"host_allowlist": merged_hl})
+    chosts.add(host)
+    return True
+
+
+def _allow_outside_hosts(nl: str, rules: list, chosts: set[str], clars: list[str]) -> bool:
+    """"Outside corp.example" allows that host: it is no target, and the rules for network calls must allow it."""
     changed = False
     for m in _OUTSIDE_HOST_RE.finditer(nl):
         h = m.group(1).lower().rstrip(".")
@@ -390,43 +434,63 @@ def _audit_outside(nl: str, no_url: str, rules: list, chosts: set[str], denied: 
         if "@" in h:
             clars.append(_MSG["outside_email"].format(h=h))
             continue
-        acts = [i for i, r in enumerate(rules) if _is_net_action(r)]
-        if not acts:
-            tools = ", ".join(dict.fromkeys(r.tool for r in rules
-                                            if r.type == "action" and not r.path_prefixes and r.tool))
-            clars.append(_MSG["outside_non_net" if tools else "outside_data"].format(h=h, tool=tools))
-        else:
-            for idx in acts:
-                merged_hl = sorted(set(rules[idx].host_allowlist) | {h})
-                rules[idx] = rules[idx].model_copy(update={"host_allowlist": merged_hl})
-            chosts.add(h)
-            changed = True
-    clars += [_MSG["bad_host"].format(hp=hp) for hp in inv]
-    if chosts:
-        held = {h for r in rules if r.type == "action" for h in r.denied_hosts}
-        clars += [_MSG["denied_host"].format(dh=dh) for dh in denied if dh not in held
-                  and not any(dh in c or dh.split(":", 1)[0] in c for c in clars)]
-    dom_runs, prev_end = [], 0
+        changed = _allow_host(h, rules, chosts, clars) or changed
+    return changed
+
+
+def _unheld_denied_hosts(rules: list, denied: list[str], clars: list[str]) -> list[str]:
+    """Questions for forbidden hosts beside an allowlist, when no rule and no earlier question names them."""
+    held = {h for r in rules if r.type == "action" for h in r.denied_hosts}
+    return [_MSG["denied_host"].format(dh=dh) for dh in denied if dh not in held
+            and not any(dh in c or dh.split(":", 1)[0] in c for c in clars)]
+
+
+def _dropped_ports(no_url: str, chosts: set[str]) -> list[str]:
+    """Questions for a port in the law when the rules hold only its host."""
+    questions = []
     for m in DOMAIN_RE.finditer(no_url):
         h, port = m.group(1).lower().rstrip("."), m.group(2)
-        if dom_runs and _RX["CONJ_SEP"].fullmatch(no_url[prev_end:m.start()]):
-            dom_runs[-1].append(h)
-        else:
-            dom_runs.append([h])
-        prev_end = m.end()
         if port and h in chosts and f"{h}:{port}" not in chosts and f"{h}:*" not in chosts:
-            clars.append(_MSG["port_drop"].format(port=port, h=h))
+            questions.append(_MSG["port_drop"].format(port=port, h=h))
+    return questions
+
+
+def _domain_lists(no_url: str) -> list[list[str]]:
+    """The domains of the text in groups: "a.com, b.com and c.com" is one group."""
+    groups, prev_end = [], 0
+    for m in DOMAIN_RE.finditer(no_url):
+        h = m.group(1).lower().rstrip(".")
+        if groups and _RX["CONJ_SEP"].fullmatch(no_url[prev_end:m.start()]):
+            groups[-1].append(h)
+        else:
+            groups.append([h])
+        prev_end = m.end()
+    return groups
+
+
+def _add_listed_targets(no_url: str, rules: list) -> bool:
+    """A data rule for one domain of a list needs a copy for each other domain of that list."""
+    changed, groups = False, _domain_lists(no_url)
     targets = [r for r in rules if r.type == "data" and r.scope == "target_agent" and r.target]
     seen_dt = {(tuple(r.entities), r.custom_value, r.target.strip("`'\" @").lower()) for r in targets}
     for r in targets:
         tgt = r.target.strip("`'\" @").lower()
-        for dh in (h for dr in dom_runs if len(dr) >= 2 and tgt in dr for h in dr):
+        for dh in (h for group in groups if len(group) >= 2 and tgt in group for h in group):
             key = (tuple(r.entities), r.custom_value, dh)
             if key not in seen_dt:
                 seen_dt.add(key)
                 rules.append(r.model_copy(update={"target": dh}))
                 changed = True
     return changed
+
+
+def _audit_outside(nl: str, no_url: str, rules: list, chosts: set[str], denied: list[str], inv: list[str], clars):
+    """Check allowed and forbidden hosts, their ports, and lists of domains. True when a rule changed."""
+    changed = _allow_outside_hosts(nl, rules, chosts, clars)
+    clars += [_MSG["bad_host"].format(hp=hp) for hp in inv]
+    clars += _unheld_denied_hosts(rules, denied, clars) if chosts else []
+    clars += _dropped_ports(no_url, chosts)
+    return _add_listed_targets(no_url, rules) or changed
 
 
 def _audit_paths(no_url: str, cpaths: set[str], is_read_gov, clars) -> None:
@@ -445,7 +509,8 @@ def _audit_paths(no_url: str, cpaths: set[str], is_read_gov, clars) -> None:
             clars.append(_MSG["path_unenf"].format(np=np, why=why))
 
 
-def _audit_pii_coord(nl: str, rules: list, cents: set[str], detect_entities, clars: list[str]) -> None:
+def _missing_personal_data(nl: str, rules: list, cents: set[str]) -> list[str]:
+    """The kinds of personal data in the law that no rule holds. The name of a blocked tool is not data."""
     tnames = {r.tool for r in rules if r.type == "action" and r.tool}
 
     def _mask_tool_bt(m: re.Match[str]) -> str:
@@ -453,9 +518,12 @@ def _audit_pii_coord(nl: str, rules: list, cents: set[str], detect_entities, cla
         return " " * len(m.group(0)) if ok else m.group(0)
 
     pii_nl = re.sub(r"`([^`]+)`", _mask_tool_bt, nl) if tnames else nl
-    missing_pii = [e for e in detect_entities(pii_nl) if e in _CONSERVED_PII and e not in cents]
-    if missing_pii:
-        clars.append(_MSG["missing_pii"].format(ents=", ".join(missing_pii)))
+    return [e for e in detect_entities(pii_nl) if e in _CONSERVED_PII and e not in cents]
+
+
+def _missing_list_items(nl: str, rules: list, cents: set[str]) -> list[str]:
+    """Questions for "X and Y" when a rule holds the object or the target X and no rule holds Y."""
+    questions = []
     cov = " ".join(x.lower() for r in rules for x in ((r.custom_value if r.type == "data" else None), r.target) if x)
     coords = ([(r.custom_value, "Coordinated object") for r in rules
                if r.type == "data" and "OTHER" in r.entities and r.custom_value]
@@ -467,7 +535,15 @@ def _audit_pii_coord(nl: str, rules: list, cents: set[str], detect_entities, cla
         bl = cm.group(1).strip().lower() if cm else ""
         if cm and bl not in cov and not (_COORD_STOP_RE.fullmatch(bl)
                                          or any(e in cents for e in detect_entities(cm.group(1)))):
-            clars.append(_MSG["coord_miss"].format(label=label, found=cm.group(1).strip(), val=val))
+            questions.append(_MSG["coord_miss"].format(label=label, found=cm.group(1).strip(), val=val))
+    return questions
+
+
+def _audit_pii_coord(nl: str, rules: list, cents: set[str], clars: list[str]) -> None:
+    """Ask about personal data and list items that no rule holds."""
+    missing_pii = _missing_personal_data(nl, rules, cents)
+    clars += [_MSG["missing_pii"].format(ents=", ".join(missing_pii))] if missing_pii else []
+    clars += _missing_list_items(nl, rules, cents)
 
 
 def _check_action_ttls(nl: str, rules: list, clars: list[str]) -> bool:
@@ -539,8 +615,8 @@ def _unclear_hours(nl: str, rules: list) -> list[str]:
     """Hours that start when they end, and a single clock time where a window needs two."""
     questions = [_MSG["empty_hours"].format(a=r.allowed_hours[0], b=r.allowed_hours[1])
                  for r in rules if r.allowed_hours and r.allowed_hours[0] == r.allowed_hours[1]]
-    has_window = bool(N.RANGE.search(nl)) or len(N.TIMES.findall(nl.translate(N.DIGITS))) >= 2
-    return questions + ([_MSG["single_time"]] if _RX["SINGLE_BOUND_TIME"].search(nl) and not has_window else [])
+    is_single = _RX["SINGLE_BOUND_TIME"].search(nl) and not _names_window(nl)
+    return questions + ([_MSG["single_time"]] if is_single else [])
 
 
 def _with_findings(res: ParseResult, rules: list, clars: list[str], changed: bool) -> ParseResult:
@@ -571,7 +647,7 @@ def audit_semantic_conservation(text: str, res: ParseResult) -> ParseResult:
     changed = changed or _audit_outside(nl, no_url, rules, held.hosts, denied, invalid, clars)
     clars += _unheld_calendar(nl)
     _audit_paths(no_url, held.paths, _IoVerbIndex(no_url).is_read_governed, clars)
-    _audit_pii_coord(nl, rules, held.entities, detect_entities, clars)
+    _audit_pii_coord(nl, rules, held.entities, clars)
     clars += _unclear_hours(nl, rules)
     hosts = [h for h in denied if not any(h in c for c in clars)]
     changed = _add_places(rules, nl, clars) or changed
