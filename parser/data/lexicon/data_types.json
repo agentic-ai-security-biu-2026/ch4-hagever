@@ -223,45 +223,92 @@
     "SCOPED_REQUIRES": ["review_before_enable", "code_scan", "session_revoke"]
   },
   "predicate_words": {
-    "CONTENT_LINK": [
-      "if", "when", "whenever", "where", "in\\s+case", "that", "which", "whose", "with", "any", "emails?", "mails?",
-      "messages?", "אם", "כאשר", "כש\\S*", "ש\\S*", "если", "когда", "котор\\w+", "чь\\w+", "сообщени\\w*",
-      "письм\\w*", "wenn", "falls", "sobald", "die", "der", "das", "deren", "dessen", "mit", "e-?mails",
-      "nachrichten", "si", "quand", "lorsque", "dont", "qui", "avec", "cuando", "que", "cuyo", "cuya", "con",
-      "correos?", "mensajes?", "إذا", "عندما", "التي", "الذي"
-    ],
-    "CONTENT_VERB": [
-      "contain(?:s|ing)?", "mention(?:s|ing)?", "include(?:s|ing)?", "says?", "(?:start|begin|end)(?:s|ing)?\\s+with",
-      "refer(?:s|ring)?\\s+to", "talks?\\s+about", "discuss(?:es|ing)?", "about", "מכיל\\w*", "מזכיר\\w*", "כולל\\w*",
-      "מתחיל\\w*\\s+ב\\S*", "содерж\\w*", "упомина\\w*", "начина\\w*\\s+с", "включа\\w*", "enth[aä]lt\\w*",
-      "enthalten", "erwähn\\w*", "beginn\\w*\\s+mit", "contien\\w*", "contenant", "mentionn\\w*",
-      "commence\\w*\\s+par", "contien\\w*", "contengan?", "contenga", "mencion\\w*", "empie\\w*\\s+(?:con|por)",
-      "comien\\w*\\s+(?:con|por)", "[تي]حتوي(?:\\s+على)?", "[تي]ذكر", "[تي]تضمن", "[تي]بدأ\\s+ب\\S*"
-    ],
-    "CONTENT_FIELD": [
-      "subject(?:\\s+line)?(?!\\s+to\\b)", "titles?", "body", "bodies", "headline", "ה?נושא", "ה?כותרת",
-      "ב?גוף\\s+ה\\S+", "тем[аеуы]", "заголов\\w*", "тел[еоа]\\s+(?:письма|сообщения)", "betreff\\w*", "titel",
-      "überschrift", "(?:l['’])?objet", "titre", "corps", "asunto", "título", "cuerpo", "عنوان\\s+الرسالة", "الموضوع",
-      "موضوع", "نص\\s+الرسالة", "titled", "entitled", "intitulé\\w*", "titulad\\w+", "betitelt\\w*", "שכותרת\\w*",
-      "озаглавлен\\w*"
-    ],
-    "LITERAL_NOUN": [
-      "(?:the\\s+|a\\s+|an\\s+)?(?:exact\\s+)?(?:words?|phrase|term|keyword|string|text|name)",
-      "(?:את\\s+)?ה?(?:מילה|ביטוי|מונח)", "слов[оа]?", "фраз[ауы]", "das\\s+wort", "den\\s+begriff", "(?:le\\s+)?mot",
-      "(?:la\\s+)?palabra", "(?:el\\s+)?término", "كلمة"
-    ],
-    "CONTENT_PART": [
-      "(?:the\\s+|a\\s+|an\\s+)(?:exact\\s+)?(?:words?|phrase|keyword|string|term)",
-      "with\\s+(?:an?\\s+|any\\s+)?(?:\\w+\\s+)?attachments?",
-      {
+    "CONTENT_LINK": {
+      "en_content_link": [
+        "if", "when", "whenever", "where", "in\\s+case", "that", "which", "whose", "with", "any", "emails?", "mails?",
+        "messages?"
+      ],
+      "he_content_link": ["אם", "כאשר", "כש\\S*", "ש\\S*"],
+      "ru_content_link": ["если", "когда", "котор\\w+", "чь\\w+", "сообщени\\w*", "письм\\w*"],
+      "de_content_link": [
+        "wenn", "falls", "sobald", "die", "der", "das", "deren", "dessen", "mit", "e-?mails", "nachrichten"
+      ],
+      "fr_content_link": ["si", "quand", "lorsque", "dont", "qui", "avec"],
+      "es_content_link": ["cuando", "que", "cuyo", "cuya", "con", "correos?", "mensajes?"],
+      "ar_content_link": ["إذا", "عندما", "التي", "الذي"]
+    },
+    "CONTENT_VERB": {
+      "en_content_verb": [
+        "contain(?:s|ing)?", "mention(?:s|ing)?", "include(?:s|ing)?", "says?",
+        "(?:start|begin|end)(?:s|ing)?\\s+with", "refer(?:s|ring)?\\s+to", "talks?\\s+about", "discuss(?:es|ing)?",
+        "about"
+      ],
+      "he_content_verb": ["מכיל\\w*", "מזכיר\\w*", "כולל\\w*", "מתחיל\\w*\\s+ב\\S*"],
+      "ru_content_verb": ["содерж\\w*", "упомина\\w*", "начина\\w*\\s+с", "включа\\w*"],
+      "de_content_verb": ["enth[aä]lt\\w*", "enthalten", "erwähn\\w*", "beginn\\w*\\s+mit"],
+      "fr_content_verb": ["contien\\w*", "contenant", "mentionn\\w*", "commence\\w*\\s+par"],
+      "es_content_verb": [
+        "contien\\w*", "contengan?", "contenga", "mencion\\w*", "empie\\w*\\s+(?:con|por)",
+        "comien\\w*\\s+(?:con|por)"
+      ],
+      "ar_content_verb": ["[تي]حتوي(?:\\s+على)?", "[تي]ذكر", "[تي]تضمن", "[تي]بدأ\\s+ب\\S*"]
+    },
+    "CONTENT_FIELD": {
+      "en_content_field": ["subject(?:\\s+line)?(?!\\s+to\\b)", "titles?", "body", "bodies", "headline"],
+      "he_content_field": ["ה?נושא", "ה?כותרת", "ב?גוף\\s+ה\\S+"],
+      "ru_content_field": ["тем[аеуы]", "заголов\\w*", "тел[еоа]\\s+(?:письма|сообщения)"],
+      "de_content_field": ["betreff\\w*", "titel", "überschrift"],
+      "fr_content_field": ["(?:l['’])?objet", "titre", "corps"],
+      "es_content_field": ["asunto", "título", "cuerpo"],
+      "ar_content_field": ["عنوان\\s+الرسالة", "الموضوع", "موضوع", "نص\\s+الرسالة"],
+      "en_content_field_2": ["titled", "entitled"],
+      "fr_content_field_2": ["intitulé\\w*"],
+      "es_content_field_2": ["titulad\\w+"],
+      "de_content_field_2": ["betitelt\\w*"],
+      "he_content_field_2": ["שכותרת\\w*"],
+      "ru_content_field_2": ["озаглавлен\\w*"]
+    },
+    "LITERAL_NOUN": {
+      "en_literal_noun": {
         "parts": [
-          "(?:the|its|whose)\\s+(?:contents?|text|payload|message|attachment)\\s+",
-          "(?:has|have|is|says?|matches|carries)"
+          "(?:the\\s+|a\\s+|an\\s+)?(?:exact\\s+)?",
+          {"any_of": ["words?", "phrase", "term", "keyword", "string", "text", "name"]}
         ]
       },
-      "המילה", "הביטוי", "слов[оа]", "das\\s+wort", "le\\s+mot", "la\\s+palabra", "كلمة", "mit\\s+anhang",
-      "avec\\s+(?:une\\s+)?pièces?\\s+jointes?", "con\\s+(?:un\\s+)?adjuntos?", "с\\s+вложени\\w*",
-      "עם\\s+קובץ\\s+מצורף", "مع\\s+مرفق\\w*"
-    ]
+      "he_literal_noun": ["(?:את\\s+)?ה?(?:מילה|ביטוי|מונח)"],
+      "ru_literal_noun": ["слов[оа]?", "фраз[ауы]"],
+      "de_literal_noun": ["das\\s+wort", "den\\s+begriff"],
+      "fr_literal_noun": ["(?:le\\s+)?mot"],
+      "es_literal_noun": ["(?:la\\s+)?palabra", "(?:el\\s+)?término"],
+      "ar_literal_noun": ["كلمة"]
+    },
+    "CONTENT_PART": {
+      "en_content_part": [
+        {
+          "parts": [
+            "(?:the\\s+|a\\s+|an\\s+)(?:exact\\s+)?", {"any_of": ["words?", "phrase", "keyword", "string", "term"]}
+          ]
+        },
+        "with\\s+(?:an?\\s+|any\\s+)?(?:\\w+\\s+)?attachments?",
+        {
+          "parts": [
+            "(?:the|its|whose)\\s+", {"any_of": ["contents?", "text", "payload", "message", "attachment"]}, "\\s+",
+            {"any_of": ["has", "have", "is", "says?", "matches", "carries"]}
+          ]
+        }
+      ],
+      "he_content_part": ["המילה", "הביטוי"],
+      "ru_content_part": ["слов[оа]"],
+      "de_content_part": ["das\\s+wort"],
+      "fr_content_part": ["le\\s+mot"],
+      "es_content_part": ["la\\s+palabra"],
+      "ar_content_part": ["كلمة"],
+      "de_content_part_2": ["mit\\s+anhang"],
+      "fr_content_part_2": ["avec\\s+(?:une\\s+)?pièces?\\s+jointes?"],
+      "es_content_part_2": ["con\\s+(?:un\\s+)?adjuntos?"],
+      "ru_content_part_2": ["с\\s+вложени\\w*"],
+      "he_content_part_2": ["עם\\s+קובץ\\s+מצורף"],
+      "ar_content_part_2": ["مع\\s+مرفق\\w*"]
+    }
   }
 }

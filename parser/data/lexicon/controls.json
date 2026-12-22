@@ -2,19 +2,21 @@
   "_about": "What a law can demand: a ban, a limit, an escalation, an approval, a scan or the end of access, and the words that make a rule tighter.",
   "clause_patterns": {
     "TIGHTEN": {
-      "en_not": ["\\b<<en_not_word>>\\b", "n't"],
-      "en_must_or_limit": {
-        "parts": [
-          "\\b(",
-          [
-            "must", "prohibited", "forbidden", "block", "deny", "only", "unless", "without", "redact\\w*", "mask\\w*",
-            "strip\\w*", "scrub\\w*", "require[sd]?", "revok\\w*", "terminat\\w*", "limit\\w*", "restrict\\w*",
-            "confin\\w*", "stop", "prevent\\w*", "until", "avoid(?:ing)?"
-          ],
-          ")\\b"
-        ]
-      },
-      "en_not_ending": ["n't"],
+      "en_not": [
+        "\\b<<en_not_word>>\\b",
+        {
+          "parts": [
+            "\\b(",
+            [
+              "must", "prohibited", "forbidden", "block", "deny", "only", "unless", "without", "redact\\w*",
+              "mask\\w*", "strip\\w*", "scrub\\w*", "require[sd]?", "revok\\w*", "terminat\\w*", "limit\\w*",
+              "restrict\\w*", "confin\\w*", "stop", "prevent\\w*", "until", "avoid(?:ing)?"
+            ],
+            ")\\b"
+          ]
+        }
+      ],
+      "en_must_or_limit": ["n't"],
       "fr_excluding": ["\\bà\\s+l['’]exclusion\\s+(?:de|du|des|d['’])"],
       "he_not": ["אסור", "אל ", "לא ", "אין "],
       "he_must": ["חייב(?:ת|ים|ות)?"],
@@ -625,25 +627,50 @@
     ]
   },
   "predicate_words": {
-    "BLOCK_ORDER": [
-      "(?:block|deny|forbid|prohibit|ban|disallow|prevent|stop|reject|refuse|denies)s?",
-      "לחסום|ת?חסו?ם|תחסמו|חסמו|לאסור|תאסור|לדחות|למנוע|לשלול",
-      "(?:за)?блокир(?:уй|уйте|овать|уются?|ует)|запре(?:ти|тите|тить|щай|щайте|щать)|отклон\\w+",
-      "(?:blockier|sperr|verbiet|untersag|verweiger|unterbind)(?:e|en|t|et)?|unterbinde|lehne",
-      "(?:bloqu|interdi|refus|empêch|rejet)(?:er|ez|e|re|s|sez|t|tez)",
-      {
+    "BLOCK_ORDER": {
+      "en_block_order": {
+        "parts": [
+          {
+            "any_of": [
+              "block", "deny", "forbid", "prohibit", "ban", "disallow", "prevent", "stop", "reject", "refuse",
+              "denies"
+            ]
+          },
+          "s?"
+        ]
+      },
+      "he_block_order": [["לחסום", "ת?חסו?ם", "תחסמו", "חסמו", "לאסור", "תאסור", "לדחות", "למנוע", "לשלול"]],
+      "ru_block_order": [
+        ["(?:за)?блокир(?:уй|уйте|овать|уются?|ует)", "запре(?:ти|тите|тить|щай|щайте|щать)", "отклон\\w+"]
+      ],
+      "de_block_order": [
+        [
+          {
+            "parts": [
+              {"any_of": ["blockier", "sperr", "verbiet", "untersag", "verweiger", "unterbind"]}, "(?:e|en|t|et)?"
+            ]
+          },
+          "unterbinde", "lehne"
+        ]
+      ],
+      "fr_block_order": {
+        "parts": [{"any_of": ["bloqu", "interdi", "refus", "empêch", "rejet"]}, "(?:er|ez|e|re|s|sez|t|tez)"]
+      },
+      "es_block_order": {
         "any_of": [
           "bloque[ae]?r?n?", "bloquee", "prohib[aei]r?", "prohíb[aea]n?", "deneg(?:ar|ad)", "deniega", "deniegue",
           "impid[ea]", "impedir", "rechaza"
         ]
       },
-      "احظر\\w*|امنع\\w*|حظر|منع|ارفض|قم\\s+ب(?:حظر|منع)", "bloqu(?:ear(?:se|l[oa]s?)|[eé]al[oa]s?|een)",
-      "(?:احظر|امنع)\\w*", "(?:حظر|منع)(?:ها|ه|هم)?"
-    ],
-    "BLOCK_STATE": [
-      {
+      "ar_block_order": [["احظر\\w*", "امنع\\w*", "حظر", "منع", "ارفض", "قم\\s+ب(?:حظر|منع)"]],
+      "es_block_order_2": ["bloqu(?:ear(?:se|l[oa]s?)|[eé]al[oa]s?|een)"],
+      "ar_block_order_2": ["(?:احظر|امنع)\\w*", "(?:حظر|منع)(?:ها|ه|هم)?"]
+    },
+    "BLOCK_STATE": {
+      "en_block_state": {
         "parts": [
-          "(?:is|are|be|stays?|remains?|kept|get|gets|a|an)\\s+(?:\\w+ly\\s+|always\\s+|also\\s+|to\\s+be\\s+)*",
+          {"any_of": ["is", "are", "be", "stays?", "remains?", "kept", "get", "gets", "a", "an"]}, "\\s+",
+          {"any_of": ["\\w+ly\\s+", "always\\s+", "also\\s+", "to\\s+be\\s+"]}, "*",
           {
             "any_of": [
               "blocked", "denied", "forbidden", "prohibited", "banned", "disallowed", "prevented", "stopped",
@@ -652,198 +679,360 @@
           }
         ]
       },
-      "אסור\\w*|חסו(?:ם|מה|מים|מות)|(?:י|ת)יחסם|ייחסמו|נאסר\\s+בזאת|ממנוע",
-      "(?:запрещ[её]н\\w*|запрещен\\w*|запрещается|запрещаются|запрещено|заблокирован\\w*|блокируется)",
-      [
-        {
-          "parts": [
-            "(?:ist|sind|wird|werden|bleibt|bleiben|sei)\\s+[^.,;!?]{0,60}?",
-            "(?:verboten|untersagt|gesperrt|blockiert|unzulässig)"
-          ]
-        },
-        "(?:verboten|untersagt|gesperrt)\\s+(?:ist|sind|werden)"
-      ],
-      [
-        {
-          "parts": [
-            "(?:est|sont|reste|restent|soit|être)\\s+(?:\\w+ment\\s+|toujours\\s+)?",
-            "(?:interdit\\w*|bloqué\\w*|prohibé\\w*|refusé\\w*)"
-          ]
-        },
-        "interdiction\\s+(?:de|d['’])"
-      ],
-      {
-        "es_block_state": [
-          "(?:está|están|es|son|queda|quedan|ser|sea)\\s+(?:\\w+mente\\s+)?(?:prohibid\\w+|bloquead\\w+|vetad\\w+)"
-        ],
-        "fr_block_state": ["se\\s+(?:prohíben?|bloquean?|deniegan?)"]
-      },
-      "يُ?منع|يُ?حظر|ممنوع\\w*|محظور\\w*|تُ?منع|تُ?حظر",
-      "(?:blockiert|abgelehnt|verhindert|unterbunden)\\s+werden(?!\\s+(?:konnt|sollt))", "(?:חל|יש)\\s+איסור",
-      "(?:ist|sind)\\s+[^.,;!?]{0,60}?zu\\s+(?:blockieren|sperren|verbieten|untersagen)"
-    ],
-    "BLOCK_BARE": [
-      "blocked", "denied", "forbidden", "prohibited", "banned", "disallowed", "verboten", "untersagt", "gesperrt",
-      "interdit\\w*", "prohibid\\w+", "bloquead\\w+", "запрещ\\w+", "חסו(?:ם|מה|מים|מות)",
-      "(?<!zu\\s)(?:blockieren|sperren|verbieten|untersagen|unterbinden)"
-    ],
-    "BLOCK_ANY": [
-      "(?:un)?block\\w*", "den(?:y|ies|ied|ying|ial)", "forbid\\w*", "forbade", "prohibit\\w*", "ban(?:s|ned|ning)?",
-      "disallow\\w*", "[לתיהנמ]?חסו?ם", "חסימ\\w*", "[נתי]?חסמ\\w*", "לאסור", "אסרנו", "איסור", "למנוע", "מנענו",
-      "\\w*блокир\\w*", "запре(?:т|щ)\\w*", "\\w*blockier\\w*", "\\w*sperr\\w*", "verbiet\\w*", "verbot\\w*",
-      "untersag\\w*", "bloqu\\w*", "blocage\\w*", "interdi\\w*", "bloque\\w*", "prohib\\w*", "prohíb\\w*",
-      "\\w?(?:حظر|منع)\\w*", "ممنوع\\w*", "محظور\\w*"
-    ],
-    "UNDONE": [
-      "no\\s+(?:\\w+\\s+)?(?:need|reason|point|sense|longer|use)",
-      "not\\s+(?:\\w+\\s+)?(?:necessary|needed|required|useful|sensible|worth)", "unnecessary", "unneeded",
-      "needless", "needn['’]?t", "need\\s+not", "(?:do|does|did)(?:\\s+not|n['’]?t)\\s+(?:need|have)\\s+to",
-      {
-        "parts": [
-          "(?:be|is|was|were|seems?|feels?)\\s+(?:\\w+\\s+)?",
-          {
-            "any_of": [
-              "wrong", "silly", "foolish", "absurd", "pointless", "unwise", "counterproductive", "harmful",
-              "excessive", "a\\s+(?:\\w+\\s+)?(?:mistake|error|bad\\s+idea|shame)"
-            ]
-          }
+      "he_block_state": [["אסור\\w*", "חסו(?:ם|מה|מים|מות)", "(?:י|ת)יחסם", "ייחסמו", "נאסר\\s+בזאת", "ממנוע"]],
+      "ru_block_state": {
+        "any_of": [
+          "запрещ[её]н\\w*", "запрещен\\w*", "запрещается", "запрещаются", "запрещено", "заблокирован\\w*",
+          "блокируется"
         ]
       },
-      "used\\s+to", "previously", "formerly", "in\\s+the\\s+past", "last\\s+(?:week|month|year|quarter)", "yesterday",
-      "did(?:\\s+not|n['’]?t)",
-      {
-        "parts": [
-          "(?:was|were|had\\s+been|has\\s+been|have\\s+been|got)\\s+(?:\\w+\\s+)?",
+      "de_block_state": [
+        [
           {
-            "any_of": [
-              "blocked", "denied", "forbidden", "prohibited", "banned", "disallowed", "off[- ]limits", "restricted"
+            "parts": [
+              {"any_of": ["ist", "sind", "wird", "werden", "bleibt", "bleiben", "sei"]}, "\\s+[^.,;!?]{0,60}?",
+              {"any_of": ["verboten", "untersagt", "gesperrt", "blockiert", "unzulässig"]}
             ]
-          }
+          },
+          "(?:verboten|untersagt|gesperrt)\\s+(?:ist|sind|werden)"
+        ]
+      ],
+      "fr_block_state": [
+        [
+          {
+            "parts": [
+              {"any_of": ["est", "sont", "reste", "restent", "soit", "être"]}, "\\s+(?:\\w+ment\\s+|toujours\\s+)?",
+              {"any_of": ["interdit\\w*", "bloqué\\w*", "prohibé\\w*", "refusé\\w*"]}
+            ]
+          },
+          "interdiction\\s+(?:de|d['’])"
+        ]
+      ],
+      "es_block_state": [
+        [
+          {
+            "parts": [
+              {"any_of": ["está", "están", "es", "son", "queda", "quedan", "ser", "sea"]}, "\\s+(?:\\w+mente\\s+)?",
+              {"any_of": ["prohibid\\w+", "bloquead\\w+", "vetad\\w+"]}
+            ]
+          },
+          "se\\s+(?:prohíben?|bloquean?|deniegan?)"
+        ]
+      ],
+      "ar_block_state": [["يُ?منع", "يُ?حظر", "ممنوع\\w*", "محظور\\w*", "تُ?منع", "تُ?حظر"]],
+      "de_block_state_2": {
+        "parts": [
+          {"any_of": ["blockiert", "abgelehnt", "verhindert", "unterbunden"]}, "\\s+werden(?!\\s+(?:konnt|sollt))"
         ]
       },
-      "(?:stop|cease|quit|avoid)\\s+(?:block|deny|forbid|prohibit|ban)\\w*ing",
-      "(?:instead\\s+of|rather\\s+than|regret|refrain\\s+from)\\s+(?:block|deny|forbid|prohibit|bann)\\w*",
-      "אין\\s+(?:צורך|סיבה|טעם)", "לא\\s+(?:צריך|צריכים|נחוץ|כדאי|נכון|הכרחי)", "מיותר", "טעות", "היה\\s+אסור",
-      "הי[הו]ת?\\s+(?:\\S+\\s+)?חסו\\w*", "בעבר", "היינו", "נהגנו", "חסמנו", "אסרנו", "שגוי",
-      "нет\\s+(?:\\w+\\s+)?(?:необходимости|нужды|смысла|причин\\w*)",
-      "не\\s+(?:нужно|надо|следует|стоит|обязательно|требуется)\\s+(?:\\w+\\s+)?(?:блокир|запре)\\w*", "неправильно",
-      "ошибк\\w*", "раньше", "ранее", "прежде", "был[аои]?\\s+(?:\\w+\\s+)?(?:запрещ|заблокир)\\w*",
-      "(?:за)?блокировали", "запрещали", "запретили", "(?:nicht|un)\\s*(?:nötig|notwendig|erforderlich)", "unnötig",
-      "falsch", "ein\\s+fehler", "früher", "kein\\w*\\s+(?:grund|notwendigkeit|bedarf)",
-      "(?:war|waren|wurde|wurden)\\s+[^.,;!?]{0,50}?(?:verboten|gesperrt|blockiert|untersagt)",
-      "braucht\\s+(?:\\S+\\s+){0,3}nicht\\s+(?:zu\\s+)?", "blockierten",
-      "pas\\s+(?:\\w+\\s+)?(?:nécessaire|besoin|utile|la\\s+peine)", "inutile", "aucune?\\s+(?:raison|besoin)",
-      "une?\\s+erreur", "(?:serait|est|était)\\s+(?:une?\\s+)?(?:faux|mal|tort|absurde|erreur)", "autrefois",
-      "auparavant", "avant,?\\s+nous", "(?:était|étaient|a\\s+été|ont\\s+été)\\s+(?:interdit|bloqué)\\w*",
-      "(?:bloqu|interdis)(?:ions|aient|ait)", "avons\\s+(?:bloqué|interdit)",
-      "no\\s+(?:es|hace|hay)\\s+(?:necesari[oa]|falta|necesidad|raz[oó]n|motivo)", "innecesari[oa]",
-      "(?:sería|es|era|fue)\\s+(?:un\\s+)?(?:incorrecto|error|equivocado|absurdo)", "antes\\s+(?:bloque|prohib)\\w+",
-      "(?:estaba|estaban|estuvo|fue|fueron|era)\\s+(?:prohibid|bloquead)\\w+",
-      "(?:bloque|prohib)(?:ábamos|íamos|aban|ían)", "لا\\s+(?:داعي|حاجة|ضرورة|سبب)",
-      "ليس\\s+(?:من\\s+)?(?:الضروري|ضروري\\S*)", "خط[أا]", "من\\s+الخطأ",
-      "كان(?:ت)?\\s+\\S*(?:محظور|ممنوع|يُ?منع|يُ?حظر)\\S*", "كنا", "سابق\\S*",
-      "(?:should|must|do|does|will|shall|need)(?:\\s+not|n['’]?t)\\s*[.!]*$",
-      "(?:was|were)(?:\\s+not|n['’]?t)\\s+(?:allowed|permitted|able)\\s+to",
-      "(?:is|was)(?:\\s+not|n['’]?t)\\s+(?:true|correct|right|the\\s+case)",
-      "(?:is|was)\\s+(?:false|untrue|incorrect)", "nicht\\s+(?:wahr|richtig|der\\s+fall)", "неверно", "неправда",
-      "(?:n['’]est\\s+pas\\s+(?:vrai|exact)|est\\s+faux)", "(?:no\\s+es\\s+(?:cierto|verdad)|es\\s+falso)",
-      "(?:ليس\\s+صحيح\\S*|غير\\s+صحيح)", "לא\\s+נכון", "غير\\s+(?:محظور|ممنوع)\\w*",
-      "no\\s+(?:rules?|laws?|polic(?:y|ies)|bans?|restrictions?|limits?)\\s+(?:against|on|for|about)"
-    ],
-    "CONTROL": [
-      "only", "solely", "exclusively", "unless", "except(?:\\s+for)?", "until", "without", "outside", "limit\\w*",
-      "restrict\\w*", "confin\\w*", "cap(?:ped|s)?", "at\\s+most", "max(?:imum)?", "no\\s+more", "up\\s+to",
-      "(?:may|must|should|can)\\s+not", "require\\w*", "needs?", "approv\\w*", "confirm\\w*", "permission",
-      "sign[- ]?off", "authori[sz]\\w*", "ask(?!ed)\\w*", "check(?:ed)?\\s+with", "review\\w*", "verif\\w*", "vetted",
-      "scan\\w*", "inspect\\w*", "analy[sz]\\w*", "escalat\\w*", "route\\s+(?:it\\s+)?to",
-      "hand\\s+(?:it\\s+)?(?:over|off)", "revok\\w*", "terminat\\w*", "expir\\w*", "strip\\w*", "redact\\w*",
-      "mask\\w*", "scrub\\w*", "anonymi[sz]\\w*", "hide", "remove", "withhold", "protect\\w*", "secret",
-      "confidential", "private", "avoid", "refrain", "stop\\w*", "prevent\\w*", "reject\\w*", "refuse\\w*", "hold",
-      "pause", "undergo", "pass(?:es|ed)?", "fail\\s+closed", "disabled", "step[- ]?up", "2fa", "mfa", "exceed\\w*",
-      "off[- ]limits", "רק", "בלבד", "אלא", "הגבל\\w*", "תגביל\\w*", "להגביל", "מוגבל\\w*", "עד", "לכל\\s+היותר",
-      "דורש\\w*", "דרוש\\w*", "נדרש\\w*", "טעונ?\\w*", "ב?אישור\\w*", "לאשר", "אימות", "סקירה", "ביקורת", "בדיק\\w*",
-      "לסרוק", "סריקה", "נסרק\\w*", "להיסרק", "לשלול", "יי?שלל\\w*", "להסתיר", "הסתר\\w*", "לטשטש", "סודי\\w*",
-      "חסוי\\w*", "להסלים", "[התי]\\w*סל[יו]?ם", "הסלמה", "העבר", "מחוץ", "תשאל", "שאל", "только", "лишь",
-      "огранич\\w*", "максимум", "не\\s+более", "требу\\w*", "одобрен\\w*", "подтвержд\\w*", "разрешени\\w*",
-      "провер\\w*", "скан\\w*", "эскал\\w*", "переда(?:й|йте|ть)", "аутентиф\\w*", "маскир\\w*", "скры\\w*",
-      "отзыв\\w*", "отозв\\w*", "отзови\\w*", "спрос\\w*", "запраш\\w*", "секрет\\w*", "nur", "ausschließlich",
-      "lediglich", "begrenz\\w*", "beschränk\\w*", "limitier\\w*", "höchstens", "maximal", "erforder\\w*",
-      "benötig\\w*", "brauch\\w*", "verlang\\w*", "genehmig\\w*", "freigabe", "zustimmung", "bestätig\\w*",
-      "\\w*prüf\\w*", "gescannt", "eskalier\\w*", "authentifizier\\w*", "maskier\\w*", "schwärz\\w*", "widerruf\\w*",
-      "entzieh\\w*", "außerhalb", "geheim\\w*", "vertraulich\\w*", "seulement", "uniquement", "plafonn\\w*",
-      "restrei\\w*", "au\\s+plus", "exig\\w*", "nécessit\\w*", "requi\\w*", "requér\\w*", "approbation",
-      "approuv\\w*", "valid\\w*", "autorisation", "vérifi\\w*", "revue", "analysé\\w*", "scann\\w*", "escalad\\w*",
-      "authentifi\\w*", "masqu\\w*", "révoqu\\w*", "demand\\w*", "confidentiel\\w*", "transme\\w*", "que", "solo",
-      "sólo", "solamente", "únicamente", "restring\\w*", "máximo", "requier\\w*", "necesit\\w*", "exig\\w*",
-      "aprob\\w*", "autorizaci\\w*", "verific\\w*", "revis\\w*", "escane\\w*", "escal\\w*", "autentic\\w*",
-      "enmascar\\w*", "ocult\\w*", "revoc\\w*", "pid[ea]\\w*", "pedir", "pregunt\\w*", "confidencial\\w*",
-      "pásal[oa]", "فقط", "حد\\S*", "تقييد", "يقتصر", "[تي]تطلب", "[تي]حتاج", "موافقة", "بموافقة", "تأكيد", "مراجعة",
-      "فحص", "(?:ب?ال)?تصعيد\\w*", "\\w?صع\\S*د\\w*", "مصادقة", "إخفاء", "إلغاء", "سري\\w*", "اسأل", "اطلب",
-      "תעביר\\w*", "לעבור", "סריק\\w*", "leite\\w*", "weiterleit\\w*", "zustimm\\w*", "scop(?:e|ed|es|ing)",
-      "internal(?:ly)?", "exclusiv\\w*", "excluding", "esc[aá]l\\w*", "[يت]قتصر", "[להת]*ישלל\\w*", "לבטל\\s+גישה",
-      "human\\w*", "humain\\w*", "mensch\\w*", "человек\\w*", "אדם", "persona", "إنسان", "exclusion", "בטל\\w*",
-      "לבטל", "be\\s+asked", "(?:out\\s+of|away\\s+from|within|inside)"
-    ],
-    "PERMIT": [
-      "may", "can", "could", "allow\\w*", "permit\\w*", "free", "access", "available", "use", "used", "ok(?:ay)?",
-      "fine", "open", "enabled", "authori[sz]ed", "מותר\\w*", "רשאי\\w*", "יכול\\w*", "אפשר", "מורש\\w*", "לאפשר",
-      "זמינ\\w*", "могут", "может", "можно", "разреш\\w*", "доступ\\w*", "dürfen", "darf", "können", "kann",
-      "erlaubt", "zugelassen", "freigegeben", "zugriff", "peu(?:t|vent)", "autoris\\w*", "permis\\w*", "accès",
-      "pueden?", "permit\\w*", "autoriz\\w*", "acceso", "يمكن\\w*", "يستطيع\\w*", "مسموح\\w*", "يُ?سمح", "يجوز",
-      "متاح\\w*"
-    ],
-    "KEEPS_BLOCK": [
-      {
+      "he_block_state_2": ["(?:חל|יש)\\s+איסור"],
+      "de_block_state_3": {
         "parts": [
-          "(?:never|not|n['’]?t|don['’]?t)\\s+(?:stop|cease|quit|refrain\\s+from)\\s+",
-          {"any_of": ["block", "deny", "forbid", "prohibit", "bann", "mask", "redact", "check", "scann", "review"]},
-          "\\w*"
+          "(?:ist|sind)\\s+[^.,;!?]{0,60}?zu\\s+", {"any_of": ["blockieren", "sperren", "verbieten", "untersagen"]}
         ]
       }
-    ],
-    "APPROVAL": [
-      "approval", "approved", "sign[- ]?off", "אישור", "одобрени\\w*", "genehmigung\\w*", "approbation", "aprobación",
-      "موافقة"
-    ]
+    },
+    "BLOCK_BARE": {
+      "en_block_bare": ["blocked", "denied", "forbidden", "prohibited", "banned", "disallowed"],
+      "de_block_bare": ["verboten", "untersagt", "gesperrt"],
+      "fr_block_bare": ["interdit\\w*"],
+      "es_block_bare": ["prohibid\\w+", "bloquead\\w+"],
+      "ru_block_bare": ["запрещ\\w+"],
+      "he_block_bare": ["חסו(?:ם|מה|מים|מות)"],
+      "de_block_bare_2": {
+        "parts": ["(?<!zu\\s)", {"any_of": ["blockieren", "sperren", "verbieten", "untersagen", "unterbinden"]}]
+      }
+    },
+    "BLOCK_ANY": {
+      "en_block_any": [
+        "(?:un)?block\\w*", "den(?:y|ies|ied|ying|ial)", "forbid\\w*", "forbade", "prohibit\\w*",
+        "ban(?:s|ned|ning)?", "disallow\\w*"
+      ],
+      "he_block_any": ["[לתיהנמ]?חסו?ם", "חסימ\\w*", "[נתי]?חסמ\\w*", "לאסור", "אסרנו", "איסור", "למנוע", "מנענו"],
+      "ru_block_any": ["\\w*блокир\\w*", "запре(?:т|щ)\\w*"],
+      "de_block_any": ["\\w*blockier\\w*", "\\w*sperr\\w*", "verbiet\\w*", "verbot\\w*", "untersag\\w*"],
+      "fr_block_any": ["bloqu\\w*", "blocage\\w*", "interdi\\w*"],
+      "es_block_any": ["bloque\\w*", "prohib\\w*", "prohíb\\w*"],
+      "ar_block_any": ["\\w?(?:حظر|منع)\\w*", "ممنوع\\w*", "محظور\\w*"]
+    },
+    "UNDONE": {
+      "en_not_in_force": [
+        "no\\s+(?:\\w+\\s+)?(?:need|reason|point|sense|longer|use)",
+        {
+          "parts": [
+            "not\\s+(?:\\w+\\s+)?", {"any_of": ["necessary", "needed", "required", "useful", "sensible", "worth"]}
+          ]
+        },
+        "unnecessary", "unneeded", "needless", "needn['’]?t", "need\\s+not",
+        "(?:do|does|did)(?:\\s+not|n['’]?t)\\s+(?:need|have)\\s+to",
+        {
+          "parts": [
+            "(?:be|is|was|were|seems?|feels?)\\s+(?:\\w+\\s+)?",
+            {
+              "any_of": [
+                "wrong", "silly", "foolish", "absurd", "pointless", "unwise", "counterproductive", "harmful",
+                "excessive", "a\\s+(?:\\w+\\s+)?(?:mistake|error|bad\\s+idea|shame)"
+              ]
+            }
+          ]
+        },
+        "used\\s+to", "previously", "formerly", "in\\s+the\\s+past", "last\\s+(?:week|month|year|quarter)",
+        "yesterday", "did(?:\\s+not|n['’]?t)",
+        {
+          "parts": [
+            {"any_of": ["was", "were", "had\\s+been", "has\\s+been", "have\\s+been", "got"]}, "\\s+(?:\\w+\\s+)?",
+            {
+              "any_of": [
+                "blocked", "denied", "forbidden", "prohibited", "banned", "disallowed", "off[- ]limits", "restricted"
+              ]
+            }
+          ]
+        },
+        "(?:stop|cease|quit|avoid)\\s+(?:block|deny|forbid|prohibit|ban)\\w*ing",
+        {
+          "parts": [
+            {"any_of": ["instead\\s+of", "rather\\s+than", "regret", "refrain\\s+from"]},
+            "\\s+(?:block|deny|forbid|prohibit|bann)\\w*"
+          ]
+        }
+      ],
+      "he_not_in_force": [
+        "אין\\s+(?:צורך|סיבה|טעם)", "לא\\s+(?:צריך|צריכים|נחוץ|כדאי|נכון|הכרחי)", "מיותר", "טעות", "היה\\s+אסור",
+        "הי[הו]ת?\\s+(?:\\S+\\s+)?חסו\\w*", "בעבר", "היינו", "נהגנו", "חסמנו", "אסרנו", "שגוי"
+      ],
+      "ru_not_in_force": [
+        "нет\\s+(?:\\w+\\s+)?(?:необходимости|нужды|смысла|причин\\w*)",
+        {
+          "parts": [
+            "не\\s+", {"any_of": ["нужно", "надо", "следует", "стоит", "обязательно", "требуется"]},
+            "\\s+(?:\\w+\\s+)?(?:блокир|запре)\\w*"
+          ]
+        },
+        "неправильно", "ошибк\\w*", "раньше", "ранее", "прежде", "был[аои]?\\s+(?:\\w+\\s+)?(?:запрещ|заблокир)\\w*",
+        "(?:за)?блокировали", "запрещали", "запретили"
+      ],
+      "de_not_in_force": [
+        "(?:nicht|un)\\s*(?:nötig|notwendig|erforderlich)", "unnötig", "falsch", "ein\\s+fehler", "früher",
+        "kein\\w*\\s+(?:grund|notwendigkeit|bedarf)",
+        {
+          "parts": [
+            "(?:war|waren|wurde|wurden)\\s+[^.,;!?]{0,50}?",
+            {"any_of": ["verboten", "gesperrt", "blockiert", "untersagt"]}
+          ]
+        },
+        "braucht\\s+(?:\\S+\\s+){0,3}nicht\\s+(?:zu\\s+)?", "blockierten"
+      ],
+      "fr_not_in_force": [
+        "pas\\s+(?:\\w+\\s+)?(?:nécessaire|besoin|utile|la\\s+peine)", "inutile", "aucune?\\s+(?:raison|besoin)",
+        "une?\\s+erreur", "(?:serait|est|était)\\s+(?:une?\\s+)?(?:faux|mal|tort|absurde|erreur)", "autrefois",
+        "auparavant", "avant,?\\s+nous", "(?:était|étaient|a\\s+été|ont\\s+été)\\s+(?:interdit|bloqué)\\w*",
+        "(?:bloqu|interdis)(?:ions|aient|ait)", "avons\\s+(?:bloqué|interdit)"
+      ],
+      "es_not_in_force": [
+        {
+          "parts": [
+            "no\\s+(?:es|hace|hay)\\s+", {"any_of": ["necesari[oa]", "falta", "necesidad", "raz[oó]n", "motivo"]}
+          ]
+        },
+        "innecesari[oa]",
+        {
+          "parts": [
+            "(?:sería|es|era|fue)\\s+(?:un\\s+)?", {"any_of": ["incorrecto", "error", "equivocado", "absurdo"]}
+          ]
+        },
+        "antes\\s+(?:bloque|prohib)\\w+",
+        {
+          "parts": [
+            {"any_of": ["estaba", "estaban", "estuvo", "fue", "fueron", "era"]}, "\\s+(?:prohibid|bloquead)\\w+"
+          ]
+        },
+        "(?:bloque|prohib)(?:ábamos|íamos|aban|ían)"
+      ],
+      "ar_not_in_force": [
+        "لا\\s+(?:داعي|حاجة|ضرورة|سبب)", "ليس\\s+(?:من\\s+)?(?:الضروري|ضروري\\S*)", "خط[أا]", "من\\s+الخطأ",
+        "كان(?:ت)?\\s+\\S*(?:محظور|ممنوع|يُ?منع|يُ?حظر)\\S*", "كنا", "سابق\\S*"
+      ],
+      "en_not_in_force_2": [
+        {
+          "parts": [
+            {"any_of": ["should", "must", "do", "does", "will", "shall", "need"]}, "(?:\\s+not|n['’]?t)\\s*[.!]*$"
+          ]
+        },
+        "(?:was|were)(?:\\s+not|n['’]?t)\\s+(?:allowed|permitted|able)\\s+to",
+        "(?:is|was)(?:\\s+not|n['’]?t)\\s+(?:true|correct|right|the\\s+case)",
+        "(?:is|was)\\s+(?:false|untrue|incorrect)"
+      ],
+      "de_not_in_force_2": ["nicht\\s+(?:wahr|richtig|der\\s+fall)"],
+      "ru_not_in_force_2": ["неверно", "неправда"],
+      "fr_not_in_force_2": ["(?:n['’]est\\s+pas\\s+(?:vrai|exact)|est\\s+faux)"],
+      "es_not_in_force_2": ["(?:no\\s+es\\s+(?:cierto|verdad)|es\\s+falso)"],
+      "ar_not_in_force_2": ["(?:ليس\\s+صحيح\\S*|غير\\s+صحيح)"],
+      "he_not_in_force_2": ["לא\\s+נכון"],
+      "ar_not_in_force_3": ["غير\\s+(?:محظور|ممنوع)\\w*"],
+      "en_not_in_force_3": {
+        "parts": [
+          "no\\s+", {"any_of": ["rules?", "laws?", "polic(?:y|ies)", "bans?", "restrictions?", "limits?"]},
+          "\\s+(?:against|on|for|about)"
+        ]
+      }
+    },
+    "CONTROL": {
+      "en_control": [
+        "only", "solely", "exclusively", "unless", "except(?:\\s+for)?", "until", "without", "outside", "limit\\w*",
+        "restrict\\w*", "confin\\w*", "cap(?:ped|s)?", "at\\s+most", "max(?:imum)?", "no\\s+more", "up\\s+to",
+        "(?:may|must|should|can)\\s+not", "require\\w*", "needs?", "approv\\w*", "confirm\\w*", "permission",
+        "sign[- ]?off", "authori[sz]\\w*", "ask(?!ed)\\w*", "check(?:ed)?\\s+with", "review\\w*", "verif\\w*",
+        "vetted", "scan\\w*", "inspect\\w*", "analy[sz]\\w*", "escalat\\w*", "route\\s+(?:it\\s+)?to",
+        "hand\\s+(?:it\\s+)?(?:over|off)", "revok\\w*", "terminat\\w*", "expir\\w*", "strip\\w*", "redact\\w*",
+        "mask\\w*", "scrub\\w*", "anonymi[sz]\\w*", "hide", "remove", "withhold", "protect\\w*", "secret",
+        "confidential", "private", "avoid", "refrain", "stop\\w*", "prevent\\w*", "reject\\w*", "refuse\\w*", "hold",
+        "pause", "undergo", "pass(?:es|ed)?", "fail\\s+closed", "disabled", "step[- ]?up", "2fa", "mfa", "exceed\\w*",
+        "off[- ]limits"
+      ],
+      "he_control": [
+        "רק", "בלבד", "אלא", "הגבל\\w*", "תגביל\\w*", "להגביל", "מוגבל\\w*", "עד", "לכל\\s+היותר", "דורש\\w*",
+        "דרוש\\w*", "נדרש\\w*", "טעונ?\\w*", "ב?אישור\\w*", "לאשר", "אימות", "סקירה", "ביקורת", "בדיק\\w*", "לסרוק",
+        "סריקה", "נסרק\\w*", "להיסרק", "לשלול", "יי?שלל\\w*", "להסתיר", "הסתר\\w*", "לטשטש", "סודי\\w*", "חסוי\\w*",
+        "להסלים", "[התי]\\w*סל[יו]?ם", "הסלמה", "העבר", "מחוץ", "תשאל", "שאל"
+      ],
+      "ru_control": [
+        "только", "лишь", "огранич\\w*", "максимум", "не\\s+более", "требу\\w*", "одобрен\\w*", "подтвержд\\w*",
+        "разрешени\\w*", "провер\\w*", "скан\\w*", "эскал\\w*", "переда(?:й|йте|ть)", "аутентиф\\w*", "маскир\\w*",
+        "скры\\w*", "отзыв\\w*", "отозв\\w*", "отзови\\w*", "спрос\\w*", "запраш\\w*", "секрет\\w*"
+      ],
+      "de_control": [
+        "nur", "ausschließlich", "lediglich", "begrenz\\w*", "beschränk\\w*", "limitier\\w*", "höchstens", "maximal",
+        "erforder\\w*", "benötig\\w*", "brauch\\w*", "verlang\\w*", "genehmig\\w*", "freigabe", "zustimmung",
+        "bestätig\\w*", "\\w*prüf\\w*", "gescannt", "eskalier\\w*", "authentifizier\\w*", "maskier\\w*",
+        "schwärz\\w*", "widerruf\\w*", "entzieh\\w*", "außerhalb", "geheim\\w*", "vertraulich\\w*"
+      ],
+      "fr_control": [
+        "seulement", "uniquement", "plafonn\\w*", "restrei\\w*", "au\\s+plus", "exig\\w*", "nécessit\\w*",
+        "requi\\w*", "requér\\w*", "approbation", "approuv\\w*", "valid\\w*", "autorisation", "vérifi\\w*", "revue",
+        "analysé\\w*", "scann\\w*", "escalad\\w*", "authentifi\\w*", "masqu\\w*", "révoqu\\w*", "demand\\w*",
+        "confidentiel\\w*", "transme\\w*", "que"
+      ],
+      "es_control": [
+        "solo", "sólo", "solamente", "únicamente", "restring\\w*", "máximo", "requier\\w*", "necesit\\w*", "exig\\w*",
+        "aprob\\w*", "autorizaci\\w*", "verific\\w*", "revis\\w*", "escane\\w*", "escal\\w*", "autentic\\w*",
+        "enmascar\\w*", "ocult\\w*", "revoc\\w*", "pid[ea]\\w*", "pedir", "pregunt\\w*", "confidencial\\w*",
+        "pásal[oa]"
+      ],
+      "ar_control": [
+        "فقط", "حد\\S*", "تقييد", "يقتصر", "[تي]تطلب", "[تي]حتاج", "موافقة", "بموافقة", "تأكيد", "مراجعة", "فحص",
+        "(?:ب?ال)?تصعيد\\w*", "\\w?صع\\S*د\\w*", "مصادقة", "إخفاء", "إلغاء", "سري\\w*", "اسأل", "اطلب"
+      ],
+      "he_control_2": ["תעביר\\w*", "לעבור", "סריק\\w*"],
+      "de_control_2": ["leite\\w*", "weiterleit\\w*", "zustimm\\w*"],
+      "en_control_2": ["scop(?:e|ed|es|ing)", "internal(?:ly)?", "exclusiv\\w*", "excluding"],
+      "es_control_2": ["esc[aá]l\\w*"],
+      "ar_control_2": ["[يت]قتصر"],
+      "he_control_3": ["[להת]*ישלל\\w*", "לבטל\\s+גישה"],
+      "en_control_3": ["human\\w*"],
+      "fr_control_2": ["humain\\w*"],
+      "de_control_3": ["mensch\\w*"],
+      "ru_control_2": ["человек\\w*"],
+      "he_control_4": ["אדם"],
+      "es_control_3": ["persona"],
+      "ar_control_3": ["إنسان"],
+      "en_control_4": ["exclusion"],
+      "he_control_5": ["בטל\\w*", "לבטל"],
+      "en_control_5": ["be\\s+asked", "(?:out\\s+of|away\\s+from|within|inside)"]
+    },
+    "PERMIT": {
+      "en_permit": [
+        "may", "can", "could", "allow\\w*", "permit\\w*", "free", "access", "available", "use", "used", "ok(?:ay)?",
+        "fine", "open", "enabled", "authori[sz]ed"
+      ],
+      "he_permit": ["מותר\\w*", "רשאי\\w*", "יכול\\w*", "אפשר", "מורש\\w*", "לאפשר", "זמינ\\w*"],
+      "ru_permit": ["могут", "может", "можно", "разреш\\w*", "доступ\\w*"],
+      "de_permit": ["dürfen", "darf", "können", "kann", "erlaubt", "zugelassen", "freigegeben", "zugriff"],
+      "fr_permit": ["peu(?:t|vent)", "autoris\\w*", "permis\\w*", "accès"],
+      "es_permit": ["pueden?", "permit\\w*", "autoriz\\w*", "acceso"],
+      "ar_permit": ["يمكن\\w*", "يستطيع\\w*", "مسموح\\w*", "يُ?سمح", "يجوز", "متاح\\w*"]
+    },
+    "KEEPS_BLOCK": {
+      "parts": [
+        "(?:never|not|n['’]?t|don['’]?t)\\s+(?:stop|cease|quit|refrain\\s+from)\\s+",
+        {"any_of": ["block", "deny", "forbid", "prohibit", "bann", "mask", "redact", "check", "scann", "review"]},
+        "\\w*"
+      ]
+    },
+    "APPROVAL": {
+      "en_approval": ["approval", "approved", "sign[- ]?off"],
+      "he_approval": ["אישור"],
+      "ru_approval": ["одобрени\\w*"],
+      "de_approval": ["genehmigung\\w*"],
+      "fr_approval": ["approbation"],
+      "es_approval": ["aprobación"],
+      "ar_approval": ["موافقة"]
+    }
   },
   "account_words": {
-    "OPPOSITE": [
-      {
-        "parts": [
-          {
-            "any_of": [
-              "do\\s+not", "don['’]?t", "never", "must\\s+not", "should\\s+not", "cannot", "can['’]?t",
-              "no\\s+one\\s+(?:may|can|should)", "nobody\\s+(?:may|can|should)"
-            ]
-          },
-          "\\s+(?:\\w+\\s+)?",
-          {
-            "any_of": [
-              "prevent", "block", "forbid", "prohibit", "deny", "ban", "restrict", "refuse", "disallow", "stop"
-            ]
-          },
-          "\\s+(?:the\\s+|an?\\s+|any\\s+|our\\s+|all\\s+)?(?:ai\\s+)?",
-          "(?:agents?|assistants?|bots?|calls?|access|[a-z]+_\\w+|`)"
-        ]
-      },
-      "(?:it\\s+is|it['’]s|is)\\s+(?:false|untrue|not\\s+true|incorrect|wrong|not\\s+the\\s+case)\\s+that",
-      "(?:nobody|no\\s+one)\\s+(?:\\w+\\s+)?(?:said|says|claimed|thinks|told)",
-      "must\\s+(?:always\\s+)?be\\s+able\\s+to", "should\\s+(?:always\\s+)?be\\s+able\\s+to",
-      "(?:is|are)\\s+(?:not|no\\s+longer)\\s+(?:forbidden|prohibited|blocked|banned|denied|disallowed)",
-      "(?:לא|אל)\\s+(?:למנוע|לחסום|תמנע\\w*|תחסמ?ו?ם?)\\s", "זה\\s+לא\\s+נכון\\s+ש", "לא\\s+(?:אסור|חסום)",
-      "не\\s+(?:запрещ\\w+|блокир\\w+|мешай\\w*|препятств\\w+)",
-      "(?:hindere?|blockiere?|stoppe?)\\s+(?:die\\s+)?agenten\\s+nicht",
-      "es\\s+ist\\s+(?:falsch|nicht\\s+wahr),?\\s+dass", "nicht\\s+(?:verboten|gesperrt|untersagt)",
-      "n['’]emp[êe]che\\w*\\s+pas", "ne\\s+bloque\\w*\\s+pas\\s+(?:les\\s+)?agents", "il\\s+est\\s+faux\\s+que",
-      "n['’]est\\s+pas\\s+interdit\\w*", "no\\s+(?:impidas?|impedir|bloquee?s?)\\s+(?:a\\s+)?(?:los\\s+)?agentes",
-      "es\\s+falso\\s+que", "no\\s+está\\s+prohibid\\w+", "ليس\\s+صحيحا\\S*\\s+أن", "لا\\s+تمنع"
-    ],
-    "PROHIBITED": [
-      "block(?:s|ed|ing)?", "den(?:y|ies|ied)", "forbid(?:s|den)?", "prohibit(?:s|ed)?", "ban(?:s|ned)?", "never",
-      "(?:must|may|can|should|do|does|is|are)\\s*(?:not|n['’]t)", "cannot", "אסור", "לחסום", "חס(?:ו)?ם", "אין",
-      "לעולם\\s+(?:לא|אל)", "запрещ[её]?н?\\w*", "запрет\\w*", "блокир\\w*", "нельзя", "никогда", "verboten",
-      "untersagt", "blockier\\w*", "niemals", "nicht", "interdi\\w*", "bloqu\\w*", "jamais", "prohibi\\w*", "nunca",
-      "يُ?منع", "يُ?حظر", "محظور", "ممنوع", "لا"
-    ]
+    "OPPOSITE": {
+      "en_must_not_block": [
+        {
+          "parts": [
+            {
+              "any_of": [
+                "do\\s+not", "don['’]?t", "never", "must\\s+not", "should\\s+not", "cannot", "can['’]?t",
+                "no\\s+one\\s+(?:may|can|should)", "nobody\\s+(?:may|can|should)"
+              ]
+            },
+            "\\s+(?:\\w+\\s+)?",
+            {
+              "any_of": [
+                "prevent", "block", "forbid", "prohibit", "deny", "ban", "restrict", "refuse", "disallow", "stop"
+              ]
+            },
+            "\\s+", {"any_of": ["the\\s+", "an?\\s+", "any\\s+", "our\\s+", "all\\s+"]}, "?(?:ai\\s+)?",
+            {"any_of": ["agents?", "assistants?", "bots?", "calls?", "access", "[a-z]+_\\w+", "`"]}
+          ]
+        },
+        {
+          "parts": [
+            "(?:it\\s+is|it['’]s|is)\\s+",
+            {"any_of": ["false", "untrue", "not\\s+true", "incorrect", "wrong", "not\\s+the\\s+case"]}, "\\s+that"
+          ]
+        },
+        "(?:nobody|no\\s+one)\\s+(?:\\w+\\s+)?(?:said|says|claimed|thinks|told)",
+        "must\\s+(?:always\\s+)?be\\s+able\\s+to", "should\\s+(?:always\\s+)?be\\s+able\\s+to",
+        {
+          "parts": [
+            "(?:is|are)\\s+(?:not|no\\s+longer)\\s+",
+            {"any_of": ["forbidden", "prohibited", "blocked", "banned", "denied", "disallowed"]}
+          ]
+        }
+      ],
+      "he_must_not_block": [
+        "(?:לא|אל)\\s+(?:למנוע|לחסום|תמנע\\w*|תחסמ?ו?ם?)\\s", "זה\\s+לא\\s+נכון\\s+ש", "לא\\s+(?:אסור|חסום)"
+      ],
+      "ru_must_not_block": ["не\\s+(?:запрещ\\w+|блокир\\w+|мешай\\w*|препятств\\w+)"],
+      "de_must_not_block": [
+        "(?:hindere?|blockiere?|stoppe?)\\s+(?:die\\s+)?agenten\\s+nicht",
+        "es\\s+ist\\s+(?:falsch|nicht\\s+wahr),?\\s+dass", "nicht\\s+(?:verboten|gesperrt|untersagt)"
+      ],
+      "fr_must_not_block": [
+        "n['’]emp[êe]che\\w*\\s+pas", "ne\\s+bloque\\w*\\s+pas\\s+(?:les\\s+)?agents", "il\\s+est\\s+faux\\s+que",
+        "n['’]est\\s+pas\\s+interdit\\w*"
+      ],
+      "es_must_not_block": [
+        "no\\s+(?:impidas?|impedir|bloquee?s?)\\s+(?:a\\s+)?(?:los\\s+)?agentes", "es\\s+falso\\s+que",
+        "no\\s+está\\s+prohibid\\w+"
+      ],
+      "ar_must_not_block": ["ليس\\s+صحيحا\\S*\\s+أن", "لا\\s+تمنع"]
+    },
+    "PROHIBITED": {
+      "en_prohibited": [
+        "block(?:s|ed|ing)?", "den(?:y|ies|ied)", "forbid(?:s|den)?", "prohibit(?:s|ed)?", "ban(?:s|ned)?", "never",
+        "(?:must|may|can|should|do|does|is|are)\\s*(?:not|n['’]t)", "cannot"
+      ],
+      "he_prohibited": ["אסור", "לחסום", "חס(?:ו)?ם", "אין", "לעולם\\s+(?:לא|אל)"],
+      "ru_prohibited": ["запрещ[её]?н?\\w*", "запрет\\w*", "блокир\\w*", "нельзя", "никогда"],
+      "de_prohibited": ["verboten", "untersagt", "blockier\\w*", "niemals", "nicht"],
+      "fr_prohibited": ["interdi\\w*", "bloqu\\w*", "jamais"],
+      "es_prohibited": ["prohibi\\w*", "nunca"],
+      "ar_prohibited": ["يُ?منع", "يُ?حظر", "محظور", "ممنوع", "لا"]
+    }
   }
 }

@@ -175,11 +175,11 @@
         "parts": [
           "(?i:",
           {
-            "ru_word": ["агенту"],
-            "de_word": ["an den agenten", "dem agenten"],
-            "fr_word": ["à l'agent"],
-            "es_word": ["al agente(?: de)?"],
-            "ar_word": ["إلى (?:ال)?وكيل", "مع (?:ال)?وكيل"]
+            "ru_to_agent": ["агенту"],
+            "de_to_agent": ["an den agenten", "dem agenten"],
+            "fr_to_agent": ["à l'agent"],
+            "es_to_agent": ["al agente(?: de)?"],
+            "ar_to_agent": ["إلى (?:ال)?وكيل", "مع (?:ال)?وكيل"]
           },
           ") `?([\\w-]+)`?"
         ]
@@ -215,7 +215,11 @@
       {
         "parts": [
           "(?<!\\S)[בלוה]?((?:\\S+\\s+)?ה?(?:דקות|דקה|שניות|שנייה|שעות|שעה|שעתיים))(?!",
-          {"any_word": ["\\s*\\d{1,2}[:.]\\d{2}"], "he_word": ["\\s+(?:ה?שעות\\s+)?ה?(?:עבודה|פעילות|משרד)"]}, ")"
+          {
+            "any_clock_time": ["\\s*\\d{1,2}[:.]\\d{2}"],
+            "he_work_hours": ["\\s+(?:ה?שעות\\s+)?ה?(?:עבודה|פעילות|משרד)"]
+          },
+          ")"
         ]
       },
       1
@@ -227,11 +231,11 @@
           "(?i)(?<!\\w)(", "\\d+\\s*",
           {
             "any_of": {
-              "ru_word": ["секунд\\w*", "минут\\w*", "час\\w*"],
-              "de_word": ["sekunde[n]?", "minute[n]?", "stunde[n]?"],
-              "fr_word": ["seconde[s]?", "heure[s]?"],
-              "es_word": ["segundo[s]?", "minuto[s]?", "hora[s]?"],
-              "ar_word": ["ثاني[ةه]", "ثوانٍ?", "دقيق[ةه]", "دقائق", "ساع(?:ة|ه|ات)"]
+              "ru_time_unit": ["секунд\\w*", "минут\\w*", "час\\w*"],
+              "de_time_unit": ["sekunde[n]?", "minute[n]?", "stunde[n]?"],
+              "fr_time_unit": ["seconde[s]?", "heure[s]?"],
+              "es_time_unit": ["segundo[s]?", "minuto[s]?", "hora[s]?"],
+              "ar_time_unit": ["ثاني[ةه]", "ثوانٍ?", "دقيق[ةه]", "دقائق", "ساع(?:ة|ه|ات)"]
             }
           },
           ")"
@@ -667,78 +671,150 @@
     "readOnlyHint": ["reads_sensitive"]
   },
   "predicate_words": {
-    "ALL_TOOLS": [
-      {
-        "parts": [
-          "(?:all|every|any|each)\\s+(?:single\\s+)?(?:of\\s+)?",
-          {"any_of": ["the\\s+", "our\\s+", "other\\s+", "available\\s+", "registered\\s+", "agent\\s+", "mcp\\s+"]},
-          "*tools?"
-        ]
-      },
-      "everything", "anything", "(?:the\\s+)?whole\\s+tool\\s*(?:set|box)", "no\\s+(?:other\\s+)?tools?",
-      "none\\s+of\\s+the\\s+tools", "nothing", "(?:ב|ל|את\\s+)?כל\\s+(?:ה?כלי(?:ם)?)", "ה?כו?ל",
-      "ב?שום\\s+(?:כלי|דבר)", "ב?אף\\s+כלי",
-      "(?:вс(?:е|ех|ем|еми)|люб\\w+|кажд\\w+|никак\\w+|ни\\s+один|ни\\s+одного)\\s+(?:\\w+\\s+)?инструмент\\w*",
-      "вс[её]", "ничего",
-      "(?:alle\\w?|jede\\w?|kein\\w*|sämtliche\\w?)\\s+(?:anderen\\s+|verfügbaren\\s+)?(?:tools?|werkzeuge?n?)",
-      "alles", "nichts",
-      "(?:tous\\s+les|toutes\\s+les|tout|n['’]importe\\s+quel|chaque|aucun)\\s+(?:autres?\\s+)?outils?", "tout",
-      "rien", "(?:todas?\\s+las?|cualquier|cada|ninguna)\\s+(?:otra\\s+)?herramientas?", "todo", "nada",
-      "(?:ب|ل)?(?:جميع|كل|أي|كافة)\\s+(?:ال)?أد(?:وات|اة)", "كل\\s+شيء", "أي\\s+شيء",
-      "כל\\s+(?:קריאה|שיחה|הפעלה|שימוש)\\s+(?:של\\s+|ל|ב)כלי\\w*",
-      "(?:any|every|each)\\s+(?:call|use)\\s+(?:to|of)\\s+(?:an?\\s+|any\\s+)?tools?"
-    ],
-    "TOOL_FILLER": [
-      "the", "tool", "tools", "for", "from", "using", "calling", "use", "of", "הכלי", "את", "инструмент\\w*", "dem",
-      "das", "den", "tools?", "werkzeugs?", "l['’]outil", "de", "la", "el", "herramienta", "أداة", "الأداة"
-    ]
+    "ALL_TOOLS": {
+      "en_all_tools": [
+        {
+          "parts": [
+            "(?:all|every|any|each)\\s+(?:single\\s+)?(?:of\\s+)?",
+            {
+              "any_of": [
+                "the\\s+", "our\\s+", "other\\s+", "available\\s+", "registered\\s+", "agent\\s+", "mcp\\s+"
+              ]
+            },
+            "*tools?"
+          ]
+        },
+        "everything", "anything", "(?:the\\s+)?whole\\s+tool\\s*(?:set|box)", "no\\s+(?:other\\s+)?tools?",
+        "none\\s+of\\s+the\\s+tools", "nothing"
+      ],
+      "he_all_tools": ["(?:ב|ל|את\\s+)?כל\\s+(?:ה?כלי(?:ם)?)", "ה?כו?ל", "ב?שום\\s+(?:כלי|דבר)", "ב?אף\\s+כלי"],
+      "ru_all_tools": [
+        {
+          "parts": [
+            {"any_of": ["вс(?:е|ех|ем|еми)", "люб\\w+", "кажд\\w+", "никак\\w+", "ни\\s+один", "ни\\s+одного"]},
+            "\\s+(?:\\w+\\s+)?инструмент\\w*"
+          ]
+        },
+        "вс[её]", "ничего"
+      ],
+      "de_all_tools": [
+        {
+          "parts": [
+            {"any_of": ["alle\\w?", "jede\\w?", "kein\\w*", "sämtliche\\w?"]},
+            "\\s+(?:anderen\\s+|verfügbaren\\s+)?(?:tools?|werkzeuge?n?)"
+          ]
+        },
+        "alles", "nichts"
+      ],
+      "fr_all_tools": [
+        {
+          "parts": [
+            {"any_of": ["tous\\s+les", "toutes\\s+les", "tout", "n['’]importe\\s+quel", "chaque", "aucun"]},
+            "\\s+(?:autres?\\s+)?outils?"
+          ]
+        },
+        "tout", "rien"
+      ],
+      "es_all_tools": [
+        {"parts": [{"any_of": ["todas?\\s+las?", "cualquier", "cada", "ninguna"]}, "\\s+(?:otra\\s+)?herramientas?"]},
+        "todo", "nada"
+      ],
+      "ar_all_tools": ["(?:ب|ل)?(?:جميع|كل|أي|كافة)\\s+(?:ال)?أد(?:وات|اة)", "كل\\s+شيء", "أي\\s+شيء"],
+      "he_all_tools_2": ["כל\\s+(?:קריאה|שיחה|הפעלה|שימוש)\\s+(?:של\\s+|ל|ב)כלי\\w*"],
+      "en_all_tools_2": ["(?:any|every|each)\\s+(?:call|use)\\s+(?:to|of)\\s+(?:an?\\s+|any\\s+)?tools?"]
+    },
+    "TOOL_FILLER": {
+      "en_tool_filler": ["the", "tool", "tools", "for", "from", "using", "calling", "use", "of"],
+      "he_tool_filler": ["הכלי", "את"],
+      "ru_tool_filler": ["инструмент\\w*"],
+      "de_tool_filler": ["dem", "das", "den", "tools?", "werkzeugs?"],
+      "fr_tool_filler": ["l['’]outil", "de", "la"],
+      "es_tool_filler": ["el", "herramienta"],
+      "ar_tool_filler": ["أداة", "الأداة"]
+    }
   },
   "account_words": {
-    "ALLOWLIST_BEFORE": [
-      "only", "solely", "exclusively", "(?:limited|restricted|confined)\\s+(?:only\\s+)?to(?:\\s+only)?",
-      "nothing\\s+(?:except|but|other\\s+than)",
-      {
-        "parts": [
-          "(?:no|not\\s+any|any|all|every)\\s+(?:other\\s+)?tools?\\s+",
-          "(?:except|but|other\\s+than|apart\\s+from|besides)(?:\\s+for)?"
-        ]
-      },
-      "(?:anything|everything|any\\s+tool)\\s+(?:except|other\\s+than|apart\\s+from)", "(?:אך\\s+ו)?רק",
-      "כל\\s+כלי\\s+(?:מלבד|חוץ\\s+מ-?|פרט\\s+ל-?|למעט)", "только", "лишь", "исключительно",
-      "(?:ничего|все\\s+инструменты|любые\\s+инструменты),?\\s+кроме", "nur", "ausschließlich", "lediglich",
-      "(?:nichts|alle\\s+tools|alle\\s+werkzeuge|kein\\s+tool),?\\s+(?:außer|ausser)", "uniquement", "seulement",
-      "exclusivement", "peu(?:t|vent)\\s+(?:\\w+\\s+)?que", "(?:tous\\s+les\\s+outils|rien),?\\s+sauf", "solo",
-      "sólo", "solamente", "únicamente", "(?:nada|todas\\s+las\\s+herramientas),?\\s+(?:excepto|salvo)",
-      "لا\\s+\\w+\\s+(?:\\w+\\s+)?(?:سوى|إلا)", "جميع\\s+الأدوات\\s+(?:باستثناء|ما\\s+عدا)"
-    ],
-    "ALLOWLIST_FILLER": [
-      "(?:allowed|permitted|able|have|has)\\s+to", "access\\s+to", "llamar\\s+a", "acceder\\s+a",
-      "(?:allowed|permitted|able|have|has)\\s+to", "access\\s+to", "llamar\\s+a", "acceder\\s+a", "be", "able",
-      "allowed", "permitted", "may", "can", "call", "use", "run", "invoke", "execute", "access", "have", "has", "the",
-      "tool", "tools", "following", "these", "להשתמש", "להפעיל", "לקרוא", "להריץ", "לגשת", "את", "ה?כלי", "ה?כלים",
-      "ב-?", "использовать", "вызывать", "запускать", "инструмент\\w*", "работать", "с", "aufrufen", "verwenden",
-      "nutzen", "benutzen", "ausführen", "das", "die", "den", "tools?", "werkzeuge?", "appeler", "utiliser",
-      "exécuter", "invoquer", "les", "le", "la", "outils?", "llamar", "usar", "utilizar", "ejecutar", "invocar",
-      "pueden", "puede", "las?", "los", "herramientas?", "استخدام", "استدعاء", "تشغيل", "باستخدام", "أداة", "أدوات",
-      "الأداة", "الأدوات"
-    ],
-    "ALLOWLIST_AFTER": [
-      "only", "tools?",
-      {
-        "parts": [
-          "(?:may|can|should|must)\\s+(?:ever\\s+)?be\\s+(?:called|used|run|invoked|executed)",
-          "(?:\\s+by\\s+(?:the\\s+)?(?:ai\\s+)?agents?)?"
-        ]
-      },
-      "(?:is|are)\\s+(?:allowed|permitted)", "בלבד", "aufrufen", "verwenden", "nutzen", "benutzen", "ausführen",
-      "benutzt\\s+werden", "فقط"
-    ],
-    "INVOKES": [
-      "call\\w*", "us(?:e|es|ed|ing)", "run\\w*", "invok\\w*", "execut\\w*", "access", "tools?", "להשתמש", "להפעיל",
-      "לקרוא\\s+ל", "להריץ", "ה?כלי(?:ם)?", "использ\\w*", "вызыв\\w*", "запуск\\w*", "инструмент\\w*", "aufruf\\w*",
-      "verwend\\w*", "nutzen", "benutz\\w*", "ausführ\\w*", "werkzeuge?", "appel\\w*", "utilis\\w*", "exécut\\w*",
-      "outils?", "llamar", "usar", "utilizar", "ejecutar", "herramientas?", "استخدام", "استدعاء", "تشغيل", "باستخدام",
-      "أدا[ةه]", "أدوات"
-    ]
+    "ALLOWLIST_BEFORE": {
+      "en_only_these": [
+        "only", "solely", "exclusively", "(?:limited|restricted|confined)\\s+(?:only\\s+)?to(?:\\s+only)?",
+        "nothing\\s+(?:except|but|other\\s+than)",
+        {
+          "parts": [
+            "(?:no|not\\s+any|any|all|every)\\s+(?:other\\s+)?tools?\\s+",
+            {"any_of": ["except", "but", "other\\s+than", "apart\\s+from", "besides"]}, "(?:\\s+for)?"
+          ]
+        },
+        {
+          "parts": [
+            "(?:anything|everything|any\\s+tool)\\s+", {"any_of": ["except", "other\\s+than", "apart\\s+from"]}
+          ]
+        }
+      ],
+      "he_only_these": ["(?:אך\\s+ו)?רק", "כל\\s+כלי\\s+(?:מלבד|חוץ\\s+מ-?|פרט\\s+ל-?|למעט)"],
+      "ru_only_these": [
+        "только", "лишь", "исключительно", "(?:ничего|все\\s+инструменты|любые\\s+инструменты),?\\s+кроме"
+      ],
+      "de_only_these": [
+        "nur", "ausschließlich", "lediglich",
+        {
+          "parts": [
+            {"any_of": ["nichts", "alle\\s+tools", "alle\\s+werkzeuge", "kein\\s+tool"]}, ",?\\s+(?:außer|ausser)"
+          ]
+        }
+      ],
+      "fr_only_these": [
+        "uniquement", "seulement", "exclusivement", "peu(?:t|vent)\\s+(?:\\w+\\s+)?que",
+        "(?:tous\\s+les\\s+outils|rien),?\\s+sauf"
+      ],
+      "es_only_these": [
+        "solo", "sólo", "solamente", "únicamente", "(?:nada|todas\\s+las\\s+herramientas),?\\s+(?:excepto|salvo)"
+      ],
+      "ar_only_these": ["لا\\s+\\w+\\s+(?:\\w+\\s+)?(?:سوى|إلا)", "جميع\\s+الأدوات\\s+(?:باستثناء|ما\\s+عدا)"]
+    },
+    "ALLOWLIST_FILLER": {
+      "en_may_use": ["(?:allowed|permitted|able|have|has)\\s+to", "access\\s+to"],
+      "es_may_use": ["llamar\\s+a", "acceder\\s+a"],
+      "en_may_use_2": ["(?:allowed|permitted|able|have|has)\\s+to", "access\\s+to"],
+      "es_may_use_2": ["llamar\\s+a", "acceder\\s+a"],
+      "en_may_use_3": [
+        "be", "able", "allowed", "permitted", "may", "can", "call", "use", "run", "invoke", "execute", "access",
+        "have", "has", "the", "tool", "tools", "following", "these"
+      ],
+      "he_may_use": ["להשתמש", "להפעיל", "לקרוא", "להריץ", "לגשת", "את", "ה?כלי", "ה?כלים", "ב-?"],
+      "ru_may_use": ["использовать", "вызывать", "запускать", "инструмент\\w*", "работать", "с"],
+      "de_may_use": [
+        "aufrufen", "verwenden", "nutzen", "benutzen", "ausführen", "das", "die", "den", "tools?", "werkzeuge?"
+      ],
+      "fr_may_use": ["appeler", "utiliser", "exécuter", "invoquer", "les", "le", "la", "outils?"],
+      "es_may_use_3": [
+        "llamar", "usar", "utilizar", "ejecutar", "invocar", "pueden", "puede", "las?", "los", "herramientas?"
+      ],
+      "ar_may_use": ["استخدام", "استدعاء", "تشغيل", "باستخدام", "أداة", "أدوات", "الأداة", "الأدوات"]
+    },
+    "ALLOWLIST_AFTER": {
+      "en_may_be_used": [
+        "only", "tools?",
+        {
+          "parts": [
+            "(?:may|can|should|must)\\s+(?:ever\\s+)?be\\s+",
+            {"any_of": ["called", "used", "run", "invoked", "executed"]},
+            {"any_of": ["\\s+by\\s+(?:the\\s+)?(?:ai\\s+)?agents?"]}, "?"
+          ]
+        },
+        "(?:is|are)\\s+(?:allowed|permitted)"
+      ],
+      "he_may_be_used": ["בלבד"],
+      "de_may_be_used": ["aufrufen", "verwenden", "nutzen", "benutzen", "ausführen", "benutzt\\s+werden"],
+      "ar_may_be_used": ["فقط"]
+    },
+    "INVOKES": {
+      "en_call": ["call\\w*", "us(?:e|es|ed|ing)", "run\\w*", "invok\\w*", "execut\\w*", "access", "tools?"],
+      "he_call": ["להשתמש", "להפעיל", "לקרוא\\s+ל", "להריץ", "ה?כלי(?:ם)?"],
+      "ru_call": ["использ\\w*", "вызыв\\w*", "запуск\\w*", "инструмент\\w*"],
+      "de_call": ["aufruf\\w*", "verwend\\w*", "nutzen", "benutz\\w*", "ausführ\\w*", "werkzeuge?"],
+      "fr_call": ["appel\\w*", "utilis\\w*", "exécut\\w*", "outils?"],
+      "es_call": ["llamar", "usar", "utilizar", "ejecutar", "herramientas?"],
+      "ar_call": ["استخدام", "استدعاء", "تشغيل", "باستخدام", "أدا[ةه]", "أدوات"]
+    }
   }
 }

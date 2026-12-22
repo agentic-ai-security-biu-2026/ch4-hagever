@@ -4,6 +4,7 @@ A pattern in the files is a regular expression, or a small tree that is easier t
 
 - a text is a regular expression, and <<NAME>> in it stands for the shared pattern NAME;
 - a list holds alternatives, and so does an object, whose keys say the language and the meaning of each group;
+- a list inside a list is one pattern with several alternatives, for a table that needs it as one text;
 - {"whole_word": ...} and the other names in word_edges put these edges around one group of alternatives;
 - {"parts": [...]} puts its parts one after the other.
 

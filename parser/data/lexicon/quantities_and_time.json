@@ -36,19 +36,7 @@
         "\\b(?:restrict\\w*|limit\\w*|confin\\w*)\\b[^.,;!?]{0,40}\\bto\\b",
         "\\b(?:allowed|permitted|enabled|available)\\s+only\\b"
       ],
-      "he_only_in": {
-        "parts": [
-          "רק\\s+",
-          {
-            "any_of": {
-              "en_only_during": ["ב", "מ-?"],
-              "he_only_during": [
-                "בין", "בתוך", "בשעות", "במהלך", "מותר", "אפשר", "לאפשר", "להריץ", "להשתמש", "להפעיל", "לשלוח", "\\d"
-              ]
-            }
-          }
-        ]
-      },
+      "he_only_in": ["רק\\s+(?:ב|מ-?|בין|בתוך|בשעות|במהלך|מותר|אפשר|לאפשר|להריץ|להשתמש|להפעיל|לשלוח|\\d)"],
       "he_only_or_limit": ["בלבד", "אלא", "(?<![א-ת])(?:הגבל|להגביל|תגביל|מוגבל\\w*)\\s+[^.,;!?]{0,40}\\s+ל"],
       "any_only_or_except": {
         "whole_word": {
@@ -435,8 +423,8 @@
     "future", "in", "at", "on", "to", "for", "by", "of", "the", "from"
   ],
   "predicate_words": {
-    "TIME_OUTSIDE": [
-      {
+    "TIME_OUTSIDE": {
+      "en_outside_hours": {
         "parts": [
           "outside\\s+(?:of\\s+)?(?:the\\s+)?",
           {
@@ -447,52 +435,112 @@
           }
         ]
       },
-      "außerhalb\\s+(?:der|von)\\s+(?:\\d\\S*|\\w*zeit\\w*)", "en\\s+dehors\\s+(?:des\\s+heures|de\\s+\\d\\S*)",
-      "fuera\\s+(?:del\\s+horario|de\\s+(?:las?\\s+)?(?:horas|\\d\\S*))", "خارج\\s+(?:ساعات|أوقات|أيام)",
-      "מחוץ\\s+לשעות", "вне\\s+(?:рабоч\\w+|\\d\\S*)"
-    ]
+      "de_outside_hours": ["außerhalb\\s+(?:der|von)\\s+(?:\\d\\S*|\\w*zeit\\w*)"],
+      "fr_outside_hours": ["en\\s+dehors\\s+(?:des\\s+heures|de\\s+\\d\\S*)"],
+      "es_outside_hours": ["fuera\\s+(?:del\\s+horario|de\\s+(?:las?\\s+)?(?:horas|\\d\\S*))"],
+      "ar_outside_hours": ["خارج\\s+(?:ساعات|أوقات|أيام)"],
+      "he_outside_hours": ["מחוץ\\s+לשעות"],
+      "ru_outside_hours": ["вне\\s+(?:рабоч\\w+|\\d\\S*)"]
+    }
   },
   "account_words": {
-    "COMPARISON": [
-      "more\\s+than", "(?:less|fewer|greater|higher|lower|larger)\\s+than", "exceed\\w*", "יותר\\s+מ-?",
-      "פחות\\s+מ-?", "עולה\\s+על", "более", "менее", "больше\\s+чем", "меньше\\s+чем", "превыша\\w*", "mehr\\s+als",
-      "weniger\\s+als", "übersteig\\w*", "überschreit\\w*", "plus\\s+d['’e]\\S*", "moins\\s+d['’e]\\S*", "dépass\\w*",
-      "supérieur\\w*\\s+à", "más\\s+de", "menos\\s+de", "exced\\w*", "superior\\w*\\s+a", "أكثر\\s+من", "أقل\\s+من",
-      "[تي]تجاوز"
-    ]
+    "COMPARISON": {
+      "en_comparison": ["more\\s+than", "(?:less|fewer|greater|higher|lower|larger)\\s+than", "exceed\\w*"],
+      "he_comparison": ["יותר\\s+מ-?", "פחות\\s+מ-?", "עולה\\s+על"],
+      "ru_comparison": ["более", "менее", "больше\\s+чем", "меньше\\s+чем", "превыша\\w*"],
+      "de_comparison": ["mehr\\s+als", "weniger\\s+als", "übersteig\\w*", "überschreit\\w*"],
+      "fr_comparison": ["plus\\s+d['’e]\\S*", "moins\\s+d['’e]\\S*", "dépass\\w*", "supérieur\\w*\\s+à"],
+      "es_comparison": ["más\\s+de", "menos\\s+de", "exced\\w*", "superior\\w*\\s+a"],
+      "ar_comparison": ["أكثر\\s+من", "أقل\\s+من", "[تي]تجاوز"]
+    }
   },
   "quantity_words": {
-    "HUNDRED": ["hundred", "מאה", "מאות", "сто", "hundert", "cent", "cents", "cien", "ciento", "مئة", "مائة"],
-    "ARTICLES": ["a", "an", "ein", "eine", "einer", "einen", "un", "une", "una"],
-    "NUMBER_JOINERS": ["and", "und", "et", "y", "и", "و", "ו"],
-    "EACH": [
-      "per", "each", "every", "any", "pro", "jede[nrsm]?", "par", "chaque", "cada", "кажд\\w+", "في\\s+كل", "لكل",
-      "كل"
-    ],
+    "HUNDRED": {
+      "en_hundred": ["hundred"],
+      "he_hundred": ["מאה", "מאות"],
+      "ru_hundred": ["сто"],
+      "de_hundred": ["hundert"],
+      "fr_hundred": ["cent", "cents"],
+      "es_hundred": ["cien", "ciento"],
+      "ar_hundred": ["مئة", "مائة"]
+    },
+    "ARTICLES": {
+      "en_articles": ["a", "an"],
+      "de_articles": ["ein", "eine", "einer", "einen"],
+      "fr_articles": ["un", "une"],
+      "es_articles": ["una"]
+    },
+    "NUMBER_JOINERS": {
+      "en_and": ["and"],
+      "de_and": ["und"],
+      "fr_and": ["et"],
+      "es_and": ["y"],
+      "ru_and": ["и"],
+      "ar_and": ["و"],
+      "he_and": ["ו"]
+    },
+    "EACH": {
+      "en_each": ["per", "each", "every", "any"],
+      "de_each": ["pro", "jede[nrsm]?"],
+      "fr_each": ["par", "chaque"],
+      "es_each": ["cada"],
+      "ru_each": ["кажд\\w+"],
+      "ar_each": ["في\\s+كل", "لكل", "كل"]
+    },
     "EACH_PREFIX": ["לכל\\s+", "בכל\\s+", "כל\\s+"],
-    "CALLS": [
-      "calls?", "times?", "emails?", "messages?", "uploads?", "requests?", "transfers?", "invocations?", "קריאות",
-      "מיילים", "אימיילים", "הודעות", "פעולות", "העלאות", "העברות", "aufrufe?n?", "anfragen?", "mails?", "e-mails?",
-      "nachrichten?", "überweisungen?", "appels?", "requ[eê]tes?", "transferts?", "fois", "llamadas?", "solicitudes?",
-      "correos?", "mensajes?", "transferencias?", "veces", "вызов(?:ов|а|ы|ами)?", "запрос(?:ов|а|ы)?", "писем",
-      "сообщени[йя]", "перевод(?:ов|а|ы)?", "раз(?:а)?", "استدعاءات", "استدعاء", "طلبات", "طلب", "رسائل", "تحويلات",
-      "مرات", "vez", "פעמים", "פעם", "operations?", "uses?", "executions?", "actions?", "runs?", "aufrufen",
-      "استدعاء[اً]*"
-    ],
-    "CAP": [
-      "<=", "≤", "max(?:imum)?(?:\\s+of)?", "at\\s+most", "(?:no|not)\\s+more\\s+than", "up\\s+to",
-      "(?:cap|limit)\\w*(?=\\s)[^.,;!?]{0,60}?\\s(?:at|to)(?:\\s+(?:under|below|less\\s+than|fewer\\s+than))?",
-      "(?:restrict|confin)\\w*(?=\\s)[^.,;!?]{0,60}?\\sto", "limitar\\w*[^.,;!?]{0,60}?\\sa",
-      "(?:begrenz|limitier)\\w*[^.,;!?]{0,60}?\\sauf(?:\\s+(?:unter|weniger\\s+als))?",
-      "limit(?:er|ez|é\\w*)(?=\\s)[^.,;!?]{0,60}?\\s[àa]", "огранич\\w*[^.,;!?]{0,60}?\\sдо",
-      "(?:הגבל|להגביל|מוגבל\\w*)\\s[^.,;!?]{0,60}?ל(?:עד\\s*)?-?", "(?:تحديد|حدد)\\s[^.,;!?]{0,60}?(?:بـ?|إلى)",
-      "höchstens", "maximal", "(?:au\\s+)?maximum", "au\\s+plus", "(?:como\\s+)?m[aá]ximo", "no\\s+más\\s+de",
-      "pas\\s+plus\\s+de", "nicht\\s+mehr\\s+als", "не\\s+более", "не\\s+больше", "максимум", "و?ب?حد\\s+أقصى",
-      "على\\s+الأكثر", "לא\\s+יותר\\s+מ-?", "ל?עד(?:\\s+סכום\\s+של)?", "לכל\\s+היותר", "ו?מקסימום",
-      "(?:limits?|caps?|budgets?|quotas?|ceiling|maximum)\\s+(?:of|is)", "(?:tages|stunden)?limit\\s+von",
-      "limite\\s+(?:de|quotidienne\\s+de)", "límite\\s+(?:diario\\s+)?de", "лимит\\w*",
-      "מגבל\\w*\\s+(?:של|יומית\\s+של)",
-      {
+    "CALLS": {
+      "en_counted_action": [
+        "calls?", "times?", "emails?", "messages?", "uploads?", "requests?", "transfers?", "invocations?"
+      ],
+      "he_counted_action": ["קריאות", "מיילים", "אימיילים", "הודעות", "פעולות", "העלאות", "העברות"],
+      "de_counted_action": ["aufrufe?n?", "anfragen?", "mails?", "e-mails?", "nachrichten?", "überweisungen?"],
+      "fr_counted_action": ["appels?", "requ[eê]tes?", "transferts?", "fois"],
+      "es_counted_action": ["llamadas?", "solicitudes?", "correos?", "mensajes?", "transferencias?", "veces"],
+      "ru_counted_action": [
+        "вызов(?:ов|а|ы|ами)?", "запрос(?:ов|а|ы)?", "писем", "сообщени[йя]", "перевод(?:ов|а|ы)?", "раз(?:а)?"
+      ],
+      "ar_counted_action": ["استدعاءات", "استدعاء", "طلبات", "طلب", "رسائل", "تحويلات", "مرات"],
+      "es_counted_action_2": ["vez"],
+      "he_counted_action_2": ["פעמים", "פעם"],
+      "en_counted_action_2": ["operations?", "uses?", "executions?", "actions?", "runs?"],
+      "de_counted_action_2": ["aufrufen"],
+      "ar_counted_action_2": ["استدعاء[اً]*"]
+    },
+    "CAP": {
+      "any_sign": ["<=", "≤"],
+      "en_at_most": [
+        "max(?:imum)?(?:\\s+of)?", "at\\s+most", "(?:no|not)\\s+more\\s+than", "up\\s+to",
+        {
+          "parts": [
+            "(?:cap|limit)\\w*(?=\\s)[^.,;!?]{0,60}?\\s(?:at|to)",
+            {"any_of": ["\\s+(?:under|below|less\\s+than|fewer\\s+than)"]}, "?"
+          ]
+        },
+        "(?:restrict|confin)\\w*(?=\\s)[^.,;!?]{0,60}?\\sto"
+      ],
+      "es_limit": ["limitar\\w*[^.,;!?]{0,60}?\\sa"],
+      "de_limit": ["(?:begrenz|limitier)\\w*[^.,;!?]{0,60}?\\sauf(?:\\s+(?:unter|weniger\\s+als))?"],
+      "fr_limit": ["limit(?:er|ez|é\\w*)(?=\\s)[^.,;!?]{0,60}?\\s[àa]"],
+      "ru_limit": ["огранич\\w*[^.,;!?]{0,60}?\\sдо"],
+      "he_limit": ["(?:הגבל|להגביל|מוגבל\\w*)\\s[^.,;!?]{0,60}?ל(?:עד\\s*)?-?"],
+      "ar_limit": ["(?:تحديد|حدد)\\s[^.,;!?]{0,60}?(?:بـ?|إلى)"],
+      "de_at_most": ["höchstens", "maximal"],
+      "fr_at_most": ["(?:au\\s+)?maximum", "au\\s+plus"],
+      "es_at_most": ["(?:como\\s+)?m[aá]ximo", "no\\s+más\\s+de"],
+      "fr_not_more": ["pas\\s+plus\\s+de"],
+      "de_not_more": ["nicht\\s+mehr\\s+als"],
+      "ru_at_most": ["не\\s+более", "не\\s+больше", "максимум"],
+      "ar_at_most": ["و?ب?حد\\s+أقصى", "على\\s+الأكثر"],
+      "he_at_most": ["לא\\s+יותר\\s+מ-?", "ל?עד(?:\\s+סכום\\s+של)?", "לכל\\s+היותר", "ו?מקסימום"],
+      "en_limit_of": {
+        "parts": [{"any_of": ["limits?", "caps?", "budgets?", "quotas?", "ceiling", "maximum"]}, "\\s+(?:of|is)"]
+      },
+      "de_limit_of": ["(?:tages|stunden)?limit\\s+von"],
+      "fr_limit_of": ["limite\\s+(?:de|quotidienne\\s+de)"],
+      "es_limit_of": ["límite\\s+(?:diario\\s+)?de"],
+      "ru_limit_of": ["лимит\\w*"],
+      "he_limit_of": ["מגבל\\w*\\s+(?:של|יומית\\s+של)"],
+      "en_stay_within": {
         "parts": [
           {
             "any_of": [
@@ -500,87 +548,143 @@
               "has\\s+to\\s+be", "should\\s+be"
             ]
           },
-          "[^.,;!?]{0,60}?\\s(?:below|under|within|beneath|less\\s+than|fewer\\s+than|at)"
+          "[^.,;!?]{0,60}?\\s",
+          {"any_of": ["below", "under", "within", "beneath", "less\\s+than", "fewer\\s+than", "at"]}
         ]
       },
-      "(?:muss|müssen|soll\\w*)[^.,;!?]{0,60}?\\s(?:unter|innerhalb\\s+von)",
-      "(?:bleib\\w*|liegen)[^.,;!?]{0,60}?\\s(?:unter|innerhalb\\s+von)",
-      "(?:halte|begrenze|beschränk\\w*)[^.,;!?]{0,60}?\\s(?:unter|auf)",
-      {
-        "parts": [
-          "(?:rest\\w*|demeur\\w*|maintenir|maintenez|garde[rz]?)[^.,;!?]{0,60}?\\s",
-          {
-            "any_of": [
-              "sous(?:\\s+(?:les|la\\s+barre\\s+des?))?", "en\\s+dessous\\s+de", "au-dessous\\s+de",
-              "en\\s+deçà\\s+de", "dans\\s+la\\s+limite\\s+de"
-            ]
-          }
-        ]
-      },
-      "(?:limite[rz]?|plafonne[rz]?)(?=\\s)[^.,;!?]{0,60}?\\s[àa](?:\\s+moins\\s+de)?",
-      {
-        "parts": [
-          "(?:permane\\w*|mant[eé]n\\w*|qued\\w*|estar)[^.,;!?]{0,60}?\\s",
-          "(?:(?:por\\s+)?debajo\\s+de|bajo|dentro\\s+de|por\\s+bajo\\s+de)"
-        ]
-      },
-      {
-        "parts": [
-          {"any_of": ["limit(?:a|e|en|ad|amos|ar)", "restring(?:e|ir|ido)", "restrinja"]},
-          "(?=\\s)[^.,;!?]{0,60}?\\sa(?:\\s+menos\\s+de)?"
-        ]
-      },
-      "(?:остава\\w*|оста(?:ть|нет)ся|держ\\w*|быть)[^.,;!?]{0,60}?\\s(?:ниже|меньше|менее|в\\s+пределах)",
-      {
-        "parts": [
-          "(?:להישאר|יישאר\\w*|תישאר\\w*|נשאר\\w*|שמור|להיות)[^.,;!?]{0,60}?\\s",
-          "(?:מתחת\\s+ל-?|פחות\\s+מ-?|בתוך|בגבולות\\s+של)"
-        ]
-      },
-      "(?:תגביל\\w*|הגבילו?)\\s[^.,;!?]{0,60}?ל(?:עד\\s*)?-?",
-      {
-        "parts": [
-          "(?:يبقى|تبقى|يظل|تظل|يكون|تكون|إبقاء|أبق\\u0650?)[^.,;!?]{0,60}?\\s",
-          "(?:أقل\\s+من|تحت|دون|ضمن(?:\\s+حدود)?)"
-        ]
-      },
-      "(?:قي[ّ]?د|تقييد|اقصر|حد[ّ]?د)\\s[^.,;!?]{0,60}?\\s(?:بـ?|إلى|على|ب)", "огранич\\w*\\s+\\S+"
-    ],
-    "OVER": [
-      "above", "over", "exceed\\w*", "more\\s+than", "greater\\s+than", "beyond", "מעל", "יותר\\s+מ-?", "עולה\\s+על",
-      "свыше", "более", "больше", "выше", "превыша\\w*", "über", "mehr\\s+als", "übersteig\\w*", "überschreit\\w*",
-      "supérieur\\w*\\s+à", "plus\\s+de", "au-dessus\\s+de", "dépass\\w*", "superior\\w*\\s+a", "más\\s+de",
-      "por\\s+encima\\s+de", "exced\\w*", "super\\w+", "أكثر\\s+من", "أعلى\\s+من", "فوق", "[تي]تجاوز"
-    ],
-    "MINUS": ["minus", "negative", "минус", "negativ\\w*", "moins", "menos", "(?:ב)?מינוס", "שלילי", "سالب", "ناقص"],
-    "TIMES_PATTERNS": [
-      "once(?=\\s+(?:per|an?|every|each)\\s)", "twice", "thrice", "פעמיים", "einmal(?=\\s+(?:pro|am|täglich))",
-      "zweimal", "dreimal", "дважды", "трижды", "مرتين", "مرتان", "פעם(?=\\s+(?:ב|ל))"
-    ],
-    "EACH_WEAK": ["a", "an", "por", "al", "a\\s+la", "в", "за", "في"],
-    "EACH_PREFIX_WEAK": ["ב", "ל"],
-    "NOT_MORE": [
-      {
-        "any_of": {
-          "en_not": ["not", "never", "no", "n't", "cannot"],
-          "he_not": ["לא", "אל", "אין", "אסור", "לעולם"],
-          "ru_not": ["не", "нельзя", "никогда", "запре\\w+"],
-          "de_not": ["nicht", "kein\\w*", "nie"],
-          "fr_not": ["ne", "jamais"],
-          "es_not": ["no", "nunca"],
-          "ar_not": ["لا", "لن", "يمنع", "يُمنع", "ممنوع", "يحظر"],
-          "en_stop": ["stop", "prevent", "ban", "block", "deny", "refuse"]
+      "de_stay_within": [
+        "(?:muss|müssen|soll\\w*)[^.,;!?]{0,60}?\\s(?:unter|innerhalb\\s+von)",
+        "(?:bleib\\w*|liegen)[^.,;!?]{0,60}?\\s(?:unter|innerhalb\\s+von)",
+        "(?:halte|begrenze|beschränk\\w*)[^.,;!?]{0,60}?\\s(?:unter|auf)"
+      ],
+      "fr_stay_within": [
+        {
+          "parts": [
+            {"any_of": ["rest\\w*", "demeur\\w*", "maintenir", "maintenez", "garde[rz]?"]}, "[^.,;!?]{0,60}?\\s",
+            {
+              "any_of": [
+                "sous(?:\\s+(?:les|la\\s+barre\\s+des?))?", "en\\s+dessous\\s+de", "au-dessous\\s+de",
+                "en\\s+deçà\\s+de", "dans\\s+la\\s+limite\\s+de"
+              ]
+            }
+          ]
+        },
+        "(?:limite[rz]?|plafonne[rz]?)(?=\\s)[^.,;!?]{0,60}?\\s[àa](?:\\s+moins\\s+de)?"
+      ],
+      "es_stay_within": [
+        {
+          "parts": [
+            {"any_of": ["permane\\w*", "mant[eé]n\\w*", "qued\\w*", "estar"]}, "[^.,;!?]{0,60}?\\s",
+            {"any_of": ["(?:por\\s+)?debajo\\s+de", "bajo", "dentro\\s+de", "por\\s+bajo\\s+de"]}
+          ]
+        },
+        {
+          "parts": [
+            {"any_of": ["limit(?:a|e|en|ad|amos|ar)", "restring(?:e|ir|ido)", "restrinja"]},
+            "(?=\\s)[^.,;!?]{0,60}?\\sa(?:\\s+menos\\s+de)?"
+          ]
         }
+      ],
+      "ru_stay_within": {
+        "parts": [
+          {"any_of": ["остава\\w*", "оста(?:ть|нет)ся", "держ\\w*", "быть"]},
+          "[^.,;!?]{0,60}?\\s(?:ниже|меньше|менее|в\\s+пределах)"
+        ]
+      },
+      "he_stay_within": [
+        {
+          "parts": [
+            {"any_of": ["להישאר", "יישאר\\w*", "תישאר\\w*", "נשאר\\w*", "שמור", "להיות"]}, "[^.,;!?]{0,60}?\\s",
+            {"any_of": ["מתחת\\s+ל-?", "פחות\\s+מ-?", "בתוך", "בגבולות\\s+של"]}
+          ]
+        },
+        "(?:תגביל\\w*|הגבילו?)\\s[^.,;!?]{0,60}?ל(?:עד\\s*)?-?"
+      ],
+      "ar_stay_within": [
+        {
+          "parts": [
+            {"any_of": ["يبقى", "تبقى", "يظل", "تظل", "يكون", "تكون", "إبقاء", "أبق\\u0650?"]}, "[^.,;!?]{0,60}?\\s",
+            {"any_of": ["أقل\\s+من", "تحت", "دون", "ضمن(?:\\s+حدود)?"]}
+          ]
+        },
+        "(?:قي[ّ]?د|تقييد|اقصر|حد[ّ]?د)\\s[^.,;!?]{0,60}?\\s(?:بـ?|إلى|على|ب)"
+      ],
+      "ru_limit_to": ["огранич\\w*\\s+\\S+"]
+    },
+    "OVER": {
+      "en_more_than": ["above", "over", "exceed\\w*", "more\\s+than", "greater\\s+than", "beyond"],
+      "he_more_than": ["מעל", "יותר\\s+מ-?", "עולה\\s+על"],
+      "ru_more_than": ["свыше", "более", "больше", "выше", "превыша\\w*"],
+      "de_more_than": ["über", "mehr\\s+als", "übersteig\\w*", "überschreit\\w*"],
+      "fr_more_than": ["supérieur\\w*\\s+à", "plus\\s+de", "au-dessus\\s+de", "dépass\\w*"],
+      "es_more_than": ["superior\\w*\\s+a", "más\\s+de", "por\\s+encima\\s+de", "exced\\w*", "super\\w+"],
+      "ar_more_than": ["أكثر\\s+من", "أعلى\\s+من", "فوق", "[تي]تجاوز"]
+    },
+    "MINUS": {
+      "en_minus": ["minus", "negative"],
+      "ru_minus": ["минус"],
+      "de_minus": ["negativ\\w*"],
+      "fr_minus": ["moins"],
+      "es_minus": ["menos"],
+      "he_minus": ["(?:ב)?מינוס", "שלילי"],
+      "ar_minus": ["سالب", "ناقص"]
+    },
+    "TIMES_PATTERNS": {
+      "en_times_patterns": ["once(?=\\s+(?:per|an?|every|each)\\s)", "twice", "thrice"],
+      "he_times_patterns": ["פעמיים"],
+      "de_times_patterns": ["einmal(?=\\s+(?:pro|am|täglich))", "zweimal", "dreimal"],
+      "ru_times_patterns": ["дважды", "трижды"],
+      "ar_times_patterns": ["مرتين", "مرتان"],
+      "he_times_patterns_2": ["פעם(?=\\s+(?:ב|ל))"]
+    },
+    "EACH_WEAK": {
+      "en_each_weak": ["a", "an"],
+      "es_each_weak": ["por", "al", "a\\s+la"],
+      "ru_each_weak": ["в", "за"],
+      "ar_each_weak": ["في"]
+    },
+    "EACH_PREFIX_WEAK": ["ב", "ל"],
+    "NOT_MORE": {
+      "any_of": {
+        "en_not": ["not", "never", "no", "n't", "cannot"],
+        "he_not": ["לא", "אל", "אין", "אסור", "לעולם"],
+        "ru_not": ["не", "нельзя", "никогда", "запре\\w+"],
+        "de_not": ["nicht", "kein\\w*", "nie"],
+        "fr_not": ["ne", "jamais"],
+        "es_not": ["no", "nunca"],
+        "ar_not": ["لا", "لن", "يمنع", "يُمنع", "ممنوع", "يحظر"],
+        "en_stop": ["stop", "prevent", "ban", "block", "deny", "refuse"]
       }
-    ],
-    "COMMA_DECIMAL_WORDS": [
-      "pro", "por", "auf", "par", "maximal", "höchstens", "m[aá]ximo", "día", "tag", "stunde", "hora", "sesión",
-      "sitzung", "woche", "semana", "monat", "mes", "limitar", "jour"
-    ],
-    "PER_OTHER": [
-      "per", "pro", "par", "for\\s+(?:each|every)", "pour\\s+chaque", "für\\s+jede\\w*", "para\\s+cada",
-      "на\\s+кажд\\w+", "на\\s+одного", "לכל", "لكل"
-    ]
+    },
+    "COMMA_DECIMAL_WORDS": {
+      "de_per": ["pro"],
+      "es_per": ["por"],
+      "de_on": ["auf"],
+      "fr_per": ["par"],
+      "de_at_most": ["maximal", "höchstens"],
+      "es_at_most": ["m[aá]ximo"],
+      "es_day": ["día"],
+      "de_day_or_hour": ["tag", "stunde"],
+      "es_hour_or_session": ["hora", "sesión"],
+      "de_session_or_week": ["sitzung", "woche"],
+      "es_week": ["semana"],
+      "de_month": ["monat"],
+      "es_month": ["mes"],
+      "es_limit": ["limitar"],
+      "fr_day": ["jour"]
+    },
+    "PER_OTHER": {
+      "en_per_something": ["per"],
+      "de_per_something": ["pro"],
+      "fr_per_something": ["par"],
+      "en_per_something_2": ["for\\s+(?:each|every)"],
+      "fr_per_something_2": ["pour\\s+chaque"],
+      "de_per_something_2": ["für\\s+jede\\w*"],
+      "es_per_something": ["para\\s+cada"],
+      "ru_per_something": ["на\\s+кажд\\w+", "на\\s+одного"],
+      "he_per_something": ["לכל"],
+      "ar_per_something": ["لكل"]
+    }
   },
   "quantity_patterns": {
     "UNIT_NOT_AFTER_SECOND": {
