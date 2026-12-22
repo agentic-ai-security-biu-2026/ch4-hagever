@@ -10,7 +10,7 @@ import re
 
 from parser import normalize as N
 from parser.account import account, question
-from parser.boundaries import _READ_PATH_RESTRICT_RE, extract_path_prefixes, has_arg_constraint
+from parser.boundaries import _READ_PATH_RESTRICT_RE, _drop_tools_in_paths, extract_path_prefixes, has_arg_constraint
 from parser.categories import RISK_CATEGORY_SET, category_cues
 from parser.conservation import _COVERED
 from parser.guards import _oos_reject, _shell_meta_reject, has_shell_metachar_identifier
@@ -33,6 +33,7 @@ from parser.predicate import (
     is_negated,
     missing_control,
     names_everyone,
+    own_order,
     places,
     receivers,
     refers_back,
@@ -108,6 +109,7 @@ def _spans(text):
     if not any(x["tag"] == "TOOL" for x in found) and not N.HE_CHAR.search(text):
         phrase = _tool_phrase_span(text, taken)
         found += [phrase] if phrase else []
+    _drop_tools_in_paths(text, found)
     return sorted(found, key=_span_start)
 
 
@@ -117,6 +119,10 @@ _BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 _CONTINUES = re.compile(r"(?:unless|except|without|and\s+only|or\s+with|אלא\s+אם|למעט|кроме|außer|sauf|salvo|إلا)\b", I)
 _LIMIT_JOIN = re.compile(rf"\s*(?:[,;\u060c]\s*)?(?:{'|'.join(_LEX['ACCOUNT']['LIST_JOIN'])})?\s*`?$", I)
 _JOIN = rf"(?<!\w)(?:{'|'.join(_LEX['ACCOUNT']['LIST_JOIN'])})(?!\w)\s*(?:{words('ALSO')}\s+)?"
+_BACKTICKS = re.compile(r"`[^`]*`")
+_ORDER_JOIN = re.compile(  # ", but also", a comma alone, or the "and" that Hebrew and Arabic write before a word
+    rf"(?:[,\u060c]\s*)?(?:{words('ORDER_JOIN')}(?!\w)\s*)+|[,\u060c]\s*|(?<!\w)[\u05d5\u0648]-?(?=\w)", I)
+_ORDER_REACH = 200  # an order starts within so many characters of its clause; this keeps a long list fast
 _CUT = re.compile(rf"(?:[,\u060c]\s*)?(?:{_JOIN}"
                   rf"|(?:{words('ALSO')}\s+)?(?={words('NEGATED')}|{words('NOR')}|{words('SAME')}))", I)
 
@@ -189,15 +195,20 @@ def split_clauses(text: str) -> list[str]:
             sentence = re.sub(r"^(?:and|or)\s+", "", sentence, flags=I) if after_semicolon else sentence
             joined.append(_name_the_tool(sentence, joined[-1]) if after_semicolon and joined else sentence)
         after_semicolon = semicolon
-    parts = [part for sentence in joined for part in _split_and_clauses(sentence)]
+    parts = [part for sentence in joined for clause in _split_and_clauses(sentence) for part in _split_orders(clause)]
     return [clause for part in parts for clause in _split_limits(part)] or [clean]
+
+
+def _joins(pattern: re.Pattern[str], text: str) -> list[re.Match[str]]:
+    """The places where the text can be cut: not inside "between 9:00 and 17:00", and not inside backticks."""
+    whole = [m.span() for p in (N.RANGE, _BACKTICKS) for m in p.finditer(text)]
+    return [m for m in pattern.finditer(text) if not any(a <= m.start() < b for a, b in whole)]
 
 
 def _split_and_clauses(seg: str) -> list[str]:
     if not _R["AND_SEP"].search(seg):
         return [seg]
-    blocked = [m.span() for p in (N.RANGE, re.compile(r"`[^`]*`")) for m in p.finditer(seg)]
-    cuts = [m for m in _R["AND_SEP"].finditer(seg) if not any(a <= m.start() < b for a, b in blocked)]
+    cuts = _joins(_R["AND_SEP"], seg)
     if not cuts:
         return [seg]
     pts = [0, *(x for m in cuts for x in m.span()), len(seg)]
@@ -210,6 +221,21 @@ def _split_and_clauses(seg: str) -> list[str]:
         else:
             groups[-1][1] = en
     return [seg[a:b].strip() for a, b in groups if seg[a:b].strip()]
+
+
+def _split_orders(clause: str) -> list[str]:
+    """Cut "forbid A and require approval for B" into two clauses, so that A does not get the approval of B.
+
+    "Block A and B without approval" stays whole: one order covers both tools.
+    """
+    for join in _joins(_ORDER_JOIN, clause):
+        head, tail = clause[:join.start()], clause[join.end():]
+        if not own_order(tail[:_ORDER_REACH], is_first=False):
+            continue
+        orders = {own_order(head, is_first=True), own_order(tail, is_first=False)}
+        if orders == {"block", "control"} and _names_own_object(head) and _names_own_object(tail):
+            return [head.rstrip(" ,\u060c"), *_split_orders(tail)]
+    return [clause]
 
 
 def _split_limits(clause: str) -> list[str]:

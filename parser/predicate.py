@@ -90,9 +90,11 @@ _REASON = re.compile(words("REASON"), _I)
 _KNOWN = re.compile("|".join(words(key) for key in _KNOWN_WORDS), _I)
 _NUMBER = re.compile(r"[\w.,]*\d[\w.,]*")
 _PLAIN_NOT, _WITHOUT = (re.compile(words(key), _I) for key in ("PLAIN_NOT", "WITHOUT"))
+_CONDITION = re.compile(rf"{words('WITHOUT')}|{words('UNTIL')}", _I)
 _FINITE_BE = re.compile(rf"{words('FINITE_BE')}\s+(?:\S+\s+)?$", _I)
 _DO_NOT = re.compile(rf"{words('PLAIN_NOT')}\s+(?:be\s+)?$", _I)
-_KEEPS_BLOCK = re.compile(words("KEEPS_BLOCK"), _I)
+_KEEPS_BLOCK, _CONTROL_ORDER = (re.compile(words(key), _I) for key in ("KEEPS_BLOCK", "CONTROL_ORDER"))
+_BLOCKED_AFTER = re.compile(rf"{words('BLOCK_STATE')}|{words('NEVER_AFTER')}", _I)  # "B is forbidden", "B never"
 _PART = re.compile(r"[^,;:\u060c\u061b\u2013\u2014]+")
 
 
@@ -123,6 +125,29 @@ def orders_block(plain: str) -> bool:
     """True for "block X" and "X is blocked", not for "blocking X", "to block X" or "if X is blocked"."""
     return bool(_BLOCK_AT_EDGE.search(plain)) or any(
         not _SUBORDINATE.search(plain[:match.start(match.lastgroup)]) for match in _ORDERS_BLOCK.finditer(plain))
+
+
+def _has_condition(part: str, plain: str) -> bool:
+    """True when a part lets some calls through: "without approval", "unless", "only", an hour or a limit."""
+    is_timed = N.RANGE.search(part) or N.BUSINESS.search(part)
+    words_found = (_CONDITION, _EXCEPTION, _ONLY_WORD, N.ESCALATE)
+    return bool(is_timed) or any(pattern.search(plain) for pattern in words_found) or any(N.limits(part))
+
+
+def own_order(part: str, *, is_first: bool) -> str:
+    """The order that a part of a law gives for the tool or data in it: "block", "control" or "".
+
+    A control lets some calls through: after an approval or a scan, in certain hours, up to a limit, or by escalation.
+    A later part must start with its order. In "block A and B unless a manager approves", B has no order of its own.
+    """
+    tool, plain = N.TOOL_ID.search(part), without_names(part)
+    head, after = (plain[:tool.start()], plain[tool.end():].lstrip()) if tool else (plain, "")
+    order = plain if is_first else head
+    is_blocked_after = _BLOCKED_AFTER.match(after) and not _SUBORDINATE.search(head)
+    if orders_block(order) or (_NEGATED.search(order) and not _DO_NOT.search(order)) or is_blocked_after:
+        return "control" if _has_condition(part, plain) or _CONTROL_ORDER.search(after) else "block"
+    has_control = tool and (_CONTROL_ORDER.search(head) or N.ESCALATE.search(head) or _CONTROL_ORDER.match(after))
+    return "control" if has_control else ""
 
 
 def record_order(text: str) -> str:

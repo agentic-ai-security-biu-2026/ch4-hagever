@@ -21,7 +21,7 @@ READ_BY_NAME = re.compile(
     r"(?:RB|ASM|NORM|LR)_PATTERNS|\w+_RX_C[SI]|\w+_MSGS|ASM_SETS|INF_ROUTES|PREDICATE|ACCOUNT|QUANTITY")
 
 # A deliberate change of any word or pattern must update this hash. The order counts: the first match wins.
-LEXICON_SHA256 = "f69f16faa1a78f3145248429f3c397071beb7251c331721cbecf1c5f1a65cdc2"
+LEXICON_SHA256 = "2995382dd291917840b0db383725539204333a06e313bf841b919df41e4c3b12"
 
 
 def _sections():

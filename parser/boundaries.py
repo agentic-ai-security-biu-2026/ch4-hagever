@@ -115,8 +115,9 @@ def _path_reject(text: str) -> ParseResult | None:
 
 
 def _drop_tools_in_paths(text: str, spans: list[dict]) -> None:
-    """A path segment is no tool: `/workspace/get_files` must not turn a write limit into a rule about get_files."""
-    paths = [m.span(1) for m in POSIX_PATH_RE.finditer(_RX["URL_STRIP"].sub(N._blank_match, text))]
+    """A part of a path or a link is no tool: a limit to `/workspace/get_files` is no rule about get_files."""
+    paths = [m.span() for m in _RX["URL_STRIP"].finditer(text)]
+    paths += [m.span(1) for m in POSIX_PATH_RE.finditer(_RX["URL_STRIP"].sub(N._blank_match, text))]
     spans[:] = [s for s in spans if s["tag"] != "TOOL" or not any(a <= s["start"] and s["end"] <= b for a, b in paths)]
 
 

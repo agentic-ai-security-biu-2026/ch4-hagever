@@ -966,6 +966,56 @@
       "fr_approval": ["approbation"],
       "es_approval": ["aprobación"],
       "ar_approval": ["موافقة"]
+    },
+    "CONTROL_ORDER": {
+      "en_ask_or_require": ["require\\w*", "ask(?!ed)", "get", "obtain", "demand", "needs?"],
+      "en_limit_allow_or_scan": ["limit", "cap", "restrict", "allow", "permit", "scan", "review"],
+      "he_ask_or_require": [
+        "נדרש\\w*", "דרוש\\w*", "דורש\\w*", "נדרוש", "תדרוש", "תדרשו", "בקשו?", "תבקשו?", "לבקש", "טעונ?\\w*",
+        "יש\\s+(?:לקבל|לבקש|לדרוש)"
+      ],
+      "he_limit_allow_or_scan": ["ה?גבל", "תגביל", "הגבילו", "אפשר", "התר", "הפעל", "הרץ", "ו?סרוק", "סרקו"],
+      "ru_ask_or_require": [
+        "требу\\w*", "потребу\\w*", "нужн\\w*", "необходим\\w*", "запр(?:оси|ашива)\\w*", "спр(?:оси|ашива)\\w*"
+      ],
+      "ru_limit_allow_or_scan": ["огранич\\w*", "разреш\\w*", "скан\\w*", "провер\\w*"],
+      "de_ask_or_require": [
+        "verlang\\w*", "erforder\\w*", "brauch\\w*", "benötig\\w*", "frag(?:e|t|en)?", "hol(?:e|t|en)?"
+      ],
+      "de_limit_allow_or_scan": [
+        "begrenz\\w*", "beschränk\\w*", "limitier\\w*", "erlaub\\w*", "scann\\w*", "prüf\\w*"
+      ],
+      "fr_ask_or_require": ["exig\\w*", "demand\\w*", "nécessit\\w*", "requi[eè]r\\w*"],
+      "fr_limit_allow_or_scan": ["limit\\w*", "autoris\\w*", "scann\\w*", "analys\\w*"],
+      "es_ask_or_require": ["pid[ea]\\w*", "solicit\\w*", "pregunt\\w*", "necesit\\w*"],
+      "es_limit_allow_or_scan": ["limit\\w*", "permit\\w*", "autoriz\\w*", "escane\\w*", "analiz\\w*"],
+      "ar_ask_or_require": ["(?:و)?(?:اطلب|اشترط|اسأل)\\w*", "[يت](?:تطلب|حتاج|ستلزم|لزم)"],
+      "ar_limit_allow_or_scan": ["(?:و)?(?:حدد|قيد|اسمح|افحص)\\w*"]
+    },
+    "SESSION_END": {
+      "en_end_of_access": [
+        "revo(?:k|c)\\w*", "log(?:s|ged|ging)?[\\s-]*(?:out|off)", "sign(?:s|ed|ing)?[\\s-]*(?:out|off)",
+        "sessions?\\s+(?:\\w+\\s+)?(?:end|expir|clos|terminat)\\w*",
+        "(?:end|clos|terminat|expir)\\w*\\s+(?:of\\s+)?(?:(?:the|a|an|each|every)\\s+)?sessions?", "disconnect\\w*",
+        "offboard\\w*"
+      ],
+      "he_end_of_access": [
+        "(?:ל|ת|י)?בטל", "ביטול\\w*", "[א-ת]?בוטל\\w*", "(?:ה|מ)?תנתק\\w*", "ה?ניתוק", "סיום", "הסתיי\\w*",
+        "נשלל\\w*", "שלילת"
+      ],
+      "ru_end_of_access": [
+        "отозв\\w*", "отзыв\\w*", "отзов\\w*", "выход\\w*", "выш(?:ел|ла|ли)", "заверш\\w*", "окончани\\w*"
+      ],
+      "de_end_of_access": [
+        "wider(?:ruf|rief)\\w*", "entzog\\w*", "entzug\\w*", "abmeld\\w*", "abgemeldet", "ausgeloggt", "sitzungsende",
+        "beendet\\w*", "ende\\s+der\\s+sitzung"
+      ],
+      "fr_end_of_access": ["révo(?:qu|c)\\w*", "déconne(?:xion|ct)\\w*", "fin\\s+de\\s+(?:la\\s+)?session"],
+      "es_end_of_access": [
+        "revo(?:c|qu)\\w*", "cierre\\s+de\\s+(?:la\\s+)?sesión", "cerr\\w+\\s+(?:la\\s+)?sesión",
+        "descone(?:xi|ct)\\w*", "fin\\s+de\\s+(?:la\\s+)?sesión"
+      ],
+      "ar_end_of_access": ["إلغاء", "[أا]لغي\\w*", "سحب", "(?:ال)?خروج", "انتهاء", "إنهاء"]
     }
   },
   "account_words": {

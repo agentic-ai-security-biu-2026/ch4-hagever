@@ -141,8 +141,8 @@ def _parse_host_entry(raw: str) -> tuple[str, str | None]:
 
 
 def _host_name(host: str) -> str:
-    """A host without its port."""
-    return host.split(":", 1)[0]
+    """A host without its port. The brackets of an IPv6 address have colons that belong to the address."""
+    return host[:host.find("]") + 1] if host.startswith("[") else host.split(":", 1)[0]
 
 
 def _with_port(m: re.Match[str]) -> str:

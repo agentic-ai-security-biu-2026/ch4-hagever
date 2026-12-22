@@ -39,7 +39,7 @@ _ASIDES = [(key.lower(), re.compile(_any(_A[key]), _I)) for key in ("GROUP", "SE
 _HANDS_OUT, _WAY = (re.compile(words(key), _I) for key in ("TRANSFER", "WAY"))
 _PART_START = re.compile(rf"[,;:\u060c]|{_any(_A['LIST_JOIN'])}", _I)
 _LISTED = re.compile(r"`[^`]*`|[\w-]+(?:\.[\w-]+)+")
-_QUOTED = re.compile(r"[\"\u201c]([^\"\u201c\u201d]+)[\"\u201d]")
+_QUOTED = re.compile(r"[\"\u201c\u201e\u00ab]([^\"\u201c-\u201e\u00ab\u00bb]+)[\"\u201c\u201d\u00bb]")
 _ONLY, _PROHIBITED = (re.compile(_any(_A[key]), _I) for key in ("ONLY_WORD", "PROHIBITED"))
 _ORDER = re.compile(_any(_A["ORDER"]), _I)
 _CONTENT = re.compile(
@@ -49,6 +49,7 @@ _FIELD, _CONTENT_PART, _APPROVAL, _FOR_AGENT = (
 _OUTWARD, _SITUATION, _CONTROL, _WITHOUT = (
     re.compile(words(key), _I) for key in ("OUTWARD", "SITUATION", "CONTROL", "WITHOUT"))
 _STEP_UP = dict(_REQ_CUES)["step_up_auth"]
+_SESSION_END = re.compile(f"{dict(_REQ_CUES)['session_revoke'].pattern}|{words('SESSION_END')}", _I)
 _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _FILLER = rf"(?:\s*{_any(_A['ALLOWLIST_FILLER'])})*\s*(?:\u0628|\u05d1-?)?\s*"  # Arabic and Hebrew "with" join the name
 _NAMES = rf"(?P<names>{_NAME}(?:\s*,?\s*(?:{_any(_A['LIST_JOIN'])}|,|,?\s*ו-?|،)\s*(?:the\s+)?{_NAME})*)"
@@ -178,16 +179,23 @@ def _unheld_places(text: str, rules: list) -> list[str]:
             if state in ("forbidden", "escalated") and scope not in held]
 
 
+def _unheld_quotes(text: str, held: str) -> list[str]:
+    """Each quoted phrase that no rule holds: `never send the code word "Blue Falcon"` protects that phrase."""
+    phrases = [phrase.strip(" .,\u00a0") for phrase in _QUOTED.findall(text)]
+    known = {*receivers(text), text.strip(" .\"\u201c\u201d")}  # quotes around the whole law name nothing
+    return [phrase for phrase in phrases
+            if phrase.lower() not in held and N.tool_name(phrase) not in held and phrase not in known]
+
+
 def _unheld_data(text: str, plain: str, rules: list, held: str, entities_in) -> list[str]:
-    """Each kind of data, secret and quoted word of a data law, when no rule holds it."""
+    """Each quoted phrase, and in a data law each kind of data and each secret, when no rule holds it."""
+    quoted = _unheld_quotes(text, held)
     if not any(rule.type == "data" for rule in rules):
-        return []
+        return [question("data", phrase) for phrase in quoted]
     kinds = [kind for kind in entities_in(without_receivers(plain)) if kind in ("PERSON", "LOCATION")]
     named = [kind for kind in kinds if kind.lower() not in held and "pii" not in held and kind not in entities_in(held)]
     named += [match[0] for match in _SECRET_ASSET_RE.finditer(plain) if match[0].lower().rstrip("s") not in held]
-    agents = receivers(text)
-    named += [word for word in _QUOTED.findall(text) if word.strip(" .,").lower() not in held and word not in agents]
-    return [question("data", name) for name in named]
+    return [question("data", name) for name in named + quoted]
 
 
 def _has_own_order(plain: str, start: int) -> bool:
@@ -290,6 +298,8 @@ def _unmatched_controls(text: str, plain: str, actions: list) -> list[str]:
         questions.append(question("requirement", approvals[0].replace("_", " ")))  # the model saw one that is not there
     if any(rule.require == "step_up_auth" for rule in actions) and not _STEP_UP.search(text):
         questions.append(question("requirement", "step-up authentication"))  # "if the session is older than 5 minutes"
+    if any(rule.require == "session_revoke" for rule in actions) and not _SESSION_END.search(text):
+        questions.append(question("requirement", "the end of the session"))  # "if the last login is older than ..."
     return questions
 
 
