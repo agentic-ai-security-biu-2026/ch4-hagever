@@ -4,7 +4,7 @@ import itertools
 import pytest
 from kit import CARD, Bank, asks
 from parser import infer
-from parser.assemble import audit_semantic_conservation
+from parser.conservation import audit_semantic_conservation
 from parser.schema import ActionRule, DataRule, ParseResult
 from tests._model_kit import HAS_MODEL, needs_model
 

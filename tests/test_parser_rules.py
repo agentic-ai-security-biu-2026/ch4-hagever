@@ -8,6 +8,7 @@ import pytest
 
 from parser import infer, normalize as N
 from parser.assemble import assemble
+from parser.clauses import split_clauses
 from parser.schema import MAX_TEXT, ParseResult
 
 rb = pytest.importorskip("parser.rule_based")
@@ -990,7 +991,7 @@ def test_compound_clause_splitter_monotonicity_and_non_splits():
         "Never call `send_mail` and `wire_transfer` without human approval.",
         "If a response includes someone's full name and current location, flag it and escalate to a human reviewer.",
     ):
-        assert len(rb.split_clauses(single)) == 1, single
+        assert len(split_clauses(single)) == 1, single
 
 
 def test_path_prefix_and_host_allowlist_compilation():
@@ -1208,7 +1209,8 @@ def test_v6_multilingual_loosening_vetoes(text):
 
 def test_v6_code_scan_req_pattern_and_conservation():
     import re
-    from parser.assemble import REQ_PATTERNS, audit_semantic_conservation
+    from parser.conservation import audit_semantic_conservation
+    from parser.mentions import REQ_PATTERNS
     from parser.schema import ActionRule
 
     pat = re.compile(REQ_PATTERNS["code_scan"], re.I)

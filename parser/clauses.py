@@ -10,9 +10,10 @@ import re
 
 from parser import normalize as N
 from parser.account import account, question
-from parser.assemble import _COVERED, _oos_reject, _shell_meta_reject, has_shell_metachar_identifier
 from parser.boundaries import _READ_PATH_RESTRICT_RE, extract_path_prefixes, has_arg_constraint
 from parser.categories import RISK_CATEGORY_SET, category_cues
+from parser.conservation import _COVERED
+from parser.guards import _oos_reject, _shell_meta_reject, has_shell_metachar_identifier
 from parser.lang_router import _LEX
 from parser.loosening import REQUIRE, affirmative_directive_reject, loosening_veto
 from parser.mentions import (

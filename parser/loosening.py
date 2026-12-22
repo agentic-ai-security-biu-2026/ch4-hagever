@@ -24,10 +24,10 @@ import re
 
 from parser import normalize as N
 from parser.account import is_opposite
-from parser.assemble import REQ_PATTERNS, _oos_reject
 from parser.boundaries import extract_path_prefixes, has_arg_constraint
+from parser.guards import _oos_reject
 from parser.lang_router import _LEX
-from parser.mentions import _R, ADDRESS, ENTITY
+from parser.mentions import _R, ADDRESS, ENTITY, REQ_PATTERNS
 from parser.normalize import sanitize
 from parser.readback import REJECT
 from parser.schema import MAX_TEXT, ParseResult, Reject

@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from parser import assemble as A
+from parser import boundaries, conservation, mentions
 from parser import infer
 from parser import normalize as N
 from parser import rule_based as rb
@@ -106,7 +106,7 @@ def test_conservation_flags_dropped_budget_component():
         ],
         readback="stub",
     )
-    checked = A.audit_semantic_conservation(text, partial)
+    checked = conservation.audit_semantic_conservation(text, partial)
     assert checked.low_confidence is True
     assert any("3 calls per hour" in c for c in checked.clarifications)
 
@@ -245,11 +245,11 @@ def test_parser_helpers_linear_time_under_100ms(text):
     for fn in (
         N.parse_budgets,
         N.bad_duration,
-        rb.extract_path_prefixes,
-        rb.extract_host_allowlist,
-        rb.detect_entities,
+        boundaries.extract_path_prefixes,
+        boundaries.extract_host_allowlist,
+        mentions.detect_entities,
         rb.parse,
-        lambda s: A.audit_semantic_conservation(s, dummy),
+        lambda s: conservation.audit_semantic_conservation(s, dummy),
     ):
         t0 = time.perf_counter()
         fn(text)
@@ -344,10 +344,10 @@ def test_duration_join_regex_linear_time() -> None:
 
 def test_cidr_candidate_regex_linear_time_and_detects_cidrs() -> None:
     t0 = time.perf_counter()
-    assert rb.extract_cidr_mentions(":a" * 5000 + "!") == []
+    assert mentions.extract_cidr_mentions(":a" * 5000 + "!") == []
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     assert elapsed_ms < 50.0, f"extract_cidr_mentions took {elapsed_ms:.2f}ms"
-    assert rb.extract_cidr_mentions("Allow 10.0.0.0/8 and 2001:db8::/32.") == [
+    assert mentions.extract_cidr_mentions("Allow 10.0.0.0/8 and 2001:db8::/32.") == [
         "10.0.0.0/8", "2001:db8::/32",
     ]
 

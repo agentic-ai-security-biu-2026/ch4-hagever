@@ -13,28 +13,15 @@ from parser.categories import (
     extract_explicit_category_spans,
     predict_categories,
 )
-from parser.conservation import (
-    _COVERED,
-    _EXC_ONLY,
-    _EXC_TRIGGER,
-    _target_in_span,
-    audit_semantic_conservation,
-)
-from parser.guards import (
-    _guard_reject,
-    _oos_reject,
-    _shell_meta_reject,
-    has_shell_metachar_identifier,
-)
+from parser.conservation import audit_semantic_conservation
+from parser.guards import _guard_reject, _oos_reject
 from parser.labels import APPLIES, HEADS
 from parser.lang_router import _LEX
 from parser.mentions import (
     _CODE_EXEC_BEFORE_RUN,
-    _REQ_CUES,
     _REVIEW_CTX,
     _RX,
     _SECRET_ASSET_RE,
-    DOMAIN_RE,
     LOGS,
     REQ_PATTERNS,
     detect_entities,

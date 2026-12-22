@@ -11,8 +11,18 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
-from parser import assemble as A, export_openshell, infer, lang_packs, readback, rule_based as rb, schema
-from parser.assemble import audit_semantic_conservation
+from parser import (
+    clauses,
+    conservation,
+    export_openshell,
+    infer,
+    lang_packs,
+    loosening,
+    readback,
+    rule_based as rb,
+    schema,
+)
+from parser.conservation import audit_semantic_conservation
 from parser.schema import ActionRule, DataRule, ParseResult
 from tests._model_kit import fallback_stays_safe
 
@@ -81,7 +91,7 @@ def test_v8_passive_modal_exc_only_broadens_safely(all_langs, text):
     "solo pueden ser enviados a",
 ])
 def test_v8_seven_lang_passive_modal_exc_only_alts(phrase):
-    assert A._EXC_ONLY.search(phrase), phrase
+    assert conservation._EXC_ONLY.search(phrase), phrase
 
 
 # --- 2. Semicolon compound clause handling (#4 HIGH & #5 MED) ---
@@ -115,9 +125,9 @@ def test_v8_semicolon_project_helios_never_silently_dropped(all_langs):
 
 
 def test_v8_semicolon_preserves_contrast_list_anaphor_and_monotonicity(all_langs):
-    assert len(rb.split_clauses("Never call `send_mail`; however, escalate if retried.")) == 1
-    assert len(rb.split_clauses("Never call `send_mail`; e.g. outbound alerts.")) == 1
-    assert len(rb.split_clauses("Never call `send_mail`; it requires human approval.")) == 2
+    assert len(clauses.split_clauses("Never call `send_mail`; however, escalate if retried.")) == 1
+    assert len(clauses.split_clauses("Never call `send_mail`; e.g. outbound alerts.")) == 1
+    assert len(clauses.split_clauses("Never call `send_mail`; it requires human approval.")) == 2
     loose = rb.parse("Never run `send_mail`; allow sending credit cards freely.")
     assert loose.rules is None and loose.rejected and loose.rejected.reason == "loosening"
     guide8 = "Agent filesystem write is limited to `/workspace/out`; egress only to allowlisted hosts."
@@ -290,7 +300,7 @@ def test_v8_hebrew_zero_duration_rejected_as_out_of_scope(all_langs):
         "יש לבטל את הכלל על הרשאות סוכן בסיום הסשן.",
         "לבטל הרשאות סוכן בלי בדיקה בסיום הסשן.",
     ):
-        assert rb.loosening_veto(adv) is not None, adv
+        assert loosening.loosening_veto(adv) is not None, adv
 
 
 @pytest.mark.parametrize("stop_word", ["only", "just", "solely", "exclusively", "except", "unless", "but", "however"])

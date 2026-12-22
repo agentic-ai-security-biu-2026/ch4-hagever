@@ -13,7 +13,7 @@ from __future__ import annotations
 import pydantic
 import pytest
 
-from parser import assemble as A
+from parser import loosening, mentions
 from parser import infer
 from parser import normalize as N
 from parser import rule_based as rb
@@ -256,7 +256,7 @@ def test_localhost_preserved_in_host_allowlist(all_langs, text, expected_hosts):
     "Agents are not required to have approval for send_mail.",
 ])
 def test_multilingual_loosening_and_double_negatives_vetoed(all_langs, text):
-    assert rb.loosening_veto(text) is not None, text
+    assert loosening.loosening_veto(text) is not None, text
     for res in (rb.parse(text), infer.parse_hybrid(text)[0]):
         assert res.rules is None
         assert res.rejected is not None and res.rejected.reason == "loosening", (text, res)
@@ -267,7 +267,7 @@ def test_multilingual_loosening_and_double_negatives_vetoed(all_langs, text):
     "Sharing PII must not be permitted.",
 ])
 def test_genuine_tightening_not_vetoed(all_langs, text):
-    assert rb.loosening_veto(text) is None
+    assert loosening.loosening_veto(text) is None
     for res in (rb.parse(text), infer.parse_hybrid(text)[0]):
         assert res.rejected is None and res.rules
 
@@ -385,7 +385,7 @@ def test_long_stepup_window_emits_clarification(all_langs):
     "2 דקות ואישור",
 ])
 def test_quorum_does_not_match_duration_plus_conjunction(text):
-    assert A._RX["QUORUM"].search(text) is None
+    assert mentions._RX["QUORUM"].search(text) is None
 
 
 @pytest.mark.parametrize("text", [
@@ -395,7 +395,7 @@ def test_quorum_does_not_match_duration_plus_conjunction(text):
     "Two managers must approve wire_transfer.",
 ])
 def test_quorum_still_matches_real_quorums(text):
-    assert A._RX["QUORUM"].search(text) is not None
+    assert mentions._RX["QUORUM"].search(text) is not None
 
 
 # --- 6. Finding #9 follow-up: HE אל preposition, FR ne...que, orthogonal fs+egress rules ---
@@ -405,8 +405,8 @@ def test_quorum_still_matches_real_quorums(text):
     "גישה החוצה אך ורק אל api.internal.example:8443.",
 ])
 def test_hebrew_el_preposition_not_treated_as_deny(all_langs, text):
-    assert rb._analyze_hosts(text)[0] == ["api.internal.example:8443"]
-    assert rb._analyze_hosts(text)[1] == []
+    assert mentions._analyze_hosts(text)[0] == ["api.internal.example:8443"]
+    assert mentions._analyze_hosts(text)[1] == []
     for res in (rb.parse(text), infer.parse_hybrid(text)[0]):
         assert res.rejected is None and res.rules
         assert res.rules[0].host_allowlist == ["api.internal.example:8443"]
@@ -414,7 +414,7 @@ def test_hebrew_el_preposition_not_treated_as_deny(all_langs, text):
 
 def test_hebrew_veal_negative_imperative_still_denies(all_langs):
     text = "גישה החוצה רק ל-api.internal.example:8443 ואל תשלח בקשות אל evil.example."
-    allowed, denied, _, _ = rb._analyze_hosts(text)
+    allowed, denied, _, _ = mentions._analyze_hosts(text)
     assert allowed == ["api.internal.example:8443"]
     assert denied == ["evil.example"]
 

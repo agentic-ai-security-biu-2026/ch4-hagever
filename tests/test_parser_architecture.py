@@ -11,7 +11,7 @@ import yaml
 from enforcer.engine import evaluate
 from enforcer.types import SessionState, ToolCall
 from parser import assemble as A, export_openshell, infer, rule_based as rb
-from parser.assemble import audit_semantic_conservation
+from parser.conservation import audit_semantic_conservation
 from parser.categories import suggest_fs_write, suggest_tool_categories
 from parser.lang_router import _CONFUSABLE, detect_lang, detect_unsupported_lang
 from parser.schema import ActionRule

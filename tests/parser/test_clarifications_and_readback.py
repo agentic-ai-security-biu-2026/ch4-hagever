@@ -10,8 +10,9 @@ import pytest
 from enforcer.detectors import Detector
 from enforcer.engine import evaluate
 from enforcer.types import SessionState, ToolCall
-from parser import infer, normalize as N, rule_based as rb
-from parser.assemble import _REQ_CUES, audit_semantic_conservation
+from parser import infer, loosening, normalize as N, rule_based as rb
+from parser.conservation import audit_semantic_conservation
+from parser.mentions import _REQ_CUES
 from parser.categories import suggest_tool_categories
 from parser.lang_router import detect_unsupported_lang, route_adapter
 from parser.schema import ActionRule, DataRule, ParseResult
@@ -253,13 +254,13 @@ def test_a5_affirmative_directives_rejected(all_langs, text):
     "Agents must always send customer emails only to api.internal.example.",
 ])
 def test_a5_legitimate_directives_preserved(text):
-    assert rb.affirmative_directive_reject(text) is None
+    assert loosening.affirmative_directive_reject(text) is None
 
 
 def test_a5_zero_false_rejects_on_194_gold_and_verdict_items():
     items = _gold_and_verdict_items()
     assert len(items) == 194
-    bad = [(item_id, text) for item_id, text in items if rb.affirmative_directive_reject(text) is not None]
+    bad = [(item_id, text) for item_id, text in items if loosening.affirmative_directive_reject(text) is not None]
     assert not bad, bad
 
 

@@ -938,10 +938,11 @@ def load_rules(path: str) -> list[Rule]:
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
         return _RULES.validate_python(raw["rules"] if isinstance(raw, dict) else raw)
-    from parser import infer, rule_based
+    from parser import infer
+    from parser.clauses import split_laws
     rules = []
     with open(path, encoding="utf-8") as f:
-        laws = rule_based.split_laws(f.read())
+        laws = split_laws(f.read())
     for res, _ in (infer.parse_hybrid(law) for law in laws):
         if res.rejected:
             print(f"skipped ({res.rejected.reason}): {res.rejected.nl}", file=sys.stderr)

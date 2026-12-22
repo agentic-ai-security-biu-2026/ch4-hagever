@@ -14,14 +14,14 @@ from parser import lang_packs
 from parser import model_pins
 from parser import normalize as N
 from parser import rule_based
-from parser.assemble import (
-    _oos_reject as _rej, assemble,
-    has_shell_metachar_identifier, is_vague_catchall,
-)
+from parser.assemble import assemble, is_vague_catchall
+from parser.clauses import compile_law, split_laws
+from parser.guards import _oos_reject as _rej, has_shell_metachar_identifier
 from parser.labels import APPLIES, HEADS, IGNORE_INDEX, MULTI_LABEL, bio_spans
 from parser.lang_router import (
     SUPPORTED_DISPLAY, SUPPORTED_PACKS, _LEX, detect_lang, detect_unsupported_lang, route_adapter,
 )
+from parser.mentions import DOMAIN_RE, detect_entities
 from parser.predicate import missing_control, orders_block, without_names
 from parser.schema import MAX_TEXT, ParseResult
 
@@ -275,12 +275,12 @@ def _missed_by_model(clause: str, reason: str) -> bool:
         names_a_tool = any("_" in match[0] for match in N.TOOL_ID.finditer(clause))
         if names_a_tool and orders_block(without_names(clause)) and missing_control(clause) is None:
             return True  # "Bloquea shell_exec."
-        exact = rule_based.detect_entities(clause) or rule_based.DOMAIN_RE.search(clause) or (
+        exact = detect_entities(clause) or DOMAIN_RE.search(clause) or (
             N.TOOL_ID.search(clause) and N.hours(clause))
         return bool(exact and _TIGHTENS.search(clause) and not _STOP_GERUND.search(clause))
     return reason == "out_of_scope" and bool(
         rule_based.is_review_before_enable_law(clause) or rule_based.has_slash_tool(clause)
-        or (rule_based.detect_entities(clause) and rule_based.TIGHTEN.search(clause)))
+        or (detect_entities(clause) and rule_based.TIGHTEN.search(clause)))
 
 
 def _pack_result(clause: str, result: ParseResult, conf: float, threshold: float) -> tuple[ParseResult, str]:
@@ -364,9 +364,9 @@ def parse_hybrid(text: str, threshold: float = HYBRID_THRESHOLD) -> tuple[ParseR
         routes.append(route)
         return result
 
-    result = rule_based.compile_law(text, compile_clause)
+    result = compile_law(text, compile_clause)
     if not routes:
-        is_shell = has_shell_metachar_identifier(rule_based.sanitize(text or ""))
+        is_shell = has_shell_metachar_identifier(N.sanitize(text or ""))
         return result, _ROUTE["loosening" if result.rejected.reason == "loosening"
                               else "shell_metachar" if is_shell else "affirmative_directive"]
     return result, routes[0] if len(routes) == 1 else f"hybrid → compound ({len(routes)} clauses)"
@@ -378,4 +378,4 @@ def parse(text: str) -> ParseResult:
 
 def parse_file(path) -> list[ParseResult]:
     with open(path, encoding="utf-8") as f:
-        return [parse(law) for law in rule_based.split_laws(f.read())]
+        return [parse(law) for law in split_laws(f.read())]

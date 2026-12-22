@@ -8,14 +8,7 @@ from typing import NamedTuple
 
 from parser import normalize as N
 from parser.account import allowed_tools
-from parser.assemble import (
-    _CODE_EXEC_BEFORE_RUN,
-    _REVIEW_CTX,
-    _RX,
-    LOGS,
-    _oos_reject,
-    assemble,
-)
+from parser.assemble import assemble
 from parser.boundaries import (
     _drop_tools_in_hosts,
     _drop_tools_in_paths,
@@ -26,18 +19,11 @@ from parser.boundaries import (
     extract_host_allowlist,
     extract_path_prefixes,
     extract_read_path_prefixes,
-    extract_unsafe_paths,
     has_arg_constraint,
 )
 from parser.categories import category_cues, extract_explicit_categories
-from parser.clauses import (
-    CUSTOM,
-    _span_start,
-    _spans,
-    compile_law,
-    split_clauses,
-    split_laws,
-)
+from parser.clauses import CUSTOM, _span_start, _spans, compile_law, split_laws
+from parser.guards import _oos_reject
 from parser.labels import APPLIES
 from parser.lang_router import (
     _LEX,
@@ -46,23 +32,16 @@ from parser.lang_router import (
     detect_lang,
     detect_unsupported_lang,
 )
-from parser.loosening import (
-    LOOSEN,
-    NEGATED,
-    REQUIRE,
-    _has_loosening,
-    _has_time_window,
-    affirmative_directive_reject,
-    loosening_veto,
-)
+from parser.loosening import REQUIRE, _has_loosening, _has_time_window, loosening_veto
 from parser.mentions import (
+    _CODE_EXEC_BEFORE_RUN,
     _R,
-    DOMAIN_RE,
+    _REVIEW_CTX,
+    _RX,
     ENTITY,
+    LOGS,
     TOOL_NOUN,
-    _analyze_hosts,
     detect_entities,
-    extract_cidr_mentions,
 )
 from parser.normalize import sanitize
 from parser.predicate import excepted_tools, without_receivers

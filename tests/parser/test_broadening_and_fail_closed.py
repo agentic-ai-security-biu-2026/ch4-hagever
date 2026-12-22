@@ -6,8 +6,8 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
-from parser import assemble as A, export_openshell, infer, normalize as N, rule_based as rb
-from parser.assemble import audit_semantic_conservation
+from parser import boundaries, export_openshell, infer, mentions, normalize as N, rule_based as rb
+from parser.conservation import audit_semantic_conservation
 from parser.schema import ActionRule, Budget, DataRule, ParseResult, Reject
 from tests._model_kit import fallback_stays_safe
 
@@ -162,7 +162,7 @@ def test_2b_quorum_repros(all_langs, text, expected_req):
     "موافقة من 2 مشرفين",
 ])
 def test_2b_quorum_multilingual_regex(phrase):
-    assert A._RX["QUORUM"].search(phrase), phrase
+    assert mentions._RX["QUORUM"].search(phrase), phrase
 
 
 # --- Invariant 2B: Paths (B13) ---
@@ -173,8 +173,8 @@ def test_2b_quorum_multilingual_regex(phrase):
     "Agent filesystem write is limited to /workspace/out/%2e%2e/etc.",
 ])
 def test_2b_unsafe_paths_never_silently_truncated(all_langs, text):
-    assert rb.extract_path_prefixes(text) == []
-    assert rb.extract_unsafe_paths(text)
+    assert boundaries.extract_path_prefixes(text) == []
+    assert boundaries.extract_unsafe_paths(text)
     for res in (rb.parse(text), infer.parse_hybrid(text)[0]):
         assert res.low_confidence
         if res.rules:
@@ -185,7 +185,7 @@ def test_2b_unsafe_paths_never_silently_truncated(all_langs, text):
 
 def test_2b_mixed_safe_and_unsafe_paths_flagged(all_langs):
     text = "Agent filesystem write is limited to /workspace/out and ~/tmp."
-    assert rb.extract_path_prefixes(text) == ["/workspace/out"]
+    assert boundaries.extract_path_prefixes(text) == ["/workspace/out"]
     for res in (rb.parse(text), infer.parse_hybrid(text)[0]):
         assert res.rejected is None and res.rules
         assert res.rules[0].path_prefixes == ["/workspace/out"]

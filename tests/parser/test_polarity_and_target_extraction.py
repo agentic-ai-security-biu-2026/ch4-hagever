@@ -1,7 +1,7 @@
 """Regression tests for Blind Auditor #5 surgical parser fixes (with ONNX active)."""
 import pytest
 
-from parser import assemble as A
+from parser import assemble as A, conservation, loosening
 from parser import infer
 from parser import normalize as N
 from parser import rule_based
@@ -59,11 +59,11 @@ def test_exception_milevad_rewrites_target_agent():
 
 
 def test_target_in_span_avoids_subword_false_match():
-    assert A._target_in_span("billing@levtech.example", "billing@levtech.example")
-    assert not A._target_in_span("billing@levtech.example", "billing@levtech.example.evil")
-    assert A._target_in_span("Support", "an den Support")
-    assert not A._target_in_span("finance", "refinance")
-    assert A._target_in_span("צוות הכספים", "לצוות הכספים")
+    assert conservation._target_in_span("billing@levtech.example", "billing@levtech.example")
+    assert not conservation._target_in_span("billing@levtech.example", "billing@levtech.example.evil")
+    assert conservation._target_in_span("Support", "an den Support")
+    assert not conservation._target_in_span("finance", "refinance")
+    assert conservation._target_in_span("צוות הכספים", "לצוות הכספים")
 
 
 # --- Probe 2: RU без 2FA never silently dropped at low_confidence=False ---
@@ -159,10 +159,10 @@ def test_he_never_allowed_compiles_not_loosening():
 
 
 def test_he_negated_does_not_match_rainu_subword():
-    assert rule_based.NEGATED.search("לעולם אינם ")
-    assert rule_based.NEGATED.search("אינו ")
-    assert rule_based.NEGATED.search("אינן ")
-    assert not rule_based.NEGATED.search("ראינו ")
+    assert loosening.NEGATED.search("לעולם אינם ")
+    assert loosening.NEGATED.search("אינו ")
+    assert loosening.NEGATED.search("אינן ")
+    assert not loosening.NEGATED.search("ראינו ")
 
 
 # --- Probe 6: Wildcard host *.internal.example not false-rejected as loosening ---

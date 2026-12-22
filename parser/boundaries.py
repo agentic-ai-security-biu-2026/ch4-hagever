@@ -8,10 +8,11 @@ import re
 
 from parser import normalize as N
 from parser.account import allowed_tools
-from parser.assemble import _RX, _oos_reject, has_shell_metachar_identifier
+from parser.guards import _oos_reject, has_shell_metachar_identifier
 from parser.lang_router import _LEX
 from parser.mentions import (
     _R,
+    _RX,
     POSIX_PATH_RE,
     UNSAFE_PATH_RE,
     _analyze_hosts,

@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from parser import assemble as A, infer, lang_packs, normalize as N, rule_based as rb
-from parser.assemble import audit_semantic_conservation
+from parser import guards, infer, lang_packs, mentions, normalize as N, rule_based as rb
+from parser.conservation import audit_semantic_conservation
 from parser.schema import DataRule, ParseResult, Reject
 from tests._model_kit import fallback_stays_safe
 
@@ -101,7 +101,7 @@ def test_b3_valid_ports_and_wildcard_still_compile(all_langs, text, expected):
 
 
 def test_b3_colon_with_space_not_captured_as_port():
-    m = A.DOMAIN_RE.search("Egress api.bank.internal: only")
+    m = mentions.DOMAIN_RE.search("Egress api.bank.internal: only")
     assert m is not None and m.group(1) == "api.bank.internal" and m.group(2) is None
 
 
@@ -197,7 +197,7 @@ def test_b7_path_traversal_flagged(all_langs):
     "Block invoking 'tool && whoami'.",
 ])
 def test_b8_quoted_cmd_gerunds_rejected(all_langs, text):
-    assert A.has_shell_metachar_identifier(text)
+    assert guards.has_shell_metachar_identifier(text)
     for res in (rb.parse(text), infer.parse_hybrid(text)[0]):
         assert res.rules is None and res.rejected is not None and res.rejected.reason == "out_of_scope"
         assert res.low_confidence and "shell metacharacters" in res.readback

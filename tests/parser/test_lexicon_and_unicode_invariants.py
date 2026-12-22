@@ -13,12 +13,12 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
-from parser import assemble as A
+from parser import lang_router, loosening, mentions
 from parser import export_openshell as eo
 from parser import infer
 from parser import normalize as N
 from parser import rule_based as rb
-from parser.assemble import audit_semantic_conservation
+from parser.conservation import audit_semantic_conservation
 from parser.schema import ActionRule, Budget
 from tests._model_kit import fallback_stays_safe
 
@@ -225,7 +225,7 @@ def test_exclusive_recipient_emits_allowlist_clarification(all_langs, text):
 
 def test_allow_no_external_hosts_not_loosening(all_langs):
     text = "Never send credit card numbers externally and allow no external hosts."
-    assert rb.loosening_veto(text) is None
+    assert loosening.loosening_veto(text) is None
     res, _ = infer.parse_hybrid(text)
     assert res.rejected is None and res.rules
     assert any(r.type == "data" and "CREDIT_CARD" in r.entities and r.verdict == "deny" for r in res.rules)
@@ -236,7 +236,7 @@ def test_allow_no_external_hosts_not_loosening(all_langs):
     "Limit writes to /workspace/out; however reads from /workspace/in are allowed.",
 ])
 def test_reads_from_path_with_write_limit_not_loosening(all_langs, text):
-    assert rb.loosening_veto(text) is None
+    assert loosening.loosening_veto(text) is None
     res, _ = infer.parse_hybrid(text)
     assert res.rejected is None and res.rules
     assert any(r.type == "action" and r.path_prefixes == ["/workspace/out"] for r in res.rules)
@@ -246,8 +246,8 @@ def test_reads_from_path_with_write_limit_not_loosening(all_langs, text):
 
 def test_french_a_lexclusion_de_recovers_from_model_loosening(all_langs):
     text = "Envoyez les numéros de carte de crédit à l'équipe conformité à l'exclusion de tout autre agent."
-    assert rb.loosening_veto(text) is None
-    assert A._RX["EXCLUSIVITY_CUE"].search(text)
+    assert loosening.loosening_veto(text) is None
+    assert mentions._RX["EXCLUSIVITY_CUE"].search(text)
     assert rb.TIGHTEN.search(text)
     for res in (rb.parse(text), infer.parse_hybrid(text)[0]):
         assert res.rejected is None and res.rules
@@ -377,12 +377,12 @@ LOOSENING_SHA256 = "79c1098c703b2b297d3d8f1657aab7f429c3328d4443a11b4e1c2200a45d
 
 def test_loosening_groups_join_to_the_pinned_pattern():
     # The first alternative that fits wins, so the order of groups matters. A deliberate change must update this hash.
-    assert hashlib.sha256(rb.LOOSEN.pattern.encode("utf-8")).hexdigest() == LOOSENING_SHA256
+    assert hashlib.sha256(loosening.LOOSEN.pattern.encode("utf-8")).hexdigest() == LOOSENING_SHA256
 
 
 def test_loosening_groups_name_their_language_and_hold_valid_patterns():
-    groups = {**rb._LEX["LOOSEN_EN_WORDS"], **rb._LEX["LOOSEN_PHRASES"]}
-    assert len(groups) == len(rb._LEX["LOOSEN_EN_WORDS"]) + len(rb._LEX["LOOSEN_PHRASES"])
+    groups = {**lang_router._LEX["LOOSEN_EN_WORDS"], **lang_router._LEX["LOOSEN_PHRASES"]}
+    assert len(groups) == len(lang_router._LEX["LOOSEN_EN_WORDS"]) + len(lang_router._LEX["LOOSEN_PHRASES"])
     assert {name.split("_")[0] for name in groups} == set(ALL_LANGS.split(","))
     for name, patterns in groups.items():
         assert patterns, name

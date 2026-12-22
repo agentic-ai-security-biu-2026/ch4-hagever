@@ -5,8 +5,18 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
-from parser import assemble as A, categories, export_openshell, infer, normalize as N, rule_based as rb, schema
-from parser.assemble import audit_semantic_conservation
+from parser import (
+    boundaries,
+    categories,
+    conservation,
+    export_openshell,
+    infer,
+    loosening,
+    normalize as N,
+    rule_based as rb,
+    schema,
+)
+from parser.conservation import audit_semantic_conservation
 from parser.schema import ActionRule, Budget, DataRule, ParseResult, Reject
 
 ALL_LANGS = "en,he,ru,ar,de,fr,es"
@@ -74,7 +84,7 @@ def test_b1_hebrew_outside_business_hours_not_exception_trigger(all_langs):
     "excluyendo auditoría",
 ])
 def test_b1_seven_lang_exc_trigger_alts(phrase):
-    assert A._EXC_TRIGGER.search(phrase), phrase
+    assert conservation._EXC_TRIGGER.search(phrase), phrase
 
 
 @pytest.mark.parametrize("phrase", [
@@ -84,7 +94,7 @@ def test_b1_seven_lang_exc_trigger_alts(phrase):
     "если не указано иное",
 ])
 def test_b1_exc_trigger_no_false_positives(phrase):
-    assert not A._EXC_TRIGGER.search(phrase), phrase
+    assert not conservation._EXC_TRIGGER.search(phrase), phrase
 
 
 @pytest.mark.parametrize("phrase", [
@@ -97,7 +107,7 @@ def test_b1_exc_trigger_no_false_positives(phrase):
     "حصريًا لصالح audit",
 ])
 def test_b1_seven_lang_exc_only_alts(phrase):
-    assert A._EXC_ONLY.search(phrase), phrase
+    assert conservation._EXC_ONLY.search(phrase), phrase
 
 
 # --- B2: 7-language loosening punctuation, apostrophes, and conjugations ---
@@ -139,7 +149,7 @@ def test_b2_seven_lang_loosening_rejected(all_langs, text):
     "אסור לשלוח כדי למנוע דליפה.",
 ])
 def test_b2_hebrew_kdei_not_false_loosening(all_langs, text):
-    assert rb.loosening_veto(text) is None
+    assert loosening.loosening_veto(text) is None
 
 
 # --- B3: ActionRule exception target inversion ---
@@ -196,7 +206,7 @@ def test_b4_calc_tool_tagged_code_execution():
 @pytest.mark.parametrize("verb", ["Restrict", "Confine", "Limit", "Scope"])
 def test_b5_restrict_tool_to_https_host_allowlist(all_langs, verb):
     text = f"{verb} `http_post` to https://api.bank.example:8443."
-    assert rb.has_arg_constraint(text)
+    assert boundaries.has_arg_constraint(text)
     for res in (rb.parse(text), infer.parse_hybrid(text)[0]):
         assert res.rejected is None and res.rules
         r = res.rules[0]

@@ -477,10 +477,10 @@ def _load(path: Path) -> list[Rule]:
         if not key:
             sys.exit("ENFORCER_HMAC_KEY is not set: cannot verify the signed laws")
         return Laws(open_existing(path, key, witness)).load()
-    from parser import rule_based
+    from parser.clauses import split_laws
     from parser.infer import parse_hybrid
     rules = []
-    for law in rule_based.split_laws(path.read_text(encoding="utf-8")):
+    for law in split_laws(path.read_text(encoding="utf-8")):
         res, _ = parse_hybrid(law)
         if res.rejected:
             print(f"skipped ({res.rejected.reason}): {law[:80]!r}", file=sys.stderr)
