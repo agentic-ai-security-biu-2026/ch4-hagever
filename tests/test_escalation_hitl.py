@@ -14,7 +14,8 @@ from enforcer.proxy import call_hash, create_server
 from enforcer.types import SessionState, ToolCall
 from parser.schema import ActionRule, DataRule
 from tests._enforcer_kit import (
-    ADMIN, AGENT, CARD, LOG, Clock, Upstream, at, enact, enact_on_disk, flip_byte, http, read_log, serve,
+    ADMIN, AGENT, CARD, LOG, Clock, Upstream, approve_test_tools, at, enact, enact_on_disk, flip_byte, http,
+    read_log, serve,
 )
 
 KEY = b"h" * 32
@@ -31,6 +32,7 @@ def env(tmp_path):
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
                         clock=Clock(at("12:00")), detector=Detector(use_ner=False), escalation_timeout_s=5)
+    approve_test_tools(srv.app)
     base = serve(srv)
     yield srv.app, base, up, tmp_path
     srv.shutdown()

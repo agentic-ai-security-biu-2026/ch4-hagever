@@ -165,7 +165,7 @@ def build_receipt(
     draft: Draft, law_ids: list[str], overridden: bool, mask: Callable[[str], str],
     law_bindings: list[dict[str, str]] | None = None,
 ) -> Receipt:
-    """Record what the administrator signed: the text, the laws it became, preview, bindings, and how it was compiled."""
+    """Record what the admin signed: text, compiled laws, preview, bindings, and route."""
     result, source, route, preview = draft
     parts = [(clause.text, clause.rules) for clause in getattr(result, "clauses", None) or ()]
     meta = {} if route.startswith("rule_based") else infer._model_meta()

@@ -15,7 +15,9 @@ from enforcer.proxy import create_server
 from enforcer.registry import ToolRegistry
 from enforcer.types import SessionState, ToolCall
 from parser.schema import ActionRule, Budget
-from tests._enforcer_kit import ADMIN, AGENT, Clock, Upstream, at, enact, flip_byte, http, saved_state, serve
+from tests._enforcer_kit import (
+    ADMIN, AGENT, Clock, Upstream, approve_test_tools, at, enact, flip_byte, http, saved_state, serve,
+)
 
 KEY = b"q" * 32
 DET = Detector(use_ner=False)
@@ -29,6 +31,8 @@ def _spawn(state_dir: Path, clock: Clock, *, honeytokens: HoneytokenRegistry | N
         upstream_url=up.url, upstream_token="up", clock=clock,
         detector=DET, escalation_timeout_s=2.0, honeytokens=honeytokens,
     )
+    if not srv.app.registry.has_tools():
+        approve_test_tools(srv.app)
     return srv, serve(srv), up
 
 

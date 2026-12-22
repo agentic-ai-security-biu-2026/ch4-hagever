@@ -13,7 +13,9 @@ from enforcer.detectors import Detector
 from enforcer.honeytokens import CANARY_CREDIT_CARD, HoneytokenRegistry
 from enforcer.proxy import create_server
 from parser.schema import ActionRule
-from tests._enforcer_kit import ADMIN, AGENT, Clock, Upstream, at, enact, http, saved_state, serve
+from tests._enforcer_kit import (
+    ADMIN, AGENT, Clock, Upstream, approve_test_tools, at, enact, http, saved_state, serve,
+)
 
 KEY = b"w" * 32
 DET = Detector(use_ner=False)
@@ -28,6 +30,8 @@ def _spawn(state_dir: Path, clock: Clock, witness_path: Path | None = None,
         detector=DET, escalation_timeout_s=timeout_s,
         honeytokens=honeytokens, witness_path=witness_path,
     )
+    if not srv.app.registry.has_tools():
+        approve_test_tools(srv.app)
     base = serve(srv)
     return srv, base, up
 

@@ -523,11 +523,12 @@ class Enforcer:
         out: str | None = None, ch: str | None = None, meta: dict | None = None,
     ) -> tuple[str, Any]:
         extra = meta or {}
-        synced_reg, cats = self.registry.has_tools(), self.registry.categories_for(call.tool)
+        cats = self.registry.categories_for(call.tool)
+        roles = self.registry.arg_roles_for(call.tool)
         v_res = self.vault.check_and_detokenize(
             call.session_id, call, registry=self.registry,
-            is_outbound=_is_outbound(call, cats if synced_reg else None),
-            is_code_exec=_is_code_exec_tool(call.tool, cats, synced_reg),
+            is_outbound=_is_outbound(call, cats),
+            is_code_exec=_is_code_exec_tool(call.tool, cats, roles),
         )
         act = v_res["action"]
         if act == "honeytoken_tripped":

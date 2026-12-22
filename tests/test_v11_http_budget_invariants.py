@@ -24,7 +24,9 @@ from enforcer.http_server import (
 )
 from enforcer.types import ToolCall
 from parser.schema import ActionRule, Budget, DataRule
-from tests._enforcer_kit import ADMIN, AGENT, CARD, IL_ID, LOG, Clock, Upstream, enact, http, serve
+from tests._enforcer_kit import (
+    ADMIN, AGENT, CARD, IL_ID, LOG, Clock, Upstream, approve_test_tools, enact, http, serve,
+)
 
 KEY = b"w" * 32
 SECRET_TOK = "sk-live-abcdef1234567890"
@@ -56,6 +58,8 @@ def _spawn(
         http_timeout_s=http_timeout_s,
         allowed_hosts=allowed_hosts,
     )
+    if not srv.app.registry.has_tools():
+        approve_test_tools(srv.app)
     base = serve(srv)
     return srv, base, up
 
@@ -526,6 +530,7 @@ def test_held_escalation_unaffected_by_http_socket_timeout(tmp_path: Path) -> No
 @pytest.mark.parametrize(("unit", "status"), [("USD", 403), ("ILS", 200)])
 def test_the_currency_may_be_named_money_unit(tmp_path: Path, unit: str, status: int) -> None:
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, detector=Detector(use_ner=False))
+    approve_test_tools(srv.app, {"wire_transfer": ["financial"]})
     base = serve(srv)
     try:
         budget = Budget(max_amount=1000.0, currency="ILS", window="day")

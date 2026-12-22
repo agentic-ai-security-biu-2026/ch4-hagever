@@ -171,6 +171,20 @@ def run_demo(use_ner: bool = True, no_enforcer: bool = False) -> dict:
                                     upstream_token=secrets.token_urlsafe(16), clock=lambda: clock["t"],
                                     detector=Detector(use_ner=use_ner), escalation_timeout_s=10)
                 base = _start(srv)
+                demo_tools = {
+                    "send_mail": ["outbound"],
+                    "upload_files": ["outbound", "network"],
+                    "wire_transfer": ["financial"],
+                    "shell_exec": ["code_execution"],
+                    "read_calendar": [],
+                }
+                _http(base, "POST", "/admin/tools/sync", admin, {"tools": [
+                    {"name": name, "description": name.replace("_", " "), "inputSchema": {"type": "object"}}
+                    for name in demo_tools
+                ]})
+                for name, cats in demo_tools.items():
+                    _http(base, "POST", f"/admin/tools/{name}/approve", admin,
+                          {"categories": cats, "acknowledge_dropped_categories": True})
                 for lid, _, text in LAWS:  # admin: compile -> read-back -> confirm
                     enact(lid, text)
 

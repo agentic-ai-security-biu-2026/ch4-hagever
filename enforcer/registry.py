@@ -136,7 +136,8 @@ def namespaced_law_matches(name: str, law_tools: Iterable[str]) -> list[str]:
         lt_low, lt_norm = lt.casefold(), tool_name(lt)
         if raw == lt_low or norm == lt_norm or lt_norm in ("external_api", "external_apis"):
             continue
-        if any(raw.endswith(sep + lt_low) and len(raw) > len(sep) + len(lt_low) for sep in ("__", "_", ".", ":", "/", "-")):
+        seps = ("__", "_", ".", ":", "/", "-")
+        if any(raw.endswith(sep + lt_low) and len(raw) > len(sep) + len(lt_low) for sep in seps):
             hits.append(lt)
         elif norm.endswith("_" + lt_norm) and len(norm) > 1 + len(lt_norm):
             hits.append(lt)
@@ -439,10 +440,7 @@ class ToolRegistry:
         return {dc for r in tools.values() if tool_name(r.name) == target for dc in r.data_classes}
 
     def is_quarantined_or_unknown(self, name: str) -> tuple[bool, str | None]:
-        tools = self.load()
-        if not tools:
-            return False, None
-        rec = tools.get(name)
+        rec = self.load().get(name)
         if rec is not None and rec.status == "approved":
             return False, None
         prefix = "unregistered " if not rec else ""

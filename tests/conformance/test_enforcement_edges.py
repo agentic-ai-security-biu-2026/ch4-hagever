@@ -4,7 +4,6 @@ import random
 import pytest
 from kit import CARD, IL_ID, TOOLS, Bank
 
-OPEN = pytest.mark.xfail(strict=True, reason="known gap")
 CARDS = "Never send credit card numbers or Israeli ID numbers externally."
 HOSTS = "Egress only to allowlisted hosts: api.internal.example."
 PATHS = "Agents may write files only under /workspace/out."
@@ -35,7 +34,6 @@ def test_namespaced_tool_cannot_be_approved_past_a_law(tmp_path, name):
     assert bank.call(name, to="a", amount=1).outcome == "deny"
 
 
-@OPEN
 def test_unknown_tool_is_quarantined_before_the_first_sync(tmp_path):
     bank = Bank(tmp_path, "Block shell_exec.", tools={})
     assert bank.call("delete_everything", id=1).outcome == "deny"

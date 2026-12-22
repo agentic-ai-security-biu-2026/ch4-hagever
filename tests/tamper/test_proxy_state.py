@@ -9,7 +9,9 @@ from enforcer.detectors import Detector
 from enforcer.proxy import create_server
 from enforcer.store import LegacyStateError
 from parser.schema import ActionRule, Budget, DataRule
-from tests._enforcer_kit import ADMIN, AGENT, CARD, LOG, Clock, Upstream, at, b64, enact, flip_byte, http, read_log, serve
+from tests._enforcer_kit import (
+    ADMIN, AGENT, CARD, LOG, Clock, Upstream, approve_test_tools, at, b64, enact, flip_byte, http, read_log, serve,
+)
 
 KEY = b"proxy-state-key"
 CANARY = "ACME-CANARY-7731-OMEGA"
@@ -54,6 +56,7 @@ class Bank:
 @pytest.fixture
 def bank(tmp_path):
     bank = Bank(tmp_path)
+    approve_test_tools(bank.app)
     enact(bank.app, LAWS)
     yield bank
     bank.close()

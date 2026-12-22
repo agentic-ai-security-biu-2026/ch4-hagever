@@ -22,7 +22,7 @@ from enforcer.honeytokens import (
 from enforcer.proxy import create_server
 from enforcer.store import EventLog
 from tests._enforcer_kit import (
-    ADMIN, AGENT, CARD, IL_ID, LOG, Clock, Upstream, at, flip_byte, http, read_log, saved_state,
+    ADMIN, AGENT, CARD, IL_ID, LOG, Clock, Upstream, approve_test_tools, at, flip_byte, http, read_log, saved_state,
     serve,
 )
 from tests.test_escalation_hitl import held
@@ -62,6 +62,7 @@ def env(tmp_path):
         escalation_timeout_s=2.0,
         honeytokens=default_honeytoken_registry(),
     )
+    approve_test_tools(srv.app)
     base = serve(srv)
     yield srv.app, base, up, clock, tmp_path
     srv.shutdown()
@@ -321,6 +322,8 @@ def test_plain_proxy_has_default_canaries(plain_proxy, monkeypatch):
     monkeypatch.setenv("ENFORCER_DEMO_CANARIES", "1")
     start, up, state = plain_proxy
     base = start()
+    http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{"name": "send_email", "description": "send email"}]})
+    http(base, "POST", "/admin/tools/send_email/approve", ADMIN, {"categories": ["outbound"], "acknowledge_dropped_categories": True})
     assert len(http(base, "GET", "/admin/honeytokens", ADMIN)[1]["tokens"]) == 5
     s, r = _send_with_session(base, f"id={CANARY_CUSTOMER_TOKEN}", "s1")
     assert (s, r["error"], up.calls) == (403, "honeytoken_tripped", [])

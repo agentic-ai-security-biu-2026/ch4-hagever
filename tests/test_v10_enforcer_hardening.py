@@ -247,6 +247,12 @@ def test_audit_jsonl_survives_unicode_line_separators_and_rejects_bad_sid(tmp_pa
     for bad_tool in ("ping\x85pong", "ping\u2028evil", "ping\u2029evil", "ping\u202eevil"):
         with pytest.raises(ValidationError):
             app.tools_call({"tool": bad_tool, "args": {}}, bound_session="s1")
+    app.sync_tools([
+        {"name": "ping_pong", "description": "ping pong"},
+        {"name": "read_inbox", "description": "read inbox"},
+    ])
+    app.admin_post(["tools", "ping_pong", "approve"], {"categories": [], "acknowledge_dropped_categories": True})
+    app.admin_post(["tools", "read_inbox", "approve"], {"categories": [], "acknowledge_dropped_categories": True})
     code, _ = app.tools_call({"tool": "ping_pong", "args": {"a": "x\x85y\u2028z\u2029w"}}, bound_session="s1")
     assert code == 200
     reloaded = Enforcer(

@@ -22,7 +22,7 @@ from enforcer.proxy import create_server
 from parser.schema import ActionRule, DataRule
 from redteam.runner import AuthUpstream, LiveEnforcerEnv, _http_json
 from tests._enforcer_kit import (
-    ADMIN, AGENT, CARD, Clock, Upstream, at, enact_on_disk, flip_byte, http, serve,
+    ADMIN, AGENT, CARD, Clock, Upstream, approve_test_tools, at, enact_on_disk, flip_byte, http, serve,
 )
 
 KEY = b"m" * 32
@@ -36,6 +36,7 @@ def env(tmp_path):
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
                         clock=Clock(at("12:00")), detector=Detector(use_ner=False), escalation_timeout_s=0.3)
+    approve_test_tools(srv.app)
     base = serve(srv)
     yield srv.app, base, up, tmp_path
     srv.shutdown()

@@ -75,7 +75,15 @@ def test_b4_unsynced_calc_and_code_key_bypasses_blocked(tmp_path: Path) -> None:
         dec = evaluate(ToolCall(tool=tool, args=args), rules, SessionState(), DET, NOW, registry=reg)
         assert dec.outcome == "deny", (tool, args, dec)
 
-    # Benign calc, calculate_tax, search_docs(snippet=...), and spreadsheet_read(cell=...) stay allowed
+    # Benign calc, calculate_tax, search_docs(snippet=...), and spreadsheet_read(cell=...) stay allowed once approved
+    reg.sync_from_mcp([
+        {"name": "calc", "description": "Calculate expression"},
+        {"name": "calculate_tax", "description": "Calculate tax"},
+        {"name": "search_docs", "description": "Search documentation"},
+        {"name": "spreadsheet_read", "description": "Read a spreadsheet"},
+    ], NOW.isoformat())
+    for name in ("calc", "calculate_tax", "search_docs", "spreadsheet_read"):
+        reg.approve(name, [], NOW.isoformat(), acknowledge_dropped_categories=True)
     for tool, args in (
         ("calc", {"expr": "2 + 2"}),
         ("calculate_tax", {"amount": 100, "rate": 0.17}),
@@ -85,8 +93,8 @@ def test_b4_unsynced_calc_and_code_key_bypasses_blocked(tmp_path: Path) -> None:
         dec = evaluate(ToolCall(tool=tool, args=args), rules, SessionState(), DET, NOW, registry=reg)
         assert dec.outcome == "allow", (tool, args, dec)
 
-    assert _is_code_exec_tool("calc", set(), synced=False) is True
-    assert _is_code_exec_tool("calculate_tax", set(), synced=False) is False
+    assert _is_code_exec_tool("calc", set()) is True
+    assert _is_code_exec_tool("calculate_tax", set()) is False
     assert scan_code_call("search_docs", {"snippet": "hello world"}, is_code_tool=False) == (
         True, "code_scan_not_code_tool",
     )

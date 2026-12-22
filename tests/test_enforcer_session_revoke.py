@@ -23,7 +23,9 @@ from enforcer.proxy import create_server
 from enforcer.types import SessionState, ToolCall
 from parser import infer
 from parser.schema import ActionRule
-from tests._enforcer_kit import ADMIN, AGENT, Clock, Upstream, at, enact, http, read_log, saved_state, serve
+from tests._enforcer_kit import (
+    ADMIN, AGENT, Clock, Upstream, approve_test_tools, at, enact, http, read_log, saved_state, serve,
+)
 from tests.test_escalation_hitl import held
 
 KEY = b"s" * 32
@@ -39,6 +41,8 @@ def _spawn(state_dir: Path, clock: Clock, witness_path: Path | None = None,
         upstream_url=up.url, upstream_token="up", clock=clock,
         detector=DET, escalation_timeout_s=timeout_s, witness_path=witness_path,
     )
+    if not srv.app.registry.has_tools():
+        approve_test_tools(srv.app)
     base = serve(srv)
     return srv, base, up
 
@@ -361,6 +365,7 @@ def test_midflight_end_drops_upstream_response(tmp_path):
     up_url = serve(up_srv)
     srv = create_server(state_dir, ADMIN, AGENT, KEY, upstream_url=up_url, upstream_token="up",
                         clock=clock, detector=DET)
+    approve_test_tools(srv.app, {"read_file": []})
     base = serve(srv)
     result: list[tuple[int, dict]] = []
     try:

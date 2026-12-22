@@ -266,7 +266,11 @@ class BudgetLedger:
                 continue
             path = ("budgets", session_id, rule.id, bucket_key(budget.window, rule.tz, now))
             used_calls, used_amount = self._state.get(*path) or (0, 0.0)
-            amount = extract_amount(call.args, budget.amount_field, amt_keys)[0] if budget.max_amount is not None else None
+            amount = (
+                extract_amount(call.args, budget.amount_field, amt_keys)[0]
+                if budget.max_amount is not None
+                else None
+            )
             self._state.put(path, [used_calls + 1, used_amount + (amount or 0.0)])
 
     def snapshot(self, sid: str, lid: str, window: str, tz_name: str | None, now: datetime) -> tuple[int, float]:

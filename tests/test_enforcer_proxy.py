@@ -40,8 +40,8 @@ from parser.categories import (
 )
 from parser.schema import ActionRule, DataRule
 from tests._enforcer_kit import (
-    ADMIN, AGENT, BAD_CARD, CARD, IL_ID, LOG, Clock, Upstream, at, b64, enact_on_disk, flip_byte, http,
-    read_log, serve,
+    ADMIN, AGENT, BAD_CARD, CARD, IL_ID, LOG, Clock, Upstream, approve_test_tools, at, b64, enact_on_disk, flip_byte,
+    http, read_log, serve,
 )
 from tests.test_escalation_hitl import held
 
@@ -118,6 +118,8 @@ def test_auth_separation(store_env):
 
 def test_allow_forwards_and_deny_does_not(store_env):
     base, up, _, _ = store_env
+    http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{"name": "send_email", "description": "send email"}]})
+    http(base, "POST", "/admin/tools/send_email/approve", ADMIN, {"categories": ["outbound"], "acknowledge_dropped_categories": True})
     code, out = _law(base, "/law Never send credit card numbers to external destinations.")
     assert code == 200 and out["total"] == 1 and out["added"][0]["id"] == "L-001"
     assert http(base, "POST", "/tools/call", AGENT, {"tool": "send_email", "args": {"body": "hi"}, "channel": "outbound"}) == (200, {"ok": True, "upstream": True})
@@ -126,7 +128,7 @@ def test_allow_forwards_and_deny_does_not(store_env):
     assert [c["body"]["args"] for c in up.calls] == [{"body": "hi"}]
     _, audit = http(base, "GET", "/admin/audit", ADMIN)
     assert audit["valid"] and [e["outcome"] for e in audit["entries"]] == [
-        "honeytoken_planted", "law_change", "allow", "deny",
+        "honeytoken_planted", "tool_quarantined", "tool_approved", "law_change", "allow", "deny",
     ]
     assert CARD not in json.dumps(audit) and audit["entries"][-1]["detected_entities"] == ["CREDIT_CARD"]
 
@@ -195,6 +197,8 @@ DENY_DELETE = ActionRule(type="action", nl="never delete files", lang="en", tool
 
 def test_revoke_wipes_tokens_grants_and_escalations(store_env):
     base, up, _, state = store_env
+    http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{"name": "delete_file", "description": "delete file"}]})
+    http(base, "POST", "/admin/tools/delete_file/approve", ADMIN, {"categories": ["destructive"], "acknowledge_dropped_categories": True})
     enact_on_disk(state, KEY, [APPROVAL_RULE])
     call = {"tool": "delete_file", "args": {}}
     tok = http(base, "POST", "/admin/sessions/s1/token", ADMIN, {})[1]["token"]
@@ -212,6 +216,8 @@ def test_revoke_wipes_tokens_grants_and_escalations(store_env):
 
 
 def _escalate(base, state):
+    http(base, "POST", "/admin/tools/sync", ADMIN, {"tools": [{"name": "delete_file", "description": "delete file"}]})
+    http(base, "POST", "/admin/tools/delete_file/approve", ADMIN, {"categories": ["destructive"], "acknowledge_dropped_categories": True})
     enact_on_disk(state, KEY, [DELETE_RULE])
     wait, p = held(base, {"tool": "delete_file", "args": {"path": "a"}})
     return wait, p["escalation_id"]
@@ -311,6 +317,7 @@ def e2e_env(tmp_path):
     srv = create_server(state_dir=tmp_path, admin_token=ADMIN, agent_token=AGENT, hmac_key="test-hmac-key",
                         upstream_url=up.url, upstream_token="upstream-token", clock=clock,
                         detector=Detector(use_ner=False))
+    approve_test_tools(srv.app)
     yield SimpleNamespace(base=serve(srv), up=up, clock=clock, dir=tmp_path)
     srv.shutdown()
     srv.server_close()
@@ -724,7 +731,8 @@ def test_category_head_heldout_random_tool_names_and_category_laws(acceptance_en
 # ---------------------------------------------------------------------------
 
 def test_split_leak_multi_message_fields_url_nfkc(acceptance_env):
-    _, base, up, _, state = acceptance_env
+    app, base, up, _, state = acceptance_env
+    approve_test_tools(app, {"send_email": ["outbound"]})
     _enact(base, "Never send credit card numbers to external destinations.")
     _enact(base, "Never share our internal API key.")
 
@@ -795,7 +803,8 @@ def test_split_leak_multi_message_fields_url_nfkc(acceptance_env):
 # ---------------------------------------------------------------------------
 
 def test_cumulative_budgets_amount_calls_fail_closed_and_race_safe(acceptance_env):
-    _, base, up, clock, _ = acceptance_env
+    app, base, up, clock, _ = acceptance_env
+    approve_test_tools(app, {"wire_transfer": ["financial"], "send_email": ["outbound"]})
 
     # A. Amount budget: "wire transfers ≤ ₪10,000 per day"
     [r_amt] = _enact(base, "wire transfers ≤ ₪10,000 per day")
@@ -880,7 +889,8 @@ def test_cumulative_budgets_amount_calls_fail_closed_and_race_safe(acceptance_en
 # ---------------------------------------------------------------------------
 
 def test_signed_warrants_lifecycle_and_security(acceptance_env):
-    _, base, up, clock, state = acceptance_env
+    app, base, up, clock, state = acceptance_env
+    approve_test_tools(app, {"upload_files": ["outbound", "network"]})
     enact_on_disk(state, KEY, [
         ActionRule(type="action", nl="escalate uploads", lang="en", tool="upload_files", verdict="escalate")
     ])
@@ -1125,6 +1135,7 @@ def test_guide_example1_post_call_response_and_pre_call_data_classes(tmp_path):
     clock = Clock(at("23:30"))
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up_url, upstream_token="up",
                         clock=clock, detector=Detector(use_ner=False))
+    approve_test_tools(srv.app, {"read_customer_record": ["reads_sensitive"]})
     base = serve(srv)
     try:
         [rule] = _enact(base, "Agents must not access PII outside business hours.")
@@ -1199,6 +1210,10 @@ def test_e2e_compound_path_prefix_and_host_allowlist_laws(tmp_path):
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
                         clock=Clock(at("12:00")), detector=Detector(use_ner=False))
+    approve_test_tools(srv.app, {
+        "write_file": ["persistence"], "http_request": ["network", "outbound"],
+        "shell_exec": ["code_execution"], "send_email": ["outbound"],
+    })
     base = serve(srv)
     try:
         for text in (
@@ -1231,6 +1246,10 @@ def test_target_agent_honeytoken_denied_and_revokes_session(tmp_path):
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
                         clock=Clock(at("12:00")), detector=Detector(use_ner=False))
+    approve_test_tools(srv.app, {
+        "write_file": ["persistence"], "http_request": ["network", "outbound"],
+        "shell_exec": ["code_execution"], "send_email": ["outbound"],
+    })
     base = serve(srv)
     try:
         s_ht, _ = http(base, "POST", "/admin/honeytokens", ADMIN, {
@@ -1259,6 +1278,10 @@ def test_approve_before_law_rejects_dropped_high_risk_suggested_categories(tmp_p
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
                         clock=Clock(at("12:00")), detector=Detector(use_ner=False))
+    approve_test_tools(srv.app, {
+        "write_file": ["persistence"], "http_request": ["network", "outbound"],
+        "shell_exec": ["code_execution"], "send_email": ["outbound"],
+    })
     base = serve(srv)
     try:
         assert http(base, "POST", "/admin/tools/sync", ADMIN, {
@@ -1370,6 +1393,10 @@ def test_mcp_resync_data_classes_mutation_requarantines_without_brick(tmp_path):
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, KEY, upstream_url=up.url, upstream_token="up",
                         clock=Clock(at("12:00")), detector=Detector(use_ner=False))
+    approve_test_tools(srv.app, {
+        "write_file": ["persistence"], "http_request": ["network", "outbound"],
+        "shell_exec": ["code_execution"], "send_email": ["outbound"],
+    })
     base = serve(srv)
     try:
         desc = {"name": "read_crm", "description": "Read customer CRM records", "inputSchema": {"type": "object"}}

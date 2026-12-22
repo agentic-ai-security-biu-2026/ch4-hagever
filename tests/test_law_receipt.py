@@ -8,7 +8,9 @@ from enforcer.detectors import Detector
 from enforcer.http_server import Draft, build_receipt
 from enforcer.proxy import create_server
 from parser.schema import ActionRule, ParseResult
-from tests._enforcer_kit import ADMIN, AGENT, CARD, LOG, Clock, Upstream, at, enact, flip_byte, http, serve
+from tests._enforcer_kit import (
+    ADMIN, AGENT, CARD, LOG, Clock, Upstream, approve_test_tools, at, enact, flip_byte, http, serve,
+)
 
 KEY = "receipt-key"
 LAW = "Agents must not call wire_transfer."
@@ -96,7 +98,8 @@ def _trace(folder, monkeypatch, capsys, law_id="L-001"):
 
 
 def test_trace_shows_clause_rule_proofs_and_audit_entries(proxy, monkeypatch, capsys):
-    _, base, folder = proxy
+    app, base, folder = proxy
+    approve_test_tools(app, {"wire_transfer": ["financial"], "read_file": []})
     _enact_text(base, LAW)
     assert http(base, "POST", "/tools/call", AGENT, {"tool": "wire_transfer", "args": {"amount": 1}})[0] == 403
     assert http(base, "POST", "/tools/call", AGENT, {"tool": "read_file", "args": {}})[0] == 200

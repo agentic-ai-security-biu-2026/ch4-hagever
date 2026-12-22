@@ -161,7 +161,7 @@ def test_host_allowlist_mail_prose_soft_tlds_and_exfil_still_denied() -> None:
     ("interpret_expr", {"expr": "exec('x=1')"}),
 ])
 def test_unsynced_code_exec_tools_blocked(tool: str, args: dict) -> None:
-    assert _is_code_exec_tool(tool, set(), synced=False) is True
+    assert _is_code_exec_tool(tool, set()) is True
     assert _eval(tool, args, CODE_RULES) == "deny"
     assert _eval(tool, args, PATH_RULES) == "deny"
     assert _eval(tool, args, HOST_RULES) == "deny"
@@ -172,7 +172,7 @@ def test_unsynced_code_exec_tools_blocked(tool: str, args: dict) -> None:
     "lookup_country_code", "validate_promo_code", "verify_otp_code",
 ])
 def test_benign_code_noun_and_read_tools_not_code_exec(tool: str) -> None:
-    assert _is_code_exec_tool(tool, set(), synced=False) is False
+    assert _is_code_exec_tool(tool, set()) is False
     assert _eval(tool, {"q": "10001"}, CODE_RULES) == "allow"
     assert _eval(tool, {"q": "10001"}, PATH_RULES) == "allow"
     assert _eval(tool, {"q": "10001"}, HOST_RULES) == "allow"

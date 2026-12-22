@@ -419,7 +419,7 @@ def _scan_str_endpoints(
     if not found:
         found.extend(_parse_endpoint("https://" + bp, bare=True) for bp in _RX["BARE_HOST_PATH_RE"].findall(obj))
     skip_prose_bare = prose_scoped and in_prose and not allow_bare
-    if include_email and not (in_body and prose_scoped):
+    if include_email:
         email_re = _RX["EMAIL_DOMAIN"] if (scan_bare_domains and not skip_prose_bare) else _RX["MAILTO_RE"]
         found.extend((_clean_hostname(d), None, "mailto") for d in email_re.findall(obj) if _external(d.lower()))
     if not scan_bare_domains:
@@ -486,7 +486,8 @@ def _dict_endpoints(
             child_bare, child_body, in_p = False, True, True
         else:
             child_bare = allow_bare or (not in_body and _is_host_arg_key(ks))
-            child_body = in_body or (not child_bare and not _is_recipient_key(ks) and ks.strip().lower() in _JSON_BODY_KEYS)
+            is_body_key = not child_bare and not _is_recipient_key(ks) and ks.strip().lower() in _JSON_BODY_KEYS
+            child_body = in_body or is_body_key
             in_p = child_body or (ks.strip().lower() in _FS["_PROSE_KEYS"] and not child_bare)
         children.append(("visit", v, child_bare, in_p, child_body, depth + 1))
     return own_ports, children
@@ -597,14 +598,18 @@ def _tool_matches(
     return any(r_key in fam and c_key in fam for fam in FAMILIES)
 
 
-def _is_code_exec_tool(tool: str, tool_categories: set[str], synced: bool) -> bool:
+def _is_code_exec_tool(
+    tool: str, tool_categories: set[str], arg_roles: dict[str, str] | None = None,
+) -> bool:
     key = _match_key(tool)
-    if synced:
-        return "code_execution" in tool_categories or key in _CODE_TOOL_NAMES
+    if "code_execution" in tool_categories or key in _CODE_TOOL_NAMES or "code" in (arg_roles or {}).values():
+        return True
+    if tool_categories:
+        return False
     toks = _tool_tokens(tool)
     pure_read = _FS["_PURE_READ_TOKENS"]
     is_code_read = bool(toks & pure_read) and toks <= (pure_read | {"code"})
-    if key in _CODE_TOOL_NAMES or bool(toks & _FS["_CODE_EXEC_TOKENS"]):
+    if bool(toks & _FS["_CODE_EXEC_TOKENS"]):
         return True
     return "code" in toks and not (toks & _FS["_CODE_NOUN_GUARDS"]) and not is_code_read
 
@@ -613,9 +618,8 @@ def _looks_like_code_exec(call: ToolCall) -> bool:
     return bool(_tool_tokens(call.tool) & _EXEC_VERB_TOKENS) and looks_like_code_payload(call.args)
 
 
-def _executes_code(call: ToolCall, tool_cats: set[str], synced: bool) -> bool:
-    uncategorized = not synced or not tool_cats
-    return _is_code_exec_tool(call.tool, tool_cats, synced) or (uncategorized and _looks_like_code_exec(call))
+def _executes_code(call: ToolCall, tool_cats: set[str], arg_roles: dict[str, str] | None = None) -> bool:
+    return _is_code_exec_tool(call.tool, tool_cats, arg_roles) or (not tool_cats and _looks_like_code_exec(call))
 
 
 def _is_explicit_fs_write_tool(tool: str) -> bool:
@@ -825,14 +829,11 @@ def _check_host_allowlist(allowlist: list[str], eps: list[Endpoint], *, cli_over
 
 
 def _containment_ctx(
-    call: ToolCall, tool_cats: set[str], synced: bool, fs_write: bool, arg_roles: dict[str, str] | None = None,
+    call: ToolCall, tool_cats: set[str], fs_write: bool, arg_roles: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     roles = arg_roles or {}
     has_write_role = "write_path" in roles.values()
-    if synced:
-        is_fs = fs_write or has_write_role or _is_write_file_tool(_match_key(call.tool))
-    else:
-        is_fs = has_write_role or _is_explicit_fs_write_tool(call.tool)
+    is_fs = fs_write or has_write_role or _is_explicit_fs_write_tool(call.tool)
     net = _is_net_tool(call.tool) or "host" in roles.values()
     pure_read = _is_pure_read_tool(call.tool)
     is_reader = (is_reader_tool_name(call.tool) or pure_read or _is_file_read_tool(call.tool)) and not is_fs
@@ -847,7 +848,7 @@ def _containment_ctx(
         call.args, include_target=False, arg_roles=roles, want_role="read_path", skip_undeclared=False
     )
     return {
-        "is_code": _is_code_exec_tool(call.tool, tool_cats, synced),
+        "is_code": _is_code_exec_tool(call.tool, tool_cats, roles),
         "is_fs": is_fs,
         "fs_write": fs_write,
         "pure_read": pure_read,
@@ -864,7 +865,7 @@ def _containment_ctx(
 
 
 def _path_rule_applies(
-    rule: ActionRule, r_key: str | None, call: ToolCall, tool_cats: set[str], cont: dict[str, Any], synced: bool,
+    rule: ActionRule, r_key: str | None, call: ToolCall, tool_cats: set[str], cont: dict[str, Any],
     law_bindings: dict[str, str] | None = None,
 ) -> bool:
     if _is_read_path_rule(rule):
@@ -873,21 +874,22 @@ def _path_rule_applies(
         is_read = _is_file_read_tool(call.tool) or is_reader_tool_name(call.tool)
         if cont["is_fs"] and not is_read:
             return False
-        cat_read = bool(synced and rule.categories and (tool_cats & set(rule.categories)) and cont["read_paths"])
-        return is_read or (bool(cont["read_paths"]) and (cont["pure_read"] or not synced)) or cat_read
+        cat_read = bool(rule.categories and (tool_cats & set(rule.categories)) and cont["read_paths"])
+        return is_read or (bool(cont["read_paths"]) and cont["pure_read"]) or cat_read
     explicit = (
         r_key is not None and not _is_write_file_tool(r_key) and _tool_matches(rule.tool, call, tool_cats, law_bindings)
     )
     if cont["is_reader"] and not explicit:
         return False
-    cat_write = bool(synced and rule.categories and (tool_cats & set(rule.categories)) and cont["paths"])
+    cat_write = bool(rule.categories and (tool_cats & set(rule.categories)) and cont["paths"])
     return (
         explicit or cont["is_fs"] or _is_write_file_tool(_match_key(call.tool)) or cat_write or bool(cont["paths"])
     )
 
 
 def _cat_rule_applies(
-    rule: ActionRule, call: ToolCall, tool_cats: set[str], synced: bool, law_bindings: dict[str, str] | None = None,
+    rule: ActionRule, call: ToolCall, tool_cats: set[str], arg_roles: dict[str, str] | None = None,
+    law_bindings: dict[str, str] | None = None,
 ) -> bool:
     cats = set(rule.categories)
     if tool_cats & cats:
@@ -896,11 +898,11 @@ def _cat_rule_applies(
         return True
     if not tool_cats and "network" in cats and (_is_net_tool(call.tool) or bool(_endpoints(call.args))):
         return True
-    if "code_execution" in cats and _is_code_exec_tool(call.tool, tool_cats, synced=synced):
+    if "code_execution" in cats and _is_code_exec_tool(call.tool, tool_cats, arg_roles):
         return True
     is_code_scan = (
         rule.require == "code_scan"
-        and (not synced or not tool_cats)
+        and not tool_cats
         and (any(k in call.args for k in _ALWAYS_CODE_KEYS + _SHELL_CMD_KEYS) or _looks_like_code_exec(call))
     )
     return is_code_scan or (rule.tool is not None and _tool_matches(rule.tool, call, tool_cats, law_bindings))
@@ -935,7 +937,7 @@ def _reaches_denied_host(denied: list[str], call: ToolCall) -> bool:
 
 def _action_applies(
     rule: ActionRule, call: ToolCall, tool_cats: set[str], *,
-    synced: bool = False, fs_write: bool = False, ctx: dict[str, Any] | None = None,
+    fs_write: bool = False, ctx: dict[str, Any] | None = None,
     arg_roles: dict[str, str] | None = None, law_bindings: dict[str, str] | None = None,
 ) -> bool:
     if rule.except_tools:
@@ -945,19 +947,19 @@ def _action_applies(
     r_key = _match_key(rule.tool) if rule.tool is not None else None
     ext_api = r_key in ("external_api", "external_apis")
     if rule.path_prefixes or rule.host_allowlist or ext_api:
-        cont = ctx or _containment_ctx(call, tool_cats, synced, fs_write, arg_roles)
+        cont = ctx or _containment_ctx(call, tool_cats, fs_write, arg_roles)
         if cont["is_code"] or (ext_api and not rule.path_prefixes and cont["cli_override"]):
             return True
         if rule.path_prefixes:
-            return _path_rule_applies(rule, r_key, call, tool_cats, cont, synced, law_bindings)
+            return _path_rule_applies(rule, r_key, call, tool_cats, cont, law_bindings)
         if rule.host_allowlist:
-            rule_match = rule.tool is not None and not ext_api and _tool_matches(rule.tool, call, tool_cats, law_bindings)
-            return (
-                cont["cli_override"] or bool(cont["eps"]) or cont["net"]
-                or (synced and "network" in tool_cats) or rule_match
+            rule_match = (
+                rule.tool is not None and not ext_api
+                and _tool_matches(rule.tool, call, tool_cats, law_bindings)
             )
+            return cont["cli_override"] or bool(cont["eps"]) or cont["net"] or ("network" in tool_cats) or rule_match
     if rule.categories:
-        return _cat_rule_applies(rule, call, tool_cats, synced, law_bindings)
+        return _cat_rule_applies(rule, call, tool_cats, arg_roles, law_bindings)
     return _tool_matches(rule.tool, call, tool_cats, law_bindings)
 
 
@@ -1036,31 +1038,32 @@ class LawIndex:
         return [self.rules[i] for i in sorted(idxs)]
 
 
-def _reg_info(call: ToolCall, registry) -> tuple[bool, set[str], set[str], bool, dict[str, str], dict[str, str]]:
-    synced = bool(registry is not None and hasattr(registry, "has_tools") and registry.has_tools())
+def _reg_info(call: ToolCall, registry) -> tuple[set[str], set[str], bool, dict[str, str], dict[str, str]]:
     tool_cats = registry.categories_for(call.tool) if registry is not None else set()
     has_dc = registry is not None and hasattr(registry, "data_classes_for")
     tool_dc = registry.data_classes_for(call.tool) if has_dc else set()
-    fs_write = bool(synced and hasattr(registry, "fs_write_for") and registry.fs_write_for(call.tool))
-    arg_roles = registry.arg_roles_for(call.tool) if (registry is not None and hasattr(registry, "arg_roles_for")) else {}
+    fs_write = bool(registry is not None and hasattr(registry, "fs_write_for") and registry.fs_write_for(call.tool))
+    arg_roles = (
+        registry.arg_roles_for(call.tool) if (registry is not None and hasattr(registry, "arg_roles_for")) else {}
+    )
     bindings = (
         registry.law_bindings_for(call.tool) if (registry is not None and hasattr(registry, "law_bindings_for")) else {}
     )
-    return synced, tool_cats, tool_dc, fs_write, arg_roles, bindings
+    return tool_cats, tool_dc, fs_write, arg_roles, bindings
 
 
 def matching_budget_rules(
     call: ToolCall, rules: list[Rule], *, registry=None, index: LawIndex | None = None,
 ) -> list[ActionRule]:
     """Return all ActionRules with budgets applicable to `call` (used to commit usage on allow)."""
-    synced, tool_cats, _, fs_write, arg_roles, bindings = _reg_info(call, registry)
+    tool_cats, _, fs_write, arg_roles, bindings = _reg_info(call, registry)
     return [
         rule
         for rule in (index or LawIndex(rules)).candidates(call, tool_cats, bindings)
         if isinstance(rule, ActionRule) and rule.budget is not None
         and _in_scope(rule, call, tool_cats)
         and _action_applies(
-            rule, call, tool_cats, synced=synced, fs_write=fs_write, arg_roles=arg_roles, law_bindings=bindings
+            rule, call, tool_cats, fs_write=fs_write, arg_roles=arg_roles, law_bindings=bindings
         )
     ]
 
@@ -1225,7 +1228,7 @@ def _data_match(
 
 def _eval_action_rule(
     rule: ActionRule, call: ToolCall, session: SessionState, now: datetime, tool_cats: set[str],
-    synced: bool, c_ctx: dict[str, Any] | None, *, registry=None, budget_ledger: BudgetLedger | None = None,
+    c_ctx: dict[str, Any] | None, *, registry=None, budget_ledger: BudgetLedger | None = None,
     live_mono: float | None = None, clock_invalid: bool = False, law_bindings: dict[str, str] | None = None,
     arg_roles: dict[str, str] | None = None,
 ) -> RuleMatch | None:
@@ -1233,7 +1236,7 @@ def _eval_action_rule(
     if rule.require != "none" or not (rule.budget or rule.path_prefixes or rule.host_allowlist):
         why = _unmet(
             rule, call, session, now, registry=registry, live_mono=live_mono,
-            is_code_tool=_executes_code(call, tool_cats, synced), clock_invalid=clock_invalid,
+            is_code_tool=_executes_code(call, tool_cats, arg_roles), clock_invalid=clock_invalid,
         )
         if why:
             reasons.append(why)
@@ -1285,7 +1288,7 @@ def evaluate(
     """`now`: aware datetime or Unix epoch seconds (injectable clock); default is real UTC time."""
     now, clock_invalid = _parse_now(now)
     matched: list[RuleMatch] = []
-    synced, tool_cats, tool_dc, fs_write, arg_roles, bindings = _reg_info(call, registry)
+    tool_cats, tool_dc, fs_write, arg_roles, bindings = _reg_info(call, registry)
     if registry is not None:
         quarantined, q_reason = registry.is_quarantined_or_unknown(call.tool)
         if quarantined and q_reason:
@@ -1303,14 +1306,14 @@ def evaluate(
             continue
         if isinstance(rule, ActionRule):
             if (rule.path_prefixes or rule.host_allowlist) and c_ctx is None:
-                c_ctx = _containment_ctx(call, tool_cats, synced, fs_write, arg_roles)
+                c_ctx = _containment_ctx(call, tool_cats, fs_write, arg_roles)
             if not _action_applies(
-                rule, call, tool_cats, synced=synced, fs_write=fs_write, ctx=c_ctx,
+                rule, call, tool_cats, fs_write=fs_write, ctx=c_ctx,
                 arg_roles=arg_roles, law_bindings=bindings,
             ):
                 continue
             hit = _eval_action_rule(
-                rule, call, session, now, tool_cats, synced, c_ctx, registry=registry,
+                rule, call, session, now, tool_cats, c_ctx, registry=registry,
                 budget_ledger=budget_ledger, live_mono=live_mono, clock_invalid=clock_invalid,
                 law_bindings=bindings, arg_roles=arg_roles,
             )
@@ -1339,17 +1342,17 @@ def code_to_sandbox(call: ToolCall, rules: list[Rule], registry=None) -> str | N
     Raise CodeRejected when the call executes something that cannot be named as one Python program, for example a
     shell command that a human approved.
     """
-    synced, tool_cats, _, fs_write, arg_roles, bindings = _reg_info(call, registry)
+    tool_cats, _, fs_write, arg_roles, bindings = _reg_info(call, registry)
     covered = any(
         isinstance(rule, ActionRule) and rule.require == "code_scan" and _in_scope(rule, call, tool_cats)
         and _action_applies(
-            rule, call, tool_cats, synced=synced, fs_write=fs_write, arg_roles=arg_roles, law_bindings=bindings
+            rule, call, tool_cats, fs_write=fs_write, arg_roles=arg_roles, law_bindings=bindings
         )
         for rule in rules
     )
     if not covered:
         return None
-    return extract_source(call.tool, call.args, is_code_tool=_executes_code(call, tool_cats, synced))
+    return extract_source(call.tool, call.args, is_code_tool=_executes_code(call, tool_cats, arg_roles))
 
 
 class _PreviewRegistry:

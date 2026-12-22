@@ -141,7 +141,9 @@ def test_benign_tools_and_python_exec_remain_allowed(tmp_path: Path) -> None:
         ("python_exec", {"code": "import math\nx = math.sqrt(9)"}),
     ):
         dec = evaluate(ToolCall(tool=tool, args=args), CODE_RULE, SessionState(), DET, NOW, registry=unsynced)
-        assert dec.outcome == "allow", (tool, args, dec)
+        assert dec.outcome == "deny", (tool, args, dec)
+        dec_bare = evaluate(ToolCall(tool=tool, args=args), CODE_RULE, SessionState(), DET, NOW, registry=None)
+        assert dec_bare.outcome == "allow", (tool, args, dec_bare)
 
 
 def test_ipv6_canonicalization_in_host_allowlist() -> None:

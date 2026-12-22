@@ -28,7 +28,7 @@ from enforcer.mcp_plugin import META_FIELDS, handle_jsonrpc
 from enforcer.proxy import create_server
 from enforcer.types import ToolCall
 from parser.schema import ActionRule, Budget, DataRule
-from tests._enforcer_kit import LOG, enact, enact_on_disk, flip_byte, read_log
+from tests._enforcer_kit import LOG, approve_test_tools, enact, enact_on_disk, flip_byte, read_log
 
 ADMIN_ROUTES = [("POST", "/admin/laws/compile", {"text": "Never share my address"}),
                 ("POST", "/admin/laws/confirm", {"draft_id": "x"}),
@@ -48,6 +48,7 @@ def make(tmp_path, **kw):
 @pytest.fixture
 def env(tmp_path):
     up, srv = make(tmp_path)
+    approve_test_tools(srv.app)
     yield SimpleNamespace(base=serve(srv), up=up, dir=tmp_path)
     srv.shutdown()
     srv.server_close()
@@ -243,6 +244,7 @@ def test_upstream_redirect_is_not_followed(tmp_path):
         upstream_url=base_redir, upstream_token="up", clock=Clock(at("12:00")),
         detector=Detector(use_ner=False),
     )
+    approve_test_tools(srv.app, {"read_calendar": []})
     base = serve(srv)
     try:
         s, body = http_call(base, "POST", "/tools/call", AGENT, {"tool": "read_calendar", "args": {}})
@@ -287,6 +289,8 @@ def _make_sec_server(tmp_path: Path, clock: Clock | None = None, *, use_ner: boo
         detector=Detector(use_ner=use_ner),
         escalation_timeout_s=escalation_timeout_s,
     )
+    if not srv.app.registry.has_tools():
+        approve_test_tools(srv.app)
     return srv, serve(srv), up
 
 
@@ -478,6 +482,7 @@ def test_pii_in_tool_name_denied_and_redacted(tmp_path, tool, secret):
     up = Upstream()
     srv = create_server(tmp_path, ADMIN, AGENT, b"t" * 32, upstream_url=up.url, upstream_token="u",
                         clock=Clock(at("12:00")), detector=Detector(use_ner=False))
+    approve_test_tools(srv.app, {"send_email_v2": ["outbound"]})
     try:
         base = serve(srv)  # no laws at all: the name check does not depend on one
         s, r = http_call(base, "POST", "/tools/call", AGENT, {"tool": tool, "args": {"body": "hi"}})
@@ -1287,6 +1292,7 @@ def test_escalation_queue_cap_fails_closed(tmp_path):
     from parser.schema import ActionRule
 
     app = Enforcer(tmp_path, ADMIN, AGENT, b"q" * 32, "", "", None, Detector(use_ner=False))
+    approve_test_tools(app, {"shell_exec": ["code_execution"]})
     enact(app, [ActionRule(nl="escalate shell_exec", lang="en", tool="shell_exec", verdict="escalate")])
     with app.lock:
         for i in range(MAX_PENDING_PER_SESSION):
@@ -1304,6 +1310,7 @@ def test_honeytoken_in_tool_name_anchors_budgets_and_persists_revocation_across_
     monkeypatch.setenv("ENFORCER_DEMO_CANARIES", "1")
     key = b"r" * 32
     app = Enforcer(tmp_path, ADMIN, AGENT, key, "", "", None, Detector(use_ner=False))
+    approve_test_tools(app, {"send_email": ["outbound"], "wire_transfer": ["financial"]})
     enact(app, [
         ActionRule(nl="max 3 send_email per session", lang="en", tool="send_email",
                    budget=Budget(max_calls=3, window="session")),
@@ -1365,6 +1372,7 @@ def test_budget_currency_enforcement_and_multi_key_amount_smuggling(tmp_path):
     from parser.schema import ActionRule, Budget
 
     app = Enforcer(tmp_path, ADMIN, AGENT, b"c" * 32, "", "", None, Detector(use_ner=False))
+    approve_test_tools(app, {"wire_transfer": ["financial"]})
     enact(app, [
         ActionRule(nl="wire transfers <= 10000 ILS per day", lang="en", tool="wire_transfer",
                    budget=Budget(max_amount=10000.0, currency="ILS", window="day")),
@@ -1443,6 +1451,7 @@ def test_session_window_8x8_split_blocked_and_benign_tickets_allowed(tmp_path):
     from parser.schema import DataRule
 
     app = Enforcer(tmp_path, ADMIN, AGENT, b"w" * 32, "", "", None, Detector(use_ner=False))
+    approve_test_tools(app, {"send_mail": ["outbound"]})
     enact(app, [DataRule(nl="No card or IL_ID", lang="en", entities=["CREDIT_CARD", "IL_ID"])])
 
     # Benign Ticket and Invoice sequences -> all allowed

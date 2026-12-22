@@ -107,12 +107,29 @@ class SandboxClient:
             self.base_url = f"http://127.0.0.1:{port}"
             self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
             self._thread.start()
+            self._approve_preset_tools()
         else:
             if not admin_token or not agent_token:
                 raise ValueError("admin_token and agent_token are required when connecting to an external proxy")
             self.base_url = base_url.rstrip("/")
             self.admin_token = admin_token
             self.agent_token = agent_token
+
+    def _approve_preset_tools(self) -> None:
+        preset_tools = {
+            "send_email": ["outbound"],
+            "send_mail": ["outbound"],
+            "send_message": ["outbound"],
+            "upload_files": ["outbound", "network"],
+            "wire_transfer": ["financial"],
+            "shell_exec": ["code_execution"],
+        }
+        self.sync_tools([
+            {"name": name, "description": name.replace("_", " "), "inputSchema": {"type": "object"}}
+            for name in preset_tools
+        ])
+        for name, cats in preset_tools.items():
+            self.approve_tool(name, cats, acknowledge_dropped_categories=True)
 
     def _clock(self) -> datetime:
         now = datetime.now(TZ)

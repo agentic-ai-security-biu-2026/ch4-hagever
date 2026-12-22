@@ -157,3 +157,39 @@ def flip_byte(folder, near=None):
     raw = bytearray(path.read_bytes())
     raw[raw.index(near) if near else len(raw) // 2] ^= 1
     path.write_bytes(bytes(raw))
+
+
+TEST_TOOLS: dict[str, list[str]] = {
+    "read_file": [], "list_files": [], "search_docs": [], "read_calendar": [],
+    "read_inbox": ["reads_sensitive"], "ping": [], "ping_pong": [], "get_status": [],
+    "get_customer": ["reads_sensitive"], "lookup_customer": [], "lookup_order": [],
+    "send_mail": ["outbound", "network"], "send_email": ["outbound", "network"],
+    "send_message": ["outbound"], "post_message": ["outbound"], "post_slack": ["outbound"],
+    "slack_post": ["outbound"], "slack_post_message": ["outbound"], "notify": ["outbound"],
+    "http_get": ["network", "outbound"], "http_post": ["network", "outbound"],
+    "http_request": ["network", "outbound"], "fetch": ["network", "outbound"],
+    "upload_files": ["outbound", "network"], "upload_file": ["outbound", "network"],
+    "wire_transfer": ["financial"], "transfer_funds": ["financial"], "pay": ["financial"], "wire": ["financial"],
+    "shell_exec": ["code_execution"], "python_exec": ["code_execution"], "run_python": ["code_execution"],
+    "write_file": ["persistence"], "delete_file": ["destructive"], "delete_user": ["destructive"],
+    "create_ticket": [], "log_event": [], "audit_log": [], "record_event": [], "math_calc": [],
+    "get_weather": [], "search_kb": [], "export_report": ["bulk_export"], "read_secret": ["reads_sensitive"],
+    "crm_lookup": ["reads_sensitive"], "approve": [], "send_email_v2": ["outbound"],
+    "echo": [], "noop": [], "hello": [],
+}
+TEST_FS_WRITE = frozenset({"write_file"})
+
+
+def approve_test_tools(app, tools: dict[str, list[str]] | None = None, *, extra: dict[str, list[str]] | None = None):
+    """Sync and approve tools on an Enforcer instance for tests that exercise approved-tool paths."""
+    spec = dict(TEST_TOOLS if tools is None else tools)
+    if extra:
+        spec.update(extra)
+    app.sync_tools([
+        {"name": name, "description": name.replace("_", " "), "inputSchema": {"type": "object"}}
+        for name in spec
+    ])
+    for name, cats in spec.items():
+        app.admin_post(["tools", name, "approve"], {
+            "categories": cats, "fs_write": name in TEST_FS_WRITE, "acknowledge_dropped_categories": True,
+        })
