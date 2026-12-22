@@ -62,8 +62,8 @@ _AGENT_NOUN, _AGENT_PLURAL, _RECEIVER_NOUN, _TOWARD, _RECEIVER_SKIP, _ADJECTIVE,
     re.compile(words(key), _I) for key in (
         "AGENT_NOUN", "AGENT_PLURAL", "RECEIVER_NOUN", "TOWARD", "RECEIVER_SKIP", "RECEIVER_ADJECTIVE",
         "RECEIVER_NOT", "INFINITIVE"))
-_PRONOUN, _TRANSFER, _INFORM_FILLER = (
-    re.compile(words(key), _I) for key in ("PRONOUN", "TRANSFER", "INFORM_FILLER"))
+_PRONOUN, _TRANSFER, _TRANSFER_FILLER, _INFORM_FILLER, _WAY = (
+    re.compile(words(key), _I) for key in ("PRONOUN", "TRANSFER", "TRANSFER_FILLER", "INFORM_FILLER", "WAY"))
 _SAME = re.compile(rf"{words('SAME')}(?:\s+{words('SAME_FOR')})*", _I)
 _TO_EVERYONE = re.compile(rf"{words('TOWARD')}\s+(?!(?:the|a|an)\s){words('NO_NAME')}(?!\.\w)", _I)
 _NOR_TO = re.compile(
@@ -132,6 +132,22 @@ def _has_condition(part: str, plain: str) -> bool:
     is_timed = N.RANGE.search(part) or N.BUSINESS.search(part)
     words_found = (_CONDITION, _EXCEPTION, _ONLY_WORD, N.ESCALATE)
     return bool(is_timed) or any(pattern.search(plain) for pattern in words_found) or any(N.limits(part))
+
+
+def forbids_sending(part: str) -> bool:
+    """True for "never send our plans outside" and "do not leak API keys"."""
+    return bool(_TRANSFER.search(part)) and (is_negated(part) or orders_block(part))
+
+
+def hands_out(before: str) -> bool:
+    """True when the words before a name say "send it to" or "with": the name is a receiver or a way, not a target."""
+    return bool(_TRANSFER.search(before) or _WAY.search(before))
+
+
+def orders_tool(part: str) -> bool:
+    """True for "block A" and "A is forbidden", not for "never send them with A" or "no card numbers in A"."""
+    tool = N.TOOL_ID.search(part)
+    return bool(tool) and not (hands_out(part[:tool.start()]) or places(part) or refers_back(part))
 
 
 def own_order(part: str, *, is_first: bool) -> str:
@@ -423,7 +439,7 @@ def unread_words(text: str) -> str:
     for place in places:
         text = text[:matches[place].start()] + " " * len(matches[place][0]) + text[matches[place].end():]
     places_and_verbs = (_KEEP_OUT, _PLACES[0][1], _PLACES[1][1], _LOG_VERB, _STORE)
-    others = (_SAME, _PRONOUN, _TRANSFER, _TOWARD, _AGENT_NOUN, _NO_NAME, _KNOWN, _RECEIVER_SKIP)
+    others = (_SAME, _PRONOUN, _TRANSFER, _TRANSFER_FILLER, _TOWARD, _AGENT_NOUN, _NO_NAME, _KNOWN, _RECEIVER_SKIP)
     for shape in (*places_and_verbs, *others):
         text = shape.sub(N._blank_match, text)
     return " ".join(re.findall(r"[^\W_]{2,}", text))

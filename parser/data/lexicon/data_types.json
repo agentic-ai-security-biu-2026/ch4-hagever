@@ -3,7 +3,7 @@
   "entity_patterns": {
     "CREDIT_CARD": {
       "en_credit_card": ["credit[- ]?card", "card number", "\\bPANs?\\b", "\\bcredit_card\\b"],
-      "he_credit_card": ["כרטיס(?:י)?\\s+ה?אשראי"],
+      "he_credit_card": ["כרטיס(?:י)?\\s+ה?אשראי", "(?:מספר|מספרי|פרטי|נתוני)\\s+ה?אשראי"],
       "ru_credit_card": ["\\b(?:кредитн|платёжн|платежн|банковск)\\w*\\s+карт", "\\bномер\\w*\\s+карт"],
       "de_credit_card": ["\\b(?:kredit|zahlungs|bank)karte\\w*", "\\bkartennummer"],
       "fr_credit_card": ["\\bcartes?\\s+(?:de\\s+)?(?:crédit|paiement|bancaire)", "\\bnuméros?\\s+de\\s+carte"],

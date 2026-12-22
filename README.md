@@ -227,7 +227,7 @@ curl -s -H "Authorization: Bearer admin-dev" -H "Content-Type: application/json"
 
 The three roles are kept apart. The administrator is the only one who can write a rule. The agent cannot read, change or approve rules. The proxy only enforces what was signed.
 
-**From sentence to rule.** The parser splits a policy into clauses and compiles each one into a fixed schema. The model only labels the sentence and its words; ordinary code builds the rule. Write one control per sentence (combining a data rule and a tool rule in one clause with words such as "also" or "גם" can drop one half — check the read-back before signing), and put one-word tool names in backticks (for example `` `rm` ``). If the rule does not hold a recognized quantity, host, or tool name from a clause, the administrator gets a question. The schema has no "allow" verdict, so no rule can loosen another one. Unsupported languages are rejected. Details: [parser/README.md](parser/README.md).
+**From sentence to rule.** The parser splits a policy into clauses and compiles each one into a fixed schema. The model only labels the sentence and its words; ordinary code builds the rule. Write one control per sentence, and put one-word tool names in backticks (for example `` `rm` ``). If the rule does not hold a recognized quantity, host, or tool name from a clause, the administrator gets a question. The schema has no "allow" verdict, so no rule can loosen another one. Unsupported languages are rejected. Details: [parser/README.md](parser/README.md).
 
 **From rule to decision.** Each call gets one of three answers: allow, block, or hold for a human. The main controls are:
 

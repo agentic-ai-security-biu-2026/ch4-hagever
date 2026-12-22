@@ -797,13 +797,22 @@
       "ar_until": ["حتى", "قبل"]
     },
     "ORDER_JOIN": {
-      "en_join": ["and", "but", "while", "whereas", "then", "also", "plus"],
-      "he_join": ["אבל", "אך", "ואילו", "בנוסף", "גם", "ו"],
-      "ru_join": ["и", "а", "но", "также", "зато"],
+      "en_join": ["and", "but", "while", "whereas", "then", "as\\s+well\\s+as"],
+      "he_join": ["אבל", "אך", "ואילו", "ו"],
+      "ru_join": ["и", "а", "но", "зато"],
       "de_join": ["und", "aber", "sowie", "jedoch", "während", "dann"],
       "fr_join": ["et", "mais", "puis", "ainsi\\s+que", "tandis\\s+que"],
-      "es_join": ["y", "e", "pero", "también", "mientras\\s+que", "luego"],
+      "es_join": ["y", "e", "pero", "mientras\\s+que", "luego"],
       "ar_join": ["و", "لكن", "بينما", "كما"]
+    },
+    "ORDER_ADVERB": {
+      "en_adverb": ["also", "plus", "additionally", "in\\s+addition,?", "moreover,?"],
+      "he_adverb": ["גם", "בנוסף", "כמו\\s+כן", "כן"],
+      "ru_adverb": ["также", "тоже", "кроме\\s+того,?"],
+      "de_adverb": ["auch", "außerdem", "zudem", "ebenfalls"],
+      "fr_adverb": ["aussi", "également", "en\\s+outre,?", "de\\s+plus,?"],
+      "es_adverb": ["también", "además,?"],
+      "ar_adverb": ["أيضا", "أيضًا", "كذلك"]
     }
   },
   "account_words": {

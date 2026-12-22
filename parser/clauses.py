@@ -33,6 +33,7 @@ from parser.predicate import (
     is_negated,
     missing_control,
     names_everyone,
+    orders_tool,
     own_order,
     places,
     receivers,
@@ -119,8 +120,10 @@ _BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 _LIMIT_JOIN = re.compile(rf"\s*(?:[,;\u060c]\s*)?(?:{alternatives('account_words', 'LIST_JOIN')})?\s*`?$", I)
 _JOIN = rf"(?<!\w)(?:{alternatives('account_words', 'LIST_JOIN')})(?!\w)\s*(?:{words('ALSO')}\s+)?"
 _BACKTICKS = re.compile(r"`[^`]*`")
+_ORDER_ADVERBS = rf"(?:[\u05d5\u0648]?(?:{alternatives('predicate_words', 'ORDER_ADVERB')})(?!\w)\s*)*"
 _ORDER_JOIN = re.compile(  # ", but also", a comma alone, or the "and" that Hebrew and Arabic write before a word
-    rf"(?:[,\u060c]\s*)?(?:{words('ORDER_JOIN')}(?!\w)\s*)+|[,\u060c]\s*|(?<!\w)[\u05d5\u0648]-?(?=\w)", I)
+    rf"(?:[,\u060c]\s*)?(?:{words('ORDER_JOIN')}(?!\w)\s*)+{_ORDER_ADVERBS}|[,\u060c]\s*{_ORDER_ADVERBS}"
+    rf"|(?<!\w)[\u05d5\u0648]-?(?=\w){_ORDER_ADVERBS}", I)
 _ORDER_REACH = 200  # an order starts within so many characters of its clause; this keeps a long list fast
 _CUT = re.compile(rf"(?:[,\u060c]\s*)?(?:{_JOIN}"
                   rf"|(?:{words('ALSO')}\s+)?(?={words('NEGATED')}|{words('NOR')}|{words('SAME')}))", I)
@@ -229,6 +232,18 @@ def _is_about_something(part: str) -> bool:
     return _names_own_object(part) or bool(places(part) or receivers(part))
 
 
+def _is_about_data(part: str) -> bool:
+    return bool(places(part) or detect_entities(part)) and not orders_tool(part)
+
+
+def _are_two_orders(head: str, tail: str) -> bool:
+    """True for a ban beside a control, and for a ban on data beside a ban on a tool."""
+    orders = {own_order(head, is_first=True), own_order(tail, is_first=False)}
+    if orders == {"block"}:
+        return _is_about_data(head) and orders_tool(tail) or orders_tool(head) and _is_about_data(tail)
+    return orders == {"block", "control"} and _is_about_something(head) and _is_about_something(tail)
+
+
 def _split_orders(clause: str) -> list[str]:
     """Cut "forbid A and require approval for B" into two clauses, so that A does not get the approval of B.
 
@@ -236,10 +251,7 @@ def _split_orders(clause: str) -> list[str]:
     """
     for join in _joins(_ORDER_JOIN, clause):
         head, tail = clause[:join.start()], clause[join.end():]
-        if not own_order(tail[:_ORDER_REACH], is_first=False):
-            continue
-        orders = {own_order(head, is_first=True), own_order(tail, is_first=False)}
-        if orders == {"block", "control"} and _is_about_something(head) and _is_about_something(tail):
+        if own_order(tail[:_ORDER_REACH], is_first=False) and _are_two_orders(head, tail):
             return [head.rstrip(" ,\u060c"), *_split_orders(tail)]
     return [clause]
 

@@ -23,7 +23,7 @@ READ_BY_NAME = re.compile(
 GONE_THROUGH = {"category_policy_patterns", "entity_patterns", "requirement_patterns", "span_patterns"}  # patterns read in a loop
 
 # A deliberate change of any word or pattern must update this hash. The order counts: the first match wins.
-LEXICON_SHA256 = "91e3642cc7945a7bc44f80719176a36d1cf89158fc287af98f8a203e05a28cd7"
+LEXICON_SHA256 = "9206f559f8e73529cc176a64268f75be809cf696ba848cfcf45c8738cc29a096"
 
 
 def _sections():

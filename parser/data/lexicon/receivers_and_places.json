@@ -250,8 +250,7 @@
       "en_transfer": [
         "send\\w*", "shar\\w*", "giv\\w*", "forward\\w*", "pass\\w*", "transfer\\w*", "transmit\\w*", "reveal\\w*",
         "disclos\\w*", "expos\\w*", "show\\w*", "leak\\w*", "hand\\w*", "go", "goes", "email\\w*", "mail\\w*",
-        "deliver\\w*", "provid\\w*", "get", "reach", "applies", "apply", "either", "too", "also", "even", "data",
-        "information", "numbers?", "codes?", "details"
+        "deliver\\w*", "provid\\w*", "get", "reach", "data", "information", "numbers?", "codes?", "details"
       ],
       "he_transfer": [
         {
@@ -265,32 +264,34 @@
             }
           ]
         },
-        "לתת", "גם", "כן", "מידע", "נתונים", "חל"
+        "לתת", "מידע", "נתונים"
       ],
       "ru_transfer": [
         "отправ\\w*", "пересыла\\w*", "перешл\\w*", "переда\\w*", "дел\\w+", "сообща\\w*", "раскрыва\\w*",
-        "показыва\\w*", "также", "тоже", "касается", "относится", "данные"
+        "показыва\\w*", "данные"
       ],
       "de_transfer": [
-        "send\\w*", "teil\\w*", "weiter\\w*", "übermitt\\w*", "gib", "geb\\w*", "schick\\w*", "zeig\\w*", "auch",
-        "ebenfalls", "gilt", "daten"
+        "send\\w*", "teil\\w*", "weiter\\w*", "übermitt\\w*", "gib", "geb\\w*", "schick\\w*", "zeig\\w*", "daten"
       ],
       "fr_transfer": [
         "envo\\w*", "partag\\w*", "transm\\w*", "communiq\\w*", "donn\\w*", "fourn\\w*", "révél\\w*", "divulg\\w*",
-        "aussi", "également", "non", "plus", "données", "vaut", "s'applique"
+        "données"
       ],
       "es_transfer": [
-        "env[ií]\\w*", "compart\\w*", "comuni\\w*", "mand\\w*", "des", "dar\\w*", "revel\\w*", "pas\\w*", "también",
-        "tampoco", "datos", "aplica\\w*", "vale"
+        "env[ií]\\w*", "compart\\w*", "comuni\\w*", "mand\\w*", "des", "dar\\w*", "revel\\w*", "pas\\w*", "datos"
       ],
       "ar_transfer": [
-        "[تيلن]?(?:رسل|شارك|نقل|مرر|عط|سلم|كشف)\\w*", "إرسال\\w*", "مشارك\\w*", "أيضا", "أيضًا", "البيانات", "ينطبق",
-        "وينطبق"
-      ],
-      "es_transfer_2": ["debes", "debéis"],
-      "fr_transfer_2": ["dois", "devez"],
-      "de_transfer_2": ["darfst", "sollst"],
-      "ru_transfer_2": ["должен"]
+        "[تيلن]?(?:رسل|شارك|نقل|مرر|عط|سلم|كشف)\\w*", "إرسال\\w*", "مشارك\\w*", "البيانات"
+      ]
+    },
+    "TRANSFER_FILLER": {
+      "en_transfer_filler": ["applies", "apply", "either", "too", "also", "even"],
+      "he_transfer_filler": ["גם", "כן", "חל"],
+      "ru_transfer_filler": ["также", "тоже", "касается", "относится", "должен"],
+      "de_transfer_filler": ["auch", "ebenfalls", "gilt", "darfst", "sollst"],
+      "fr_transfer_filler": ["aussi", "également", "non", "plus", "vaut", "s'applique", "dois", "devez"],
+      "es_transfer_filler": ["también", "tampoco", "aplica\\w*", "vale", "debes", "debéis"],
+      "ar_transfer_filler": ["أيضا", "أيضًا", "ينطبق", "وينطبق"]
     },
     "KEEP_OUT": {
       "en_keep_out": {

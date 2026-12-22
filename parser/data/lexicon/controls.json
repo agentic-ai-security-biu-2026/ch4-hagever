@@ -1008,7 +1008,8 @@
       "en_limit_allow_or_scan": ["limit", "cap", "restrict", "allow", "permit", "scan", "review"],
       "he_ask_or_require": [
         "נדרש\\w*", "דרוש\\w*", "דורש\\w*", "נדרוש", "תדרוש", "תדרשו", "בקשו?", "תבקשו?", "לבקש", "טעונ?\\w*",
-        "יש\\s+(?:לקבל|לבקש|לדרוש)"
+        "יש\\s+(?:לקבל|לבקש|לדרוש)", "צריך", "צריכ\\w+",
+        "חייב\\w*", "חובה"
       ],
       "he_limit_allow_or_scan": ["ה?גבל", "תגביל", "הגבילו", "אפשר", "התר", "הפעל", "הרץ", "ו?סרוק", "סרקו"],
       "ru_ask_or_require": [
@@ -1025,7 +1026,7 @@
       "fr_limit_allow_or_scan": ["limit\\w*", "autoris\\w*", "scann\\w*", "analys\\w*"],
       "es_ask_or_require": ["pid[ea]\\w*", "solicit\\w*", "pregunt\\w*", "necesit\\w*"],
       "es_limit_allow_or_scan": ["limit\\w*", "permit\\w*", "autoriz\\w*", "escane\\w*", "analiz\\w*"],
-      "ar_ask_or_require": ["(?:و)?(?:اطلب|اشترط|اسأل)\\w*", "[يت](?:تطلب|حتاج|ستلزم|لزم)"],
+      "ar_ask_or_require": ["(?:و)?(?:اطلب|اشترط|اسأل)\\w*", "[يت](?:تطلب|حتاج|ستلزم|لزم)", "يجب", "مطلوب"],
       "ar_limit_allow_or_scan": ["(?:و)?(?:حدد|قيد|اسمح|افحص)\\w*"]
     },
     "SESSION_END": {

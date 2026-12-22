@@ -14,6 +14,9 @@ from parser.predicate import (
     contrast,
     excepted_receivers,
     excepted_tools,
+    forbids_sending,
+    hands_out,
+    own_order,
     places,
     receivers,
     record_order,
@@ -36,7 +39,7 @@ _EXCLUSIVE, _COMPARISON = (re.compile(_any(_WORDS[key]), _I) for key in ("EXCLUS
 _OPPOSITE = re.compile(r"(?<![^\W\d_])(?:" + "|".join(_WORDS["OPPOSITE"]) + ")", _I)
 _SAFE_STOP = re.compile(LEXICON["account_patterns"]["SAFE_STOP"], _I)
 _ASIDES = [(key.lower(), re.compile(_any(_WORDS[key]), _I)) for key in ("GROUP", "SEQUENCE", "CONDITION")]
-_HANDS_OUT, _WAY = (re.compile(words(key), _I) for key in ("TRANSFER", "WAY"))
+_ORDER_WORD = re.compile("|".join(map(words, ("NEGATED", "BLOCK_ORDER", "BLOCK_STATE", "CONTROL_ORDER"))), _I)
 _PART_START = re.compile(rf"[,;:\u060c]|{_any(_WORDS['LIST_JOIN'])}", _I)
 _LISTED = re.compile(r"`[^`]*`|[\w-]+(?:\.[\w-]+)+")
 _QUOTED = re.compile(r"[\"\u201c\u201e\u00ab]([^\"\u201c-\u201e\u00ab\u00bb]+)[\"\u201c\u201d\u00bb]")
@@ -180,6 +183,19 @@ def _unheld_places(text: str, rules: list) -> list[str]:
             if state in ("forbidden", "escalated") and scope not in held]
 
 
+def _unheld_data_orders(plain: str, rules: list) -> list[str]:
+    """"Never send our plans outside" beside an order for a tool, when every rule is about the tool."""
+    if any(rule.type == "data" for rule in rules) or not N.TOOL_ID.search(plain):
+        return []
+    parts = []
+    for part in _PART_START.split(plain):  # beside a tool, "A must run and never send B" has two orders in one part
+        cuts = [match.start() for match in _ORDER_WORD.finditer(part)] if N.TOOL_ID.search(part) else []
+        starts = sorted({0, *cuts})
+        parts += [part[start:end] for start, end in zip(starts, [*starts[1:], len(part)], strict=True)]
+    return [question("data", part.strip(" .\u060c")) for part in parts
+            if forbids_sending(part) and not N.TOOL_ID.search(part)]
+
+
 def _unheld_quotes(text: str, held: str) -> list[str]:
     """Each quoted phrase that no rule holds: `never send the code word "Blue Falcon"` protects that phrase."""
     phrases = [phrase.strip(" .,\u00a0") for phrase in _QUOTED.findall(text)]
@@ -200,10 +216,16 @@ def _unheld_data(text: str, plain: str, rules: list, held: str, entities_in) -> 
 
 
 def _has_own_order(plain: str, start: int) -> bool:
-    """True when the name at `start` follows an order of its own, and not "send it to" or "with" the name."""
+    """True when the name at `start` follows an order of its own, and not "send it to" or "with" the name.
+
+    Only the words after the last order count: in "never send it outside and never run B", B follows "run".
+    """
+    begin = max((match.end() for match in _PART_START.finditer(plain, 0, start)), default=0)
+    if not plain[begin:start].strip(" `") and own_order(plain[begin:], is_first=False):
+        return True  # "..., B is forbidden"
     parts = [_LISTED.sub(" ", part) for part in _PART_START.split(plain[:start])]
     part = next((part for part in reversed(parts) if part.strip()), "")  # "block A, B": B has the order of A
-    return not (_HANDS_OUT.search(part) or _WAY.search(part))
+    return not hands_out(_ORDER_WORD.split(part)[-1])
 
 
 def _without_quantities(text: str) -> str:
@@ -330,6 +352,7 @@ def account(text: str, rules: list, hosts: list[str], covered: list[re.Pattern[s
         *_unheld_context(text, plain, rules, held),
         *_unheld_only(text, plain, rules),
         *_unheld_places(text, rules),
+        *_unheld_data_orders(plain, rules),
         *_unheld_data(text, plain, rules, held, entities_in),
         *_unheld_names(text, plain, rules, hosts, held),
         *_unmatched_controls(text, plain, actions),
