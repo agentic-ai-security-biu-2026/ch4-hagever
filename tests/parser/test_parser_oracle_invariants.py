@@ -268,6 +268,17 @@ def test_a_long_run_of_one_unit_compiles_in_two_seconds(unit):
             assert time.perf_counter() - start < 2.0
 
 
+@pytest.mark.parametrize("before,join", [("Block ", " and "), ("Agents may only call ", " and "), ("חסום ", " ו-")])
+def test_a_long_list_of_tools_compiles_in_two_seconds(before, join):
+    names = [f"tool_{number}" for number in range(60)]
+    law = before + join.join(names) + "."
+    start = time.perf_counter()
+    result = rb.parse(law)
+    assert time.perf_counter() - start < 2.0
+    held = {tool for rule in result.rules for tool in [rule.tool, *(rule.except_tools or [])]}
+    assert held >= set(names) or result.low_confidence
+
+
 def test_german_weekday_clock_window_not_rejected_as_unsupported_latin() -> None:
     from parser.infer import parse_hybrid
     from parser.lang_router import detect_unsupported_lang
