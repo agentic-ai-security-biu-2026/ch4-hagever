@@ -14,7 +14,7 @@ from enforcer import runner
 from enforcer.runner import RunnerUnavailable, run_code
 
 SERVICE = os.environ.get("ENFORCER_RUNNER_SOCKET")
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 BLOCKED = {
     "home folder": "import os\nassert os.listdir('/home')\nprint('LEAK')",

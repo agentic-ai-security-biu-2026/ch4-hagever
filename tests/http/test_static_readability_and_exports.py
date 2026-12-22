@@ -19,7 +19,7 @@ from parser import export_openshell as eo
 from parser import lang_packs
 from parser.schema import ActionRule, Budget
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 OWNED_FILES = (
     "parser/export_openshell.py",
     "parser/lang_packs.py",

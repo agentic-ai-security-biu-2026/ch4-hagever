@@ -10,7 +10,7 @@ import pytest
 from parser import assemble as A, categories as C, infer, lang_router as lr, rule_based as rb
 from parser.assemble import audit_semantic_conservation
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 ALL_LANGS = "en,he,ru,ar,de,fr,es"
 
 

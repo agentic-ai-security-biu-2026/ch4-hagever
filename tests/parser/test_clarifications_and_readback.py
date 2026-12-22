@@ -16,7 +16,7 @@ from parser.categories import suggest_tool_categories
 from parser.lang_router import detect_unsupported_lang, route_adapter
 from parser.schema import ActionRule, DataRule, ParseResult
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 ALL_LANGS = "en,he,ru,ar,de,fr,es"
 
 

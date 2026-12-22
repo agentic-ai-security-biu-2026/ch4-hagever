@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODEL_SHA256 = "335ed1421b14289b3de76d5d810ebbdb8de5887afcfb1d9eedd01acebee2b854"
 
 

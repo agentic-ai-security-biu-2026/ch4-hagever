@@ -189,7 +189,7 @@ def test_c1_detokenized_exec_call_re_evaluated_in_hold_and_escalate_redacted(tmp
 
 
 def test_standalone_witness_startup_warning(tmp_path):
-    repo = Path(__file__).resolve().parents[1]
+    repo = Path(__file__).resolve().parents[2]
     base_env = {
         **os.environ,
         "PYTHONPATH": str(repo),

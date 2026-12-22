@@ -17,7 +17,7 @@ from enforcer.proxy import create_server
 from enforcer.types import ToolCall
 from parser import normalize, schema
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parents[2]
 ADMIN = "admin-v3-tok"
 AGENT = "agent-v3-tok"
 KEY = b"v3-test-hmac-key"

@@ -24,7 +24,7 @@ from parser import lang_packs
 from parser import model_pins
 from parser.schema import ActionRule, Budget, ParseResult, Reject
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 CORE_SRC = ROOT / "checkpoints" / "core"
 PACKS_SRC = ROOT / "checkpoints" / "packs"
 DET = Detector(use_ner=False)

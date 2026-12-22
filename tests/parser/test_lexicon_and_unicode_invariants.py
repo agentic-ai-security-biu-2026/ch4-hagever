@@ -19,7 +19,7 @@ from parser.assemble import audit_semantic_conservation
 from parser.schema import ActionRule, Budget
 
 ALL_LANGS = "en,he,ru,ar,de,fr,es"
-PARSER_DIR = Path(__file__).resolve().parent.parent / "parser"
+PARSER_DIR = Path(__file__).resolve().parents[2] / "parser"
 
 
 @pytest.fixture(scope="module")

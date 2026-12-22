@@ -351,7 +351,7 @@ def test_corrupt_log_boots_and_fails_closed(tmp_path: Path, corrupt_content: str
     ],
 )
 def test_owned_modules_satisfy_ast_and_style_constraints(rel_path: str):
-    src = (Path(__file__).resolve().parent.parent / rel_path).read_text(encoding="utf-8")
+    src = (Path(__file__).resolve().parents[2] / rel_path).read_text(encoding="utf-8")
     lines = src.splitlines()
     for idx, line in enumerate(lines, 1):
         assert len(line) <= 120, f"{rel_path}:{idx} exceeds 120 chars ({len(line)})"

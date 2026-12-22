@@ -242,7 +242,7 @@ def test_host_allowlist_blocks_all_smuggling_variants(tool: str, args: dict[str,
 
 @pytest.mark.parametrize("rel_path", ["enforcer/detectors.py", "enforcer/honeytokens.py", "enforcer/engine.py"])
 def test_owned_modules_readability_gate(rel_path: str) -> None:
-    src = (Path(__file__).resolve().parent.parent / rel_path).read_text(encoding="utf-8")
+    src = (Path(__file__).resolve().parents[2] / rel_path).read_text(encoding="utf-8")
     for idx, line in enumerate(src.splitlines(), 1):
         assert len(line) <= 120, f"{rel_path}:{idx} exceeds 120 chars ({len(line)})"
         assert "# noqa" not in line, f"{rel_path}:{idx} contains # noqa"

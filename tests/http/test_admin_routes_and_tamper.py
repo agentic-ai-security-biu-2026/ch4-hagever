@@ -13,7 +13,7 @@ import pytest
 from enforcer import proxy
 from tests._enforcer_kit import flip_byte
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parents[2]
 ADMIN = "admin-v10-token"
 AGENT = "agent-v10-token"
 KEY = b"v10-hmac-key-material-0123456789"

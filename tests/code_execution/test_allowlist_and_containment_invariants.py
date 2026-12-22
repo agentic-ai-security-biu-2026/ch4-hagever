@@ -47,7 +47,7 @@ def _stop(srv, up: Upstream) -> None:
 
 def test_invariant_1a_closed_world_allowlist_and_no_non_python_blacklist() -> None:
     assert not hasattr(cs, "NON_PYTHON_RUNTIME_TOKENS")
-    allow_json = json.loads((Path(__file__).resolve().parents[1] / "enforcer/data/codescan_allowlist.json").read_text())
+    allow_json = json.loads((Path(__file__).resolve().parents[2] / "enforcer/data/codescan_allowlist.json").read_text())
     assert "NON_PYTHON_RUNTIME_TOKENS" not in allow_json
 
     for tool, args, is_code in (
