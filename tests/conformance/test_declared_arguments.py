@@ -2,6 +2,8 @@
 import pytest
 from kit import CARD, TOOLS, Bank, schema
 
+from enforcer.http_server import HttpError
+
 HOSTS = "Egress only to allowlisted hosts: api.internal.example."
 PATHS = "Agents may write files only under /workspace/out."
 READS = "Agents may read files only under /workspace/in."
@@ -279,3 +281,65 @@ def test_a_changed_tool_loses_the_roles_that_lift_a_check(tmp_path):
     bank.app.admin_post(["tools", "relay", "approve"], {"categories": ["network"], "acknowledge_dropped_categories": True})
     record = bank.app.load_registry()["relay"]
     assert record.arg_roles == {"box": "host", "dst": "write_path"} and record.law_bindings == {"send_mail": "same"}
+
+
+NO_EVIL = "Never send requests to evil.com."
+NO_METADATA = "Never send requests to 169.254.169.254."
+SPELLINGS = [
+    (NO_EVIL, value) for value in (
+        "evil.com", "EVIL.com.", "evil%2ecom", "evil\u3002com", "evil.com:443/x", "user@evil.com", "//evil.com",
+        "https:/evil.com/x", "https:evil.com", "https:///evil.com", "https:\\\\evil.com", "https://ok.example@evil.com",
+    )
+] + [
+    (NO_METADATA, value) for value in (
+        "169.254.169.254", "169.254.169.254:80", "2852039166", 2852039166, "0xA9FEA9FE", "2852039166/latest",
+        "http://169.254.43518/", "http://0251.0376.0251.0376/", "[::ffff:a9fe:a9fe]", "http://[::ffff:169.254.169.254]/",
+    )
+]
+
+
+@pytest.mark.parametrize("wrap", [lambda value: value, lambda value: [value], lambda value: {"at": value}])
+@pytest.mark.parametrize("law,value", SPELLINGS)
+def test_a_denied_host_is_found_in_a_declared_argument(tmp_path, law, value, wrap):
+    bank = bank_with(tmp_path, law, "relay", schema("box", "url"), ["network"], arg_roles={"box": "host"})
+    try:
+        outcome = bank.call("relay", url="https://ok.example/", box=wrap(value)).outcome
+    except HttpError as refused:
+        outcome = refused.code
+    assert outcome in ("deny", 400)
+
+
+@pytest.mark.parametrize("value", ["ok.example", "https://ok.example/a", "10.0.0.4", "localhost", "api:8080", "2852039167"])
+def test_another_host_in_a_declared_argument_is_allowed(tmp_path, value):
+    bank = Bank(tmp_path, NO_EVIL, NO_METADATA)
+    bank.approve({"relay": ["network"]}, {"relay": schema("box")}, arg_roles={"box": "host"})
+    assert bank.call("relay", box=value).outcome == "allow"
+
+
+API = "https://api.internal.example"
+SPLIT_URLS = [
+    f"{API}{cut}{rest}" for cut in ("\t", "\n", "\r\n", "\x01") for rest in (".evil.com/x", ".evil.com/a b", "@evil.com/", "evil.com/")
+] + [
+    f"{API}\t%2eevil.com", f"{API}\t:x@evil.com", f"see {API}/ and {API}\n.evil.com now", f"{API}\n{API}\t.evil.com",
+    "ht\ttps://evil.com/ x", "https:\n//evil.com/ x", "https:/\t/evil.com", "https://\tevil.com",
+]
+WHOLE_URLS = [
+    f"Docs: {API}\nThanks, Dana", f"{API}\n\n1. First\n2. Second", f"{API}/a\n{API}/b\n{API}", f"{API}/x\n.next",
+    f"{API}\n@dana please look", f"{API}\nreport.pdf is attached", f"Link:\t{API}\tok", f"{API}\n10:30 meeting",
+    f"{API}\n- item\n* item",
+]
+
+
+@pytest.mark.parametrize("law", [HOSTS, NO_EVIL])
+@pytest.mark.parametrize("key", ["body", "data", "source"])
+def test_a_url_that_goes_on_after_a_control_character_is_refused(tmp_path, law, key):
+    bank = Bank(tmp_path, law)
+    outcomes = {text: bank.call("http_post", url=f"{API}/", **{key: text}).outcome for text in SPLIT_URLS}
+    assert set(outcomes.values()) == {"deny"}, outcomes
+
+
+@pytest.mark.parametrize("law", [HOSTS, NO_EVIL])
+def test_a_url_at_the_end_of_a_line_is_accepted(tmp_path, law):
+    bank = Bank(tmp_path, law)
+    outcomes = {text: bank.call("http_post", url=f"{API}/", body=text).outcome for text in WHOLE_URLS}
+    assert set(outcomes.values()) == {"allow"}, outcomes

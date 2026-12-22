@@ -8,6 +8,7 @@ import ntpath
 import os
 import posixpath
 import re
+import socket
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
@@ -73,6 +74,14 @@ _SCHEME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0
 _URL_STOP_CHARS = frozenset(" \t\r\n\v\f'\"<>")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _AUTHORITY_RE = re.compile(r"(?:[a-z][a-z0-9+.-]*:)?[/\\]{2}[^/\\?#]*", re.IGNORECASE)
+_WEB_SCHEME_RE = re.compile(r"(?:https?|wss?|ftp):[/\\]{2}", re.IGNORECASE)
+_ODD_SLASHES_RE = re.compile(  # clients read https:/host and https:\\\\host as https://host
+    r"(?:https?|wss?|ftp):(?!//[^/\\])(?:[/\\]+|(?=[\w-]+\.\w))([^\s/\\?#'\"<>]+)", re.IGNORECASE)
+_NUMERIC_HOST_RE = re.compile(r"(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}", re.IGNORECASE)
+_CUT_AUTHORITY_RE = re.compile(  # a URL whose host is followed by control characters, and what stands after them
+    r"(?:https?|wss?|ftp):[/\\]{2}(?P<host>[^\s\x00-\x1f\x7f/\\?#'\"<>]*)[\x00-\x1f\x7f]+"
+    r"(?=(?P<rest>(?:[^\s\x00-\x1f\x7f/\\?#'\"<>]|[\x00-\x1f\x7f])*)(?P<end>[/\\?#]{0,2}))", re.IGNORECASE)
+_HOST_GOES_ON_RE = re.compile(r"^[.%\u3002\uff0e\uff61]|^:\d|%|[.\u3002\uff0e\uff61][^\W_]")
 
 
 @dataclass(frozen=True)
@@ -111,6 +120,28 @@ def _hides_host(text: str, *, bare: bool = False) -> bool:
     if authority:
         return not value.startswith(authority.group())
     return bare and bool(_RX["BARE_HOST_RE"].fullmatch(joined))
+
+
+def _continues_host(match: re.Match[str], *, prose: bool) -> bool:
+    """True when the text after the control characters can belong to the host. The next line of a text cannot."""
+    rest = _CONTROL_RE.sub("", match["rest"])
+    if not rest or (rest.endswith(":") and match["end"][:2] in ("//", "\\\\")):
+        return False  # nothing follows, or the next URL of a list
+    if not match["host"] or ("@" in rest and (match["end"] or "." in rest or ":" in rest)):
+        return True
+    if not _HOST_GOES_ON_RE.search(rest):
+        return False
+    is_file = rest[0].isalnum() and rest.rsplit(".", 1)[-1].lower() in _FS["_FILE_EXTS"]
+    return not (prose and is_file and not match["end"])
+
+
+def _splits_url(text: str, *, prose: bool) -> bool:
+    """True when a client that drops control characters reads another URL in `text` than we do."""
+    if not _CONTROL_RE.search(text):
+        return False
+    if len(_WEB_SCHEME_RE.findall(_CONTROL_RE.sub("", text))) > len(_WEB_SCHEME_RE.findall(text)):
+        return True
+    return any(_continues_host(match, prose=prose) for match in _CUT_AUTHORITY_RE.finditer(text))
 
 
 def _is_bad_host_value(text: str, *, strict: bool) -> bool:
@@ -416,13 +447,14 @@ def _scan_str_endpoints(
     obj: str, *, allow_bare: bool, in_prose: bool, include_email: bool,
     scan_bare_domains: bool, prose_soft_tlds: bool, prose_scoped: bool = False,
 ) -> list[Endpoint]:
-    if allow_bare and _is_bad_host_value(obj, strict=False):
+    if _splits_url(obj, prose=in_prose) or (allow_bare and _is_bad_host_value(obj, strict=False)):
         return [("", None, "")]
     found: list[Endpoint] = [
         ("", None, "") if "\\" in u.split("://", 1)[1].split("/", 1)[0] else _parse_endpoint(u)
         for u in _find_urls(obj)
     ]
     found.extend(_parse_endpoint("https:" + rel, bare=True) for rel in _RX["PROTO_REL_URL"].findall(obj))
+    found.extend(_parse_endpoint("https://" + host, bare=True) for host in _ODD_SLASHES_RE.findall(obj))
     if not found and allow_bare and (_is_odd_host(obj) or _RX["BARE_HOST_RE"].fullmatch(obj.strip())):
         found.append(_parse_endpoint("https://" + obj.strip(), bare=True))
     if not found:
@@ -850,13 +882,14 @@ def _check_host_allowlist(allowlist: list[str], eps: list[Endpoint], *, cli_over
     return None
 
 
+def _names_destination(args: dict[str, Any], facts: ToolFacts) -> bool:
+    return _has_structured_dest(args) or any(facts.roles.get(k) == "host" and bool(v) for k, v in args.items())
+
+
 def _find_destinations(call: ToolCall, facts: ToolFacts, net: bool, scan_domains: bool) -> list[Endpoint]:
-    has_host_dest = _has_structured_dest(call.args) or any(
-        facts.roles.get(k) == "host" and bool(v) for k, v in call.args.items()
-    )
     return _endpoints(
         call.args, include_email=True, scan_bare_domains=scan_domains,
-        prose_soft_tlds=not net, prose_scoped=has_host_dest, facts=facts,
+        prose_soft_tlds=not net, prose_scoped=_names_destination(call.args, facts), facts=facts,
     )
 
 
@@ -926,16 +959,30 @@ def _is_plain_host(host: str) -> bool:
         return False
 
 
-def _reaches_denied_host(denied: list[str], call: ToolCall) -> bool:
+def _as_address(host: str) -> str:
+    """One spelling for an IP address. Clients accept 2852039166 and ::ffff:a9fe:a9fe for 169.254.169.254."""
+    try:
+        address = ipaddress.ip_address(
+            socket.inet_aton(host) if _NUMERIC_HOST_RE.fullmatch(host) else host.split("%", 1)[0])
+    except (ValueError, OSError):
+        return host
+    return str(getattr(address, "ipv4_mapped", None) or address)
+
+
+def _reaches_denied_host(denied: list[str], call: ToolCall, facts: ToolFacts) -> bool:
     """True when any destination in the call is a denied host or a subdomain of one, or cannot be read as a host."""
     try:  # clients read U+3002, U+FF0E and U+FF61 as the dot between labels
-        args = json.loads(json.dumps(call.args, ensure_ascii=False, default=str).translate(_IDNA_DOTS))
+        text = json.dumps(call.args, ensure_ascii=False, default=str).translate(_IDNA_DOTS)
+        args = json.loads(text, parse_int=str)
     except (ValueError, RecursionError):
         return True
     eps = _endpoints(args, include_email=True, scan_bare_domains=True, prose_soft_tlds=True,
-                     prose_scoped=_has_structured_dest(args))
-    hosts = [canon(host).casefold().strip("[]").rstrip(".") for host, _, _ in eps]
-    entries = [entry.strip("[]") for entry in denied]
+                     prose_scoped=_names_destination(args, facts), facts=facts)
+    hosts = [_as_address(canon(host).casefold().strip("[]").rstrip(".")) for host, _, _ in eps]
+    entries = [_as_address(entry.strip("[]")) for entry in denied]
+    numbers = [re.split(r"[:/?#]", value.strip(), maxsplit=1)[0] for value in _safe_strings(args, max_items=10**6)]
+    if any(_NUMERIC_HOST_RE.fullmatch(number) and _as_address(number) in entries for number in numbers):
+        return True
     return any(not _is_plain_host(host) or host in entries or host.endswith(tuple("." + entry for entry in entries))
                for host in hosts)
 
@@ -946,7 +993,7 @@ def _action_applies(
     if rule.except_tools:
         return canon(call.tool).casefold() not in rule.except_tools
     if rule.denied_hosts:
-        return _tool_matches(rule.tool, call, facts) and _reaches_denied_host(rule.denied_hosts, call)
+        return _tool_matches(rule.tool, call, facts) and _reaches_denied_host(rule.denied_hosts, call, facts)
     ext_api = rule.tool is not None and match_key(rule.tool) in EXTERNAL_APIS
     if rule.path_prefixes or rule.host_allowlist or ext_api:
         cont = cont or _containment_ctx(call, facts)
