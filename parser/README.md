@@ -10,7 +10,7 @@ text ─► sanitize zero-width/BiDi ─► loosening veto ─► split into cla
 
 Each clause is compiled alone and has one proposer: the ONNX encoder, or the cue rules when there is no model, when the model is unsure, or when the words alone fix a field that the model has no label for (a limit, path, host or tool list). Both emit head labels and character spans. Deterministic `assemble.py` validates every output. The neural model never generates free-form JSON.
 
-A clause that gives no rule becomes a question to the administrator (`No rule for: "..."`). `ParseResult.clauses` lists each clause with the indexes of its rules. The accounting gate (`account.py`) asks about every quantity, period, comparison, host, tool name or word such as "only" that no rule field holds.
+A clause that gives no rule becomes a question to the administrator (`No rule for: "..."`). `ParseResult.clauses` lists each clause with the indexes of its rules. Write one control per sentence and put one-word tool names in backticks (for example `` `rm` ``). The accounting gate (`account.py`) asks about recognized quantities, periods, comparisons, hosts, tool names, or exclusivity words such as "only" that no rule field holds.
 
 ## Module Map
 

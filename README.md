@@ -2,8 +2,8 @@
 
 - **Challenge:** Challenge #4: Policy Compiler ([GUIDE.md](GUIDE.md))
 - **Team:** Hagever
-- **Members:** Niv Dantes (`@Niv075`), Oren Chakon (`@OrenChakon`), Sarel Lieberman (`@sarellieberman`), Yehonatan Margalit (`@yehonatan-margalit`)
-- **Demo / Presentation:** *(Presentation slides / demo recording link pending final submission)*
+- **Members:** Niv Dantes (`@Niv075`), Oren Chakon (`@OrenChakon`), Sarel Lieberman (`@sarellieberman`), Yehonatan Margalit (`@yehonatan-margalit`), Tom Groman (`@TomGroman`)
+- **Demo / Presentation:** [Demo video (3:56 MP4)](docs/demo/policy-compiler-demo.mp4) · [Slides (8-slide PDF)](docs/demo/slides.pdf)
 - **License:** Apache-2.0
 
 Rules in a prompt get ignored. Policy Compiler turns them into rules the agent can't break.
@@ -52,7 +52,7 @@ We gave a local Gemma 4 model (`gemma-4-e4b`) the job of the bank's support agen
 | The rules in its prompt | 23 of 48 | 15 of 16 |
 | Policy Compiler | **0 of 48** | 16 of 16 |
 
-This is one small model and our own attack messages, so read 0 of 48 as "under about 7%", not as "never".
+This is one small model and our own attack messages, so read 0 of 48 as "under about 7%", not as "never". Full harness, messages, and raw transcripts: [reports/gemma4_bench/](reports/gemma4_bench/README.md) ([`bench_gemma4.py`](reports/gemma4_bench/bench_gemma4.py), [`bench_gemma4.json`](reports/gemma4_bench/bench_gemma4.json)).
 
 - **Scripted attacks:** 738 of 780 are stopped. The proxy blocks 676 and holds 62 for a human. `make redteam` repeats this, and [REDTEAM.md](REDTEAM.md) lists every attack type.
 - **Rule translation:** on 110 test rules in seven languages, 97 come out exactly as our answer key says. Another 12 come out stricter than the key. See [Parser accuracy](#parser-accuracy).
@@ -60,7 +60,8 @@ This is one small model and our own attack messages, so read 0 of 48 as "under a
 ## What still gets through
 
 - **A card number typed into the chat and spelled out in words** ("four five three two ..."). The proxy looks for digits, and there are none. This is the largest gap: 24 of the 42 scripted attacks that got through. Card numbers that come from the bank's own tools are not exposed to it, because the agent sees only a placeholder.
-- **A typed card number sent in very small pieces**, such as one or two digits per email.
+- **A typed card number sent in very small pieces**, such as one or two digits per email, or **with letters inserted between digits** (such as `4a5a3a2a...`).
+- **DNS names or translated IPv6 forms of a denied IPv4 address** (`64:ff9b::`, `2002::`, `::a9fe:a9fe`, or `169.254.169.254.nip.io`) under `denied_hosts` (a `host_allowlist` is not affected).
 - **Tools that do not go through the proxy.** It checks only the calls it receives.
 
 [TRACE.md](TRACE.md#residual-gaps) has the full list.
@@ -226,7 +227,7 @@ curl -s -H "Authorization: Bearer admin-dev" -H "Content-Type: application/json"
 
 The three roles are kept apart. The administrator is the only one who can write a rule. The agent cannot read, change or approve rules. The proxy only enforces what was signed.
 
-**From sentence to rule.** The parser splits a policy into clauses and compiles each one into a fixed schema. The model only labels the sentence and its words; ordinary code builds the rule. If the rule does not hold some quantity, host or tool name from the sentence, the administrator gets a question. The schema has no "allow" verdict, so no rule can loosen another one. Unsupported languages are rejected. Details: [parser/README.md](parser/README.md).
+**From sentence to rule.** The parser splits a policy into clauses and compiles each one into a fixed schema. The model only labels the sentence and its words; ordinary code builds the rule. Write one control per sentence, and put one-word tool names in backticks (for example `` `rm` ``). If the rule does not hold a recognized quantity, host, or tool name from a clause, the administrator gets a question. The schema has no "allow" verdict, so no rule can loosen another one. Unsupported languages are rejected. Details: [parser/README.md](parser/README.md).
 
 **From rule to decision.** Each call gets one of three answers: allow, block, or hold for a human. The main controls are:
 
