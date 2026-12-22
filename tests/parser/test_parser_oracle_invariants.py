@@ -257,6 +257,17 @@ def test_parser_helpers_linear_time_under_100ms(text):
         assert elapsed_ms < 100.0, f"{elapsed_ms:.1f}ms on len={len(text)} {text[:40]!r}"
 
 
+@pytest.mark.parametrize("unit", ["x_", "x-", "x.", "a ", "`", "ab_c ", "`a`,", " "])
+def test_a_long_run_of_one_unit_compiles_in_two_seconds(unit):
+    from parser import infer
+    text = ("Never call " + unit * 4000)[:4000]
+    for law in (text, text[:1000]):
+        for parse in (rb.parse, infer.parse_hybrid):
+            start = time.perf_counter()
+            parse(law)
+            assert time.perf_counter() - start < 2.0
+
+
 def test_german_weekday_clock_window_not_rejected_as_unsupported_latin() -> None:
     from parser.infer import parse_hybrid
     from parser.lang_router import detect_unsupported_lang

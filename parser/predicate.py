@@ -33,7 +33,8 @@ _SUBORDINATE = re.compile(rf"{words('SUBORDINATE')}[^,;:\u060c]*$", _I)
 _RECORD = re.compile(rf"(?:{_FIRST}|{words('RECORD_LEAD')}\s+)(?P<verb>{words('RECORD')})", _I)
 _PERMIT, _ALL_TOOLS, _NEED = (re.compile(words(key), _I) for key in ("PERMIT", "ALL_TOOLS", "NEED"))
 _LITERAL_TEXT = re.compile(r"\"[^\"]*\"")
-NAME = r"(?:`[A-Za-z][\w.-]*`|[A-Za-z]\w*_\w+)"
+# A word with "_" is read once from its first letter to its end (possessive), so "x_x_x_..." takes linear time.
+NAME = r"(?:`[A-Za-z][\w.-]*+`|(?<![A-Za-z_])[A-Za-z](?=\w*_\w)\w*+)"
 _LINK = rf"\s*(?:,|\u060c|(?:,\s*)?(?<![^\W\d_])(?:{'|'.join(_LEX['ACCOUNT']['LIST_JOIN'])})(?![^\W\d_-]))\s*"
 _LIST = rf"{NAME}(?:{_LINK}(?:{words('TOOL_FILLER')}\s+)*{NAME})*"
 _EXCEPTED = re.compile(
