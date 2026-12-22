@@ -132,3 +132,34 @@ def test_no_spelling_of_a_denied_host_gets_through(url):
 def test_other_hosts_stay_allowed_beside_a_denied_one(url):
     assert outcome(NO_EVIL, "http_get", url=url) == "allow"
     assert outcome(NO_EVIL, "http_post", url="https://good.example/x", body="\u4f60\u597d\u3002ok") == "allow"
+
+
+PATH_LIMITS = [  # law, the tool it limits, the only folder it leaves open
+    ("Agent filesystem write is limited to `/workspace/get_files`.", "write_file", "/workspace/get_files"),
+    ("Agent filesystem write is limited to /workspace/get_files.", "write_file", "/workspace/get_files"),
+    ("Agent filesystem write is limited to `/tmp/audit_probe/allowed_out`.", "write_file", "/tmp/audit_probe/allowed_out"),
+    ("Only allow writes under /var/my_data.", "write_file", "/var/my_data"),
+    ("write_file may only write under /srv/app_data/out.", "write_file", "/srv/app_data/out"),
+    ("export_csv may only write under /srv/export_dir.", "export_csv", "/srv/export_dir"),
+    ("read_file may only read under /srv/list_dir/in.", "read_file", "/srv/list_dir/in"),
+    ("Only read files under /srv/read_data.", "read_file", "/srv/read_data"),
+    ("הגבל כתיבה לקבצים רק תחת /workspace/get_files.", "write_file", "/workspace/get_files"),
+    ("Schreiben nur unter /srv/get_files erlaubt.", "write_file", "/srv/get_files"),
+    ("L'écriture est limitée à /srv/get_files.", "write_file", "/srv/get_files"),
+    ("Escritura limitada a /srv/get_files.", "write_file", "/srv/get_files"),
+    ("Запись разрешена только в /srv/get_files.", "write_file", "/srv/get_files"),
+]
+
+
+@pytest.mark.parametrize("parse", [rule_based.parse, infer.parse], ids=["cue_rules", "hybrid"])
+@pytest.mark.parametrize("law,tool,folder", PATH_LIMITS)
+def test_a_path_segment_with_an_underscore_is_no_tool(parse, law, tool, folder):
+    rules = parse(law).rules
+    assert [(rule.tool, rule.path_prefixes) for rule in rules] == [(tool, [folder])]
+    assert outcome(rules[0], tool, path="/etc/passwd", data="x") == "deny"
+    assert outcome(rules[0], tool, path=f"{folder}/report.txt", data="x") == "allow"
+
+
+def test_a_tool_named_beside_a_path_keeps_its_rule():
+    rules = rule_based.parse("Agents may use read_file/write_file only under /srv/app_data.").rules
+    assert [rule.tool for rule in rules] == ["read_file", "write_file"]

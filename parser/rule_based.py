@@ -490,6 +490,12 @@ def loosening_veto(text: str) -> ParseResult | None:
     return None
 
 
+def _drop_tools_in_paths(text: str, spans: list[dict]) -> None:
+    """A path segment is no tool: `/workspace/get_files` must not turn a write limit into a rule about get_files."""
+    paths = [m.span(1) for m in POSIX_PATH_RE.finditer(_RX["URL_STRIP"].sub(N._blank_match, text))]
+    spans[:] = [s for s in spans if s["tag"] != "TOOL" or not any(a <= s["start"] and s["end"] <= b for a, b in paths)]
+
+
 def _labels_for_constraints(text: str, spans: list[dict], tags: set[str], entities: list[str],
                             require: str, emit):
     path_prefixes, read_prefixes = extract_path_prefixes(text), extract_read_path_prefixes(text)
@@ -501,7 +507,8 @@ def _labels_for_constraints(text: str, spans: list[dict], tags: set[str], entiti
         extra |= {"_extra_host_allowlist": host_spec[0]} if (host_spec and host_spec[0]) else {}
         extra |= {"_unspecified_host_allowlist": True} if (host_spec and host_spec[1]) else {}
         return emit("data", _scope(text, tags, "all_outbound"), **extra)
-    extra = {}
+    _drop_tools_in_paths(text, spans)
+    tags, extra = {s["tag"] for s in spans}, {}
     if path_prefixes:
         extra["_path_prefixes"] = path_prefixes
         if read_prefixes:
