@@ -59,6 +59,7 @@ def test_an_iban_in_a_sentence_is_refused_and_masked(tmp_path):
 
 @pytest.mark.parametrize("text", [
     "GB82 WEST 1234 5698 7654 33 please", "is 10 people at 12:30 no 12 room 24 ok", "de 24 12 2026 at 10 no 5 to be 100",
+    "Order DE86 item 2026-05-21 qty 1076 ref 987654397 total 45.00",
 ])
 def test_words_and_numbers_are_no_iban(text):
     assert Detector(use_ner=False).scan({"body": text}, ["IBAN_CODE"]) == []

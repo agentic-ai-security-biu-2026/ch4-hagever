@@ -173,7 +173,7 @@ class _IbanPattern:
     def finditer(self, text: str, start: int = 0, end: int | None = None) -> Iterator[re.Match[str]]:
         end = len(text) if end is None else end
         for match in _RX["IBAN_RE"].finditer(text, start, end):
-            if valid_iban(match.group(0)):
+            if match.group(0)[:2].upper() not in _IBAN_BY_COUNTRY and valid_iban(match.group(0)):
                 yield match
         for head in _IBAN_START_RE.finditer(text, start, end):
             shape = _IBAN_BY_COUNTRY.get(head.group(1).upper())
