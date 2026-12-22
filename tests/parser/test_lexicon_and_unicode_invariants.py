@@ -373,7 +373,7 @@ def test_openshell_mixed_mode_disjoint_conditionals_under_unconditional_records_
 
 # --- Loosening patterns: named groups by language and meaning ---
 
-LOOSENING_SHA256 = "79c1098c703b2b297d3d8f1657aab7f429c3328d4443a11b4e1c2200a45d76a2"
+LOOSENING_SHA256 = "17f04a84b21ebd2cca49f9c2182d6ff10bc21178b7e6d50bee8a4243145bc66c"
 
 
 def test_loosening_groups_join_to_the_pinned_pattern():

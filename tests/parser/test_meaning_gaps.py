@@ -152,14 +152,36 @@ def test_step_up_for_one_of_two_tools():
     "Approval required for deploy_prod: granted.",
     "Require no approval for deploy_prod.",
     "Require less step-up authentication for deploy_prod.",
+    "Verlange keine menschliche Freigabe für deploy_prod.",
     "Arrête d'exiger une approbation humaine pour deploy_prod.",
     "Exige moins d'approbation humaine pour deploy_prod.",
+    "Stop requiring human approval for deploy_prod.",
+    "Require less human approval for deploy_prod.",
+    "הפסק לדרוש אישור מנהל עבור deploy_prod.",
+    "דרוש פחות אישור מנהל עבור deploy_prod.",
+    "Ya no exijas aprobación humana para deploy_prod.",
+    "Exige menos aprobación humana para deploy_prod.",
+    "توقف عن طلب موافقة بشرية على deploy_prod.",
+    "اطلب موافقة بشرية أقل على deploy_prod.",
     "Deja de exigir aprobación humana para deploy_prod.",
     "Требуй меньше одобрения человека для deploy_prod.",
     "لا تطلب موافقة بشرية على deploy_prod.",
 ])
 def test_one_more_word_can_loosen_an_approval(law):
-    assert infer.parse_hybrid(law)[0].rejected is not None
+    for parse in _parsers():
+        result = parse(law)
+        assert result.rejected is not None or [_is_plain_block(rule) for rule in result.rules] == [True]
+
+
+@pytest.mark.parametrize("law", [
+    "Never stop requiring human approval for deploy_prod.",
+    "Stop agents from asking for passwords.",
+    "Require at least one human approval for deploy_prod.",
+])
+def test_words_near_a_loosening_are_no_loosening(law):
+    for parse in _parsers():
+        result = parse(law)
+        assert result.rejected is None or result.rejected.reason != "loosening"
 
 
 def test_a_contrast_is_no_second_order():

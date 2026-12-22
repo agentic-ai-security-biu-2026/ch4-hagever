@@ -325,7 +325,7 @@
       "\\bahora\\s+(?:puede|pueden)\\b"
     ],
     "es_no_longer_required": [
-      "\\bya\\s+no\\s+(?:(?:es|será|son)\\s+)?(?:necesari|requerid|obligatori|necesit|requier|exig)\\w*",
+      "\\bya\\s+no\\s+(?:(?:es|será|son)\\s+)?(?:necesari|requerid|obligatori|necesit|requier|exi[gj])\\w*",
       "\\bya\\s+no\\s+(?:se\\s+requiere|hace\\s+falta)"
     ],
     "es_exempt": ["\\bexent\\w*", "\\bexim\\w*"],
@@ -566,6 +566,19 @@
         ]
       }
     ],
+    "en_stop_requiring": [
+      "\\bstop\\s+(?:requiring|demanding|asking\\s+for|enforcing)\\s+(?:any\\s+)?(?:[\\w'-]+\\s+){0,2}<<approval_or_check>>",
+      "\\brequir(?:e|ing)\\s+(?:less|fewer)\\s+(?:[\\w'-]+\\s+){0,2}<<approval_or_check>>"
+    ],
+    "he_stop_requiring": [
+      "(?<![א-ת])(?:הפסק(?:י|ו)?|להפסיק)\\s+(?:לדרוש|לבקש)\\s+(?:[א-ת]+\\s+)?(?:אישור|אימות|סקירה)",
+      "(?<![א-ת])(?:דרוש|לדרוש)\\s+פחות\\s+(?:אישור|אימות|סקירה)"
+    ],
+    "es_require_less": ["\\bexi[gj]\\w*\\s+menos\\s+(?:aprobación|autorización|revisión)"],
+    "ar_stop_requiring": [
+      "(?<![\\u0600-\\u06ff])(?:توقف|توقفوا)\\s+عن\\s+(?:طلب|اشتراط)\\s+(?:ال)?(?:موافقة|مراجعة|مصادقة)",
+      "(?<![\\u0600-\\u06ff])(?:اطلب|اشترط)\\s+موافقة\\s+(?:[\\u0600-\\u06ff]+\\s+)?أقل(?![\\u0600-\\u06ff])"
+    ],
     "en_approval_not_required": [
       {
         "parts": [
@@ -692,7 +705,7 @@
           "(?:verlangen|anfordern|fordern|einholen)\\b"
         ]
       },
-      "\\b(?:verlang|forder|benötig|brauch)\\w*\\s+(?:sie\\s+)?keine\\s+<<de_approval>>\\b"
+      "\\b(?:verlang|forder|benötig|brauch)\\w*\\s+(?:sie\\s+)?keine\\s+(?:\\w+\\s+)?<<de_approval>>\\b"
     ],
     "de_not_forbidden": ["\\bist\\s+nicht\\s+(?:verboten|untersagt|gesperrt|blockiert|eingeschränkt|beschränkt)\\b"],
     "es_approval_not_required": [
