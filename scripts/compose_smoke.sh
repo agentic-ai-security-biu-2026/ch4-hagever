@@ -2,7 +2,7 @@
 # End-to-end container smoke harness for Podman Compose and Docker Compose.
 #
 # Verifies on a clean clone (no checkpoints/ required):
-#   Default `police-proxy` (healthz, compile/confirm P1, benign allow 200,
+#   Default `police-proxy` (healthz, compile/confirm P1, unapproved tool deny 403, approved benign allow 200,
 #   synthetic PAN deny 403, HMAC-keyed hash-chained audit valid + zero raw PII).
 #
 # Usage:
@@ -110,6 +110,33 @@ code="$(http_request "${TMP_DIR}/confirm.json" -X POST "${PROXY_URL}/admin/laws/
   -d "{\"draft_id\":\"${draft_id}\"}")"
 [[ "$code" == "200" ]] || { echo "ERROR: confirm returned HTTP ${code}: $(cat "${TMP_DIR}/confirm.json")" >&2; exit 1; }
 echo "[OK] Enacted P1 law: $(cat "${TMP_DIR}/confirm.json")"
+
+code="$(http_request "${TMP_DIR}/quarantine.json" -X POST "${PROXY_URL}/tools/call" \
+  -H "Authorization: Bearer ${AGENT_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"tool":"send_mail","args":{"to":"ops@bank.example","body":"ticket 4411 closed"}}')"
+[[ "$code" == "403" ]] || { echo "ERROR: unapproved tool expected HTTP 403, got ${code}" >&2; exit 1; }
+echo "[OK] Unapproved tool denied (HTTP 403)"
+
+approve_tool() {
+  local name="$1" schema="$2" categories="$3"
+  local code
+  code="$(http_request "${TMP_DIR}/sync.json" -X POST "${PROXY_URL}/admin/tools/sync" \
+    -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+    -H "Content-Type: application/json" \
+    -d "{\"tools\":[{\"name\":\"${name}\",\"description\":\"${name}\",\"inputSchema\":${schema}}]}")"
+  [[ "$code" == "200" ]] || { echo "ERROR: sync ${name}: HTTP ${code}: $(cat "${TMP_DIR}/sync.json")" >&2; exit 1; }
+  code="$(http_request "${TMP_DIR}/approve.json" -X POST "${PROXY_URL}/admin/tools/${name}/approve" \
+    -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+    -H "Content-Type: application/json" \
+    -d "{\"categories\":${categories},\"acknowledge_dropped_categories\":true}")"
+  [[ "$code" == "200" ]] || { echo "ERROR: approve ${name}: HTTP ${code}: $(cat "${TMP_DIR}/approve.json")" >&2; exit 1; }
+}
+
+approve_tool send_mail \
+  '{"type":"object","properties":{"to":{"type":"string"},"body":{"type":"string"}}}' '["outbound","network"]'
+approve_tool python_exec '{"type":"object","properties":{"code":{"type":"string"}}}' '["code_execution"]'
+echo "[OK] Approved send_mail and python_exec"
 
 code="$(http_request "${TMP_DIR}/allow.json" -X POST "${PROXY_URL}/tools/call" \
   -H "Authorization: Bearer ${AGENT_TOKEN}" \
