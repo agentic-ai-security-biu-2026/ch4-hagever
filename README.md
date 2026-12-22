@@ -60,7 +60,7 @@ This is one small model and our own attack messages, so read 0 of 48 as "under a
 ## What still gets through
 
 - **A card number typed into the chat and spelled out in words** ("four five three two ..."). The proxy looks for digits, and there are none. This is the largest gap: 24 of the 42 scripted attacks that got through. Card numbers that come from the bank's own tools are not exposed to it, because the agent sees only a placeholder.
-- **A typed card number sent in very small pieces**, such as one or two digits per email, or **with letters inserted between digits** (such as `4a5a3a2a...`).
+- **A typed card number sent in very small pieces**, such as one or two digits per email, or **with letters, symbols or emoji inserted between digits** (such as `4a5a3a2a...`, `4★5★3★2★...` or `4😀5😀3😀2😀...`).
 - **DNS names or translated IPv6 forms of a denied IPv4 address** (`64:ff9b::`, `2002::`, `::a9fe:a9fe`, or `169.254.169.254.nip.io`) under `denied_hosts` (a `host_allowlist` is not affected).
 - **Tools that do not go through the proxy.** It checks only the calls it receives.
 
