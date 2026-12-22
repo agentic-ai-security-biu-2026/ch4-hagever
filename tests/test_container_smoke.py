@@ -516,13 +516,12 @@ def test_clean_clone_compose_and_readme_metadata():
 
 
 def test_containerfile_strips_helpers_and_demo_has_no_stale_v4_parser():
-    """Verify Containerfile strips regressions.py, sandbox.py, and testgen.py, and demo.py has no v4 parser banner."""
+    """Verify non-runtime helpers live in tools/ (not copied into the container) and demo.py has no v4 banner."""
     cf = (ROOT / "Containerfile").read_text(encoding="utf-8")
-    rm_match = re.search(r"^RUN\s+rm\s+-f\s+[^\n]*(?:\\\n[^\n]*)*", cf, re.M)
-    assert rm_match, "Containerfile missing RUN rm -f step for non-runtime helpers"
-    rm_block = rm_match.group(0)
     for helper in ("regressions.py", "sandbox.py", "testgen.py"):
-        assert f"/app/enforcer/{helper}" in rm_block, f"Containerfile must strip /app/enforcer/{helper}"
+        assert not (ROOT / "enforcer" / helper).exists(), f"enforcer/{helper} must live in tools/"
+        assert (ROOT / "tools" / helper).exists(), f"tools/{helper} missing"
+    assert re.search(r"^\s*COPY\s+tools\b", cf, re.M) is None, "Containerfile must not copy offline tools/ into image"
 
     demo_text = (ROOT / "demo.py").read_text(encoding="utf-8")
     assert re.search(r"\bv4\s+parser\b", demo_text, re.IGNORECASE) is None, "demo.py contains stale 'v4 parser' banner"
